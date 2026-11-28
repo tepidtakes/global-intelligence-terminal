@@ -3,17 +3,20 @@
 //   • World Bank World Development Indicators (~1,500 series: economy, people, environment, …)
 //   • IMF DataMapper (World Economic Outlook, Fiscal Monitor and other datasets)
 import { cached, fetchJson } from '../cache.js';
-import { WB_INDICATORS, unitFromName } from '../providers.js';
+import { WB_INDICATORS, unitFromName, wbKey } from '../providers.js';
 import { IMF_INDICATORS } from '../markets.js';
 import { normName } from '../graph.js';
 import { registerConnector } from './connectors.js';
 
-export interface Metric { id: string; provider: 'wb' | 'imf'; code: string; label: string; unit?: string; description?: string; source?: string; topics: string[]; dataset?: string; }
+export interface Metric { id: string; provider: 'wb' | 'imf'; code: string; label: string; unit?: string; description?: string; source?: string; topics: string[]; dataset?: string;
+  /** A World Bank series: the database it is read from (the API's source id, see WB_SOURCES). */
+  wbSource?: number; }
 
 export function parseWbCatalog(json: any): Metric[] {
   return ((json?.[1] || []) as any[]).filter((r) => r?.id && r?.name).map((r) => ({
     id: `wb:${r.id}`, provider: 'wb' as const, code: String(r.id), label: String(r.name).trim(), unit: r.unit || unitFromName(String(r.name)), description: r.sourceNote ? String(r.sourceNote).slice(0, 600) : undefined,
     source: r.sourceOrganization ? String(r.sourceOrganization).slice(0, 200) : 'World Bank', topics: (r.topics || []).map((t: any) => String(t?.value || '').trim()).filter(Boolean),
+    wbSource: Number(r.source?.id) || 2,
   }));
 }
 export function parseImfCatalog(json: any): Metric[] {
@@ -22,12 +25,13 @@ export function parseImfCatalog(json: any): Metric[] {
     source: v.source ? String(v.source) : 'IMF', topics: v.dataset ? [String(v.dataset)] : [], dataset: v.dataset ? String(v.dataset) : undefined,
   }));
 }
-async function wbCatalog() {
-  return cached('catalog:wb:v1', 7 * 86400, async () => {
+/** The series of one World Bank database (`source`; the catalog loads World Development Indicators). */
+async function wbCatalog(source = 2) {
+  return cached(wbKey('catalog:wb:v1', source), 7 * 86400, async () => {
     let json: any;
-    try { json = await fetchJson('https://api.worldbank.org/v2/indicator?format=json&per_page=20000&source=2', {}, 60000); } catch { json = null; }
-    if (!json?.[1]?.length) json = await fetchJson('https://api.worldbank.org/v2/source/2/indicator?format=json&per_page=20000', {}, 60000);
-    const list = parseWbCatalog(json); if (list.length < 100) throw new Error('World Bank catalog came back nearly empty');
+    try { json = await fetchJson(`https://api.worldbank.org/v2/indicator?format=json&per_page=20000&source=${source}`, {}, 60000); } catch { json = null; }
+    if (!json?.[1]?.length) json = await fetchJson(`https://api.worldbank.org/v2/source/${source}/indicator?format=json&per_page=20000`, {}, 60000);
+    const list = parseWbCatalog(json); if (list.length < (source === 2 ? 100 : 10)) throw new Error('World Bank catalog came back nearly empty');
     return list;
   });
 }

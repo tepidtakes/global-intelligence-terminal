@@ -199,7 +199,7 @@ it creates the note, and saving a note with that title re-points the link).
 |---|---|---|---|
 | Country basics (names, ISO codes, capital, languages, currency, borders) | `world-countries` (mledoze, ODbL) | static | official |
 | Boundaries | Natural Earth via `world-atlas` / US Census via `us-atlas` | static | official |
-| Macro indicators (GDP, PPP, growth, inflation, unemployment, debt, trade, FDI…) | World Bank WDI API (CC BY 4.0) | 24 h | official, with observation year |
+| Macro indicators (GDP, PPP, growth, inflation, unemployment, debt, trade, FDI…) | World Bank WDI API (CC BY 4.0). `wbCountrySeries` and `wbIndicatorAll` take the database's source id (`WB_SOURCES`: 2 WDI by default, 3 Worldwide Governance Indicators, 6 International Debt Statistics, read per creditor on its own path); the source is part of the cache key and every series carries its database's `sourceId` | 24 h | official, with observation year |
 | Income groups, regions | World Bank country API | 7 d | official |
 | Exports/imports by HS chapter | UN Comtrade public preview API | 7 d | official |
 | US Treasury yield curve | U.S. Treasury daily par yield curve | 6 h | official |

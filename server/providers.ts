@@ -56,6 +56,44 @@ export const PROFILE_INDICATORS = [
 
 const WB = 'https://api.worldbank.org/v2';
 
+/** The World Bank databases the terminal can read, by the API's source id. A series is read from one
+ *  database and carries its source id, so its provenance names the right one. The governance
+ *  indicators and the debt statistics answer only when asked under their own source. */
+export const WB_SOURCES: Record<number, { sourceId: string; name: string }> = {
+  2: { sourceId: 'world-bank-wdi', name: 'World Development Indicators' },
+  3: { sourceId: 'world-bank-wgi', name: 'Worldwide Governance Indicators' },
+  6: { sourceId: 'world-bank-ids', name: 'International Debt Statistics' },
+};
+function wbSource(source: number) {
+  const s = WB_SOURCES[source];
+  if (!s) throw new Error(`Unknown World Bank source ${source}`);
+  return s;
+}
+/** Cache key in one database: World Development Indicators keep the keys they always had. */
+export const wbKey = (key: string, source = 2) => (source === 2 ? key : `${key}:source${source}`);
+
+/** Rows of the World Bank's multi-dimension API (/sources/{id}/…), in the shape the indicator API gives. */
+export function parseWbSourceRows(json: any) {
+  return ((json?.source?.data || []) as any[]).map((d) => {
+    const v: Record<string, { id?: string; value?: string }> = Object.fromEntries((d.variable || []).map((x: any) => [x.concept, x]));
+    return { indicator: { id: v.Series?.id, value: v.Series?.value }, countryiso3code: v.Country?.id, date: String(v.Time?.value ?? ''), value: d.value as number | null };
+  });
+}
+/** International Debt Statistics are kept per creditor, so the indicator API cannot read them: they are
+ *  read on the multi-dimension path, owed to all creditors together (counterpart area WLD). The
+ *  database covers low- and middle-income countries; for any other it answers "Data not found",
+ *  which is no rows, not an error. */
+async function idsRows(country: string, codes: string[], time: string) {
+  const text = await fetchText(`${WB}/sources/6/country/${country}/series/${codes.join(';')}/counterpart-area/WLD/time/${time}?format=json&per_page=5000`);
+  if (/^\s*</.test(text)) {
+    if (/Data not found/i.test(text)) return { rows: [], lastUpdated: undefined };
+    throw new Error(`World Bank debt statistics: ${text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160)}`);
+  }
+  const json = JSON.parse(text);
+  if (Array.isArray(json)) throw new Error(`World Bank debt statistics: ${json[0]?.message?.[0]?.value || 'unexpected answer'}`);
+  return { rows: parseWbSourceRows(json), lastUpdated: json?.lastupdated as string | undefined };
+}
+
 /** One indicator for every country (map layers). year undefined = most recent non-empty value per country. */
 /** Unit of a World Bank indicator from its name: "GDP (current US$)" → USD, "(% of GDP)" → % of GDP. */
 export function unitFromName(name: string) {
@@ -74,40 +112,58 @@ export function wbMeta(code: string, name?: string) {
   return { label, unit: unitFromName(label), short: label.replace(/\s*\([^)]*\)\s*$/, '') };
 }
 
-export async function wbIndicatorAll(code: string, year?: string) {
+/** `source`: the World Bank database (WB_SOURCES; 2, World Development Indicators, by default). */
+export async function wbIndicatorAll(code: string, year?: string, source = 2) {
   if (!WB_CODE.test(code)) throw new Error('Unknown indicator');
+  const { sourceId, name } = wbSource(source);
   const q = year ? `date=${encodeURIComponent(year)}` : 'mrnev=1';
-  return cached(`wb:all:${code}:${year || 'latest'}`, 86400, async () => {
-    const json = await fetchJson(`${WB}/country/all/indicator/${code}?format=json&per_page=1000&${q}`);
-    const rows: any[] = json?.[1] || [];
+  const r = await cached(wbKey(`wb:all:${code}:${year || 'latest'}`, source), 86400, async () => {
+    let rows: any[]; let lastUpdated: string | undefined;
+    if (source === 6) {
+      if (year && !/^\d{4}$/.test(year)) throw new Error('Unknown year');
+      // Without a year: each country's latest value before this year (later years are projected debt service).
+      const y = new Date().getFullYear();
+      ({ rows, lastUpdated } = await idsRows('all', [code], year ? `YR${year}` : Array.from({ length: 10 }, (_, i) => `YR${y - 10 + i}`).join(';')));
+    } else {
+      const json = await fetchJson(`${WB}/country/all/indicator/${code}?format=json&per_page=1000&${q}&source=${source}`);
+      rows = json?.[1] || []; lastUpdated = json?.[0]?.lastupdated;
+    }
     const values: Record<string, { value: number; period: string }> = {};
     for (const r of rows) {
       if (r.value == null || !r.countryiso3code) continue;
-      values[r.countryiso3code] = { value: r.value, period: r.date };
+      if (!values[r.countryiso3code] || r.date > values[r.countryiso3code].period) values[r.countryiso3code] = { value: r.value, period: r.date };
     }
-    if (!rows.length && !WB_INDICATORS[code]) throw new Error(`The World Bank has no data for indicator ${code}`);
-    return { code, ...wbMeta(code, rows[0]?.indicator?.value), values, lastUpdated: json?.[0]?.lastupdated as string | undefined };
+    if (!rows.length && !WB_INDICATORS[code]) throw new Error(`The World Bank has no data for indicator ${code} in ${name}`);
+    return { code, ...wbMeta(code, rows[0]?.indicator?.value), values, lastUpdated };
   });
+  return { ...r, data: { ...r.data, sourceId } };
 }
 
-/** Time series for one country across many indicators (profile Macro section). */
-export async function wbCountrySeries(iso3: string, codes = PROFILE_INDICATORS) {
-  return cached(`wb:country:${iso3}:${codes.join(',')}`, 86400, async () => {
+/** Time series for one country across many indicators (profile Macro section), from one World Bank
+ *  database (`source`, see WB_SOURCES; 2, World Development Indicators, by default). */
+export async function wbCountrySeries(iso3: string, codes = PROFILE_INDICATORS, source = 2) {
+  const { sourceId } = wbSource(source);
+  return cached(wbKey(`wb:country:${iso3}:${codes.join(',')}`, source), 86400, async () => {
     const out: Indicator[] = [];
     // The multi-indicator endpoint is limited to 60 characters of codes per call in practice; batch,
     // and fetch the batches in parallel (they were sequential: four round trips per profile).
     const batches: string[][] = [];
     for (let i = 0; i < codes.length; i += 6) batches.push(codes.slice(i, i + 6));
-    const jsons = await Promise.all(batches.map((batch) => fetchJson(`${WB}/country/${iso3}/indicator/${batch.join(';')}?source=2&format=json&per_page=2000&date=2000:2030`)));
+    const rowsOf: any[][] = await Promise.all(batches.map(async (batch) => source === 6
+      ? (await idsRows(iso3, batch, 'all')).rows.filter((r) => r.date >= '2000')
+      : (await fetchJson(`${WB}/country/${iso3}/indicator/${batch.join(';')}?source=${source}&format=json&per_page=2000&date=2000:2030`))?.[1] || []));
+    // The debt statistics run on into projected debt service: as for the IMF, the current year and later
+    // are marked as projections and are never the latest value.
+    const ahead = String(new Date().getFullYear());
     for (const [bi, batch] of batches.entries()) {
-      const rows: any[] = jsons[bi]?.[1] || [];
+      const rows = rowsOf[bi];
       for (const code of batch) {
-        const series: SeriesPoint[] = rows
+        const series: (SeriesPoint & { projection?: true })[] = rows
           .filter((r) => r.indicator?.id === code && r.value != null)
-          .map((r) => ({ period: r.date, value: r.value }))
+          .map((r) => ({ period: r.date, value: r.value, ...(source === 6 && r.date >= ahead ? { projection: true as const } : {}) }))
           .sort((a, b) => a.period.localeCompare(b.period));
         const meta = wbMeta(code, rows.find((r) => r.indicator?.id === code)?.indicator?.value);
-        out.push({ code, label: meta.label, unit: meta.unit, series, latest: series[series.length - 1], sourceId: 'world-bank-wdi' });
+        out.push({ code, label: meta.label, unit: meta.unit, series, latest: series.filter((p) => !p.projection).at(-1), sourceId });
       }
     }
     return out;

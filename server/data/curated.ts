@@ -8,6 +8,8 @@ export const AS_OF = '2026-06';
 
 export const SOURCES: Source[] = [
   { id: 'world-bank-wdi', name: 'World Development Indicators', publisher: 'World Bank', url: 'https://data.worldbank.org', license: 'CC BY 4.0' },
+  { id: 'world-bank-wgi', name: 'Worldwide Governance Indicators', publisher: 'World Bank', url: 'https://www.worldbank.org/en/publication/worldwide-governance-indicators', license: 'CC BY 4.0' },
+  { id: 'world-bank-ids', name: 'International Debt Statistics', publisher: 'World Bank', url: 'https://www.worldbank.org/en/programs/debt-statistics/ids', license: 'CC BY 4.0' },
   { id: 'world-bank-class', name: 'Country and lending groups', publisher: 'World Bank', url: 'https://datahelpdesk.worldbank.org/knowledgebase/articles/906519', license: 'CC BY 4.0' },
   { id: 'world-countries', name: 'World countries dataset (mledoze/countries)', publisher: 'Mohammed Le Doze et al.', url: 'https://github.com/mledoze/countries', license: 'ODbL' },
   { id: 'natural-earth', name: 'Natural Earth boundaries via world-atlas', publisher: 'Natural Earth', url: 'https://www.naturalearthdata.com', license: 'Public domain' },
