@@ -58,6 +58,8 @@ export const SOURCES: Source[] = [
   { id: 'eia-states', name: 'State Energy Profiles', publisher: 'U.S. Energy Information Administration', url: 'https://www.eia.gov/state' },
   { id: 'usgs', name: 'Mineral Commodity Summaries 2025', publisher: 'U.S. Geological Survey', url: 'https://www.usgs.gov/centers/national-minerals-information-center' },
   { id: 'usgs-earthquakes', name: 'Real-time earthquake feeds (magnitude 4.5+, past 7 days)', publisher: 'U.S. Geological Survey, Earthquake Hazards Program', url: 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php', license: 'Public domain (U.S. Government work)' },
+  { id: 'gdacs', name: 'Global Disaster Alert and Coordination System (GDACS): event alerts and RSS feeds', publisher: 'European Commission Joint Research Centre and UN OCHA', url: 'https://www.gdacs.org/', license: '© European Union, CC BY 4.0 (credit GDACS); provided as is — automated estimates, not official warnings' },
+  { id: 'cems-rapid-mapping', name: `Copernicus Emergency Management Service On-Demand Mapping (© European Union, 2012–${new Date().getUTCFullYear()})`, publisher: 'European Commission Joint Research Centre', url: 'https://mapping.emergency.copernicus.eu/activations/', license: 'Free, full and open access (Regulation (EU) 2021/696), cited as the provider asks' },
   { id: 'usda-fas', name: 'Production, Supply and Distribution database', publisher: 'USDA Foreign Agricultural Service', url: 'https://apps.fas.usda.gov/psdonline' },
   { id: 'icco', name: 'Quarterly Bulletin of Cocoa Statistics', publisher: 'International Cocoa Organization', url: 'https://www.icco.org' },
   { id: 'wna', name: 'World Uranium Mining Production', publisher: 'World Nuclear Association', url: 'https://world-nuclear.org' },

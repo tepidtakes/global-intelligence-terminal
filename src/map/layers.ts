@@ -60,6 +60,8 @@ export const LAYERS: LayerDef[] = [
   // Security
   { id: 'conflicts', label: 'Armed conflicts', group: 'security', live: true, hint: 'Where fighting is taking place, shaded by the deadliest conflict on each country’s territory.', keywords: 'war fighting military',
     color: { kind: 'categories', colors: { 'major-war': ['#7a1410', '#ff6a55'], 'minor-war': ['#c8312d', '#b23a28'], conflict: ['#ec835a', '#7a3a24'], skirmish: ['#f6c39f', '#4a2f26'] } } },
+  { id: 'hazards', label: 'Disaster alerts by country (GDACS)', group: 'security', live: true, hint: 'The highest alert level GDACS gave an earthquake, cyclone, flood, volcano, drought or forest fire that touched each country in the past 30 days. Automated estimates of impact, not damage reports.', keywords: 'disaster disasters hazard hazards gdacs alert alerts cyclone hurricane typhoon flood drought volcano earthquake wildfire emergency humanitarian',
+    color: { kind: 'categories', colors: { red: ['#c0392b', '#ff7b66'], orange: ['#f08c00', '#b5651d'], green: ['#86c796', '#2a5e36'], none: ['#ebe8df', '#34342f'] } } },
   // Economy & people
   { id: 'wb:NY.GDP.PCAP.CD', label: 'GDP per capita', group: 'economy', yearable: true, hint: 'Income per person. Green = richer, red = poorer.', keywords: 'income wealth living standard',
     variants: [{ id: 'wb:NY.GDP.PCAP.CD', label: 'US$' }, { id: 'wb:NY.GDP.PCAP.PP.CD', label: 'PPP' }], color: { kind: 'better', dir: 'high' } },

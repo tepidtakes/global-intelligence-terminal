@@ -52,6 +52,7 @@ import { resolveCommandEntities } from './command.js';
 import { indexBoard, fxMatrix } from './marketBoards.js';
 import { overlaysData, overlayIds, registeredLayer } from './mapRegistry.js';
 import './hazards.js';
+import { registerHazardRoutes } from './hazards.js';
 import type { Entity } from '../shared/types.js';
 
 const QUOTE_RANGES = new Set(['1mo', '6mo', '1y', '5y', 'max']);
@@ -754,6 +755,7 @@ api.get('/elections/:id', wrap(async (req, res) => {
     platforms: PLATFORM, newsCheck: newsCheck(e) });
 }));
 
+registerHazardRoutes(api);
 // ───────────── Provenance & data quality ─────────────
 const PROVIDER_LABELS: Record<string, { label: string; sourceId?: string }> = {
   wb: { label: 'World Bank WDI', sourceId: 'world-bank-wdi' }, comtrade: { label: 'UN Comtrade', sourceId: 'un-comtrade' }, treasury: { label: 'US Treasury yield curve', sourceId: 'us-treasury' },

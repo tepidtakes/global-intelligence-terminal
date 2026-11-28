@@ -1,0 +1,395 @@
+{
+ "from": "2026-08-30",
+ "to": "2026-11-29",
+ "pages": 1,
+ "complete": true,
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     77.422,
+     16.996
+    ]
+   },
+   "properties": {
+    "eventtype": "DR",
+    "eventid": 1027575,
+    "episodeid": 9,
+    "eventname": "Central-Southern India-2026",
+    "glide": "",
+    "name": "Drought in India",
+    "alertlevel": "Green",
+    "alertscore": 1,
+    "episodealertlevel": "Green",
+    "episodealertscore": 0.5,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "India",
+    "fromdate": "2026-06-21T00:00:00",
+    "todate": "2026-11-25T00:00:00",
+    "datemodified": "2026-11-27T05:57:18",
+    "iso3": "IND",
+    "affectedcountries": [
+     {
+      "iso2": "IN",
+      "iso3": "IND",
+      "countryname": "India"
+     }
+    ],
+    "severitydata": {
+     "severity": 274094.0,
+     "severitytext": "Minor impact for agricultural drought in 274094 km2",
+     "severityunit": "km2"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1027575&episodeid=9&eventtype=DR",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=DR&eventid=1027575"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     175.171,
+     -37.44
+    ]
+   },
+   "properties": {
+    "eventtype": "DR",
+    "eventid": 1027737,
+    "episodeid": 2,
+    "eventname": "New Zealand-2026",
+    "glide": "",
+    "name": "Drought in New Zealand",
+    "alertlevel": "Green",
+    "alertscore": 1,
+    "episodealertlevel": "Green",
+    "episodealertscore": 0.25,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "New Zealand",
+    "fromdate": "2026-07-21T00:00:00",
+    "todate": "2026-11-25T00:00:00",
+    "datemodified": "2026-11-27T05:57:21",
+    "iso3": "NZL",
+    "affectedcountries": [
+     {
+      "iso2": "NZ",
+      "iso3": "NZL",
+      "countryname": "New Zealand"
+     }
+    ],
+    "severitydata": {
+     "severity": 51584.0,
+     "severitytext": "Minor impact for agricultural drought in 51584 km2",
+     "severityunit": "km2"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1027737&episodeid=2&eventtype=DR",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=DR&eventid=1027737"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     27.779,
+     37.0918
+    ]
+   },
+   "properties": {
+    "eventtype": "EQ",
+    "eventid": 1579055,
+    "episodeid": 1748500,
+    "eventname": "",
+    "glide": "",
+    "name": "Earthquake in Turkey",
+    "alertlevel": "Green",
+    "alertscore": 1,
+    "episodealertlevel": "Green",
+    "episodealertscore": 0.0,
+    "istemporary": "false",
+    "iscurrent": "true",
+    "country": "Turkey",
+    "fromdate": "2026-11-24T15:39:43",
+    "todate": "2026-11-24T15:39:43",
+    "datemodified": "2026-11-24T16:20:03",
+    "iso3": "TUR",
+    "affectedcountries": [],
+    "severitydata": {
+     "severity": 4.7,
+     "severitytext": "Magnitude 4.7M, Depth:10km",
+     "severityunit": "M"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1579055&episodeid=1748500&eventtype=EQ",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1579055"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     78.29,
+     -9.35
+    ]
+   },
+   "properties": {
+    "eventtype": "TC",
+    "eventid": 1001352,
+    "episodeid": 1,
+    "eventname": "03-20262027-27",
+    "glide": "",
+    "name": "Tropical Cyclone 03-20262027-27",
+    "alertlevel": "Green",
+    "alertscore": 1,
+    "episodealertlevel": "Green",
+    "episodealertscore": 1.0,
+    "istemporary": "false",
+    "iscurrent": "true",
+    "country": "",
+    "fromdate": "2026-11-24T06:00:00",
+    "todate": "2026-11-24T06:00:00",
+    "datemodified": "2026-11-25T05:05:04",
+    "iso3": "",
+    "affectedcountries": [],
+    "severitydata": {
+     "severity": 63.332928,
+     "severitytext": "Tropical Depression (maximum wind speed of 63 km/h)",
+     "severityunit": "km/h"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1001352&episodeid=1&eventtype=TC",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=TC&eventid=1001352"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -80.6224,
+     7.5171
+    ]
+   },
+   "properties": {
+    "eventtype": "EQ",
+    "eventid": 1578954,
+    "episodeid": 1748404,
+    "eventname": "",
+    "glide": "",
+    "name": "Earthquake in Panama",
+    "alertlevel": "Green",
+    "alertscore": 1,
+    "episodealertlevel": "Green",
+    "episodealertscore": 0.0,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Panama",
+    "fromdate": "2026-11-24T01:55:57",
+    "todate": "2026-11-24T01:55:57",
+    "datemodified": "2026-11-24T02:36:04",
+    "iso3": "PAN",
+    "affectedcountries": [
+     {
+      "iso2": "PA",
+      "iso3": "PAN",
+      "countryname": "Panama"
+     }
+    ],
+    "severitydata": {
+     "severity": 4.5,
+     "severitytext": "Magnitude 4.5M, Depth:15.655km",
+     "severityunit": "M"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1578954&episodeid=1748404&eventtype=EQ",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1578954"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     87.9467,
+     27.8328
+    ]
+   },
+   "properties": {
+    "eventtype": "EQ",
+    "eventid": 1578952,
+    "episodeid": 1748389,
+    "eventname": "",
+    "glide": "",
+    "name": "Earthquake in Nepal",
+    "alertlevel": "Green",
+    "alertscore": 1,
+    "episodealertlevel": "Green",
+    "episodealertscore": 0.0,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Nepal",
+    "fromdate": "2026-11-24T01:32:42",
+    "todate": "2026-11-24T01:32:42",
+    "datemodified": "2026-11-24T02:12:43",
+    "iso3": "NPL",
+    "affectedcountries": [
+     {
+      "iso2": "NP",
+      "iso3": "NPL",
+      "countryname": "Nepal"
+     }
+    ],
+    "severitydata": {
+     "severity": 5.3,
+     "severitytext": "Magnitude 5.3M, Depth:10km",
+     "severityunit": "M"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1578952&episodeid=1748389&eventtype=EQ",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1578952"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -8.415,
+     39.6037
+    ]
+   },
+   "properties": {
+    "eventtype": "FL",
+    "eventid": 1104298,
+    "episodeid": 1,
+    "eventname": "",
+    "glide": "",
+    "name": "Flood in Portugal",
+    "alertlevel": "Green",
+    "alertscore": 1,
+    "episodealertlevel": "Green",
+    "episodealertscore": 0.5,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Portugal",
+    "fromdate": "2026-11-20T01:00:00",
+    "todate": "2026-11-24T01:00:00",
+    "datemodified": "2026-11-24T12:04:01",
+    "iso3": "PRT",
+    "affectedcountries": [
+     {
+      "iso2": "PT",
+      "iso3": "PRT",
+      "countryname": "Portugal"
+     }
+    ],
+    "severitydata": {
+     "severity": 0.0,
+     "severitytext": "Magnitude 0 ",
+     "severityunit": ""
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1104298&episodeid=1&eventtype=FL",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=FL&eventid=1104298"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     30.0048,
+     0.131
+    ]
+   },
+   "properties": {
+    "eventtype": "FL",
+    "eventid": 1104299,
+    "episodeid": 1,
+    "eventname": "",
+    "glide": "",
+    "name": "Flood in Uganda",
+    "alertlevel": "Green",
+    "alertscore": 1,
+    "episodealertlevel": "Green",
+    "episodealertscore": 0.5,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Uganda",
+    "fromdate": "2026-11-22T01:00:00",
+    "todate": "2026-11-24T01:00:00",
+    "datemodified": "2026-11-25T07:17:30",
+    "iso3": "UGA",
+    "affectedcountries": [
+     {
+      "iso2": "UG",
+      "iso3": "UGA",
+      "countryname": "Uganda"
+     }
+    ],
+    "severitydata": {
+     "severity": 0.0,
+     "severitytext": "Magnitude 0 ",
+     "severityunit": ""
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1104299&episodeid=1&eventtype=FL",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=FL&eventid=1104299"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     144.0194,
+     12.276
+    ]
+   },
+   "properties": {
+    "eventtype": "EQ",
+    "eventid": 1578944,
+    "episodeid": 1748379,
+    "eventname": "",
+    "glide": "",
+    "name": "Earthquake in South Of Mariana Islands",
+    "alertlevel": "Green",
+    "alertscore": 1,
+    "episodealertlevel": "Green",
+    "episodealertscore": 0.0,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "South Of Mariana Islands",
+    "fromdate": "2026-11-23T21:25:33",
+    "todate": "2026-11-23T21:25:33",
+    "datemodified": "2026-11-24T00:28:44",
+    "iso3": "",
+    "affectedcountries": [],
+    "severitydata": {
+     "severity": 4.6,
+     "severitytext": "Magnitude 4.6M, Depth:35km",
+     "severityunit": "M"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1578944&episodeid=1748379&eventtype=EQ",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1578944"
+    }
+   }
+  }
+ ]
+}
