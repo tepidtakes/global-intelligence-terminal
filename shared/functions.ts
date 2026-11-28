@@ -75,7 +75,7 @@ export const FUNCTIONS: FnDef[] = [
   { code: 'RATES', title: 'Rates and yields', group: 'Markets', about: 'Policy rates and government bond yields. With a country: its rates and yield curve.', examples: ['RATES', 'GBR RATES'], related: ['CAL', 'FX', 'BUDG', 'ECON'], on: ['country'], need: 'optional', page: '/markets', query: { tab: 'rates' }, entity: { hash: 'yields' } },
   { code: 'CMD', title: 'Commodities', group: 'Markets', about: 'Energy, metals and crops: price, change, and a year of history.', examples: ['CMD'], related: ['FX', 'EQ', 'RES', 'TRADE'], page: '/markets', query: { tab: 'commodities' } },
   { code: 'GP', title: 'Price chart', group: 'Markets', about: 'The price of a listed company or a commodity, with its history.', examples: ['AAPL GP', 'BRENT GP'], related: ['FUND', 'CONS', 'NEWS', 'DES'], on: ['company', 'commodity'], entity: { hash: 'market' } },
-  { code: 'FUND', title: 'Financials', group: 'Markets', about: 'A company’s reported revenue, profit, assets and cash flow, from its filings.', examples: ['MSFT FUND'], related: ['GP', 'CONS', 'DES', 'NEWS'], on: ['company'], entity: { hash: 'financials' } },
+  { code: 'FUND', title: 'Financials', group: 'Markets', about: 'Revenue, profit, cash flow, cash, long-term debt and equity from a company’s annual SEC filings, with margins and valuation ratios.', examples: ['MSFT FUND'], related: ['GP', 'CONS', 'DES', 'NEWS'], on: ['company'], entity: { hash: 'financials' } },
   { code: 'CONS', title: 'Analyst estimates', group: 'Markets', about: 'What analysts expect: price targets and recommendations.', examples: ['NVDA CONS'], related: ['GP', 'FUND', 'NEWS'], on: ['company'], entity: { hash: 'consensus' } },
 
   // ───────────── News

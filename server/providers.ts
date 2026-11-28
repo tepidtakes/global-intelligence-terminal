@@ -391,7 +391,8 @@ async function secCik(ticker: string) {
   return r.data[ticker.toUpperCase()];
 }
 
-const CONCEPTS: { key: string; label: string; names: string[]; kind: 'flow' | 'stock' }[] = [
+/** What the financials section (function FUND) reads from a company's filings. */
+export const CONCEPTS: { key: string; label: string; names: string[]; kind: 'flow' | 'stock' }[] = [
   { key: 'revenue', label: 'Revenue', kind: 'flow', names: ['RevenueFromContractWithCustomerExcludingAssessedTax', 'Revenues', 'SalesRevenueNet', 'Revenue', 'RevenueFromContractsWithCustomers'] },
   { key: 'operatingIncome', label: 'Operating income', kind: 'flow', names: ['OperatingIncomeLoss', 'ProfitLossFromOperatingActivities'] },
   { key: 'netIncome', label: 'Net income (to parent)', kind: 'flow', names: ['NetIncomeLoss', 'ProfitLossAttributableToOwnersOfParent'] },
