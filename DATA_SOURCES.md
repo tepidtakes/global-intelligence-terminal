@@ -276,7 +276,8 @@ failure on the Data page, never a quiet switch to another layer.
   no average, and a missing year-earlier window shows "no comparison", never a change from zero.
   The one-year chart is the 7-day moving average by vessel type (tankers, container ships, dry
   bulk, general cargo, ro-ro). All of these are the terminal's own calculations from
-  PortWatch's counts, and recent days can change when PortWatch revises them.
+  PortWatch's counts, and recent days can change when PortWatch revises them. A ship with its
+  AIS transponder switched off is not counted.
 - **Map colours**: down by half or more, down 15–50%, within 15%, up 15% or more, or no
   comparison, judged on the change as it is written (−14.8% is written −15% and coloured as a
   fall of 15% or more). Falls are warm colours and rises cool ones, and each label says the

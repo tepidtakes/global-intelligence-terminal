@@ -632,7 +632,7 @@ export async function chokepointView(opts: { grace?: number } = {}) {
 const dataAgeDays = (latest: string) => Math.max(0, Math.floor((Date.now() - t0(latest)) / DAY_MS));
 const METHOD = [
   'Ships a day: the average of PortWatch’s daily counts over the 7 days to the latest date. A year earlier: the same calendar days one year before. Change: the difference between the two, in percent. These, the 2025 daily average and the one-year 7-day moving averages are the terminal’s own calculations from PortWatch’s counts.',
-  'Counts are ships detected from their AIS transponder signals as they pass each chokepoint. PortWatch updates them weekly, 2 to 8 days behind, and revises earlier days, so recent figures can change.',
+  'Counts are ships detected from their AIS transponder signals as they pass each chokepoint; a ship with its transponder switched off is not counted. PortWatch updates the counts weekly, 2 to 8 days behind, and revises earlier days, so recent figures can change.',
   `A shipping alert is recorded when a chokepoint’s average over a week (Monday to Sunday) falls ${-ALERT_FALL_PCT}% or more below the same days a year earlier for the first time after ${ALERT_QUIET_WEEKS} weeks that were not, and once more if that fall deepens to ${-ALERT_DEEP_PCT}% or more, at chokepoints that had at least ${ALERT_MIN_SHIPS} ships a day a year earlier.`,
 ];
 export async function shippingOverview() {
