@@ -193,6 +193,16 @@ its premise, and the order in which they are being closed, is in
   Hover a dot for what it is; click it for the time, depth, impact alert and a link to the
   USGS event page. The legend counts each band and lists the strongest, which keyboard users
   can open.
+- **Leaders and tenure** (`LEAD`, `/leaders`): who holds each country's top offices and since
+  when, sortable by time in office (back-to-back terms of one person count as one spell), the
+  longest in office, and whose terms end, or go to an election, in the next 12 months — each
+  row says whether the date is an end date Wikidata records or the next vote in the election
+  calendar. `FRA LEAD` shows one country's holders over time (a timeline and a table, with
+  acting holders, how terms ended where recorded, and the gaps in the record), and GOV lists
+  previous holders with dates and length of term. A leader leaving office is an alert of its
+  own ("Leaders leaving office"), not only the arrival of a successor. From Wikidata's head of
+  state and head of government statements (community-edited, CC0), checked against the
+  hand-checked records.
 - **One profile template** for 12 entity types (country, state, county, city, region,
   IGO, person, party, company, commodity, industry, event) with facts, relationships
   (bidirectional), timeline, events, news, your notes and sources.

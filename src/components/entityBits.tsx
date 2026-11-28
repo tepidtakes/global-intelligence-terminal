@@ -13,6 +13,7 @@ export function RelGroups({ rels, maxGroups = 99, maxPer = 12, hide = [] }: { re
   const groups = new Map<string, RelView[]>();
   for (const r of rels) {
     if (hide.includes(r.rel.type)) continue;
+    if (r.direction === 'in' && (r.rel.type === 'head_of_state' || r.rel.type === 'head_of_government') && r.rel.validTo && r.rel.validTo.slice(0, 10) <= new Date().toISOString().slice(0, 10)) continue; // former leaders: in GOV and LEAD
     (groups.get(r.label) || groups.set(r.label, []).get(r.label)!).push(r);
   }
   const rank = (list: RelView[]) => { const i = REL_ORDER.indexOf(list[0].rel.type); return i < 0 ? 99 : i; };

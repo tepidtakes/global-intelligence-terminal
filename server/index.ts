@@ -52,6 +52,7 @@ import { resolveCommandEntities } from './command.js';
 import { indexBoard, fxMatrix } from './marketBoards.js';
 import { overlaysData, overlayIds, registeredLayer } from './mapRegistry.js';
 import './hazards.js';
+import { registerLeadersRoutes } from './leaders.js';
 import type { Entity } from '../shared/types.js';
 
 const QUOTE_RANGES = new Set(['1mo', '6mo', '1y', '5y', 'max']);
@@ -908,6 +909,7 @@ registerObsidianRoutes(priv);
 registerAlertRoutes(priv);
 api.use(priv);
 app.use('/api', api);
+registerLeadersRoutes(api, () => liveStatus.leaders);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
 // ───────────── Front end ─────────────

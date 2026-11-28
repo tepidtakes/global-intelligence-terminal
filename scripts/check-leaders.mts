@@ -1,0 +1,280 @@
+// Offline checks for leaders and tenure (function LEAD, server/leaders.ts and its loader in
+// server/augment.ts): the Wikidata statement parser, ended terms as dated links in the knowledge web,
+// departures between two loads (each exactly once), the term-ends-within-12-months rule from both
+// sources, the pages' payloads, staleness and the function's examples.
+// Fixtures: real answers of the Wikidata Query Service (CC0) cut to a few countries, in
+// scripts/fixtures/leaders; the edits between loads and the rare cases are made here, in code, and
+// say so. Run: npm run check:leaders
+import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
+import crypto from 'node:crypto';
+
+process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-leaders-check-'));
+// Nothing here may reach the network: a missing fixture must fail loudly.
+globalThis.fetch = (async (u: any) => { throw new Error(`network call in an offline check: ${u}`); }) as any;
+const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
+const KEY = 'wd:leaders:v2';
+const seed = (payload: unknown, at = new Date().toISOString()) => {
+  const dir = path.join(process.env.TERMINAL_DATA_DIR!, 'cache'); fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, crypto.createHash('sha1').update(KEY).digest('hex') + '.json'), JSON.stringify({ fetchedAt: at, payload }));
+};
+const fixture = (f: string) => JSON.parse(fs.readFileSync(path.resolve('scripts/fixtures/leaders', f), 'utf8'));
+let failures = 0;
+const ok = (cond: unknown, label: string, detail?: unknown) => { console.log(`${cond ? '  ✓' : '  ✗'} ${label}${!cond && detail !== undefined ? ` — got ${JSON.stringify(detail)}` : ''}`); if (!cond) failures++; };
+const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
+
+const S = await imp('shared/leaders.ts');
+const L = await imp('server/leaders.ts');
+const G = await imp('server/graph.ts');
+const A = await imp('server/augment.ts');
+const Ch = await imp('server/changes.ts');
+const Cache = await imp('server/cache.ts');
+const F = await imp('shared/functions.ts');
+const today = S.todayIso();
+const day = (n: number) => S.addDays(today, n);
+
+// ───────────────────────── Helpers shared with the pages ─────────────────────────
+console.log('Dates and tenure');
+ok(S.daysBetween('2017-05-14', '2017-05-15') === 1 && S.daysBetween('2020-02-28', '2020-03-01') === 2 && S.daysBetween(undefined, '2020-01-01') === null && S.daysBetween('2020-13-01', '2020-01-01') === null, 'days between two dates; a missing or impossible date gives null');
+ok(S.tenureText(3108) === '8 years 6 months' && S.tenureText(45) === '1 month' && S.tenureText(12) === '12 days' && S.tenureText(1) === '1 day' && S.tenureText(366) === '1 year' && S.tenureText(30 * 365.25 + 40) === '30 years', 'time in office in words', [S.tenureText(3108), S.tenureText(45), S.tenureText(12), S.tenureText(366), S.tenureText(30 * 365.25 + 40)]);
+ok(S.tenureText(800, true) === 'about 2 years 2 months' && S.tenureText(null) === '' && S.tenureText(-3) === '', '"about" when a date is known only to the month or year; nothing for a missing or reversed term', [S.tenureText(800, true)]);
+ok(S.preciseDate('1982-01-01', 'year') === '1982' && S.preciseDate('2017-05-01', 'month') === 'May 2017' && S.preciseDate('2017-05-14') === '14 May 2017' && S.preciseDate('x') === '', 'a year-only date is never shown as 1 January');
+
+console.log('Which election decides which office');
+const dec = (o: string, n = '') => { const d = S.electionDecides(o, n); return `${d.presidential ? 'P' : '-'}${d.legislative ? 'L' : '-'}`; };
+ok(dec('President') === 'P-' && dec('President (first round)') === 'P-' && dec('House of Representatives') === '-L' && dec('Parliament') === '-L' && dec('General') === 'PL' && dec('President and National Assembly') === 'PL', 'presidential, legislative and general votes', [dec('President'), dec('House of Representatives'), dec('General'), dec('President and National Assembly')]);
+ok(dec('Parliament', '2026 Dominican general election') === '-L' && dec('Senate and Congress of Deputies', '2026 Spanish general election') === '-L' && dec('President, Senate and House of Representatives', '2027 Nigerian general election') === 'PL', 'a "general election" whose office text names a parliament decides the parliament, not a president chosen separately', [dec('Parliament', '2026 Dominican general election')]);
+ok(dec('Senate') === '--' && dec('House of Councillors') === '--' && dec('Referendum') === '--' && dec('Local') === '--' && dec('Regional') === '--' && dec('', '2027 Ruritanian constitutional referendum') === '--', 'upper houses alone, referendums and local votes decide neither office');
+ok(S.electionFor('hos', 'Emperor of Japan', false) === null && S.electionFor('hos', 'King of the Netherlands', false) === null && S.electionFor('hos', 'President of the French Republic', false) === 'presidential', 'a monarch’s office goes to no election; a president’s to a presidential one');
+ok(S.electionFor('hog', 'Prime Minister of Japan', false) === 'legislative' && S.electionFor('hog', 'Federal Chancellor of Germany', false) === 'legislative' && S.electionFor('hog', 'President of Colombia', true) === 'presidential' && S.electionFor('hog', 'President of the Government of Spain', false) === 'legislative' && S.electionFor('hog', 'Supreme Leader', false) === null, 'a prime minister’s office goes to the parliament’s election; a president who also heads the government to the presidential one');
+
+// ───────────────────────── The statement parser ─────────────────────────
+console.log('Wikidata statements → terms');
+const raw35 = fixture('wikidata-p35.json'), raw6 = fixture('wikidata-p6.json');
+const officesRows = fixture('wikidata-offices.json').results.bindings;
+const offices: Record<string, { hos?: string; hog?: string }> = {};
+for (const r of officesRows) { const o = offices[r.iso.value] ||= {}; o.hos ||= r.hosName?.value; o.hog ||= r.hogName?.value; }
+const t35 = L.parseTerms(raw35.results.bindings), t6 = L.parseTerms(raw6.results.bindings);
+const statements = (raw: any) => new Set(raw.results.bindings.filter((r: any) => /entity\/Q\d+$/.test(r.person.value)).map((r: any) => r.st.value)).size;
+ok(t35.length === statements(raw35) && t6.length === statements(raw6), 'one term per statement (rows repeated for several qualifiers are merged)', [t35.length, statements(raw35), t6.length, statements(raw6)]);
+ok(t35.filter((t: any) => t.end).length >= 50 && t6.filter((t: any) => t.end).length >= 100, 'ended terms are kept (they used to be filtered out in the query)', [t35.filter((t: any) => t.end).length, t6.filter((t: any) => t.end).length]);
+const sheinbaum = t6.find((t: any) => t.key === 'MEX' && t.qid === 'Q5771800');
+ok(sheinbaum?.name === 'Claudia Sheinbaum' && !L.isEnded(sheinbaum), 'a holder with only an all-languages ("mul") label keeps her name: Mexico’s president is no longer dropped', sheinbaum);
+const lieUnknown = t6.filter((t: any) => t.key === 'LIE' && t.endUnknown);
+ok(lieUnknown.length === 5 && lieUnknown.every((t: any) => L.isEnded(t) && !t.end), 'an end given as "unknown value" means the term is over, its date not recorded', lieUnknown.length);
+const alliana = t35.find((t: any) => t.key === 'PRY' && t.qid === 'Q51885479');
+ok(alliana?.acting === 'acting president' && !L.isEnded(alliana), 'an acting holder is marked as acting (role qualifier)', alliana);
+const arnold = t35.find((t: any) => t.key === 'DEU' && t.acting === 'acting');
+ok(arnold && arnold.start === '1949-09-07' && arnold.end === '1949-09-11', 'an acting holder of an ended term keeps both dates', arnold);
+const undatedLie = t6.filter((t: any) => t.key === 'LIE' && !t.start);
+ok(undatedLie.length >= 4, 'holders without a start date are kept (and shown as such)', undatedLie.length);
+const delaMadrid = t35.find((t: any) => t.key === 'MEX' && t.qid === 'Q296691');
+ok(delaMadrid?.start === '1982-01-01' && delaMadrid.startPrecision === 'year' && delaMadrid.endPrecision === 'year', 'a date known only to the year says so', delaMadrid);
+const putin = t35.filter((t: any) => t.key === 'RUS' && t.qid === 'Q7747');
+ok(putin.length === 2 && putin.some((t: any) => t.start === '2000-05-07' && t.end === '2008-05-07') && putin.some((t: any) => t.start === '2012-05-07' && !t.end && t.preferred), 'a person with two spells in one office: two terms, the current one of preferred rank', putin);
+// Rare shapes, written here: one statement over two rows (two role qualifiers), a person given as
+// "unknown value", a person with no label at all, an end time that is not a date, and junk rows.
+const lit = (v: string) => ({ type: 'literal', value: v }); const dt = (v: string) => ({ type: 'literal', datatype: 'http://www.w3.org/2001/XMLSchema#dateTime', value: `${v}T00:00:00Z` });
+const st = (id: string) => ({ type: 'uri', value: `http://www.wikidata.org/entity/statement/${id}` }); const person = (q: string) => ({ type: 'uri', value: `http://www.wikidata.org/entity/${q}` });
+const rare = L.parseTerms([
+  { iso: lit('ZZA'), st: st('ZZA-1'), person: person('Q900001'), en: lit('Test Holder'), start: dt('2020-01-01'), startPrec: lit('11'), role: lit('legal agent') },
+  { iso: lit('ZZA'), st: st('ZZA-1'), person: person('Q900001'), en: lit('Test Holder'), start: dt('2020-01-01'), startPrec: lit('11'), role: lit('interim'), cause: lit('resignation') },
+  { iso: lit('ZZA'), st: st('ZZA-2'), person: { type: 'uri', value: 'http://www.wikidata.org/.well-known/genid/abc' }, en: lit('Unknown') },
+  { iso: lit('ZZA'), st: st('ZZA-3'), person: person('Q900003') },
+  { iso: lit('ZZA'), st: st('ZZA-4'), person: person('Q900004'), en: lit('Odd End'), start: dt('2001-02-03'), end: lit('sometime') },
+  null, 7, {}, { iso: lit('ZZA') },
+]);
+ok(rare.length === 2 && rare[0].acting === 'interim' && rare[0].endCause === 'resignation' && !rare[0].end, 'two rows of one statement merge (an "interim" role marks it acting; "legal agent" does not); an unknown or unlabelled person and junk rows are skipped', rare);
+ok(rare[1]?.endUnknown === true && L.isEnded(rare[1]), 'an end time that is not a date counts as ended, date not recorded', rare[1]);
+ok(L.parseTerms(null as any).length === 0 && L.parseTerms({ rows: 1 } as any).length === 0, 'a malformed answer gives no terms rather than an error');
+ok(!L.isEnded({ end: day(30) }) && L.isEnded({ end: today }) && L.isEnded({ end: day(-1) }) && !L.isEnded({}), 'a future end date is a term still running; an end date today or earlier is over');
+ok(/FILTER\(\?rank != wikibase:DeprecatedRank\)/.test(L.termsQuery('P35')) && /OPTIONAL \{ \?st pq:P582 \?end \}/.test(L.termsQuery('P6')) && !/FILTER NOT EXISTS \{ \?st pq:P582/.test(L.termsQuery('P6')) && /"mul"/.test(L.termsQuery('P6')), 'the query asks for ended terms (no end-date filter), skips deprecated statements and falls back to the "mul" label');
+
+console.log('Spells: back-to-back terms of one person count as one');
+const sp = (terms: any[], since: string) => L.spellStart(terms, 'Q1', since).start;
+const T = (qid: string, start: string, end?: string) => ({ key: 'ZZB', statement: `${qid}-${start}`, qid, name: qid, start, end, preferred: false });
+ok(sp([T('Q1', '2012-05-07', '2018-05-07'), T('Q1', '2018-05-07', '2024-05-07')], '2024-05-07') === '2012-05-07', 'terms split at each re-election join into one spell');
+ok(sp([T('Q1', '2000-05-07', '2008-05-07'), T('Q2', '2008-05-07', '2012-05-07')], '2012-05-07') === '2012-05-07', 'a gap with someone else in office starts a new spell');
+ok(sp([T('Q1', '2010-01-01', '2014-12-20'), T('Q3', '2014-12-22', '2014-12-30')], '2015-01-02') === '2015-01-02', 'an acting holder in between breaks the spell, even within a month');
+ok(L.spellStart([], undefined, undefined).start === undefined, 'no start date: no spell');
+
+// ───────────────────────── The loader: ended terms as dated links ─────────────────────────
+// Loads A → B → C → D (partial) → C: Wikidata as it stood before three changes, then after them.
+// One statement the live data happens not to have today, written here: an earlier holder's term
+// left open without dates, as Wikidata has for many countries.
+const SYN = { key: 'LIE', statement: 'Q347-synthetic-open', qid: 'Q900010', name: 'Synthetic Earlier Holder (test)', preferred: false };
+const terms = { hos: t35, hog: [...t6, SYN] };
+const payload = (t: { hos: any[]; hog: any[] }) => ({ hos: t.hos, hog: t.hog, governors: [], offices, parties: {}, aliases: {} });
+// Load A: before the United Kingdom changed prime minister (Andy Burnham's statement not there yet,
+// Keir Starmer's still open) and before Colombia's president changed (Gustavo Petro still open).
+const loadA = clone(terms);
+loadA.hog = loadA.hog.filter((t: any) => !(t.key === 'GBR' && t.qid === 'Q269909'));
+const starmer = loadA.hog.find((t: any) => t.key === 'GBR' && t.qid === 'Q6383803' && t.end === '2026-07-20');
+if (starmer) { delete starmer.end; delete starmer.endPrecision; }
+const petroA = loadA.hos.find((t: any) => t.key === 'COL' && t.qid !== 'Q137204778');
+if (petroA) { delete petroA.end; delete petroA.endPrecision; }
+loadA.hos = loadA.hos.filter((t: any) => !(t.key === 'COL' && t.qid === 'Q137204778'));
+ok(!!starmer && !!petroA, 'the fixture holds the two real transitions used below (United Kingdom, Colombia)', { starmer: !!starmer, petro: petroA?.name });
+
+const routes: Record<string, Function> = {};
+L.registerLeadersRoutes({ get: (p: string, h: Function) => { routes[p] = h; } } as any, () => A.liveStatus.leaders);
+const call = (p: string, params: Record<string, string> = {}) => { const res: any = { code: 200, status(c: number) { this.code = c; return this; }, json(b: any) { this.body = b; return this; } }; routes[p]({ params }, res); return res; };
+ok(call('/leaders').code === 503 && /still loading/.test(call('/leaders').body.error) && call('/leaders/:iso3', { iso3: 'FRA' }).code === 503, 'before the first load the pages are told, in a sentence, that leaders are still loading (503)');
+
+seed(payload(loadA));
+const rA = await A.loadLeaders();
+ok(/earlier terms/.test(rA.detail) && rA.stale === false, 'the load reports how many earlier terms it added', rA.detail);
+const inFra = (type: string) => G.relsOfType('country:FRA', type, 'in');
+const fraPast = inFra('head_of_state').filter((r: any) => r.validTo);
+ok(fraPast.length >= 6 && fraPast.every((r: any) => r.origin === 'wikidata-leaders' && r.sourceId === 'wikidata' && r.retrievedAt && r.validFrom <= r.validTo), 'France’s former presidents are dated links (validFrom, validTo, source, retrieval time)', fraPast.length);
+const hollande = fraPast.find((r: any) => G.getEntity(r.from)?.name === 'François Hollande');
+ok(hollande?.validFrom === '2012-05-15' && hollande.validTo === '2017-05-14' && G.getEntity(hollande.from).attrs.wikidata, 'a former holder is a person in the web, with dates and Wikidata id', hollande && { from: hollande.validFrom, to: hollande.validTo });
+const chirac = fraPast.find((r: any) => G.getEntity(r.from)?.name === 'Jacques Chirac');
+ok(!!chirac, 'a former holder known only by a "mul" label is there too');
+ok(inFra('head_of_state').filter((r: any) => !r.validTo).length === 1 && inFra('head_of_government').filter((r: any) => !r.validTo).length === 1, 'history adds no "current" links: still one current head of state and one of government', [inFra('head_of_state').filter((r: any) => !r.validTo).map((r: any) => r.from)]);
+// Donald Trump's first term (2017–2021, Wikidata) and the hand-checked current one (2025–) are two spells, not a disagreement.
+const usHog = G.relsOfType('country:USA', 'head_of_government', 'in');
+const trumpNow = usHog.find((r: any) => !r.origin && r.from === 'person:donald-trump');
+const trumpFirst = usHog.find((r: any) => r.origin && r.from === 'person:donald-trump' && r.validFrom === '2017-01-20');
+ok(trumpNow && !trumpNow.disputes && trumpFirst?.validTo === '2021-01-20', 'an earlier term of a person in office again is its own link, and no dispute is raised on the hand-checked record', { disputes: trumpNow?.disputes, first: trumpFirst && [trumpFirst.validFrom, trumpFirst.validTo] });
+const disputedLeaders = G.allRels().filter((r: any) => (r.type === 'head_of_state' || r.type === 'head_of_government') && r.disputes?.length);
+ok(!disputedLeaders.length, 'no leadership link anywhere is marked as disputed by its own history', disputedLeaders.map((r: any) => `${r.from}→${r.to}: ${r.disputes[0].detail}`));
+const rus = G.relsOfType('country:RUS', 'head_of_state', 'in');
+ok(rus.some((r: any) => r.validFrom === '2000-05-07' && r.validTo === '2008-05-07') && rus.some((r: any) => r.validFrom === '2012-05-07' && !r.validTo), 'Russia: Vladimir Putin’s earlier spell is a past link, his current one current');
+const lie = G.relsOfType('country:LIE', 'head_of_government', 'in');
+ok(!lie.some((r: any) => r.validTo === undefined && r.origin && G.getEntity(r.from)?.name === 'Alexander Frick'), 'a term ended on an unrecorded date is not linked as current');
+const hollandeP = G.relationshipsFor(hollande.from).filter((r: any) => r.direction === 'out' && r.rel.type === 'head_of_state');
+ok(hollandeP.length === 1 && hollandeP[0].other.id === 'country:FRA' && hollandeP[0].rel.validTo, 'a former president’s profile lists the office with its dates');
+ok(!Ch.recentChanges({ kinds: ['leader-exit'] }).length && Ch.CHANGE_KINDS['leader-exit']?.label === 'Leaders leaving office', 'the first load records a silent baseline of who is in office; the change kind is registered for alert rules');
+
+console.log('Pages after the first load');
+const w = call('/leaders');
+ok(w.code === 200 && w.body.ready && w.body.holders.length >= 15 && w.body.sourceIds.includes('wikidata') && w.body.fetchedAt && w.body.stale === false, 'the world list answers with its sources and retrieval time', { code: w.code, n: w.body.holders?.length });
+const days = w.body.holders.map((h: any) => h.days);
+ok(days.every((d: any, i: number) => i === 0 || d == null || (days[i - 1] != null && days[i - 1] >= d)), 'sorted by time in office, longest first, missing start dates last');
+const usa = w.body.holders.filter((h: any) => h.country.iso3 === 'USA');
+ok(usa.length === 1 && usa[0].office === 'both' && usa[0].person.id === 'person:donald-trump' && usa[0].sourceId !== 'wikidata', 'one row for a president who heads state and government, from the hand-checked record', usa);
+const putinRow = w.body.holders.find((h: any) => h.country.iso3 === 'RUS' && h.office === 'hos');
+ok(putinRow?.spellStart === '2012-05-07' && putinRow.days === S.daysBetween('2012-05-07', today) && putinRow.sourceId === 'wikidata', 'time in office counts from the start of the current spell, to today', putinRow);
+const pry = w.body.holders.find((h: any) => h.country.iso3 === 'PRY' && h.person.id.includes('q51885479'));
+ok(pry?.acting === 'acting president', 'acting holders are marked in the list', pry);
+const fraView = call('/leaders/:iso3', { iso3: 'fra' });
+ok(fraView.code === 200 && fraView.body.govUrl === '/entity/country%3AFRA#government' && fraView.body.rows.length >= 15 && fraView.body.rows[0].current, 'a country’s history: current holders first, a link to its government section (GOV)', { code: fraView.code, n: fraView.body.rows?.length });
+ok(fraView.body.rows.filter((r: any) => !r.current).every((r: any, i: number, a: any[]) => i === 0 || (a[i - 1].from || '') >= (r.from || '')), 'then the earlier terms, newest first');
+const mex = call('/leaders/:iso3', { iso3: 'MEX' }).body;
+ok(mex.rows.some((r: any) => r.current && r.office === 'both' && r.person.name === 'Claudia Sheinbaum') && mex.rows.some((r: any) => r.fromPrecision === 'year' && r.approx), 'Mexico: the president (state and government) is one row; year-only dates make the length approximate', mex.rows.slice(0, 3));
+const usView = call('/leaders/:iso3', { iso3: 'USA' }).body;
+ok(usView.rows.length >= 45 && usView.rows.every((r: any) => r.office === 'both') && usView.rows.some((r: any) => r.person.name === 'Barack Obama' && r.from === '2009-01-20' && r.to === '2017-01-20') && usView.rows.filter((r: any) => r.person.id === 'person:donald-trump').length === 2, 'where one office is both head of state and of government, every term is shown as both (US presidents are on Wikidata as heads of government only)', usView.rows.slice(0, 3));
+const lieView = call('/leaders/:iso3', { iso3: 'LIE' }).body;
+ok(lieView.gaps.filter((g: any) => /end date is not recorded/.test(g.problem)).length === 5 && lieView.gaps.some((g: any) => /without start or end dates|still in office/.test(g.problem)), 'gaps are listed, not guessed: terms ended on unknown dates, and open statements of earlier holders', lieView.gaps.length);
+ok(lieView.missingStart >= 0 && typeof lieView.earliest === 'string', 'how far back the record goes is said');
+ok(call('/leaders/:iso3', { iso3: 'ZZZ' }).code === 404 && call('/leaders/:iso3', { iso3: 'FRANCE' }).code === 404, 'an unknown or malformed country code is a 404 with a sentence');
+
+// ───────────────────────── Departures between loads ─────────────────────────
+console.log('A leader leaving office becomes a change, once');
+// Load B: the United Kingdom as Wikidata has it now (Starmer's term ended 20 July 2026, Burnham in
+// office from that day); Colombia still as in load A.
+const loadB = clone(terms);
+loadB.hos = [...loadB.hos.filter((t: any) => t.key !== 'COL'), ...clone(loadA.hos.filter((t: any) => t.key === 'COL'))];
+Cache._test.forget(KEY); seed(payload(loadB));
+const rB = await A.loadLeaders();
+const exitsB = Ch.recentChanges({ kinds: ['leader-exit'] });
+const gb = exitsB.find((c: any) => c.key === `exit:country:GBR:hog:Q6383803:${starmer.start}`);
+ok(exitsB.length === 1 && !!gb, 'one office changed between two loads: exactly one departure', exitsB.map((c: any) => c.key));
+ok(gb && /Keir Starmer is no longer Prime Minister of the United Kingdom \(term ended 20 July 2026\); Andy Burnham has held the office since 20 July 2026/.test(gb.title) && gb.sourceId === 'wikidata' && gb.quality === 'community' && gb.at.startsWith('2026-07-20') && gb.importance === 8, 'the departure says who left, when the term ended and who took over, with source and quality', gb?.title);
+ok(gb?.entityIds.includes('country:GBR') && gb.entityIds.includes('person:keir-starmer') && /wikidata\.org\/wiki\/Q/.test(gb.url), 'it concerns the country and the person (so alerts on either fire), and links to Wikidata', gb?.entityIds);
+ok(Ch.recentChanges({ kinds: ['leader'] }).some((c: any) => /Andy Burnham is now Prime Minister/.test(c.title)), 'the successor’s arrival is still its own change');
+ok(/, 1 departure$/.test(rB.detail), 'the load reports its departures', rB.detail);
+const starmerLink = G.relsOfType('country:GBR', 'head_of_government', 'in').find((r: any) => r.from === 'person:keir-starmer' && !r.origin);
+ok(starmerLink?.validTo === '2026-07-20', 'the hand-checked term is closed at the successor’s start (reconciliation, unchanged)', starmerLink?.validTo);
+// Reloading the same data announces nothing again.
+Cache._test.forget(KEY); seed(payload(loadB));
+await A.loadLeaders();
+ok(Ch.recentChanges({ kinds: ['leader-exit'] }).length === 1, 'reloading the same data: no repeated departure (keys are per term)');
+// Load B2: Colombia's former president's statement deleted while his successor's is added.
+const loadB2 = clone(terms);
+loadB2.hos = loadB2.hos.filter((t: any) => !(t.key === 'COL' && t.qid === petroA.qid));
+Cache._test.forget(KEY); seed(payload(loadB2));
+await A.loadLeaders();
+const exitsB2 = Ch.recentChanges({ kinds: ['leader-exit'] });
+const co = exitsB2.find((c: any) => c.key.startsWith('exit:country:COL:hos:'));
+ok(exitsB2.length === 2 && co && /Wikidata no longer lists .+ as President of Colombia; Abelardo de la Espriella has held the office since 7 August 2026/.test(co.title), 'a statement that disappeared while another holder started is one departure too, worded as such', co?.title);
+
+// Load C: a long-gone holder's open statement is dated (a clean-up), a head of state disappears with
+// nobody in their place, and a running term gains a future end date.
+const loadC = clone(loadB2);
+const hoop = loadC.hog.find((t: any) => t.statement === SYN.statement);
+hoop.end = '1945-09-03';
+loadC.hos = loadC.hos.filter((t: any) => !(t.key === 'JPN'));
+const alC = loadC.hos.find((t: any) => t.key === 'PRY' && t.qid === 'Q51885479'); alC.end = day(90); alC.endPrecision = 'day';
+Cache._test.forget(KEY); seed(payload(loadC));
+await A.loadLeaders();
+ok(Ch.recentChanges({ kinds: ['leader-exit'] }).length === 2, 'dating a decades-old term, or a holder vanishing with no successor, announces no departure', Ch.recentChanges({ kinds: ['leader-exit'] }).slice(0, 3).map((c: any) => c.key));
+
+// Load D: a partial answer (half the holders missing) records nothing and keeps the last state.
+const loadD = { hos: loadC.hos.filter((_: any, i: number) => i % 3 === 0), hog: loadC.hog.filter((_: any, i: number) => i % 3 === 0) };
+Cache._test.forget(KEY); seed(payload(loadD));
+await A.loadLeaders();
+Cache._test.forget(KEY); seed(payload(loadC));
+await A.loadLeaders();
+ok(Ch.recentChanges({ kinds: ['leader-exit'] }).length === 2, 'a partial answer, and the full one after it, record no false departures');
+
+// Keys never repeat: findDepartures on its own, for the same pair of states, gives the same keys.
+const stA = L.holderState({ hos: new Map([['ZZC', { best: { qid: 'Q1', name: 'One', start: '2020-01-01' }, others: [] }]]), hog: new Map() });
+const stB = L.holderState({ hos: new Map([['ZZC', { best: { qid: 'Q2', name: 'Two', start: '2024-01-01' }, others: [] }]]), hog: new Map() });
+const ended = { hos: [{ key: 'ZZC', statement: 's1', qid: 'Q1', name: 'One', start: '2020-01-01', end: '2024-01-01', preferred: false }], hog: [] };
+const d1 = L.findDepartures(stA, stB, ended, today), d2 = L.findDepartures(stA, stB, ended, today);
+ok(d1.length === 1 && d1[0].key === 'exit:country:ZZC:hos:Q1:2020-01-01' && d1[0].key === d2[0].key && d1[0].how === 'ended' && d1[0].successor?.qid === 'Q2', 'one key per term (country, office, person, start)', d1);
+ok(L.findDepartures(stA, stA, ended, today).length === 0 && L.findDepartures({}, stB, ended, today).length === 0, 'nobody left: no departure');
+const reElected = L.holderState({ hos: new Map([['ZZC', { best: { qid: 'Q1', name: 'One', start: '2024-01-01' }, others: [] }]]), hog: new Map() });
+ok(L.findDepartures(stA, reElected, ended, today).length === 0, 'a holder whose old term ended and a new one began has not left');
+
+// ───────────────────────── Terms ending within 12 months ─────────────────────────
+console.log('Terms ending, or up for election, within 12 months');
+const ev = (slug: string, iso: string, date: string, office: string, scope?: string) => {
+  const id = `event:test-${slug}`;
+  G.upsertEntity({ id, type: 'event', name: `Test ${office} election, ${iso}`, depth: 'baseline', attrs: { category: 'election', date, office, status: 'scheduled', ...(scope ? { scope } : {}), origin: 'wikipedia' }, sources: ['wikipedia-elections'] });
+  return { from: id, to: `country:${iso}`, type: 'affects', sourceId: 'wikipedia-elections' };
+};
+G.setLiveRels('test-elections', [
+  ev('nld-house', 'NLD', day(60), 'House of Representatives'), ev('nld-ref', 'NLD', day(20), 'Referendum'),
+  ev('col-senate', 'COL', day(30), 'Senate'), ev('col-pres', 'COL', day(120), 'President'),
+  ev('jpn-upper', 'JPN', day(100), 'House of Councillors'), ev('jpn-lower', 'JPN', day(200), 'House of Representatives'),
+  ev('fra-later', 'FRA', day(400), 'President'), ev('deu-local', 'DEU', day(10), 'Municipal', 'city'),
+]);
+const ending = call('/leaders').body.ending;
+const pick = (iso: string, office?: string) => ending.filter((e: any) => e.country.iso3 === iso && (!office || e.office === office));
+ok(pick('PRY').some((e: any) => e.basis === 'wikidata-end' && e.date === day(90) && e.acting), 'an end date Wikidata already has, within 12 months: listed, labelled as Wikidata’s', pick('PRY'));
+ok(pick('NLD', 'hog').length === 1 && pick('NLD', 'hog')[0].basis === 'election' && pick('NLD', 'hog')[0].date === day(60) && pick('NLD', 'hog')[0].election.decides === 'legislative' && !pick('NLD', 'hos').length, 'a prime minister faces the next legislative election (not the referendum); the king faces none', pick('NLD'));
+ok(pick('COL').length === 1 && pick('COL')[0].office === 'both' && pick('COL')[0].date === day(120) && pick('COL')[0].election.decides === 'presidential', 'a president who heads the government faces the presidential vote, not the Senate’s', pick('COL'));
+ok(pick('JPN', 'hog')[0]?.date === day(200) && pick('JPN', 'hog')[0]?.person.id === 'person:sanae-takaichi', 'an upper-house vote does not end a prime minister’s term; the lower house’s does', pick('JPN'));
+ok(!pick('FRA').length && !pick('DEU').length, 'elections more than 12 months ahead, and local ones, are left out');
+ok(ending.every((e: any, i: number) => i === 0 || ending[i - 1].date <= e.date), 'soonest first');
+const fraHere = call('/leaders/:iso3', { iso3: 'NLD' }).body;
+ok(fraHere.ending.length === 1 && fraHere.ending[0].basis === 'election', 'a country’s page says which vote comes next for which office');
+
+// ───────────────────────── Departed holders' profiles; staleness ─────────────────────────
+console.log('Profiles and staleness');
+const petro = G.getEntity(`person:wd-${petroA.qid.toLowerCase()}`) || G.getEntity(G.entityByQid(petroA.qid));
+ok(petro && !(petro.facts || []).some((f: any) => f.label === 'Current role' && f.sourceId === 'wikidata'), 'a holder who left no longer has a "Current role" fact from Wikidata', petro?.facts);
+// A copy older than its lifetime, with Wikidata unreachable: served, and said to be stale.
+Cache._test.forget(KEY); seed(payload(loadC), new Date(Date.now() - 30 * 3600_000).toISOString());
+const rS = await A.loadLeaders();
+const wS = call('/leaders').body;
+ok(rS.stale === true && wS.stale === true && wS.holders.length > 0, 'Wikidata unreachable: the last copy is used and the page says it is stale', { stale: rS.stale, page: wS.stale });
+
+// ───────────────────────── The function ─────────────────────────
+console.log('Function LEAD');
+const lead = F.fnByCode('LEAD');
+ok(lead && lead.group === 'World' && lead.examples.join() === 'LEAD,FRA LEAD' && lead.related.join() === 'GOV,ELEC,DES,NEWS', 'registered in the World group with its examples and related codes');
+ok(!G.byIso3.has('LEAD') && /^[A-Z]{2,5}$/.test(lead.code), 'the code is two to five letters and no country’s code');
+const FRA = { id: 'country:FRA', type: 'country', name: 'France', iso3: 'FRA' };
+ok(F.commandUrl(lead, []).url === '/leaders' && F.commandUrl(lead, [FRA]).url === '/leaders?country=FRA', 'LEAD alone opens the world list; FRA LEAD the country’s history', [F.commandUrl(lead, []), F.commandUrl(lead, [FRA])]);
+const loc = (u: string) => { const x = new URL(u, 'http://x'); return { pathname: x.pathname, search: x.search, hash: x.hash }; };
+ok(F.fnAt(loc('/leaders'))?.fn.code === 'LEAD' && F.fnAt(loc('/leaders?country=FRA'))?.entityId === 'country:FRA' && F.fnAt(loc('/leaders?country=FRA'))?.fn.code === 'LEAD', 'the pages read back as LEAD, with the country');
+ok(lead.examples.every((x: string) => F.parseCommand(x).fn === lead), 'both examples parse to LEAD');
+
+console.log(failures ? `\n${failures} check(s) failed` : '\nAll leaders checks passed');
+process.exit(failures ? 1 : 0);

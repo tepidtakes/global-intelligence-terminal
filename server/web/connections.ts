@@ -94,6 +94,7 @@ export function neighborhood(id: string, o: { perGroup?: number; max?: number; t
   for (const g of c.groups) {
     if (o.types?.length && !o.types.includes(g.type)) continue;
     for (const it of g.items.slice(0, o.perGroup || 8)) {
+      if (!it.current && g.direction === 'in' && (g.type === 'head_of_state' || g.type === 'head_of_government')) continue; // a place's former leaders: in GOV and LEAD, not crowding its network
       if (!nodes.has(it.other.id)) { if (nodes.size >= max) break; nodes.set(it.other.id, { ...it.other, weight: nodeWeight(it.other.id) }); }
       addLink({ source: id, target: it.other.id, type: g.type, label: g.label, value: it.value, current: it.current });
     }
