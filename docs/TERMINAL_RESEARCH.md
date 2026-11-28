@@ -425,7 +425,7 @@ addressable (`TOP OIL`, `MNI OIL 1W`, `BTMM <country>`) [I9], [W12], [F1].
 | Peers side by side | `CMP` compares countries side by side and finds how any two entities are connected. | Already present |
 | Peer statistics | Median, mean, rank and percentile rows, column sets by theme, and an "own history" mode (roadmap item 7). | Planned |
 | Chart and table as two views of one series | The same controls for both, the range's high and low with dates, average and changes, and event markers from the product's own events. | Planned |
-| Financials from filings | `FUND`: revenue, profit, assets and cash flow from SEC EDGAR. | Already present |
+| Financials from filings | `FUND`: revenue, profit, cash flow, cash, long-term debt and equity from SEC EDGAR annual filings. | Already present |
 | Holders, leaders' tenure, a screener, a chart workbench | See section 4. | Planned |
 | Analyst consensus | `CONS` shows price targets and recommendations from Yahoo's endpoint for personal use, labelled as such. The research advises against building further on licensed estimates. | Already present |
 | Economist surveys, CDS, industry classifications, readership and crowd relevance, chat, execution | Licensed, or they need thousands of users. | Does not apply |

@@ -158,6 +158,20 @@ const catRun = await CON.runConnector('indicator-catalog');
 ok(catRun.ok && CAT.searchMetrics('life expectancy')[0]?.id === 'wb:SP.DYN.LE00.IN' && CAT.searchMetrics('primary balance')[0]?.id === 'imf:GGXONLB_G01_GDP_PT' && CAT.searchMetrics('NY.GDP.MKTP.CD')[0]?.id === 'wb:NY.GDP.MKTP.CD',
   'any series searchable by words or code', CAT.searchMetrics('life expectancy').map((m: any) => m.id));
 ok(CAT.searchMetrics('gdp').length >= 2 && CAT.metricMeta('wb:SP.POP.TOTL')?.topics.includes('Featured'), 'hand-labelled series stay available (and ranked first) alongside the catalog');
+// STAT: an IMF series holds the past and the Fund's projections in one list (here six years back to five ahead).
+const MK = await imp('server/markets.ts');
+const Y = new Date().getFullYear();
+seed('imf:NGDP_RPCH', { DEU: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [String(Y - 6 + i), 1 + i / 10])), FRA: { [Y - 3]: 0.9, [Y - 2]: 1.1 } });
+seed('imf:GG_DEBT_GDP', { DEU: { [Y - 2]: 62.1, [Y - 1]: 63.0 } });
+seed('imf:meta', { dataset: 'WEO', source: 'World Economic Outlook (October 2026)' });
+const stat = await MK.imfSeries('DEU', 'NGDP_RPCH');
+ok(stat.latest?.period === String(Y - 1) && stat.latest.value === 1.5 && stat.latest.estimate === true, 'STAT: the latest IMF value is last year’s, labelled an IMF estimate — not the furthest projection', stat.latest);
+const projYears = stat.series.filter((p: any) => p.projection).map((p: any) => p.period);
+ok(projYears.join() === Array.from({ length: 6 }, (_, i) => String(Y + i)).join() && stat.series.filter((p: any) => !p.projection).every((p: any) => Number(p.period) < Y), 'the current year and later are marked as projections, earlier years are not', projYears);
+ok(stat.projections?.from === String(Y) && stat.projections.to === String(Y + 5) && stat.projections.edition === 'World Economic Outlook (October 2026)', 'projections say which years they cover and which edition they come from', stat.projections);
+ok((await MK.imfSeries('DEU', 'NGDP_RPCH', 'Fiscal Monitor (October 2026)')).projections.edition === 'Fiscal Monitor (October 2026)', 'a series from another IMF dataset names that dataset’s edition');
+const past = await MK.imfSeries('FRA', 'NGDP_RPCH'), gdd = await MK.imfSeries('DEU', 'GG_DEBT_GDP');
+ok(past.latest?.period === String(Y - 2) && !past.latest.estimate && !past.projections && gdd.latest?.period === String(Y - 1) && !gdd.latest.estimate && !gdd.projections, 'a series without projections: its last value is the latest, with no projection or estimate label', [past.latest, gdd.latest, gdd.projections]);
 
 // ───────────────────────── Connections API ─────────────────────────
 console.log('\nConnections');

@@ -78,8 +78,16 @@ export function IndicatorExplorer({ iso3, name }: { iso3: string; name: string }
   const hits = useApi<any[]>(dq.length >= 3 ? `/catalog/metrics?q=${encodeURIComponent(dq)}&limit=10` : null, 600_000);
   const series = useApi<any>(pick ? `/indicator/${iso3}/${encodeURIComponent(pick.id)}` : null, 3600_000);
   const { setMap } = useApp();
-  const pts = (series.data?.series || []) as { period: string; value: number }[];
-  const last = pts.at(-1);
+  const pts = (series.data?.series || []) as { period: string; value: number; projection?: boolean }[];
+  // The latest value the provider reports. An IMF series also holds the Fund's projections: they are
+  // drawn dashed and named with their edition, never shown as the latest value.
+  const latest = series.data?.latest as { period: string; value: number; estimate?: boolean } | undefined;
+  const ahead = series.data?.projections as { from: string; to: string; edition?: string } | undefined;
+  const xy = (p: { period: string; value: number }) => ({ x: Number(p.period.slice(0, 4)) + (p.period.length > 4 ? 0.5 : 0), y: p.value, xLabel: p.period });
+  const lines = [
+    { label: series.data?.label || pick?.label || '', color: 'var(--s1)', points: pts.filter((p) => !p.projection).map(xy) },
+    { label: `IMF projection${ahead?.edition ? `, ${ahead.edition}` : ''}`, color: 'var(--s1)', dashed: true, points: pts.filter((p) => p.projection).map(xy) },
+  ].filter((s) => s.points.length);
   return (
     <Card title="Explore any indicator" id="indicators">
       <div className="small muted" style={{ marginBottom: 6 }}>Search ~1,700 World Bank and IMF series — health, education, energy, environment, finance, trade… — for {name}.</div>
@@ -95,14 +103,15 @@ export function IndicatorExplorer({ iso3, name }: { iso3: string; name: string }
         <div style={{ marginTop: 10 }}>
           <div className="row wrap" style={{ gap: 8, alignItems: 'baseline' }}>
             <strong className="small">{series.data?.label || pick.label}</strong>
-            {last && <span className="num">{fmtUnit(last.value, series.data?.unit)} <span className="tiny muted">({last.period})</span></span>}
+            {latest && <span className="num">{fmtUnit(latest.value, series.data?.unit)} <span className="tiny muted">({latest.period}{latest.estimate ? ', IMF estimate' : ''})</span></span>}
             <span className="spacer" />
             <Link className="btn sm" to="/" onClick={() => setMap({ fill: pick.provider === 'imf' ? `imf:${pick.code}:${new Date().getFullYear()}` : pick.id, year: null })}>Map all countries</Link>
             <button className="btn ghost sm" onClick={() => setPick(null)}>Back</button>
           </div>
-          {series.loading && !series.data ? <Loading lines={3} /> : series.error ? <div className="small muted">{series.error.message}</div> : pts.length < 2 ? <div className="small muted">{pts.length ? `Only one value reported (${last!.period}).` : `No values reported for ${name}.`}</div> : (
-            <LineChart series={[{ label: series.data.label, color: 'var(--s1)', points: pts.map((p) => ({ x: Number(p.period.slice(0, 4)) + (p.period.length > 4 ? 0.5 : 0), y: p.value, xLabel: p.period })) }]} height={200} yFormat={(v) => fmtUnit(v, series.data.unit)} ariaLabel={`${series.data.label}, ${name}`} />
+          {series.loading && !series.data ? <Loading lines={3} /> : series.error ? <div className="small muted">{series.error.message}</div> : pts.length < 2 ? <div className="small muted">{pts.length ? `Only one value reported (${pts[0].period}${pts[0].projection ? ', an IMF projection' : ''}).` : `No values reported for ${name}.`}</div> : (
+            <LineChart series={lines} height={200} yFormat={(v) => fmtUnit(v, series.data.unit)} ariaLabel={`${series.data.label}, ${name}`} />
           )}
+          {ahead && <div className="tiny muted" style={{ marginTop: 4 }}>Dashed: IMF projections for {ahead.from === ahead.to ? ahead.from : `${ahead.from}–${ahead.to}`}{ahead.edition ? `, from the ${ahead.edition}` : ''}. They are the Fund’s forecasts, not outcomes.</div>}
           {series.data?.description && <div className="tiny muted" style={{ marginTop: 4 }}>{series.data.description.slice(0, 400)}{series.data.description.length > 400 ? '…' : ''}</div>}
           {series.data && <div className="tiny" style={{ marginTop: 2 }}><SourceRef id={series.data.sourceId} /></div>}
         </div>

@@ -41,6 +41,15 @@ ok(F.FUNCTIONS.every((f: any) => f.special === 'last' || f.page || f.entity), 'e
 ok(F.FUNCTIONS.every((f: any) => !f.on === !f.entity), 'a function that acts on entities says where, and only those do', F.FUNCTIONS.filter((f: any) => !f.on !== !f.entity).map((f: any) => f.code));
 ok(F.FUNCTIONS.every((f: any) => !f.on || f.need === 'optional' ? true : !f.page), 'a function that needs an entity has no screen without one');
 ok(F.fnByCode('conf') === F.fnByCode('WAR') && F.fnByCode(' menu ') === F.fnByCode('HELP') && !F.fnByCode('XYZ'), 'codes are found whatever the case, aliases too');
+// A description promises only what its screen shows: the statement items FUND names must be ones the
+// financials section reads from the filings (it promised assets, which it does not read).
+const PV = await imp('server/providers.ts');
+const readKeys = new Set(PV.CONCEPTS.map((c: any) => c.key));
+const ITEMS: [RegExp, string[]][] = [[/\brevenue\b/i, ['revenue']], [/\bprofit\b/i, ['operatingIncome', 'netIncome']], [/\bcash flow\b/i, ['operatingCashFlow']], [/\bcash\b(?! flow)/i, ['cash']], [/\bdebt\b/i, ['debt']], [/\bequity\b/i, ['equity']],
+  [/\bassets\b/i, ['assets']], [/\bliabilities\b/i, ['liabilities']], [/\bdividends?\b/i, ['dividends']], [/\bearnings per share\b/i, ['eps']]];
+const named = ITEMS.filter(([re]) => re.test(F.fnByCode('FUND').about));
+const unread = named.filter(([, keys]) => !keys.some((k) => readKeys.has(k))).map(([re]) => re.source);
+ok(named.length >= 3 && !unread.length, 'FUND names only statement items the financials section reads from the filings', { about: F.fnByCode('FUND').about, unread });
 
 console.log('Command grammar');
 const p = (t: string) => { const r = F.parseCommand(t); return [r.fn?.code || null, r.head, r.tail.join(' ')]; };

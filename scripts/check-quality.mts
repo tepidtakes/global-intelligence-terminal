@@ -317,6 +317,62 @@ ok(C.CATEGORY_LABEL['source-figures-conflict'] && CON.connectorsStatus().some((c
   ok(announced().join() === `agreement:BRA:growth:${Y}`, 'a conflict that appears later is announced, once', announced());
 }
 
+// ───────────────────────── World Bank databases ─────────────────────────
+console.log('World Bank databases: each series from its own source');
+{
+  const WBP = await imp('server/providers.ts');
+  const G = await imp('server/graph.ts');
+  const CAT = await imp('server/web/catalog.ts');
+  // The network is replaced by the fixtures for this part: anything else asked of it fails, loudly.
+  const FX = (f: string) => fs.readFileSync(path.join('scripts/fixtures/worldbank', f), 'utf8');
+  const thisYear = new Date().getFullYear();
+  // The debt fixture was saved in 2026: move its years so that it always runs from two years ago to next year.
+  const ids = FX('ids-ken.json').replace(/"(YR)?(19\d\d|20\d\d)"/g, (_m, yr, y) => `"${yr || ''}${y === '1999' ? y : Number(y) + thisYear - 2026}"`);
+  const asked: string[] = [];
+  N.resetHosts(); // the "bad day" above left the World Bank's circuit open
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (u: any) => {
+    const url = String(u); asked.push(url);
+    const json = (body: string) => new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
+    if (url.includes('/country/DEU/indicator/GOV_WGI_PV.EST?')) return json(FX(url.includes('source=3') ? 'wgi-deu.json' : 'wgi-deu-source2.json'));
+    if (url.includes('/sources/6/country/KEN/')) return json(ids);
+    if (url.includes('/sources/6/country/DEU/')) return new Response(FX('ids-not-found.xml'), { status: 200, headers: { 'content-type': 'text/xml' } });
+    throw new Error(`no fixture for ${url}`);
+  }) as typeof fetch;
+  try {
+    // The cache is keyed by the database: a governance indicator kept under source 3 is not the copy
+    // the development-indicators path holds (which, asked for that code, got the API's refusal: nothing).
+    const wgi = [{ code: 'GOV_WGI_PV.EST', label: 'Political Stability - Governance estimate (approx. -2.5 to +2.5)', unit: 'approx. -2.5 to +2.5', series: [{ period: '2024', value: 0.62 }, { period: '2025', value: 0.58 }], latest: { period: '2025', value: 0.58 }, sourceId: 'world-bank-wgi' }];
+    seed('wb:country:FRA:GOV_WGI_PV.EST:source3', wgi);
+    seed('wb:country:FRA:GOV_WGI_PV.EST', [{ code: 'GOV_WGI_PV.EST', label: 'GOV_WGI_PV.EST', unit: '', series: [], sourceId: 'world-bank-wdi' }]);
+    const s3 = (await attempt(WBP.wbCountrySeries('FRA', ['GOV_WGI_PV.EST'], 3))).res, s2 = (await attempt(WBP.wbCountrySeries('FRA', ['GOV_WGI_PV.EST']))).res;
+    ok(s3?.data[0]?.latest?.value === 0.58 && s3.data[0].sourceId === 'world-bank-wgi' && s2?.data[0]?.series.length === 0 && s2.data[0].sourceId === 'world-bank-wdi', 'a series read under source 3 comes from its own cached copy and names the governance indicators', [s3?.data[0], s2?.data[0]]);
+    seed('wb:all:GOV_WGI_PV.EST:latest:source3', { code: 'GOV_WGI_PV.EST', label: 'Political Stability', unit: '', short: 'Political Stability', values: { FRA: { value: 0.58, period: '2025' } } });
+    const all3 = await attempt(WBP.wbIndicatorAll('GOV_WGI_PV.EST', undefined, 3)), all2 = await attempt(WBP.wbIndicatorAll('NY.GDP.MKTP.CD'));
+    ok(all3.res?.data.values.FRA?.value === 0.58 && all3.res.data.sourceId === 'world-bank-wgi' && all2.res?.data.sourceId === 'world-bank-wdi', 'every country’s value of one indicator: the same, with the database named', [all3.res?.data.sourceId ?? all3.err?.message, all2.res?.data.sourceId ?? all2.err?.message]);
+    ok(WBP.wbKey?.('wb:country:FRA:X', 2) === 'wb:country:FRA:X' && WBP.wbKey?.('wb:country:FRA:X', 6) === 'wb:country:FRA:X:source6', 'development indicators keep the cache keys they had; other databases add their source', [WBP.wbKey?.('wb:country:FRA:X', 2), WBP.wbKey?.('wb:country:FRA:X', 6)]);
+    const unknown = await attempt(WBP.wbCountrySeries('FRA', ['X.Y.Z'], 4));
+    ok(/Unknown World Bank source 4/.test(unknown.err?.message || ''), 'a database the terminal does not know is refused, not read as development indicators', unknown.err?.message);
+    const reg = (id: string) => G.sources.get(id);
+    ok(reg('world-bank-wgi')?.license === 'CC BY 4.0' && reg('world-bank-ids')?.license === 'CC BY 4.0' && reg('world-bank-ids')?.publisher === 'World Bank' && Object.values(WBP.WB_SOURCES || {}).every((s: any) => G.sources.has(s.sourceId)), 'the governance indicators and the debt statistics are registered sources (CC BY 4.0)', [reg('world-bank-wgi'), reg('world-bank-ids')]);
+    const cat = CAT.parseWbCatalog([{}, [{ id: 'GOV_WGI_PV.EST', name: 'Political Stability - Governance estimate (approx. -2.5 to +2.5)', source: { id: '3', value: 'Worldwide Governance Indicators' } }, { id: 'NY.GDP.MKTP.CD', name: 'GDP (current US$)', source: { id: '2', value: 'World Development Indicators' } }]]);
+    ok(cat[0].wbSource === 3 && cat[1].wbSource === 2, 'catalog entries keep the database they belong to', cat.map((m: any) => [m.code, m.wbSource]));
+
+    // What is asked of the World Bank: the source goes with the request; the debt statistics are read
+    // per creditor on their own path, all creditors together.
+    const w = (await attempt(WBP.wbCountrySeries('DEU', ['GOV_WGI_PV.EST'], 3))).res;
+    ok(asked.some((u) => /\/country\/DEU\/indicator\/GOV_WGI_PV\.EST\?source=3&/.test(u)) && w?.data[0].series.map((p: any) => p.period).join() === '2023,2024,2025' && w.data[0].latest.value === 0.2082813 && w.data[0].sourceId === 'world-bank-wgi', 'a governance indicator is asked for under source 3 and comes back with its values', { asked, ind: w?.data[0] });
+    const d = (await attempt(WBP.wbCountrySeries('KEN', ['DT.DOD.DECT.CD', 'DT.TDS.DPPG.CD'], 6))).res;
+    const stock = d?.data.find((i: any) => i.code === 'DT.DOD.DECT.CD'), service = d?.data.find((i: any) => i.code === 'DT.TDS.DPPG.CD');
+    ok(asked.some((u) => u.includes('/sources/6/country/KEN/series/DT.DOD.DECT.CD;DT.TDS.DPPG.CD/counterpart-area/WLD/time/all?')) && stock?.sourceId === 'world-bank-ids' && stock.label === 'External debt stocks, total (DOD, current US$)', 'debt statistics are read on their own path, owed to all creditors, and name their database', { asked: asked.slice(-1), stock });
+    ok(stock?.series.every((p: any) => p.period >= '2000' && p.value != null) && stock.latest?.period === String(thisYear - 1) && stock.latest.value === 46313111751.7, 'years before 2000 and empty years are left out; the latest debt stock is last year’s', stock?.series);
+    const ahead = service?.series.filter((p: any) => p.projection).map((p: any) => p.period);
+    ok(ahead?.join() === `${thisYear},${thisYear + 1}` && service.latest?.period === String(thisYear - 1) && !service.latest.projection, 'projected debt service (this year and later) is marked as a projection and is never the latest value', { ahead, latest: service?.latest });
+    const none = (await attempt(WBP.wbCountrySeries('DEU', ['DT.DOD.DECT.CD'], 6))).res;
+    ok(none?.data[0]?.series.length === 0 && !none.data[0].latest && none.data[0].sourceId === 'world-bank-ids', 'a country the debt statistics do not cover has no values (shown as missing), not an error', none?.data[0]);
+  } finally { globalThis.fetch = realFetch; N.resetHosts(); }
+}
+
 // ───────────────────────── Connector retries ─────────────────────────
 console.log('Connectors: a failed run is tried again soon');
 {

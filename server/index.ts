@@ -9,11 +9,11 @@ import {
 import { priv, searchNotes, openPositionMap, noteCountsFor, recentNotesFor, catalystsFor, positionsFor } from './private.js';
 import { registerObsidianRoutes } from './obsidian.js';
 import {
-  WB_INDICATORS, COMTRADE_AREAS, wbIndicatorAll, wbCountrySeries, wbCountryMeta, comtradeProfile, comtradeProduct, getQuote, getDividends, secFundamentals, getNews, TARIFF_INDICATORS,
+  WB_INDICATORS, WB_SOURCES, COMTRADE_AREAS, wbIndicatorAll, wbCountrySeries, wbCountryMeta, comtradeProfile, comtradeProduct, getQuote, getDividends, secFundamentals, getNews, TARIFF_INDICATORS,
 } from './providers.js';
 import {
   fxBoard, fxFor, commodityBoard, policyRates, policyRateHistory, tenYearBoard, tenYearFor, tenYearHistory, yieldCurve, curveAvailable, imfIndicator, imfCountry, imfEdition, IMF_INDICATORS,
-  fedOutlook, analystConsensus, spark, windowChanges, currencyUsers, EURO_AREA, isStale,
+  fedOutlook, analystConsensus, spark, windowChanges, currencyUsers, EURO_AREA, isStale, imfSeries,
 } from './markets.js';
 import { startLiveData, liveStatus, onLiveRefresh } from './augment.js';
 import { startNews, retagAll, newsFor, latestStories, allSignals, newsStatus, countryAttention, FEEDS } from './newsroom.js';
@@ -239,7 +239,7 @@ api.get('/map/layer/:layer', wrap(async (req, res) => {
 
   if (layer.startsWith('wb:')) {
     const code = layer.slice(3);
-    const r = await wbIndicatorAll(code, year);
+    const r = await wbIndicatorAll(code, year, metricMeta(`wb:${code}`)?.wbSource);
     const values: Record<string, { value: number; period: string }> = {}; const detail: Record<string, string> = {};
     // "Latest available" mixes reporting years; a value more than 6 years old is not shown as current.
     const oldest = String(new Date().getFullYear() - 6);
@@ -250,7 +250,7 @@ api.get('/map/layer/:layer', wrap(async (req, res) => {
       values[iso] = v;
     }
     const years = Object.values(values).map((v) => v.period).sort();
-    return res.json({ kind: 'numeric', label: r.data.label, unit: r.data.unit, scale: DIVERGING.has(code) ? 'diverging' : 'sequential', values, detail, sourceIds: ['world-bank-wdi'], lastUpdated: r.data.lastUpdated, fetchedAt: r.fetchedAt, stale: r.stale,
+    return res.json({ kind: 'numeric', label: r.data.label, unit: r.data.unit, scale: DIVERGING.has(code) ? 'diverging' : 'sequential', values, detail, sourceIds: [r.data.sourceId], lastUpdated: r.data.lastUpdated, fetchedAt: r.fetchedAt, stale: r.stale,
       note: year ? undefined : `Most recent year each country reported (${years[0] || '—'}–${years.at(-1) || '—'}).${dropped ? ` ${dropped} countries whose latest figure is older than ${oldest} are left blank.` : ''}${code.startsWith('GC.') ? ' Central government only — for general government (all levels) use the IMF layers.' : ''}` });
   }
   if (layer === 'income') {
@@ -641,13 +641,19 @@ api.get('/indicator/:iso3/:code', wrap(async (req, res) => {
   const iso3 = req.params.iso3.toUpperCase(); const code = req.params.code;
   if (!byIso3.has(iso3) && iso3 !== 'EUU' && iso3 !== 'WLD') return res.status(404).json({ error: 'Unknown country' });
   if (code.startsWith('imf:')) {
-    const r = await imfIndicator(code.slice(4)); const m = metricMeta(code);
-    const ys = r.data[iso3] || {};
-    return res.json({ code, label: m?.label || code.slice(4), unit: m?.unit || '', series: Object.entries(ys).map(([period, value]) => ({ period, value })).sort((a, b) => a.period.localeCompare(b.period)), sourceId: 'imf-weo', fetchedAt: r.fetchedAt, description: m?.description });
+    const m = metricMeta(code);
+    // Past values, the latest of them, and the projections marked with their edition (a series from
+    // the IMF catalog names its own, e.g. "Fiscal Monitor (October 2026)").
+    const s = await imfSeries(iso3, code.slice(4), m?.dataset ? m.source : undefined);
+    return res.json({ code, label: m?.label || code.slice(4), unit: m?.unit || '', ...s, sourceId: 'imf-weo', description: m?.description });
   }
-  const c = code.replace(/^wb:/, '');
-  const r = await wbCountrySeries(iso3, [c]); const ind = r.data[0]; const m = metricMeta(`wb:${c}`);
-  res.json({ code: `wb:${c}`, label: ind?.label || m?.label || c, unit: ind?.unit || m?.unit || '', series: ind?.series || [], sourceId: 'world-bank-wdi', fetchedAt: r.fetchedAt, description: m?.description });
+  const c = code.replace(/^wb:/, ''); const m = metricMeta(`wb:${c}`);
+  // The World Bank database the series is in: the catalog's, or the one asked for (?source=3 for the
+  // governance indicators, ?source=6 for the debt statistics).
+  const source = req.query.source ? Number(req.query.source) : m?.wbSource ?? 2;
+  if (!WB_SOURCES[source]) return res.status(400).json({ error: `Unknown World Bank source: use ${Object.keys(WB_SOURCES).join(', ')}` });
+  const r = await wbCountrySeries(iso3, [c], source); const ind = r.data[0];
+  res.json({ code: `wb:${c}`, label: ind?.label || m?.label || c, unit: ind?.unit || m?.unit || '', series: ind?.series || [], latest: ind?.latest, sourceId: ind?.sourceId ?? WB_SOURCES[source].sourceId, fetchedAt: r.fetchedAt, description: m?.description });
 }));
 // Sanctions against a country (and those a country or organisation imposes), and possible matches for a person or company.
 api.get('/sanctions/place/:id', (req, res) => {
