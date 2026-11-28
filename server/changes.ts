@@ -17,14 +17,23 @@ CREATE INDEX IF NOT EXISTS change_entities_entity_idx ON change_entities(entity_
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at TEXT NOT NULL);
 `);
 
-export type ChangeKind = 'news' | 'signal' | 'election' | 'leader' | 'conflict' | 'market' | 'fx' | 'yield' | 'rate' | 'econ' | 'econ-upcoming' | 'sanctions' | 'tariff' | 'igo' | 'mayor' | 'data';
-export const CHANGE_KINDS: Record<ChangeKind, { label: string; icon: string }> = {
+type CoreKind = 'news' | 'signal' | 'election' | 'leader' | 'conflict' | 'market' | 'fx' | 'yield' | 'rate' | 'econ' | 'econ-upcoming' | 'sanctions' | 'tariff' | 'igo' | 'mayor' | 'data';
+/** The core kinds, plus any a feature module adds with registerChangeKind (disaster alerts, shipping…). */
+export type ChangeKind = CoreKind | (string & {});
+export const CHANGE_KINDS: Record<string, { label: string; icon: string }> = {
   news: { label: 'Corroborated news', icon: '📰' }, signal: { label: 'Leadership & election signals', icon: '📣' }, election: { label: 'Election results', icon: '🗳' },
   leader: { label: 'New leaders', icon: '🏛' }, conflict: { label: 'Conflict changes', icon: '⚔' }, market: { label: 'Price moves', icon: '📈' },
   fx: { label: 'Currency moves', icon: '💱' }, yield: { label: 'Bond-yield moves', icon: '🏦' }, rate: { label: 'Policy-rate changes', icon: '🏦' },
   econ: { label: 'Economic data released', icon: '📊' }, 'econ-upcoming': { label: 'Economic data due soon', icon: '⏰' }, sanctions: { label: 'Sanctions designations', icon: '⛔' },
   tariff: { label: 'Tariff actions', icon: '🚧' }, igo: { label: 'Summits, assemblies & votes', icon: '🗓' }, mayor: { label: 'New mayors', icon: '🏙' }, data: { label: 'Data discrepancies', icon: '⚠' },
 };
+
+/** Add a kind of change from a feature module, so alert rules and the inbox can name it. */
+export function registerChangeKind(kind: string, label: string, icon: string) {
+  if (!/^[a-z][a-z-]{1,30}$/.test(kind)) throw new Error(`Change kind “${kind}” must be a short lowercase word`);
+  if (CHANGE_KINDS[kind] && CHANGE_KINDS[kind].label !== label) throw new Error(`Change kind “${kind}” is already registered as “${CHANGE_KINDS[kind].label}”`);
+  CHANGE_KINDS[kind] = { label, icon };
+}
 
 export interface Change {
   key: string; kind: ChangeKind; entityIds: string[]; title: string; detail?: string; url?: string; sourceId: string; quality: DataQuality;

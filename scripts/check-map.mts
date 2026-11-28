@@ -40,6 +40,14 @@ ok((await R.registeredLayer('testlayer', { year: '2024' }))?.year === '2024' && 
 ok((await R.registeredLayer('testlayerx', {})) === undefined && (await R.registeredLayer('wb:SP.POP.TOTL', {})) === undefined, 'other ids fall through to the built-in layers');
 ok(R.validLonLat(-180, 90) && !R.validLonLat(181, 0) && !R.validLonLat(0, -91) && !R.validLonLat(NaN, 0) && !R.validLonLat('1', 2), 'coordinates must be numbers on the globe');
 
+console.log('Change kinds that features add');
+const Ch = await imp('server/changes.ts');
+Ch.registerChangeKind('test-hazard', 'Test hazard alerts', '🌋');
+ok(Ch.CHANGE_KINDS['test-hazard']?.label === 'Test hazard alerts' && 'test-hazard' in Ch.CHANGE_KINDS, 'a module can add a kind, and alert rules accept it (k in CHANGE_KINDS)');
+ok(!throws(() => Ch.registerChangeKind('test-hazard', 'Test hazard alerts', '🌋')), 'registering the same kind again with the same label is harmless');
+ok(throws(() => Ch.registerChangeKind('test-hazard', 'Something else', '?')) && throws(() => Ch.registerChangeKind('Bad Kind', 'x', '?')), 'a clash or a malformed kind is refused');
+ok(Ch.CHANGE_KINDS.news?.label && Ch.CHANGE_KINDS.data?.label, 'the core kinds are still there');
+
 console.log('Earthquakes (USGS)');
 const pts = H.parseQuakes(fixture('usgs-4.5_week.json'));
 ok(pts.length === 4, 'features without a position, a magnitude or a valid longitude are skipped', pts.map((p: any) => p.id));

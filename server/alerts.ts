@@ -95,7 +95,7 @@ export function matches(rule: Rule, c: Change) {
   // Market moves: the change's magnitude is the threshold bucket it crossed; one alert per rule per move.
   if (c.kind === 'market' || c.kind === 'fx' || c.kind === 'yield') {
     const t = c.kind === 'market' ? cfg.pricePct ?? DEFAULTS.pricePct : c.kind === 'fx' ? cfg.fxPct ?? DEFAULTS.fxPct : cfg.yieldBp ?? DEFAULTS.yieldBp;
-    if (t == null || t <= 0 || c.magnitude == null || c.magnitude !== bucketFor(c.kind, t)) return false;
+    if (t == null || t <= 0 || c.magnitude == null || c.magnitude !== bucketFor(c.kind as 'market' | 'fx' | 'yield', t)) return false;
   } else if (c.importance < (cfg.minImportance ?? DEFAULTS.minImportance)) return false;
   return concerns(rule, c);
 }
