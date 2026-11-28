@@ -39,6 +39,8 @@ export interface CalEvent {
   basis: DateBasis; basisNote?: string; sourceId: string; url?: string;
   importance: number; importanceWhy: string[]; status: 'scheduled' | 'released' | 'result-pending' | 'held';
   result?: CalResult; note?: string; entityId?: string; indicator?: string;
+  /** The source the terminal reads this release's or decision's result from; absent when it reads none. */
+  resultFrom?: string;
 }
 
 // ───────────────────────── Time zones (no library) ─────────────────────────
@@ -502,7 +504,8 @@ async function usResult(ev: CalEvent): Promise<CalResult | undefined> {
     const res = seriesResult(r.data, spec, ev.start);
     if (!res) return undefined; // not published yet
     first ||= res; at = r.fetchedAt;
-    parts.push(`${res.label} ${fmtResult(res.actual, res.unit)}${res.previous != null ? ` (prev. ${fmtResult(res.previous, res.unit)})` : ''}`);
+    // The previous period comes from the same download, so it is the figure as revised since it was first published.
+    parts.push(`${res.label} ${fmtResult(res.actual, res.unit)}${res.previous != null ? ` (prev. ${fmtResult(res.previous, res.unit)}, as revised)` : ''}`);
   }
   return first && { headline: `${parts.join(' · ')} — ${first.period}`, actual: first.actual, previous: first.previous, unit: first.unit, period: first.period, sourceId: 'fred', retrievedAt: at, url: `https://fred.stlouisfed.org/series/${def.series[0].fred}` };
 }
@@ -516,7 +519,7 @@ async function eaHicpResult(ev: CalEvent): Promise<CalResult | undefined> {
   const r = await cached('econ:ea-hicp', 3 * 3600, async () => parseJsonStatSeries(await fetchJson('https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_manr?format=JSON&geo=EA&coicop=CP00&lastTimePeriod=4', {}, 30000)));
   const pts = r.data; const last = pts.at(-1); if (!last) return undefined;
   if (last.t.slice(0, 7) < expectedPeriod(ev.start)) return undefined;
-  return { headline: `Inflation ${last.v.toFixed(1)}% y/y${pts.at(-2) ? ` (prev. ${pts.at(-2)!.v.toFixed(1)}%)` : ''} — ${last.t}`, actual: last.v, previous: pts.at(-2)?.v, unit: '% y/y', period: last.t, sourceId: 'eurostat', retrievedAt: r.fetchedAt, url: 'https://ec.europa.eu/eurostat/databrowser/view/prc_hicp_manr/default/table' };
+  return { headline: `Inflation ${last.v.toFixed(1)}% y/y${pts.at(-2) ? ` (prev. ${pts.at(-2)!.v.toFixed(1)}%, as revised)` : ''} — ${last.t}`, actual: last.v, previous: pts.at(-2)?.v, unit: '% y/y', period: last.t, sourceId: 'eurostat', retrievedAt: r.fetchedAt, url: 'https://ec.europa.eu/eurostat/databrowser/view/prc_hicp_manr/default/table' };
 }
 /** Decision from BIS policy-rate data: the rate in force after the meeting vs the one before. */
 async function bankResult(area: string, decisionDate: string): Promise<CalResult | undefined> {
@@ -565,7 +568,7 @@ export async function buildCalendar() {
     if (!all.has(e.id)) all.set(e.id, e); // first source wins (live calendars come first)
   }
   const stored = resultsStore();
-  calendar = [...all.values()].map((e) => (stored[e.id] ? { ...e, result: e.result || stored[e.id], status: 'released' as const } : e)).sort((a, b) => a.start.localeCompare(b.start));
+  calendar = [...all.values()].map((e) => ({ ...e, resultFrom: resultSourceFor(e), ...(stored[e.id] ? { result: e.result || stored[e.id], status: 'released' as const } : {}) })).sort((a, b) => a.start.localeCompare(b.start));
   const counts: Record<string, number> = {}; for (const e of calendar) counts[e.kind] = (counts[e.kind] || 0) + 1;
   lastBuild = { at: new Date().toISOString(), errors, counts };
   await updateResults();
@@ -574,14 +577,27 @@ export async function buildCalendar() {
   return lastBuild;
 }
 
+/** Where the terminal reads an event's result from (a source id), or undefined when it reads none:
+ *  FRED for US releases it has series for, Eurostat for euro-area flash inflation, the BIS for
+ *  central-bank decisions. Other releases are listed without a result, and the calendar says the
+ *  terminal does not read it rather than that it is not published. */
+export function resultSourceFor(e: Pick<CalEvent, 'id' | 'kind' | 'basis' | 'indicator'>): string | undefined {
+  // A date nothing vouches for gets no result either: "held at 4%" would state as fact a meeting that may not have taken place.
+  if (e.basis === 'page-unconfirmed' || (e.kind === 'central-bank' && e.basis === 'to-verify')) return undefined;
+  if (e.kind === 'central-bank') return e.id.startsWith('cb:') || USUAL.some((u) => u.result === 'bis' && e.id.startsWith(`usual:${u.id}:`)) ? 'bis-policy' : undefined;
+  if (e.kind !== 'release') return undefined;
+  if (e.indicator === 'ea-hicp-flash') return 'eurostat';
+  return US_RELEASES.some((r) => r.indicator === e.indicator && r.series) ? 'fred' : undefined;
+}
+
 /** Fetch results for events that have happened (up to 10 days back) and record them as changes.
  *  Returns whether anything the calendar shows changed (a result arrived, or one became overdue). */
 export async function updateResults() {
   const nowMs = Date.now(); const stored = resultsStore(); let changed = false, overdue = false;
   for (const e of calendar) {
     const t = Date.parse(e.start.length === 10 ? `${e.start}T23:59:00Z` : e.start);
-    // A date nothing vouches for gets no result either: "held at 4%" would state as fact a meeting that may not have taken place.
-    if (t > nowMs - 10 * 60_000 || t < nowMs - 10 * 86400_000 || stored[e.id] || e.kind === 'igo' || e.kind === 'election' || e.kind === 'event' || e.kind === 'budget' || e.basis === 'page-unconfirmed' || (e.kind === 'central-bank' && e.basis === 'to-verify')) continue;
+    // Only events whose result the terminal reads can be waiting for one.
+    if (t > nowMs - 10 * 60_000 || t < nowMs - 10 * 86400_000 || stored[e.id] || !e.resultFrom) continue;
     let res: CalResult | undefined;
     try {
       if (e.kind === 'central-bank') res = await bankResult(e.id.startsWith('cb:') ? e.id.split(':')[1] : USUAL.find((u) => e.id.startsWith(`usual:${u.id}:`))?.area || '', e.start.slice(0, 10));

@@ -69,6 +69,26 @@ const hicp = EC.parseJsonStatSeries(JSON.parse(fx('calendar', 'eurostat-hicp.jso
 ok(hicp.length === 4 && hicp.at(-1).t === '2026-10' && hicp.at(-1).v === 2.3, 'Eurostat JSON-stat: time index → values');
 ok(EC.fmtResult(-12, 'k jobs') === '-12 k jobs' && EC.fmtResult(150, 'k jobs') === '+150 k jobs' && EC.fmtResult(2.345, '% y/y') === '+2.3% y/y', 'result formatting');
 
+console.log('\nCalendar: releases whose result the terminal does not read');
+const readFrom = (indicator: string) => [...new Set(usual.filter((e: any) => e.indicator === indicator).map((e: any) => String(EC.resultSourceFor?.(e))))].join();
+ok(readFrom('jp-cpi') === 'undefined' && readFrom('uk-cpi') === 'undefined' && readFrom('cn-activity') === 'undefined', 'Japanese and UK inflation and China’s activity data: no result is read', [readFrom('jp-cpi'), readFrom('uk-cpi'), readFrom('cn-activity')]);
+ok(readFrom('ea-hicp-flash') === 'eurostat' && readFrom('cn-lpr') === 'bis-policy' && readFrom('us-pce') === 'fred', 'euro-area flash inflation from Eurostat, China’s loan prime rate from the BIS, US PCE from FRED', [readFrom('ea-hicp-flash'), readFrom('cn-lpr'), readFrom('us-pce')]);
+// Two US releases three days ago: CPI, whose figures FRED has, and real earnings, which the terminal does not read.
+const day3 = new Date(Date.now() - 3 * 86400_000).toISOString().slice(0, 10);
+seed('econ:bls-ics', EC.usReleasesFromIcs(EC.parseIcs(['BEGIN:VCALENDAR', ...['Consumer Price Index for Last Month', 'Real Earnings for Last Month'].flatMap((s) => ['BEGIN:VEVENT', `DTSTART;TZID=US-Eastern:${day3.replaceAll('-', '')}T083000`, `SUMMARY:${s}`, 'END:VEVENT']), 'END:VCALENDAR'].join('\r\n'))));
+const fredSince = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 27, 1));
+const covered = EC.expectedPeriod(day3); // the month the release reports on
+const monthly = (v0: number) => { const pts: { t: string; v: number }[] = []; for (let d = new Date(fredSince); d.toISOString().slice(0, 7) <= covered; d.setUTCMonth(d.getUTCMonth() + 1)) pts.push({ t: d.toISOString().slice(0, 10), v: v0 + pts.length }); return pts; };
+seed(`fred:CPIAUCSL:${fredSince.toISOString().slice(0, 10)}`, monthly(300)); seed(`fred:CPILFESL:${fredSince.toISOString().slice(0, 10)}`, monthly(310));
+const fetchBefore = globalThis.fetch;
+globalThis.fetch = (async () => { throw new TypeError('offline check: no network'); }) as typeof fetch;
+await EC.buildCalendar();
+globalThis.fetch = fetchBefore;
+const shown = EC.calendarFor({ from: day3, to: day3 });
+const cpiDay = shown.find((e: any) => e.id === `rel:us-cpi:${day3}`), earnDay = shown.find((e: any) => e.id === `rel:us-earnings:${day3}`);
+ok(cpiDay?.resultFrom === 'fred' && cpiDay.status === 'released' && /^CPI \+[\d.]+% y\/y \(prev\. \+[\d.]+% y\/y, as revised\) · core CPI .*, as revised\) — \d{4}-\d{2}$/.test(cpiDay.result?.headline || ''), 'a release the terminal reads gets its result, and the previous figure is labelled as revised', cpiDay && { resultFrom: cpiDay.resultFrom, status: cpiDay.status, headline: cpiDay.result?.headline });
+ok(earnDay && earnDay.resultFrom === undefined && earnDay.status !== 'result-pending' && !earnDay.result, 'a release the terminal does not read is not waiting for a result, so it is never shown as “not published”', earnDay && { resultFrom: earnDay.resultFrom, status: earnDay.status });
+
 // ───────────────────────── Alerts ─────────────────────────
 console.log('\nAlerts');
 const rule = (id: string, config: any) => ({ id, userId: 'u1', name: id, config, enabled: true, createdAt: '', updatedAt: '' });
