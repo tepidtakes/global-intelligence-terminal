@@ -207,7 +207,7 @@ project's own.
   Japan (MOF) and Canada (Bank of Canada) · IMF World Economic Outlook projections · FOMC
   median projections and fed-funds-futures-implied rates · analyst consensus (price
   targets, ratings, EPS/revenue estimates and revisions) · FX for ~150 currencies ·
-  ~45 commodity futures.
+  33 commodity futures.
 - **Live politics & world events** (refreshed every 12 h, labelled "community" where
   community-maintained): all 539 members of Congress on their state profiles; heads of
   state and government of every country and all US governors (Wikidata); 48 ongoing armed

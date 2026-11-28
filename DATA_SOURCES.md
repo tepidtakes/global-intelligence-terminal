@@ -69,17 +69,26 @@ The full list with links is in the app (every profile has a **Sources** section)
 
 ## Trusted news
 
-<a id="trusted-news"></a>Every 30 minutes the terminal reads 27 news feeds and keeps the
+<a id="trusted-news"></a>Every 30 minutes the terminal reads 67 news feeds and keeps the
 headlines for 14 days (`data/news/store.json`). It stores the headline, a short summary
 where the feed provides one, the outlet, the time and the link — never the article.
 
 **Which feeds.** Publishers' own RSS: BBC (world, business), The Guardian (world, business),
 The New York Times (world, business), NPR, Deutsche Welle (world, business), France 24,
-Al Jazeera, CNBC (world, economy), CBC, ABC (Australia). Official sources: Federal Reserve,
-European Central Bank, Bank of England, IMF, UN News, SEC, WTO. Wire services and paywalled
-papers publish no open feed, so their headlines come from Google News searches limited to
-their sites: Reuters, Associated Press, Bloomberg, Financial Times, Wall Street Journal.
-The Data page shows whether each feed worked on the last run, and why not.
+Al Jazeera, CNBC (world, economy), CBC, ABC (Australia), MarketWatch, Politico (US, Europe),
+Axios, South China Morning Post (world, China), The Japan Times, The Hindu (international,
+business), The Straits Times, CNA, Yonhap, Le Monde (English), Der Spiegel International,
+Euronews, The Kyiv Independent, The Times of Israel, Foreign Policy, The Diplomat and Defense
+News. Subscription outlets' own feeds (headline and summary): The Wall Street Journal (world,
+markets, business, technology), Financial Times (world, markets, companies), The Economist
+(finance and economics, international, business), Bloomberg (markets, politics, economics),
+Nikkei Asia and The Washington Post. Official sources: Federal Reserve, European Central Bank,
+Bank of England, Bank of Japan, Reserve Bank of Australia, IMF, UN News, SEC, WTO, the White
+House, the Council of the EU and NATO. Reuters and the Associated Press publish no open feed,
+so their headlines come from Google News searches limited to their sites; the same searches
+also cover Bloomberg, the Financial Times and The Wall Street Journal. The full list, with each
+feed's address, is `FEEDS` in `server/newsroom.ts`. The Data page shows whether each feed
+worked on the last run, and why not.
 
 **Outlet tiers.** Every headline anywhere in the terminal is labelled with what kind of
 outlet published it (the full list is in `shared/newsSources.ts` and on the Data page):
@@ -281,7 +290,7 @@ as such — they measure different things and are no longer both called "Govt de
      Added to the app's knowledge graph, replacing the previous batch
 
   Separately, every 30 minutes:
-     27 trusted news feeds ─► de-duplicate into stories ─► link to profiles
+     67 trusted news feeds ─► de-duplicate into stories ─► link to profiles
             │
             ▼
      Signals (new CEO, new prime minister, election winner) checked against the records

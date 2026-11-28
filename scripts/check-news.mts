@@ -132,6 +132,11 @@ ok(/Volcano/.test(singles[0]?.title) && singles.every((s: any, i: number) => i =
 ok(/Ternus/.test(N.latestStories({ hours: 72, limit: 1 })[0]?.title), 'a short list still starts with the most widely carried story');
 ok(/Volcano/.test(N.latestStories({ hours: 72, sort: 'newest' })[0]?.title), '“Newest first” lists stories by time alone');
 
+console.log('\nThe docs count the feeds the newsroom reads');
+const docFiles = ['README.md', 'DATA_SOURCES.md', ...fs.readdirSync('docs').filter((f) => f.endsWith('.md')).map((f) => path.join('docs', f))];
+const feedCounts = docFiles.flatMap((f) => [...fs.readFileSync(f, 'utf8').matchAll(/\b(\d+) (?:trusted )?(?:news )?feeds\b/g)].map((m) => `${f}: ${m[1]}`));
+ok(feedCounts.length > 0 && feedCounts.every((s) => s.endsWith(`: ${N.FEEDS.length}`)), `every number of news feeds the docs give is ${N.FEEDS.length}, the length of FEEDS`, feedCounts);
+
 function relsCurrent(id: string) { return G.relsOfType(id, 'leads', 'out').some((r: any) => r.to === 'company:apple' && !r.validTo); }
 
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
