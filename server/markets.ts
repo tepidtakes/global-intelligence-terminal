@@ -493,6 +493,26 @@ export async function imfCountry(iso3: string) {
   return { years, currentYear: String(year), rows, edition: await imfEdition(), fetchedAt: ok?.value.fetchedAt, sourceId: 'imf-weo' };
 }
 
+/** One IMF series for one country (the indicator explorer, STAT). The IMF publishes its projections
+ *  in the same series as past values: as in the Outlook table and the IMF map layers, the current
+ *  year and later are the Fund's projections, and the year before is an estimate. `latest` is the
+ *  last value before the projections, never a projection; the projections are marked and carry the
+ *  edition they come from (`edition`: the dataset's own, else the World Economic Outlook's). */
+export async function imfSeries(iso3: string, code: string, edition?: string) {
+  const r = await imfIndicator(code);
+  const year = new Date().getFullYear();
+  const series = Object.entries(r.data[iso3] || {}).map(([period, value]) => ({ period, value, ...(Number(period.slice(0, 4)) >= year ? { projection: true as const } : {}) }))
+    .sort((a, b) => a.period.localeCompare(b.period));
+  const ahead = series.filter((p) => p.projection);
+  const last = series.filter((p) => !p.projection).at(-1);
+  return {
+    series,
+    latest: last && { period: last.period, value: last.value, ...(ahead.length && Number(last.period.slice(0, 4)) === year - 1 ? { estimate: true as const } : {}) },
+    projections: ahead.length ? { from: ahead[0].period, to: ahead.at(-1)!.period, edition: edition || (await imfEdition()).source } : undefined,
+    fetchedAt: r.fetchedAt, stale: r.stale,
+  };
+}
+
 // ───────────────────────── US monetary-policy expectations ─────────────────────────
 const SEP: [string, string, string][] = [
   ['FEDTARMD', 'Federal funds rate (end of year)', '%'], ['GDPC1MD', 'Real GDP growth (Q4/Q4)', '%'], ['UNRATEMD', 'Unemployment rate (Q4)', '%'],

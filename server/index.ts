@@ -13,7 +13,7 @@ import {
 } from './providers.js';
 import {
   fxBoard, fxFor, commodityBoard, policyRates, policyRateHistory, tenYearBoard, tenYearFor, tenYearHistory, yieldCurve, curveAvailable, imfIndicator, imfCountry, imfEdition, IMF_INDICATORS,
-  fedOutlook, analystConsensus, spark, windowChanges, currencyUsers, EURO_AREA, isStale,
+  fedOutlook, analystConsensus, spark, windowChanges, currencyUsers, EURO_AREA, isStale, imfSeries,
 } from './markets.js';
 import { startLiveData, liveStatus, onLiveRefresh } from './augment.js';
 import { startNews, retagAll, newsFor, latestStories, allSignals, newsStatus, countryAttention, FEEDS } from './newsroom.js';
@@ -641,13 +641,15 @@ api.get('/indicator/:iso3/:code', wrap(async (req, res) => {
   const iso3 = req.params.iso3.toUpperCase(); const code = req.params.code;
   if (!byIso3.has(iso3) && iso3 !== 'EUU' && iso3 !== 'WLD') return res.status(404).json({ error: 'Unknown country' });
   if (code.startsWith('imf:')) {
-    const r = await imfIndicator(code.slice(4)); const m = metricMeta(code);
-    const ys = r.data[iso3] || {};
-    return res.json({ code, label: m?.label || code.slice(4), unit: m?.unit || '', series: Object.entries(ys).map(([period, value]) => ({ period, value })).sort((a, b) => a.period.localeCompare(b.period)), sourceId: 'imf-weo', fetchedAt: r.fetchedAt, description: m?.description });
+    const m = metricMeta(code);
+    // Past values, the latest of them, and the projections marked with their edition (a series from
+    // the IMF catalog names its own, e.g. "Fiscal Monitor (October 2026)").
+    const s = await imfSeries(iso3, code.slice(4), m?.dataset ? m.source : undefined);
+    return res.json({ code, label: m?.label || code.slice(4), unit: m?.unit || '', ...s, sourceId: 'imf-weo', description: m?.description });
   }
   const c = code.replace(/^wb:/, '');
   const r = await wbCountrySeries(iso3, [c]); const ind = r.data[0]; const m = metricMeta(`wb:${c}`);
-  res.json({ code: `wb:${c}`, label: ind?.label || m?.label || c, unit: ind?.unit || m?.unit || '', series: ind?.series || [], sourceId: 'world-bank-wdi', fetchedAt: r.fetchedAt, description: m?.description });
+  res.json({ code: `wb:${c}`, label: ind?.label || m?.label || c, unit: ind?.unit || m?.unit || '', series: ind?.series || [], latest: ind?.latest, sourceId: 'world-bank-wdi', fetchedAt: r.fetchedAt, description: m?.description });
 }));
 // Sanctions against a country (and those a country or organisation imposes), and possible matches for a person or company.
 api.get('/sanctions/place/:id', (req, res) => {
