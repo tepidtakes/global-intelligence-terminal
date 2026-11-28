@@ -118,13 +118,13 @@ function MarketsCard({ data }: { data: any }) {
               <div className="row wrap" style={{ gap: 6 }}>
                 <span className="badge">{data.platforms?.[m.platform]?.name || m.platform}</span>
                 <a href={m.url} target="_blank" rel="noreferrer noopener" className="small"><strong>{m.title}</strong></a>
-                {m.thin && <span className="badge" title="Under $25,000 traded — prices can move on small bets">thin market</span>}
+                {m.thin && <span className="badge" title={m.volumeUnit === 'contracts' ? 'Under 25,000 contracts traded (each pays $1) — prices can move on small bets' : 'Under $25,000 traded — prices can move on small bets'}>thin market</span>}
               </div>
               <div className="stack" style={{ gap: 3, marginTop: 6 }}>
                 {m.outcomes.slice(0, 6).map((o: any) => <div key={o.name} className="row small" style={{ gap: 8 }}><span style={{ minWidth: 160 }}>{o.name}</span><ProbBar p={o.probability} /><span className="num"><strong>{pctFmt(o.probability)}</strong></span></div>)}
                 {m.outcomes.length > 6 && <div className="tiny muted">+{m.outcomes.length - 6} more outcomes</div>}
               </div>
-              <div className="tiny muted" style={{ marginTop: 4 }}>{m.volume ? `$${compact(m.volume)} traded` : ''}{m.closes ? ` · closes ${fmtDate(m.closes)}` : ''} · {data.platforms?.[m.platform]?.note}</div>
+              <div className="tiny muted" style={{ marginTop: 4 }}>{m.volume ? (m.volumeUnit === 'contracts' ? `${compact(m.volume)} contracts traded` : `$${compact(m.volume)} traded`) : 'volume not reported'}{m.closes ? ` · closes ${fmtDate(m.closes)}` : ''} · {data.platforms?.[m.platform]?.note}</div>
             </div>
           ))}
         </div>

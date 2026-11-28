@@ -12,6 +12,8 @@ export interface MarketOutcome { name: string; probability: number; volume?: num
 export interface PredictionMarket {
   platform: 'polymarket' | 'kalshi'; id: string; title: string; subtitle?: string; url: string;
   closes?: string; volume?: number; liquidity?: number; outcomes: MarketOutcome[]; updatedAt?: string;
+  /** What `volume` counts: US dollars traded (Polymarket) or contracts traded (Kalshi, each paying $1). */
+  volumeUnit?: 'USD' | 'contracts';
 }
 export const PLATFORM: Record<PredictionMarket['platform'], { name: string; sourceId: string; note: string }> = {
   polymarket: { name: 'Polymarket', sourceId: 'polymarket', note: 'Crypto-settled prediction market; prices in US$ per $1 payout.' },
@@ -39,7 +41,7 @@ export function normalizePolymarket(events: any[]): PredictionMarket[] {
       } else names.forEach((n, i) => { if (Number.isFinite(prices[i])) outcomes.push({ name: n, probability: prices[i], volume: f(m.volumeNum ?? m.volume) }); });
     }
     if (!outcomes.length) continue;
-    out.push({ platform: 'polymarket', id: String(ev.id), title: String(ev.title || ''), url: `https://polymarket.com/event/${ev.slug}`, closes: ev.endDate, volume: f(ev.volume), liquidity: f(ev.liquidity), updatedAt: ev.updatedAt, outcomes: outcomes.sort((a, b) => b.probability - a.probability) });
+    out.push({ platform: 'polymarket', id: String(ev.id), title: String(ev.title || ''), url: `https://polymarket.com/event/${ev.slug}`, closes: ev.endDate, volume: f(ev.volume), volumeUnit: 'USD', liquidity: f(ev.liquidity), updatedAt: ev.updatedAt, outcomes: outcomes.sort((a, b) => b.probability - a.probability) });
   }
   return out;
 }
@@ -54,12 +56,14 @@ export function normalizeKalshi(events: any[]): PredictionMarket[] {
       const cents = (k: string) => (m[`${k}_dollars`] != null ? Number(m[`${k}_dollars`]) : f(m[k]) != null ? f(m[k])! / 100 : undefined);
       const p = priceOf(cents('yes_bid'), cents('yes_ask'), cents('last_price'));
       if (p == null || !Number.isFinite(p)) continue;
-      outcomes.push({ name: String(m.yes_sub_title || m.subtitle || m.title || '').trim(), probability: p, volume: f(m.volume) });
-      volume += f(m.volume) || 0;
+      // Kalshi now reports volume as a fixed-point string of contracts (volume_fp); older responses had volume.
+      const traded = f(m.volume_fp) ?? f(m.volume);
+      outcomes.push({ name: String(m.yes_sub_title || m.subtitle || m.title || '').trim(), probability: p, volume: traded });
+      volume += traded || 0;
       if (m.close_time && (!closes || m.close_time > closes)) closes = m.close_time;
     }
     if (!outcomes.length) continue;
-    out.push({ platform: 'kalshi', id: String(ev.event_ticker), title: String(ev.title || ''), subtitle: ev.sub_title || undefined, url: `https://kalshi.com/markets/${String(ev.series_ticker || ev.event_ticker).toLowerCase()}`, closes, volume, outcomes: outcomes.sort((a, b) => b.probability - a.probability) });
+    out.push({ platform: 'kalshi', id: String(ev.event_ticker), title: String(ev.title || ''), subtitle: ev.sub_title || undefined, url: `https://kalshi.com/markets/${String(ev.series_ticker || ev.event_ticker).toLowerCase()}`, closes, volume, volumeUnit: 'contracts', outcomes: outcomes.sort((a, b) => b.probability - a.probability) });
   }
   return out;
 }
@@ -190,9 +194,12 @@ export function marketsForElection(e: Entity, markets: PredictionMarket[]) {
     }
   }
   const candidates = [...per.values()].map((r) => {
+    // Weights: dollars traded on Polymarket, contracts traded on Kalshi (each contract pays $1, so a contract
+    // counts as $1 of notional). Without volume a price still counts, at the smallest weight.
     const w = r.prices.map((p) => Math.max(1, p.volume || 1));
     const combined = r.prices.reduce((s, p, i) => s + p.probability * w[i], 0) / w.reduce((a, b) => a + b, 0);
     return { ...r, combined, platforms: r.prices.length };
   }).filter((r) => r.combined >= 0.005).sort((a, b) => b.combined - a.combined).slice(0, 12);
+  // Thin: under 25,000 traded (dollars on Polymarket; contracts on Kalshi, $1 of notional each).
   return { markets: matched.map(({ m, score }) => ({ ...m, score, thin: (m.volume || 0) < 25_000 })), candidates };
 }

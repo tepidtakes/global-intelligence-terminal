@@ -77,12 +77,22 @@ ok(fr && fr.outcomes.length === 3 && near(fr.outcomes[0].probability, 0.36), 'Po
 ok(poly.find((m: any) => m.id === '9002')?.outcomes.map((o: any) => o.name).join() === 'Democratic,Republican', 'Polymarket multi-outcome market');
 const kal = PM.normalizeKalshi(JSON.parse(fx('markets', 'kalshi.json')).events);
 ok(kal.length === 1 && near(kal[0].outcomes[0].probability, 0.34) && near(kal[0].outcomes.find((o: any) => o.name === 'Other').probability, 0.12), 'Kalshi: cents → probability, bid/ask mid or last trade; non-election events dropped', kal);
+// Kalshi answers with prices as dollar strings and volume as a fixed-point string of contracts
+// (volume_fp, checked live 2026-11-28); the old integer fields are still read if present.
+const kVol = kal[0]?.outcomes.reduce((s: number, o: any) => s + (o.volume || 0), 0);
+ok(kal[0]?.volumeUnit === 'contracts' && kal[0].volume > 0 && kal[0].volume === kVol, 'Kalshi: volume read from volume_fp, in contracts', { unit: kal[0]?.volumeUnit, volume: kal[0]?.volume, kVol });
+ok(poly.every((m: any) => m.volumeUnit === 'USD'), 'Polymarket: volume in US dollars');
+const oldShape = PM.normalizeKalshi([{ event_ticker: 'OLD-1', title: 'Old shape election', category: 'Elections', markets: [{ yes_sub_title: 'A', yes_bid: 40, yes_ask: 42, volume: 1000, status: 'active' }] }]);
+ok(oldShape[0]?.volume === 1000 && near(oldShape[0].outcomes[0].probability, 0.41), 'Kalshi: the old integer fields still work', oldShape[0]);
+const newShape = PM.normalizeKalshi([{ event_ticker: 'NEW-1', title: 'New shape election', category: 'Elections', markets: [{ yes_sub_title: 'B', yes_bid_dollars: '0.6100', yes_ask_dollars: '0.6300', volume_fp: '383.36', open_interest_fp: '95.00', status: 'active' }] }]);
+ok(newShape[0]?.volume === 383.36 && near(newShape[0].outcomes[0].probability, 0.62), 'Kalshi: fixed-point strings parsed as numbers', newShape[0]);
 const frEl = G.upsertEntity({ id: 'event:test-fr-2027', type: 'event', name: '2027 French presidential election', depth: 'baseline', facts: [], attrs: { category: 'election', date: '2027-04-11', endDate: '2027-04-25', office: 'President', status: 'scheduled', election: { contenders: [{ name: 'Jordan Bardella', party: 'National Rally' }, { name: 'Édouard Philippe', party: 'Horizons' }, { name: 'Marine Le Pen', party: 'National Rally' }] } }, sources: [] });
 G.setLiveRels('test-fr', [{ from: frEl.id, to: 'country:FRA', type: 'affects' }]);
 const mk = PM.marketsForElection(frEl, [...poly, ...kal]);
 ok(mk.markets.length === 2 && mk.markets.every((m: any) => m.title.includes('2027')), 'matched Polymarket + Kalshi presidential markets, not the 2026 PM market', mk.markets.map((m: any) => m.title));
 const bard = mk.candidates.find((c: any) => c.name === 'Jordan Bardella');
 ok(bard?.platforms === 2 && bard.combined > 0.34 && bard.combined < 0.36, 'Bardella: two platforms combined (volume-weighted)', bard);
+ok(mk.markets.find((m: any) => m.platform === 'kalshi')?.thin === false, 'a Kalshi market with 520,000 contracts traded is not marked thin (it was, while volume read as 0)', mk.markets.map((m: any) => [m.platform, m.volume, m.thin]));
 ok(mk.candidates.find((c: any) => c.name === 'Édouard Philippe')?.platforms === 2, '“Edouard” (Kalshi) and “Édouard” (Polymarket) matched to one candidate');
 const paEl = G.upsertEntity({ id: 'event:test-pa-gov', type: 'event', name: '2026 Pennsylvania gubernatorial election', depth: 'baseline', facts: [], attrs: { category: 'election', date: '2026-11-03', office: 'Governor', scope: 'state', status: 'results-pending', election: { contenders: [{ name: 'Josh Shapiro', party: 'Democratic Party' }, { name: 'Stacy Garrity', party: 'Republican Party' }] } }, sources: [] });
 G.setLiveRels('test-pa', [{ from: paEl.id, to: 'state:US-PA', type: 'affects' }]);
