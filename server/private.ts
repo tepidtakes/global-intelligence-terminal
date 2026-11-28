@@ -4,14 +4,14 @@ import express, { type Response } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { all, get, run, tx, now, uid, DATA_DIR } from './db.js';
-import { requireUser, type AuthedRequest } from './auth.js';
+import { requireUserFor, type AuthedRequest } from './auth.js';
 import { publish } from './live.js';
 import { getEntity, stub } from './graph.js';
 import { loadNote, saveNote, deleteNoteRow, findNoteByTitle } from './notes.js';
 import type { Catalyst, NoteHit, Position, PositionSummary, Transaction, Watchlist } from '../shared/types.js';
 
 export const priv = express.Router();
-priv.use(requireUser);
+priv.use(requireUserFor(priv));
 // A write to private data (a note saved, a watchlist changed, an alert read…): this account's other
 // open pages are told, so a second window or device shows it within seconds. Nobody else is.
 priv.use((req: AuthedRequest, res, next) => {

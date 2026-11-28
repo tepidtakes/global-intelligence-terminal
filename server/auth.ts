@@ -1,7 +1,7 @@
 // Email + password auth: scrypt hashes, random session tokens stored hashed,
 // httpOnly SameSite=Lax cookie. Every private route requires a session.
 import crypto from 'node:crypto';
-import type { Request, Response, NextFunction } from 'express';
+import type { Request, Response, NextFunction, Router } from 'express';
 import { get, run, now, uid } from './db.js';
 import { ALLOW_SIGNUP } from './config.js';
 
@@ -62,6 +62,18 @@ export function sessionMiddleware(req: AuthedRequest, res: Response, next: NextF
 export function requireUser(req: AuthedRequest, res: Response, next: NextFunction) {
   if (!req.userId) return res.status(401).json({ error: 'Sign in required' });
   next();
+}
+
+/** The first middleware of a router of private routes. Signed out, a request for one of its routes
+ *  answers 401; any other address leaves the router without reaching a private handler, so it gets
+ *  the API's 404, as it does for someone signed in, instead of a "sign in" for an address that does
+ *  not exist. Routes are matched the way Express matches them: path pattern, then method. */
+export function requireUserFor(router: Router) {
+  return (req: AuthedRequest, res: Response, next: NextFunction) => {
+    if (req.userId) return next();
+    const routed = router.stack.some((layer) => layer.route && layer.regexp.test(req.path) && (layer.route as any)._handles_method(req.method));
+    return routed ? requireUser(req, res, next) : next('router');
+  };
 }
 
 // Slow down password guessing: at most 10 failed logins per address+email per 15 minutes.

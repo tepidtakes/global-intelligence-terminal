@@ -176,5 +176,33 @@ if (process.platform === 'linux') {
   }
 }
 
+// Private routes (notes, vault…) and addresses that are no route at all, mounted the way
+// server/index.ts mounts them; a header stands in for the session cookie.
+{
+  const express = (await import('express')).default;
+  const { priv } = await import(pathToFileURL(path.resolve('server/private.ts')).href);
+  const { registerObsidianRoutes } = await import(pathToFileURL(path.resolve('server/obsidian.ts')).href);
+  registerObsidianRoutes(priv);
+  const app = express(); app.use(express.json());
+  app.use((req: any, _res: any, next: any) => { if (req.headers['x-user']) req.userId = String(req.headers['x-user']); next(); });
+  const api = express.Router();
+  api.get('/stats', (_req: any, res: any) => res.json({ ok: true }));
+  api.use(priv);
+  app.use('/api', api);
+  app.use('/api', (_req: any, res: any) => res.status(404).json({ error: 'Not found' }));
+  const server = app.listen(0, '127.0.0.1'); await new Promise((ok) => server.once('listening', ok));
+  const call = async (method: string, p: string, user?: string) => {
+    const r = await fetch(`http://127.0.0.1:${(server.address() as any).port}/api${p}`, { method, headers: user ? { 'x-user': user } : {} });
+    return `${r.status} ${(await r.json().catch(() => ({})))?.error || ''}`.trim();
+  };
+  const unknown = await Promise.all([call('GET', '/no-such-thing'), call('GET', '/stats/extra'), call('PATCH', '/notes'), call('GET', '/no-such-thing', 'u-check'), call('PATCH', '/notes', 'u-check')]);
+  check('an address that is no route answers 404 Not found, signed in or not', unknown.every((s) => s === '404 Not found'), unknown);
+  const guarded = await Promise.all([call('GET', '/notes'), call('GET', '/notes/abc'), call('POST', '/notes'), call('GET', '/obsidian')]);
+  check('signed out, a private route still answers 401 Sign in required', guarded.every((s) => s === '401 Sign in required'), guarded);
+  const open = await Promise.all([call('GET', '/notes', 'u-check'), call('GET', '/stats')]);
+  check('signed in, the private route answers; a public route answers anyone', open.every((s) => s === '200'), open);
+  server.close();
+}
+
 console.log(failed ? `\n${failed} check(s) failed` : '\nAll checks passed');
 process.exit(failed ? 1 : 0);
