@@ -115,7 +115,9 @@ colours and sizes; offline).
 
 The design follows how professional market terminals are operated (the study behind it is in
 [docs/TERMINAL_RESEARCH.md](docs/TERMINAL_RESEARCH.md)); the look and the names are this
-project's own.
+project's own. What such a terminal does that this product does not yet, which of those gaps fit
+its premise, and the order in which they are being closed, is in
+[docs/GAP_ANALYSIS.md](docs/GAP_ANALYSIS.md).
 
 - **Function codes.** Every screen has a short code: `DES` profile, `ECON` economy, `BUDG`
   budget, `GOV` government, `CAL` calendar, `TOP` top news, `NEWS`, `TRADE`, `SANC`, `WEB`

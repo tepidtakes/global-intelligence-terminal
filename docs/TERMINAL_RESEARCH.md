@@ -688,6 +688,9 @@ enjoy the pain" claim names no study [I24]).
 
 ## 4. Roadmap
 
+A later and wider study, with a build order that supersedes parts of this roadmap, is in
+[GAP_ANALYSIS.md](GAP_ANALYSIS.md).
+
 The larger ideas not built yet, in order of value for a macro and geopolitics reader. Ideas that
 make existing numbers more trustworthy and the calendar more informative come first, new analytical
 screens follow, and engineering that mainly saves work comes last.
