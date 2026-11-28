@@ -13,6 +13,7 @@ import { netFetch } from './net.js';
 import { cached, fetchJson, fetchText } from './cache.js';
 import { entities, getEntity } from './graph.js';
 import { usTreasuryCurve, minorUnitFactor } from './providers.js';
+import { gdpRanking } from './web/weights.js';
 
 const BROWSER_UA = { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' };
 /** Run fn over items with at most `limit` in flight. */
@@ -116,14 +117,28 @@ export function currencyUsers() {
   return m;
 }
 
+type CurrencyUser = { id: string; iso3: string; name: string; flag?: string; independent: boolean };
+/** The economy a currency's row links to: the country that issues it or, for a shared currency, the
+ *  largest economy using it (the euro is Germany's, as on the cross table). A sovereign state comes
+ *  before a territory, and a country that uses the currency alone before one that also has its own
+ *  (India issues the rupee; Bhutan uses it beside the ngultrum). Size is the share of world GDP from
+ *  the economy weights; when those cannot be loaded, the name decides. */
+export function currencyHome(countries: CurrencyUser[], shareOf: (iso3: string) => number | undefined) {
+  const used = (c: CurrencyUser) => (getEntity(c.id)?.attrs?.currencies as unknown[] | undefined)?.length ?? 1;
+  return [...countries].sort((a, b) => Number(b.independent) - Number(a.independent) || used(a) - used(b) || (shareOf(b.iso3) ?? -1) - (shareOf(a.iso3) ?? -1) || a.name.localeCompare(b.name))[0];
+}
+
 export async function fxBoard() {
   const users = currencyUsers();
-  const codes = [...users.keys()].filter((c) => c !== 'USD' && users.get(c)!.countries.some((x) => x.independent)).sort();
-  const r = await spark(codes.map((c) => `${c}=X`), '1y', '1d');
+  // Every currency in the country data but the dollar, territories' own included (the Hong Kong and
+  // New Taiwan dollars, the pataca): one that cannot be quoted is listed as unavailable, never left out.
+  const codes = [...users.keys()].filter((c) => c !== 'USD').sort();
+  const [r, ranked] = await Promise.all([spark(codes.map((c) => `${c}=X`), '1y', '1d'), gdpRanking()]);
+  const share = new Map(ranked.map((x) => [x.iso3, x.share]));
   const rows = codes.map((code) => {
     const s = r.data[`${code}=X`];
     const u = users.get(code)!;
-    const main = u.countries[0];
+    const main = currencyHome(u.countries, (iso3) => share.get(iso3));
     const region = FX_MAJORS.includes(code) ? 'Major currencies' : (getEntity(main.id)?.attrs?.region as string) || 'Other';
     if (!s) return { code, name: u.name, region, countries: u.countries.length, country: main, unavailable: true };
     const staleQuote = isStale(s);

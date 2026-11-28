@@ -8,6 +8,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 
 process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-monitors-check-'));
+globalThis.fetch = (async (u: any) => { throw new Error(`network call in an offline check: ${u}`); }) as any;
 const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
 const seed = (key: string, payload: unknown) => {
   const dir = path.join(process.env.TERMINAL_DATA_DIR!, 'cache'); fs.mkdirSync(dir, { recursive: true });
@@ -74,7 +75,7 @@ ok(near(t[1][0].d1, (1 / 0.9 / (1 / 0.91) - 1) * 100) && t[1][0].d1 > 0, 'the da
 ok(t[3][0].d1 === undefined && t[0][3].d1 === undefined && t[1][2].d1 !== undefined, 'no change where yesterday’s rate is unknown');
 
 const users = M.currencyUsers();
-const fxCodes = [...users.keys()].filter((c: string) => c !== 'USD' && users.get(c).countries.some((x: any) => x.independent)).sort();
+const fxCodes = [...users.keys()].filter((c: string) => c !== 'USD').sort();
 const RATE: Record<string, number> = { EUR: 0.92, CNY: 7.1, JPY: 152, GBP: 0.79, INR: 84, BRL: 5.6, CAD: 1.38, KRW: 1390, SAR: 3.75, RUB: 95, ZAR: 18 };
 seedSpark(fxCodes.map((c: string) => `${c}=X`), (s) => { const c = s.slice(0, 3); return RATE[c] ? series(s, RATE[c] * 1.02, RATE[c]) : null; });
 const mx = await B.fxMatrix();
@@ -87,6 +88,24 @@ ok(mx.cells[eu][0].d1 !== undefined && Math.abs(mx.cells[eu][0].d1) < 1, 'and ca
 // A currency's row carries the economy it was chosen for, not the first user of it in alphabetical order.
 const row = (code: string) => mx.currencies.find((c: any) => c.code === code)?.country?.id;
 ok(row('EUR') === 'country:DEU' && row('INR') === 'country:IND' && row('USD') === 'country:USA', 'each currency’s row is the economy it was chosen for (the euro is Germany’s here, the rupee India’s)', mx.currencies.map((c: any) => `${c.code} ${c.country?.id}`));
+
+// ───────────────────────── Currency board ─────────────────────────
+console.log('Currency board');
+// Sizes for the economies that share a currency with a smaller or alphabetically earlier one.
+W.setSharesForTest({ year: '2026', source: 'test', at: new Date().toISOString(), byIso3: { USA: 25, CHN: 18, DEU: 4.5, JPN: 4.2, IND: 4, GBR: 3.4, FRA: 3.1, BRA: 2.2, RUS: 2.1, ITA: 2.2, CAN: 2.1, KOR: 1.7, SAU: 1.1, CHE: 0.9, ZAF: 0.4, CIV: 0.08, ZWE: 0.05, BWA: 0.02 } });
+const fb = await M.fxBoard();
+const home = (code: string) => fb.rows.find((r: any) => r.code === code)?.country?.iso3;
+ok(home('EUR') === 'DEU' && home('CHF') === 'CHE' && home('XOF') === 'CIV', 'a shared currency links to the largest economy using it, not the first by name (the euro is Germany’s, not Andorra’s; the franc Switzerland’s, not Liechtenstein’s)', ['EUR', 'CHF', 'XOF'].map((c) => `${c} ${home(c)}`));
+ok(home('INR') === 'IND' && home('ZAR') === 'ZAF' && home('SGD') === 'SGP' && home('BWP') === 'BWA', 'the issuer comes before a country that uses the currency beside its own (the rupee is India’s, not Bhutan’s; the pula Botswana’s, though Zimbabwe’s economy is larger)', ['INR', 'ZAR', 'SGD', 'BWP'].map((c) => `${c} ${home(c)}`));
+const listed = new Set(fb.rows.map((r: any) => r.code));
+const inData = [...users.keys()].filter((c: string) => c !== 'USD');
+ok(inData.every((c: string) => listed.has(c)) && !listed.has('USD'), 'every currency in the country data is listed (the dollar, the base, is the only one left out)', inData.filter((c: string) => !listed.has(c)));
+const hkd = fb.rows.find((r: any) => r.code === 'HKD'), twd = fb.rows.find((r: any) => r.code === 'TWD');
+ok(hkd?.region === 'Major currencies' && hkd.country.id === 'country:HKG' && twd?.country.id === 'country:TWN', 'the Hong Kong and New Taiwan dollars are on the board, under Hong Kong and Taiwan', [hkd?.country?.id, hkd?.region, twd?.country?.id]);
+ok(hkd?.unavailable && twd?.unavailable && hkd.perUsd === undefined, 'a currency with no quote is listed as unavailable, not hidden and not given a rate', [hkd, twd].map((r: any) => r && { code: r.code, unavailable: r.unavailable, perUsd: r.perUsd }));
+const mx2 = await B.fxMatrix();
+const differ = mx2.currencies.filter((c: any) => c.code !== 'USD' && c.country?.id !== fb.rows.find((r: any) => r.code === c.code)?.country?.id);
+ok(mx2.currencies.length >= 8 && !differ.length, 'each currency on the cross table links to the same economy on the board', differ.map((c: any) => `${c.code}: table ${c.country?.id}, board ${fb.rows.find((r: any) => r.code === c.code)?.country?.id}`));
 
 // ───────────────────────── Export ─────────────────────────
 console.log('Export of tables');
