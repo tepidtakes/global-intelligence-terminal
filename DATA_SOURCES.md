@@ -29,6 +29,10 @@ Missing values are shown as "—" or "no data", never as 0.
 | 10-year government bond yields | Daily: US Treasury, Bank of Canada, Japan MOF, Bank of England (par yields). Monthly: ECB convergence yields (all EU members), OECD via FRED (others) | 6–24 h | Free with attribution / OECD terms |
 | Daily yield curves | US Treasury · European Central Bank · Bank of England · Japan Ministry of Finance · Bank of Canada | 6 h | Public / free with attribution |
 | Earthquakes on the map (magnitude 4.5+, past 7 days) | U.S. Geological Survey real-time GeoJSON feed. The feed changes every minute; recent magnitudes and locations are automatic solutions and are revised, and each dot says whether a seismologist has reviewed it. The impact alert is USGS PAGER's estimate of losses; the "ocean event" flag only says the quake was large and at sea, not that a tsunami happened. | 10 min | Public domain |
+| Travel advice — United States (WARN, map layer, profiles) | U.S. Department of State travel advisories API: each advisory's level (1–4) and words, its date, and any higher level it states for some areas. The country is read from each advisory's address: its Category field holds the State Department's own codes, not ISO (DA is Denmark, CH China). | 6 h | Public domain |
+| Travel advice — Canada | Government of Canada travel advice and advisories (open data): the risk level, whether regional advisories apply (their levels are not in the feed), the date and what changed. | 6 h | Open Government Licence – Canada |
+| Travel advice — United Kingdom | FCDO foreign travel advice through the GOV.UK Content API: the index lists every country with its last update, and a country's document (its alert status) is read again only when that time changed. | 6 h (index); a country only when it changed | Open Government Licence v3.0 |
+| Travel advice — Germany (off unless `TRAVEL_ADVICE_GERMANY=1`) | Auswärtiges Amt open-data interface: its travel warning (Reisewarnung) and partial travel warning (Teilreisewarnung) flags, shown in German with an English gloss. | 6 h | The Office's terms: each user writes to it and accepts them first; shown complete, current and marked as the Office's |
 | Fed projections (FOMC medians) | Federal Reserve, via FRED | 24 h | Public domain |
 | Company financials (US filers) | SEC EDGAR | 24 h | Public domain |
 | Share prices, FX, commodity futures, fed funds futures | Yahoo Finance (unofficial endpoints) | 5–15 min | **Personal use only** — see below |
@@ -277,6 +281,39 @@ years old. Central-government debt (World Bank) and general-government debt (IMF
 as such — they measure different things and are no longer both called "Govt debt".
 
 ## How the live updating works
+## Travel advice
+
+What the US State Department, Global Affairs Canada and the UK Foreign, Commonwealth & Development
+Office advise their own citizens about travel to each country (`WARN`, the map layer **Travel
+advice**, and the *Travel advice* card on country profiles), read every six hours. Each government's
+advice is shown in its own words and on its own scale, with its own date: the last time it updated
+its advice for that country, which is often a small edit rather than a change of level. Where a
+government advises more strongly for some regions than for the whole country, the country is marked
+**parts of the country** (Canada's regional-advisory flag, without levels; the UK's alert statuses
+for parts; the levels the US states for some areas, read from the text of its advisory).
+
+The levels are **never merged into one number**. The map and the WARN page show the *highest of the
+governments' advice* in four steps that group their wording (US Level 4, Canada's "Avoid all
+travel" and the UK's "against all travel" are one step, and so on). That grouping is the
+terminal's own and is labelled as such: advice reflects each government's interests, its citizens
+and how much consular help it can give, and is not an objective measure of risk.
+
+The UK publishes one document per country; the terminal reads GOV.UK's index (one request, with
+every country's last update) and fetches a country's document only when its update time changed —
+all of them once on the first run, then a handful a day. When a government's level for a country
+changes between two checks, the change enters the alerts feed (kind *Travel advice changes*;
+importance 8 against all travel, 7 reconsider or only essential travel, 6 against all travel to
+parts, 5 increased caution or regional advice, 4 otherwise). The first check is a silent baseline,
+so the terminal only knows of changes from the day it started watching.
+
+Germany's Federal Foreign Office answers without a key, but its open-data terms ask each user to
+write to it (www.diplo.de/kontakt), say where the data is shown and confirm that they accept the
+terms; they also require its information to be shown complete and current. The terminal therefore
+leaves Germany out unless `TRAVEL_ADVICE_GERMANY=1` is set, and then shows only its flags, in German
+with a gloss, linked to its full advice. Gaps: a government does not advise on its own country; the
+US "French West Indies" page is not matched to a country (its islands have their own advisories);
+Canada's open data does not give its regional levels.
+
 
 ```
   You open a page or map layer

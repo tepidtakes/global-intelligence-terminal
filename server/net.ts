@@ -25,6 +25,7 @@ const POLICIES: Record<string, Partial<HostPolicy>> = {
   'api.census.gov': { concurrency: 2 }, 'www.federalregister.gov': { concurrency: 2 },
   'api.worldbank.org': { concurrency: 4 }, 'www.imf.org': { concurrency: 3 },
   'query1.finance.yahoo.com': { concurrency: 4 }, 'query2.finance.yahoo.com': { concurrency: 4 },
+  'www.gov.uk': { concurrency: 2, minGapMs: 250 },
 };
 
 interface Gate {

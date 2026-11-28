@@ -60,6 +60,9 @@ export const LAYERS: LayerDef[] = [
   // Security
   { id: 'conflicts', label: 'Armed conflicts', group: 'security', live: true, hint: 'Where fighting is taking place, shaded by the deadliest conflict on each country’s territory.', keywords: 'war fighting military',
     color: { kind: 'categories', colors: { 'major-war': ['#7a1410', '#ff6a55'], 'minor-war': ['#c8312d', '#b23a28'], conflict: ['#ec835a', '#7a3a24'], skirmish: ['#f6c39f', '#4a2f26'] } } },
+  { id: 'travel', label: 'Travel advice', group: 'security', live: true, hint: 'What the US, Canadian and UK governments advise their own citizens about travel to each country (and Germany’s, if switched on). The colour is the highest of the governments’ advice; hover for each government’s own words.', keywords: 'travel advisory advisories warning warnings reisewarnung state department fcdo foreign office consular embassy safety do not travel',
+    variants: [{ id: 'travel', label: 'Whole country' }, { id: 'travel:parts', label: 'Any part' }, { id: 'travel:changes', label: 'Changed (30 days)' }],
+    color: { kind: 'categories', colors: { all: ['#7f1710', '#ff7a63'], essential: ['#d9542e', '#d0603a'], caution: ['#f0b54a', '#8c6a1f'], normal: ['#cfe8d6', '#2f5a44'], raised: ['#c8312d', '#ff6a55'], lowered: ['#2a78d6', '#6fb3ff'] } } },
   // Economy & people
   { id: 'wb:NY.GDP.PCAP.CD', label: 'GDP per capita', group: 'economy', yearable: true, hint: 'Income per person. Green = richer, red = poorer.', keywords: 'income wealth living standard',
     variants: [{ id: 'wb:NY.GDP.PCAP.CD', label: 'US$' }, { id: 'wb:NY.GDP.PCAP.PP.CD', label: 'PPP' }], color: { kind: 'better', dir: 'high' } },

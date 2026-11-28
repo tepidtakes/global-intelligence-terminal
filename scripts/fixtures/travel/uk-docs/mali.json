@@ -1,0 +1,38 @@
+{
+ "base_path": "/foreign-travel-advice/mali",
+ "content_id": "19793ecb-fdaf-4b00-a3b8-bab6805c5205",
+ "description": "FCDO travel advice for Mali. Includes safety and security, insurance, entry requirements and legal differences.  ",
+ "document_type": "travel_advice",
+ "first_published_at": "2013-03-20T00:00:00+00:00",
+ "locale": "en",
+ "public_updated_at": "2026-07-10T14:24:11+01:00",
+ "schema_name": "travel_advice",
+ "title": "Mali travel advice",
+ "updated_at": "2026-11-26T13:24:03+00:00",
+ "details": {
+  "alert_status": [
+   "avoid_all_travel_to_whole_country"
+  ],
+  "change_description": "Updated information about recent terrorist attacks in Mali (‘Safety and security’ page). ",
+  "change_history": [
+   {
+    "note": "Updated information about recent terrorist attacks in Mali (‘Safety and security’ page). ",
+    "public_timestamp": "2026-07-10T13:24:11Z"
+   },
+   {
+    "note": "Updated information about recent terrorist attacks in Mali (‘Safety and security’ page). ",
+    "public_timestamp": "2026-06-10T11:00:11Z"
+   }
+  ],
+  "country": {
+   "name": "Mali",
+   "slug": "mali",
+   "synonyms": [
+    "Sahel",
+    "Bamako"
+   ]
+  },
+  "reviewed_at": "2026-07-10T13:24:11Z",
+  "updated_at": "2026-10-07T10:21:12Z"
+ }
+}

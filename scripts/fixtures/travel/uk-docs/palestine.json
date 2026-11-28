@@ -1,0 +1,36 @@
+{
+ "base_path": "/foreign-travel-advice/palestine",
+ "content_id": "1db59f95-ea74-4cb0-b5c3-9b0724001e17",
+ "description": "",
+ "document_type": "travel_advice",
+ "first_published_at": "2013-05-21T11:42:53+01:00",
+ "locale": "en",
+ "public_updated_at": "2026-11-18T16:32:19+00:00",
+ "schema_name": "travel_advice",
+ "title": "Palestine travel advice",
+ "updated_at": "2026-11-26T13:24:29+00:00",
+ "details": {
+  "alert_status": [
+   "avoid_all_travel_to_parts",
+   "avoid_all_but_essential_travel_to_parts"
+  ],
+  "change_description": "Updated information about regional tensions (‘Warnings and insurance’ page).",
+  "change_history": [
+   {
+    "note": "Updated information about regional tensions (‘Warnings and insurance’ page).",
+    "public_timestamp": "2026-11-18T16:32:19Z"
+   },
+   {
+    "note": "Updated information about Regional tensions (‘Warnings and insurance’ page)  ",
+    "public_timestamp": "2026-10-27T16:06:13Z"
+   }
+  ],
+  "country": {
+   "name": "Palestine",
+   "slug": "palestine",
+   "synonyms": []
+  },
+  "reviewed_at": "2026-11-18T16:32:19Z",
+  "updated_at": "2026-11-18T16:32:19Z"
+ }
+}

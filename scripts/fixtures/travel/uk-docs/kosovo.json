@@ -1,0 +1,33 @@
+{
+ "base_path": "/foreign-travel-advice/kosovo",
+ "content_id": "261a33bd-bf2f-401e-b5e1-31d0b085f4ae",
+ "description": "FCDO travel advice for Kosovo. Includes safety and security, insurance, entry requirements and legal differences. \r\n",
+ "document_type": "travel_advice",
+ "first_published_at": "2013-03-13T00:00:00+00:00",
+ "locale": "en",
+ "public_updated_at": "2026-09-23T12:48:46+01:00",
+ "schema_name": "travel_advice",
+ "title": "Kosovo travel advice",
+ "updated_at": "2026-11-26T13:25:24+00:00",
+ "details": {
+  "alert_status": [],
+  "change_description": "Updated information about large gatherings in Pristina and other urban areas of Kosovo (‘Warnings and insurance’ page). ",
+  "change_history": [
+   {
+    "note": "Updated information about large gatherings in Pristina and other urban areas of Kosovo (‘Warnings and insurance’ page). ",
+    "public_timestamp": "2026-09-23T11:48:46Z"
+   },
+   {
+    "note": "Updated information about large public gatherings in Pristina and other urban centres that may cause travel disruption (‘Warnings and insurance’ page).\r\n\r\n",
+    "public_timestamp": "2026-09-17T15:32:21Z"
+   }
+  ],
+  "country": {
+   "name": "Kosovo",
+   "slug": "kosovo",
+   "synonyms": []
+  },
+  "reviewed_at": "2026-09-23T11:48:46Z",
+  "updated_at": "2026-11-25T10:18:06Z"
+ }
+}

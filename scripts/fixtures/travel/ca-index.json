@@ -1,0 +1,490 @@
+{
+ "metadata": {
+  "generated": {
+   "timestamp": 1795813218,
+   "date": "2026-11-27 16:00:18"
+  }
+ },
+ "data": {
+  "ML": {
+   "country-id": 173000,
+   "country-iso": "ML",
+   "country-eng": "Mali",
+   "country-fra": "Mali",
+   "advisory-state": 3,
+   "date-published": {
+    "timestamp": 1791555305,
+    "date": "2026-10-09 10:15:05",
+    "asp": "2026-10-09T10:15:05.2442522-04:00"
+   },
+   "has-advisory-warning": 1,
+   "has-regional-advisory": 0,
+   "has-content": 1,
+   "recent-updates-type": "Regular text update",
+   "eng": {
+    "name": "Mali",
+    "url-slug": "mali",
+    "friendly-date": "October 9, 2026 10:15 EDT",
+    "advisory-text": "Avoid all travel",
+    "recent-updates": "Natural disasters and climate section – added information on El Niño"
+   },
+   "fra": {
+    "name": "Mali",
+    "url-slug": "mali",
+    "friendly-date": "9 octobre 2026 10:15 HAE",
+    "advisory-text": "Éviter tout voyage",
+    "recent-updates": "Section Catastrophes naturelles et climat – ajout d’information sur El Niño"
+   }
+  },
+  "CO": {
+   "country-id": 60000,
+   "country-iso": "CO",
+   "country-eng": "Colombia",
+   "country-fra": "Colombie",
+   "advisory-state": 1,
+   "date-published": {
+    "timestamp": 1793633565,
+    "date": "2026-11-02 10:32:45",
+    "asp": "2026-11-02T10:32:45.220000-05:00"
+   },
+   "has-advisory-warning": 0,
+   "has-regional-advisory": 1,
+   "has-content": 1,
+   "recent-updates-type": "Regular text update",
+   "eng": {
+    "name": "Colombia",
+    "url-slug": "colombia",
+    "friendly-date": "November 2, 2026 10:32 EST",
+    "advisory-text": "Exercise a high degree of caution (with regional advisories)",
+    "recent-updates": "The Health section was updated - travel health information (Public Health Agency of Canada)"
+   },
+   "fra": {
+    "name": "Colombie",
+    "url-slug": "colombie",
+    "friendly-date": "2 novembre 2026 10:32 HNE",
+    "advisory-text": "Faire preuve d’une grande prudence (avec avertissements régionaux)",
+    "recent-updates": "La section Santé a été mise à jour - renseignements de santé aux voyageurs (Agence de la santé publique du Canada)"
+   }
+  },
+  "CN": {
+   "country-id": 55000,
+   "country-iso": "CN",
+   "country-eng": "China",
+   "country-fra": "Chine",
+   "advisory-state": 1,
+   "date-published": {
+    "timestamp": 1795522833,
+    "date": "2026-11-24 07:20:33",
+    "asp": "2026-11-24T07:20:33.880524-05:00"
+   },
+   "has-advisory-warning": 0,
+   "has-regional-advisory": 1,
+   "has-content": 1,
+   "recent-updates-type": "Regional advisory modified",
+   "eng": {
+    "name": "China",
+    "url-slug": "china",
+    "friendly-date": "November 24, 2026 07:20 EST",
+    "advisory-text": "Exercise a high degree of caution (with regional advisories)",
+    "recent-updates": "Risk level section – avoid non-essential travel to parts of Gyirong County; Natural disasters and climate section – updated information on severe flash flooding and mudslides in the China-Nepal border area"
+   },
+   "fra": {
+    "name": "Chine",
+    "url-slug": "chine",
+    "friendly-date": "24 novembre 2026 07:20 HNE",
+    "advisory-text": "Faire preuve d’une grande prudence (avec avertissements régionaux)",
+    "recent-updates": "Section Niveau de risque – évitez tout voyage non essentiel dans certaines portions du comté de Gyirong; Section Catastrophes naturelles et climat – mise à jour de l’info sur des graves crues soudaines et coulées de boue dans la région frontalière entre la Chine et le Népal"
+   }
+  },
+  "MX": {
+   "country-id": 184000,
+   "country-iso": "MX",
+   "country-eng": "Mexico",
+   "country-fra": "Mexique",
+   "advisory-state": 1,
+   "date-published": {
+    "timestamp": 1795035916,
+    "date": "2026-11-18 16:05:16",
+    "asp": "2026-11-18T16:05:16.8362737-05:00"
+   },
+   "has-advisory-warning": 0,
+   "has-regional-advisory": 1,
+   "has-content": 1,
+   "recent-updates-type": "Editorial change",
+   "eng": {
+    "name": "Mexico",
+    "url-slug": "mexico",
+    "friendly-date": "November 18, 2026 16:05 EST",
+    "advisory-text": "Exercise a high degree of caution (with regional advisories)",
+    "recent-updates": "Editorial change."
+   },
+   "fra": {
+    "name": "Mexique",
+    "url-slug": "mexique",
+    "friendly-date": "18 novembre 2026 16:05 HNE",
+    "advisory-text": "Faire preuve d’une grande prudence (avec avertissements régionaux)",
+    "recent-updates": "Changement mineur."
+   }
+  },
+  "DK": {
+   "country-id": 73000,
+   "country-iso": "DK",
+   "country-eng": "Denmark",
+   "country-fra": "Danemark",
+   "advisory-state": 1,
+   "date-published": {
+    "timestamp": 1791882415,
+    "date": "2026-10-13 05:06:55",
+    "asp": "2026-10-13T05:06:55.4047575-04:00"
+   },
+   "has-advisory-warning": 0,
+   "has-regional-advisory": 0,
+   "has-content": 1,
+   "recent-updates-type": "Regular text update",
+   "eng": {
+    "name": "Denmark",
+    "url-slug": "denmark",
+    "friendly-date": "October 13, 2026 05:06 EDT",
+    "advisory-text": "Exercise a high degree of caution",
+    "recent-updates": "Laws and culture section – updated information on covering your face in public places"
+   },
+   "fra": {
+    "name": "Danemark",
+    "url-slug": "danemark",
+    "friendly-date": "13 octobre 2026 05:06 HAE",
+    "advisory-text": "Faire preuve d’une grande prudence",
+    "recent-updates": "Section lois et coutumes – mise à jour de l’information sur la couverture du visage dans les lieux publics"
+   }
+  },
+  "GB": {
+   "country-id": 307000,
+   "country-iso": "GB",
+   "country-eng": "United Kingdom",
+   "country-fra": "Royaume-Uni",
+   "advisory-state": 1,
+   "date-published": {
+    "timestamp": 1795530674,
+    "date": "2026-11-24 09:31:14",
+    "asp": "2026-11-24T09:31:14.8448008-05:00"
+   },
+   "has-advisory-warning": 0,
+   "has-regional-advisory": 0,
+   "has-content": 1,
+   "recent-updates-type": "Editorial change",
+   "eng": {
+    "name": "United Kingdom",
+    "url-slug": "united-kingdom",
+    "friendly-date": "November 24, 2026 09:31 EST",
+    "advisory-text": "Exercise a high degree of caution",
+    "recent-updates": "Editorial change"
+   },
+   "fra": {
+    "name": "Royaume-Uni",
+    "url-slug": "royaume-uni",
+    "friendly-date": "24 novembre 2026 09:31 HNE",
+    "advisory-text": "Faire preuve d’une grande prudence",
+    "recent-updates": "Changement mineur"
+   }
+  },
+  "US": {
+   "country-id": 308000,
+   "country-iso": "US",
+   "country-eng": "United States",
+   "country-fra": "États-Unis",
+   "advisory-state": 0,
+   "date-published": {
+    "timestamp": 1795811714,
+    "date": "2026-11-27 15:35:14",
+    "asp": "2026-11-27T15:35:14.2531367-05:00"
+   },
+   "has-advisory-warning": 0,
+   "has-regional-advisory": 0,
+   "has-content": 1,
+   "recent-updates-type": "Regular text update",
+   "eng": {
+    "name": "United States",
+    "url-slug": "united-states",
+    "friendly-date": "November 27, 2026 15:35 EST",
+    "advisory-text": "Exercise normal security precautions",
+    "recent-updates": "Laws and culture section – added information on cashing and depositing Canadian cheques"
+   },
+   "fra": {
+    "name": "États-Unis",
+    "url-slug": "etats-unis",
+    "friendly-date": "27 novembre 2026 15:35 HNE",
+    "advisory-text": "Prendre des mesures de sécurité normales",
+    "recent-updates": "Section Lois et coutumes – ajout d’information sur l’encaissement et le dépôt de chèques canadiens"
+   }
+  },
+  "IL": {
+   "country-id": 135000,
+   "country-iso": "IL",
+   "country-eng": "Israel and Palestine",
+   "country-fra": "Israël et la Palestine",
+   "advisory-state": 2,
+   "date-published": {
+    "timestamp": 1795090147,
+    "date": "2026-11-19 07:09:07",
+    "asp": "2026-11-19T07:09:07.0115373-05:00"
+   },
+   "has-advisory-warning": 1,
+   "has-regional-advisory": 1,
+   "has-content": 1,
+   "recent-updates-type": "Editorial change",
+   "eng": {
+    "name": "Israel and Palestine",
+    "url-slug": "israel-and-palestine",
+    "friendly-date": "November 19, 2026 07:09 EST",
+    "advisory-text": "Avoid non-essential travel (with regional advisories)",
+    "recent-updates": "Health – editorial change"
+   },
+   "fra": {
+    "name": "Israël et la Palestine",
+    "url-slug": "israel-et-palestine",
+    "friendly-date": "19 novembre 2026 07:09 HNE",
+    "advisory-text": "Éviter tout voyage non-essentiel (avec avertissements régionaux)",
+    "recent-updates": "Santé – changement mineur"
+   }
+  },
+  "XK": {
+   "country-id": 154000,
+   "country-iso": "XK",
+   "country-eng": "Kosovo",
+   "country-fra": "Kosovo",
+   "advisory-state": 0,
+   "date-published": {
+    "timestamp": 1790254414,
+    "date": "2026-09-24 08:53:34",
+    "asp": "2026-09-24T08:53:34.4761779-04:00"
+   },
+   "has-advisory-warning": 0,
+   "has-regional-advisory": 1,
+   "has-content": 1,
+   "recent-updates-type": "Editorial change",
+   "eng": {
+    "name": "Kosovo",
+    "url-slug": "kosovo",
+    "friendly-date": "September 24, 2026 08:53 EDT",
+    "advisory-text": "Exercise normal security precautions (with regional advisories)",
+    "recent-updates": "Health – editorial change"
+   },
+   "fra": {
+    "name": "Kosovo",
+    "url-slug": "kosovo",
+    "friendly-date": "24 septembre 2026 08:53 HAE",
+    "advisory-text": "Prendre des mesures de sécurité normales (avec avertissements régionaux)",
+    "recent-updates": "Santé – changement mineur"
+   }
+  },
+  "PT": {
+   "country-id": 242000,
+   "country-iso": "PT",
+   "country-eng": "Portugal",
+   "country-fra": "Portugal",
+   "advisory-state": 0,
+   "date-published": {
+    "timestamp": 1794584551,
+    "date": "2026-11-13 10:42:31",
+    "asp": "2026-11-13T10:42:31.3458303-05:00"
+   },
+   "has-advisory-warning": 0,
+   "has-regional-advisory": 0,
+   "has-content": 1,
+   "recent-updates-type": "Editorial change",
+   "eng": {
+    "name": "Portugal",
+    "url-slug": "portugal",
+    "friendly-date": "November 13, 2026 10:42 EST",
+    "advisory-text": "Exercise normal security precautions",
+    "recent-updates": "Editorial change"
+   },
+   "fra": {
+    "name": "Portugal",
+    "url-slug": "portugal",
+    "friendly-date": "13 novembre 2026 10:42 HNE",
+    "advisory-text": "Prendre des mesures de sécurité normales",
+    "recent-updates": "Changement mineur"
+   }
+  },
+  "PT-20": {
+   "country-id": 900,
+   "country-iso": "PT-20",
+   "country-eng": "Azores",
+   "country-fra": "Açores",
+   "advisory-state": 0,
+   "date-published": {
+    "timestamp": 1794584290,
+    "date": "2026-11-13 10:38:10",
+    "asp": "2026-11-13T10:38:10.3830342-05:00"
+   },
+   "has-advisory-warning": 0,
+   "has-regional-advisory": 0,
+   "has-content": 1,
+   "recent-updates-type": "Editorial change",
+   "eng": {
+    "name": "Azores",
+    "url-slug": "azores",
+    "friendly-date": "November 13, 2026 10:38 EST",
+    "advisory-text": "Exercise normal security precautions",
+    "recent-updates": "Editorial change"
+   },
+   "fra": {
+    "name": "Açores",
+    "url-slug": "acores",
+    "friendly-date": "13 novembre 2026 10:38 HNE",
+    "advisory-text": "Prendre des mesures de sécurité normales",
+    "recent-updates": "Changement mineur"
+   }
+  },
+  "ES": {
+   "country-id": 274000,
+   "country-iso": "ES",
+   "country-eng": "Spain",
+   "country-fra": "Espagne",
+   "advisory-state": 1,
+   "date-published": {
+    "timestamp": 1793721929,
+    "date": "2026-11-03 11:05:29",
+    "asp": "2026-11-03T11:05:29.7933579-05:00"
+   },
+   "has-advisory-warning": 0,
+   "has-regional-advisory": 0,
+   "has-content": 1,
+   "recent-updates-type": "Regular text update",
+   "eng": {
+    "name": "Spain",
+    "url-slug": "spain",
+    "friendly-date": "November 3, 2026 11:05 EST",
+    "advisory-text": "Exercise a high degree of caution",
+    "recent-updates": "Safety and security section – removed information on urban unrest"
+   },
+   "fra": {
+    "name": "Espagne",
+    "url-slug": "espagne",
+    "friendly-date": "3 novembre 2026 11:05 HNE",
+    "advisory-text": "Faire preuve d’une grande prudence",
+    "recent-updates": "Section Sécurité – retrait de l’information sur les troubles urbains"
+   }
+  },
+  "IC": {
+   "country-id": 348027,
+   "country-iso": "IC",
+   "country-eng": "Canary Islands",
+   "country-fra": "Îles Canaries",
+   "advisory-state": 0,
+   "date-published": {
+    "timestamp": 1790254415,
+    "date": "2026-09-24 08:53:35",
+    "asp": "2026-09-24T08:53:35.9698614-04:00"
+   },
+   "has-advisory-warning": 0,
+   "has-regional-advisory": 0,
+   "has-content": 1,
+   "recent-updates-type": "Editorial change",
+   "eng": {
+    "name": "Canary Islands",
+    "url-slug": "canary-islands",
+    "friendly-date": "September 24, 2026 08:53 EDT",
+    "advisory-text": "Exercise normal security precautions",
+    "recent-updates": "Health – editorial change"
+   },
+   "fra": {
+    "name": "Îles Canaries",
+    "url-slug": "iles-canaries",
+    "friendly-date": "24 septembre 2026 08:53 HAE",
+    "advisory-text": "Prendre des mesures de sécurité normales",
+    "recent-updates": "Santé – changement mineur"
+   }
+  },
+  "TH": {
+   "country-id": 290000,
+   "country-iso": "TH",
+   "country-eng": "Thailand",
+   "country-fra": "Thaïlande",
+   "advisory-state": 1,
+   "date-published": {
+    "timestamp": 1791923441,
+    "date": "2026-10-13 16:30:41",
+    "asp": "2026-10-13T16:30:41.7863727-04:00"
+   },
+   "has-advisory-warning": 0,
+   "has-regional-advisory": 1,
+   "has-content": 1,
+   "recent-updates-type": "Regular text update",
+   "eng": {
+    "name": "Thailand",
+    "url-slug": "thailand",
+    "friendly-date": "October 13, 2026 16:30 EDT",
+    "advisory-text": "Exercise a high degree of caution (with regional advisories)",
+    "recent-updates": "Natural disasters and climate section – added information on El Niño"
+   },
+   "fra": {
+    "name": "Thaïlande",
+    "url-slug": "thailande",
+    "friendly-date": "13 octobre 2026 16:30 HAE",
+    "advisory-text": "Faire preuve d’une grande prudence (avec avertissements régionaux)",
+    "recent-updates": "Section Catastrophes naturelles et climat – ajout d'information sur El Niño"
+   }
+  },
+  "UA": {
+   "country-id": 305000,
+   "country-iso": "UA",
+   "country-eng": "Ukraine",
+   "country-fra": "Ukraine",
+   "advisory-state": 3,
+   "date-published": {
+    "timestamp": 1795090386,
+    "date": "2026-11-19 07:13:06",
+    "asp": "2026-11-19T07:13:06.9439244-05:00"
+   },
+   "has-advisory-warning": 1,
+   "has-regional-advisory": 0,
+   "has-content": 1,
+   "recent-updates-type": "Editorial change",
+   "eng": {
+    "name": "Ukraine",
+    "url-slug": "ukraine",
+    "friendly-date": "November 19, 2026 07:13 EST",
+    "advisory-text": "Avoid all travel",
+    "recent-updates": "Minor update"
+   },
+   "fra": {
+    "name": "Ukraine",
+    "url-slug": "ukraine",
+    "friendly-date": "19 novembre 2026 07:13 HNE",
+    "advisory-text": "Éviter tout voyage",
+    "recent-updates": "Mise à jour mineure"
+   }
+  },
+  "ZZ": {
+   "country-id": 73000,
+   "country-iso": "ZZ",
+   "country-eng": "Denmark",
+   "country-fra": "Danemark",
+   "advisory-state": 9,
+   "date-published": {
+    "timestamp": 1791882415,
+    "date": "2026-10-13 05:06:55",
+    "asp": "2026-10-13T05:06:55.4047575-04:00"
+   },
+   "has-advisory-warning": 0,
+   "has-regional-advisory": 0,
+   "has-content": 1,
+   "recent-updates-type": "Regular text update",
+   "eng": {
+    "name": "Malformed test record",
+    "url-slug": "denmark",
+    "friendly-date": "October 13, 2026 05:06 EDT",
+    "advisory-text": "Exercise a high degree of caution",
+    "recent-updates": "Laws and culture section – updated information on covering your face in public places"
+   },
+   "fra": {
+    "name": "Danemark",
+    "url-slug": "danemark",
+    "friendly-date": "13 octobre 2026 05:06 HAE",
+    "advisory-text": "Faire preuve d’une grande prudence",
+    "recent-updates": "Section lois et coutumes – mise à jour de l’information sur la couverture du visage dans les lieux publics"
+   }
+  }
+ }
+}
