@@ -1,0 +1,59 @@
+/* Shipping page (LANE) and the profile's "Ports and shipping" card. Colours come from the theme
+   tokens; the alert squares carry GDACS's colours but the word next to them carries the meaning. */
+.shipPage .shipAnchor { scroll-margin-top: 12px; }
+.shipScroll { overflow-x: auto; max-width: 100%; }
+.shipTable td { vertical-align: middle; }
+.shipTable tr.pick { cursor: pointer; }
+.shipTable tr.pick:hover td { background: var(--surface-2); }
+.shipTable tr.on td, .shipTable tr.on:hover td { background: var(--accent-wash); }
+.shipTable td:first-child { min-width: 170px; }
+.shipTable td:first-child .dotSw { vertical-align: -1px; }
+.shipTable .badge { margin-top: 2px; white-space: normal; }
+/* Holds its screen-reader words: without a positioned box they would sit at the table's far edge and widen the page. */
+.shipChg { white-space: nowrap; position: relative; }
+.shipLevels { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px 18px; }
+.shipLevel .shipNames { margin-top: 2px; line-height: 1.6; }
+/* A chokepoint's name and its change stay on one line; the list wraps between them. */
+.shipPair { white-space: nowrap; }
+.shipLevel .dotSw { vertical-align: -1px; }
+.shipRegister { margin: 4px 0 10px; padding: 8px 10px; border-left: 3px solid var(--border-strong); background: var(--surface-2); border-radius: 0 6px 6px 0; }
+.shipEvent { margin-top: 2px; }
+.shipAlert { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.shipAlert .sq { display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--muted); border: 1px solid var(--border-strong); }
+.shipAlert.red .sq { background: #c8312d; }
+.shipAlert.orange .sq { background: #e8743b; }
+.shipAlert.green .sq { background: #2e9e57; }
+.shipCite { margin-top: 6px; color: var(--text-2); }
+.shipFoot { display: grid; gap: 4px; margin-top: 4px; }
+.shipMethod { margin: 2px 0; padding-left: 18px; max-width: 900px; }
+.shipMethod li { margin: 2px 0; }
+.shipDetail { gap: 20px; align-items: start; }
+.shipMore { margin-top: 8px; }
+.shipMore summary { cursor: pointer; color: var(--accent); }
+.shipMore ul { margin: 6px 0 0; padding-left: 18px; columns: 2 280px; column-gap: 24px; }
+.shipMore li { break-inside: avoid; margin-bottom: 2px; }
+.shipPage .nowrap, #ports .nowrap { white-space: nowrap; }
+@media (max-width: 760px) {
+  /* Card headings wrap above their buttons; column headings wrap so the numbers start sooner. */
+  .shipPage .card > .hd, #ports.card > .hd { flex-wrap: wrap; }
+  .shipScroll table.data th { white-space: normal; min-width: 64px; vertical-align: bottom; }
+  .shipScroll table.data th.wideHead { min-width: 150px; }
+  /* The chokepoint's name stays in view while the numbers scroll sideways. */
+  .shipTable th:first-child, .shipTable td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+  .shipTable tr.on td:first-child { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+  .shipTable td:first-child { min-width: 124px; }
+  /* The disruption register: one block per event, each line labelled, instead of six narrow columns. */
+  .shipPage table.data.shipRegTable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  .shipPage table.data.shipRegTable, .shipPage table.data.shipRegTable tbody, .shipPage table.data.shipRegTable tr, .shipPage table.data.shipRegTable td { display: block; width: auto; }
+  .shipPage table.data.shipRegTable tr { padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .shipPage table.data.shipRegTable td { border: 0; padding: 1px 0; text-align: left; background: none; }
+  .shipPage table.data.shipRegTable td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+  .shipPage table.data.shipRegTable td[data-label] > div { display: inline; margin-left: 4px; }
+  /* The profile's ports: the same, one block per port. */
+  #ports table.data.shipPortTable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  #ports table.data.shipPortTable, #ports table.data.shipPortTable tbody, #ports table.data.shipPortTable tr, #ports table.data.shipPortTable td { display: block; width: auto; }
+  #ports table.data.shipPortTable tr { padding: 8px 0; border-bottom: 1px solid var(--border); }
+  #ports table.data.shipPortTable td { border: 0; padding: 1px 0; text-align: left; background: none; }
+  #ports table.data.shipPortTable td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+  #ports table.data.shipPortTable td[data-label] > div { display: inline; margin-left: 6px; }
+}

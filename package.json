@@ -26,6 +26,7 @@
     "check:updates": "tsx scripts/check-updates.mts",
     "check:terminal": "tsx scripts/check-terminal.mts",
     "check:monitors": "tsx scripts/check-monitors.mts",
+    "check:shipping": "tsx scripts/check-shipping.mts",
     "check:map": "tsx scripts/check-map.mts"
   },
   "dependencies": {
