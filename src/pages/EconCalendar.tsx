@@ -31,7 +31,7 @@ function noResult(e: any, today: string) {
   const past = e.allDay ? (e.end || e.start).slice(0, 10) < today : Date.parse(e.start) <= Date.now();
   if (!past) return 'Scheduled';
   if (e.kind !== 'release' && e.kind !== 'central-bank') return 'Outcome not recorded by the terminal';
-  return e.resultFrom ? 'No result recorded' : 'Result not read by the terminal — see the source';
+  return e.resultFrom ? 'No result recorded' : 'Result not read by the terminal';
 }
 
 export function Importance({ n, why }: { n: number; why?: string[] }) {
