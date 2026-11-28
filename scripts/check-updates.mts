@@ -217,7 +217,16 @@ const gbrDec = gbr.find((e: any) => e.id === 'cb:GBR:2026-12-17');
 ok(gbr.length === sched('GBR').dates.length && !gbr.some((e: any) => e.id === 'cb:GBR:2026-12-18') && gbr.find((e: any) => e.id === 'cb:GBR:2027-02-04')?.basis === 'official-live' && gbr.find((e: any) => e.id === 'cb:GBR:2027-03-18')?.basis === 'official-curated', 'Bank of England: the page’s date for a moved meeting is not added; the rest of the reading is used', gbr.map((e: any) => [e.id, e.basis]));
 ok(gbrDec?.basis === 'to-verify' && /18 December 2026/.test(gbrDec.basisNote), 'and the meeting the page moved is marked “to verify”, with the page’s date', [gbrDec?.basis, gbrDec?.basisNote]);
 ok(EC.calendarStatus().errors.some((m: string) => /Bank of England.*2026-12-18.*2026-12-17/.test(m)) && EC.listWarnings().some((w: any) => /Bank of England.*2026-12-18/.test(w.message)), 'the calendar status and the audit both name the two dates', [EC.calendarStatus().errors, EC.listWarnings()]);
-ok(EC.listWarnings().some((w: any) => /Bank of Japan: no meeting is listed between 2026-12-18 and 2027-07-22/.test(w.message)) && EC.listWarnings().some((w: any) => /summits, assemblies and votes ends/.test(w.message)), 'the audit also warns about a hand-entered list with a gap no schedule has, or one about to end', EC.listWarnings().map((w: any) => w.message));
+// As if nobody had added the meetings announced for the next year: the list of summits ends next month.
+const igoList = EC.IGO_EVENTS.splice(0); EC.IGO_EVENTS.push(...igoList.filter((d: any) => d.start < '2027-01-01'));
+ok(EC.listWarnings().some((w: any) => /Bank of Japan: no meeting is listed between 2026-12-18 and 2027-07-22/.test(w.message)) && EC.listWarnings().some((w: any) => /summits, assemblies and votes ends 2026-12-18/.test(w.message)), 'the audit also warns about a hand-entered list with a gap no schedule has, or one about to end', EC.listWarnings().map((w: any) => w.message));
+EC.IGO_EVENTS.splice(0, EC.IGO_EVENTS.length, ...igoList);
+ok(!EC.listWarnings().some((w: any) => /summits, assemblies and votes/.test(w.message)) && EC.igoListEnds() >= '2027-12-01', 'the list as it stands runs well past the next 60 days, so the audit is quiet about it', EC.igoListEnds());
+ok(EC.calendarStatus().igoListEnds === EC.igoListEnds(), 'and the calendar says how far it runs, for the page to tell readers', EC.calendarStatus().igoListEnds);
+const ids = igoList.map((d: any) => d.id);
+ok(new Set(ids).size === ids.length && igoList.every((d: any) => /^https:\/\//.test(d.url) && /^\d{4}-\d{2}-\d{2}$/.test(d.start) && (!d.end || d.end >= d.start) && ['official-curated', 'to-verify'].includes(d.basis)), 'every hand-checked meeting has its own id, a source address, an end on or after its start and a label for how sure the date is', igoList.filter((d: any) => !/^https:\/\//.test(d.url) || (d.end && d.end < d.start)).map((d: any) => d.id));
+const weekday = (d: string) => new Date(`${d}T12:00:00Z`).getUTCDay();
+ok(igoList.filter((d: any) => /^euco-/.test(d.id)).every((d: any) => weekday(d.start) === 4 && weekday(d.end) === 5) && igoList.find((d: any) => d.id === 'euco-2026-12')?.start === '2026-12-17', 'European Council meetings run Thursday to Friday, as the Council plans them (December 2026: the 17th and 18th)', igoList.filter((d: any) => /^euco-/.test(d.id)).map((d: any) => `${d.start}–${d.end}`));
 ok(EC._test.bankEvents().filter((e: any) => e.id.startsWith('cb:JPN:')).every((e: any) => e.basis === 'official-curated'), 'banks without a page reader keep their checked list');
 const far = EC.scheduleWarnings(420);
 const ecbWarn = far.find((w: any) => /European Central Bank/.test(w.message)), fedWarn = far.find((w: any) => /Federal Reserve/.test(w.message));
@@ -294,7 +303,7 @@ const wd = (qid: string, title: string, start: string, end: string | undefined, 
 EV.setOrgEventsForTest([summit,
   wd('Q1005', '2026 G20 Miami summit', g20.start, g20.end, 'igo:g20'),
   wd('Q1006', 'OSCE Ministerial Council', '2026-12-03', undefined, 'igo:osce'),
-  wd('Q1010', 'European Council, December 2026', '2026-12-17', '2026-12-18', 'igo:eu'),
+  wd('Q1010', 'European Council, December 2026', '2026-12-16', '2026-12-17', 'igo:eu'), // a day off the checked dates
   wd('Q1011', 'EU–China summit', '2026-12-15', undefined, 'igo:eu', 'country:CHN'),
   { ...wd('Q1012', '2027 G7 summit', '2027-06-14', '2027-06-16', 'igo:g7'), location: 'Évian-les-Bains' },
   { ...wd('Q1013', '53rd G7 summit', '2027-06-14', '2027-06-16', 'igo:g7'), location: 'Évian-les-Bains' }]);
@@ -303,7 +312,7 @@ const nato = igo.find((e: any) => e.id === 'igo:wd-Q1001'), osce = igo.find((e: 
 ok(nato?.basis === 'reference-live' && nato.title === '2027 NATO summit — Ankara' && nato.sourceId === 'wikidata', 'a summit only Wikidata has is added and labelled as from Wikidata', nato);
 ok(osce?.basis === 'reference-live' && nato.importance === 5 && osce.importance === 4 && igo.filter((e: any) => e.basis === 'reference-live').every((e: any) => e.importance <= 5), 'Wikidata-only meetings are graded by their title alone: a summit above a ministerial meeting, none above 5', [nato?.importance, osce?.importance]);
 ok(!igo.some((e: any) => e.id === 'igo:wd-Q1005') && /Wikidata has the same dates/.test(g20c?.basisNote || ''), 'a meeting the checked list already has is not doubled; the checked entry notes that Wikidata agrees', g20c?.basisNote);
-ok(!igo.some((e: any) => e.id === 'igo:wd-Q1010') && /Wikidata has 17–18 December 2026/.test(eucoC?.basisNote || '') && euco.start === '2026-12-16', 'where Wikidata gives other dates for it, the entry says so instead of claiming agreement', eucoC?.basisNote);
+ok(!igo.some((e: any) => e.id === 'igo:wd-Q1010') && /Wikidata has 16–17 December 2026/.test(eucoC?.basisNote || '') && euco.start === '2026-12-17' && eucoC?.start === euco.start, 'where Wikidata gives other dates for it, the entry says so instead of claiming agreement, and keeps its own dates', eucoC?.basisNote);
 ok(igo.some((e: any) => e.id === 'igo:wd-Q1011') && !igo.filter((e: any) => /plenary/i.test(e.title)).some((e: any) => /Wikidata/.test(e.basisNote || '')), 'another meeting of the same organization in the same week is listed in its own right', igo.filter((e: any) => /plenary|China/.test(e.title)).map((e: any) => [e.id, e.basisNote]));
 ok(igo.filter((e: any) => /G7 summit/.test(e.title)).length === 1, 'two Wikidata items for one summit are listed once', igo.filter((e: any) => /G7/.test(e.title)).map((e: any) => e.id));
 ok(EC.calendarSourceIds().includes('wikidata'), 'the calendar’s sources include Wikidata, so the audit can check it is listed');

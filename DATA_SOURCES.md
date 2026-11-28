@@ -44,7 +44,7 @@ Missing values are shown as "—" or "no data", never as 0.
 | Ongoing wars and conflicts, deaths by year | Wikipedia "List of ongoing armed conflicts" (which cites ACLED and UCDP) | 12 h | CC BY-SA 4.0 |
 | National elections (this year and next) | Wikipedia "national electoral calendar" pages | 12 h | CC BY-SA 4.0 |
 | Economic & IGO calendar — US release dates | BLS release calendar (iCalendar); with `FRED_API_KEY`, the FRED release calendar | 6 h | Public domain / FRED terms |
-| Central-bank decision dates, summits, assemblies and votes | Fed, ECB, Bank of England, Bank of Japan, Bank of Canada schedules; UN, EU, G20, APEC, ASEAN, OPEC+ announcements — entered by hand, checked against several sources | Edited in `server/econCalendar.ts` | Official publications |
+| Central-bank decision dates, summits, assemblies and votes | Fed, ECB, Bank of England, Bank of Japan, Bank of Canada schedules; UN, EU, G20, IMF and World Bank, APEC, ASEAN, OPEC+ announcements — entered by hand, checked against several sources where there are several (a date from a single source is labelled "to verify") | Edited in `server/econCalendar.ts`; meetings are added once their dates are announced | Official publications |
 | Release results | FRED (BLS, BEA, Census series) · Eurostat HICP · BIS policy rates | 15 min after an event | Public domain / free with attribution |
 | Sanctions | US OFAC SDN list · UN Security Council consolidated list · EU financial sanctions file · UK Sanctions List (FCDO) | 12 h (checked every 6 h) | Public domain · UN terms · EU reuse · OGL v3 |
 | US tariff actions | Federal Register API (proclamations, executive orders, USTR, Commerce, CBP) | 6 h | Public domain |
@@ -232,6 +232,11 @@ from FRED, Eurostat and the BIS within about 15 minutes of appearing there; othe
 calendar says the terminal does not read it rather than that it is not published. A
 result's previous figure ("prev.") comes from the same download, so it is the figure as
 revised, not as first published. Consensus forecasts are licensed data and are not shown.
+Summits, assemblies and votes are entered by hand from the organisers' own announcements
+(the European Council's planning notes, the European Parliament's calendar, the UN climate
+secretariat, the host government…) and only once a date is announced: a meeting whose date
+is not out yet is added when it is, and the Data page warns 60 days before the list runs
+out. Meanwhile a date found in Wikidata is shown, labelled as such.
 
 ## Sanctions and tariffs
 

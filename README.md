@@ -267,7 +267,7 @@ project's own.
   data releases (US from the BLS/FRED calendars; euro area, Germany, UK, Japan, China, Canada
   and India), central-bank decisions (Fed, ECB, Bank of England, Bank of Japan, Bank of
   Canada, PBoC loan prime rate), summits, assemblies and votes (UN, European Parliament
-  plenaries, European Council, G20, APEC, ASEAN, OPEC+, COP), budget days and elections —
+  plenaries, European Council, G20, IMF and World Bank, APEC, ASEAN, OPEC+, COP), budget days and elections —
   global or for one country/organisation. Each event is graded **1–10** (what it is + how much
   that economy matters + context; hover for the reasons) and gets its **result** after
   release (FRED, Eurostat, BIS). Dates are labelled: official calendar, published schedule,

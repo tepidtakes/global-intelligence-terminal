@@ -109,6 +109,7 @@ export function EconCalendarView({ fixedPlace }: { fixedPlace?: string }) {
       )}
       <div className="tiny muted" style={{ marginTop: 8 }}>
         Times are in your time zone. Importance (1–10) = what the event is (e.g. a rate decision or CPI release) + how much that economy or organisation matters worldwide + context; hover a score for the breakdown. Results are posted from FRED (US), Eurostat (euro area) and the BIS (every central-bank decision) once published; the terminal does not read the results of other releases, and says so. “prev.” is the previous period as revised in the same data, not as first published. Consensus forecasts are licensed data and not shown.
+        {data?.status?.igoListEnds && <> Summits, assemblies and votes are entered by hand from the organisers’ own announcements, up to {new Date(`${data.status.igoListEnds}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}. Meetings whose dates are not announced yet are added when they are; until then, a date found in Wikidata is shown and labelled as such.</>}
         {data?.status?.errors?.length ? <span style={{ color: 'var(--warn)' }}> Some calendars could not be loaded: {data.status.errors.join('; ')}.</span> : null}
       </div>
     </div>

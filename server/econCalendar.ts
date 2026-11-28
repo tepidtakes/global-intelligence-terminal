@@ -361,6 +361,11 @@ function usualEvents(from: Date, to: Date, live: Set<string> = new Set(['*'])): 
 
 // ───────────────────────── IGO meetings, votes and summits (official, verified) ─────────────────────────
 interface IgoDef { id: string; title: string; placeIds: string[]; start: string; end?: string; base: number; baseWhy: string; url: string; basis: DateBasis; note?: string; votes?: boolean; }
+/** A part-session of the European Parliament in 2027, from the calendar it adopted on 21 October 2025. */
+const plenary = (start: string, end: string, where: 'Strasbourg' | 'Brussels'): IgoDef => ({
+  id: `ep-plenary-${start}-${where === 'Brussels' ? 'bxl' : 'sxb'}`, title: `European Parliament plenary — ${where === 'Brussels' ? 'Brussels mini-session' : 'Strasbourg'} (votes)`, placeIds: ['igo:eu'], start, end,
+  base: where === 'Brussels' ? 3 : 4, baseWhy: 'Parliament voting session', url: 'https://www.europarl.europa.eu/sedcms/documents/PRIORITY_INFO/1609/Calendar%20of%20part%20sessions%202027_EN.pdf', basis: 'official-curated', votes: true,
+});
 export const IGO_EVENTS: IgoDef[] = [
   { id: 'cop31-2026', title: 'COP31 UN Climate Change Conference — Antalya, Türkiye', placeIds: ['igo:un', 'country:TUR'], start: '2026-11-09', end: '2026-11-20', base: 4, baseWhy: 'UN climate conference', url: 'https://en.wikipedia.org/wiki/2026_United_Nations_Climate_Change_Conference', basis: 'official-curated', note: 'Leaders’ segment 11–12 November.' },
   { id: 'cop31-leaders-2026', title: 'COP31 leaders’ segment', placeIds: ['igo:un', 'country:TUR'], start: '2026-11-11', end: '2026-11-12', base: 5, baseWhy: 'Heads of state at a UN summit', url: 'https://en.wikipedia.org/wiki/2026_United_Nations_Climate_Change_Conference', basis: 'official-curated' },
@@ -371,8 +376,35 @@ export const IGO_EVENTS: IgoDef[] = [
   { id: 'opec-plus-2026-11', title: 'OPEC and non-OPEC Ministerial Meeting (OPEC+) — output policy', placeIds: ['igo:opec-plus', 'igo:opec'], start: '2026-11-29', base: 6, baseWhy: 'Oil-output decision', url: 'https://www.opec.org/', basis: 'to-verify', note: 'Date set at the 7 June 2026 meeting (reported by TASS); confirm on opec.org.' },
   { id: 'ep-plenary-2026-12-sxb', title: 'European Parliament plenary — Strasbourg (votes)', placeIds: ['igo:eu'], start: '2026-12-14', end: '2026-12-17', base: 4, baseWhy: 'Parliament voting session', url: 'https://www.europarl.europa.eu/plenary/en/home.html', basis: 'official-curated', votes: true },
   { id: 'g20-2026', title: 'G20 Leaders’ Summit — Miami', placeIds: ['igo:g20', 'country:USA'], start: '2026-12-14', end: '2026-12-15', base: 5, baseWhy: 'Leaders’ summit of the largest economies', url: 'https://en.wikipedia.org/wiki/2026_G20_Miami_summit', basis: 'official-curated' },
-  { id: 'euco-2026-12', title: 'European Council summit (EU heads of government)', placeIds: ['igo:eu'], start: '2026-12-16', end: '2026-12-17', base: 5, baseWhy: 'EU leaders’ summit (decisions by consensus)', url: 'https://www.consilium.europa.eu/en/meetings/calendar/', basis: 'to-verify', note: 'June 2026 planning gives 16–17 December; an earlier plan said 17–18 — confirm on the Council calendar.' },
+  { id: 'euco-2026-12', title: 'European Council summit (EU heads of government)', placeIds: ['igo:eu'], start: '2026-12-17', end: '2026-12-18', base: 5, baseWhy: 'EU leaders’ summit (decisions by consensus)', url: 'https://data.consilium.europa.eu/doc/document/ST-17-2025-INIT/en/pdf', basis: 'official-curated' },
+  // 2027: only meetings whose dates the organisers had announced when this was checked (November
+  // 2026). The G7, NATO, BRICS, ASEAN, APEC and OPEC+ meetings, the UN General Assembly's high-level
+  // week and the WTO ministerial conference are added once their dates are announced.
+  plenary('2027-01-18', '2027-01-21', 'Strasbourg'),
+  plenary('2027-02-15', '2027-02-18', 'Strasbourg'),
+  plenary('2027-03-08', '2027-03-11', 'Strasbourg'),
+  { id: 'euco-2027-03', title: 'European Council summit (EU heads of government)', placeIds: ['igo:eu'], start: '2027-03-18', end: '2027-03-19', base: 5, baseWhy: 'EU leaders’ summit (decisions by consensus)', url: 'https://data.consilium.europa.eu/doc/document/ST-28-2025-INIT/en/pdf', basis: 'to-verify', note: 'Dates the President of the European Council plans (note EUCO 28/25, 5 December 2025).' },
+  plenary('2027-04-12', '2027-04-15', 'Strasbourg'),
+  { id: 'imf-wb-spring-2027', title: 'IMF and World Bank Spring Meetings — Washington, D.C.', placeIds: ['igo:imf', 'igo:world-bank'], start: '2027-04-12', end: '2027-04-18', base: 4, baseWhy: 'Finance ministers and central-bank governors at the IMF and World Bank', url: 'https://www.worldbank.org/en/meetings/splash/about', basis: 'to-verify', note: 'Dates from the World Bank’s list of future meetings; the main sessions fall within the week.' },
+  plenary('2027-04-28', '2027-04-29', 'Brussels'),
+  plenary('2027-05-24', '2027-05-27', 'Strasbourg'),
+  plenary('2027-06-14', '2027-06-17', 'Strasbourg'),
+  { id: 'euco-2027-06', title: 'European Council summit (EU heads of government)', placeIds: ['igo:eu'], start: '2027-06-17', end: '2027-06-18', base: 5, baseWhy: 'EU leaders’ summit (decisions by consensus)', url: 'https://data.consilium.europa.eu/doc/document/ST-28-2025-INIT/en/pdf', basis: 'to-verify', note: 'Dates the President of the European Council plans (note EUCO 28/25, 5 December 2025).' },
+  plenary('2027-07-05', '2027-07-08', 'Strasbourg'),
+  plenary('2027-09-13', '2027-09-16', 'Strasbourg'),
+  plenary('2027-10-04', '2027-10-07', 'Strasbourg'),
+  { id: 'imf-wb-annual-2027', title: 'IMF and World Bank Annual Meetings — Washington, D.C.', placeIds: ['igo:imf', 'igo:world-bank'], start: '2027-10-04', end: '2027-10-09', base: 4, baseWhy: 'Finance ministers and central-bank governors at the IMF and World Bank', url: 'https://www.worldbank.org/en/meetings/splash/about', basis: 'to-verify', note: 'Dates from the World Bank’s list of future meetings; the main sessions fall within the week.' },
+  plenary('2027-10-18', '2027-10-21', 'Strasbourg'),
+  { id: 'euco-2027-10', title: 'European Council summit (EU heads of government)', placeIds: ['igo:eu'], start: '2027-10-21', end: '2027-10-22', base: 5, baseWhy: 'EU leaders’ summit (decisions by consensus)', url: 'https://data.consilium.europa.eu/doc/document/ST-13-2026-INIT/en/pdf', basis: 'to-verify', note: 'Dates the President of the European Council plans (note EUCO 13/26, 17 June 2026).' },
+  { id: 'cop32-2027', title: 'COP32 UN Climate Change Conference — Addis Ababa, Ethiopia', placeIds: ['igo:un', 'country:ETH'], start: '2027-11-08', end: '2027-11-19', base: 4, baseWhy: 'UN climate conference', url: 'https://unfccc.int/sites/default/files/resource/sbi2026_04E.pdf', basis: 'official-curated' },
+  plenary('2027-11-10', '2027-11-11', 'Brussels'),
+  plenary('2027-11-22', '2027-11-25', 'Strasbourg'),
+  { id: 'g20-2027', title: 'G20 Leaders’ Summit — Manchester', placeIds: ['igo:g20', 'country:GBR'], start: '2027-11-27', end: '2027-11-28', base: 5, baseWhy: 'Leaders’ summit of the largest economies', url: 'https://www.gov.uk/government/news/manchester-to-host-world-leaders-at-the-2027-g20-summit', basis: 'official-curated' },
+  plenary('2027-12-13', '2027-12-16', 'Strasbourg'),
+  { id: 'euco-2027-12', title: 'European Council summit (EU heads of government)', placeIds: ['igo:eu'], start: '2027-12-16', end: '2027-12-17', base: 5, baseWhy: 'EU leaders’ summit (decisions by consensus)', url: 'https://data.consilium.europa.eu/doc/document/ST-13-2026-INIT/en/pdf', basis: 'to-verify', note: 'Dates the President of the European Council plans (note EUCO 13/26, 17 June 2026).' },
 ];
+/** The last day the hand-checked list of summits, assemblies and votes covers. */
+export const igoListEnds = () => IGO_EVENTS.map((d) => d.end || d.start).sort().at(-1) || '';
 function curatedIgoEvents(): CalEvent[] {
   return IGO_EVENTS.map((d) => ({ id: `igo:${d.id}`, kind: 'igo' as const, title: d.title, placeIds: d.placeIds, start: d.start, end: d.end, allDay: true, basis: d.basis, basisNote: d.basis === 'to-verify' ? 'Single source — verify' : 'Published schedule (checked against several sources)',
     sourceId: 'igo-calendars', url: d.url, note: d.note, status: 'scheduled' as const, ...grade(d.base, d.baseWhy, d.placeIds) }));
@@ -539,7 +571,7 @@ async function bankResult(area: string, decisionDate: string): Promise<CalResult
 
 // ───────────────────────── Build & refresh ─────────────────────────
 let calendar: CalEvent[] = [];
-let lastBuild: { at: string; errors: string[]; counts: Record<string, number> } | null = null;
+let lastBuild: { at: string; errors: string[]; counts: Record<string, number>; igoListEnds: string } | null = null;
 let toldSig = '';
 /** Tell open pages when the calendar reads differently from the last time they were told. It is
  *  rebuilt several times a day and after connector runs, and results are checked every 15 minutes;
@@ -570,7 +602,7 @@ export async function buildCalendar() {
   const stored = resultsStore();
   calendar = [...all.values()].map((e) => ({ ...e, resultFrom: resultSourceFor(e), ...(stored[e.id] ? { result: e.result || stored[e.id], status: 'released' as const } : {}) })).sort((a, b) => a.start.localeCompare(b.start));
   const counts: Record<string, number> = {}; for (const e of calendar) counts[e.kind] = (counts[e.kind] || 0) + 1;
-  lastBuild = { at: new Date().toISOString(), errors, counts };
+  lastBuild = { at: new Date().toISOString(), errors, counts, igoListEnds: igoListEnds() };
   await updateResults();
   emitUpcoming();
   announce();
@@ -665,7 +697,7 @@ export function scheduleWarnings(days = 90) {
 export function listWarnings() {
   const out: { message: string; entityId?: string }[] = [];
   const soon = new Date(Date.now() + 60 * 86400_000).toISOString().slice(0, 10), today = new Date().toISOString().slice(0, 10);
-  const lastIgo = IGO_EVENTS.map((d) => d.start).sort().at(-1) || '';
+  const lastIgo = igoListEnds();
   if (lastIgo < soon) out.push({ message: `The hand-checked list of summits, assemblies and votes ends ${lastIgo || '(empty)'}: after that the calendar shows only what Wikidata has for them — add the next meetings to IGO_EVENTS in server/econCalendar.ts` });
   for (const b of BANK_SCHEDULES) {
     const dates = bankDates(b).filter((d) => d >= today);
