@@ -191,6 +191,17 @@ project's own.
   Hover a dot for what it is; click it for the time, depth, impact alert and a link to the
   USGS event page. The legend counts each band and lists the strongest, which keyboard users
   can open.
+- **Shipping lanes and ports** (`LANE`, `/shipping`): how many ships pass each of the 28 sea
+  chokepoints IMF PortWatch tracks (Suez, Panama, Hormuz, Bab el-Mandeb, Malacca, the Bosporus,
+  Gibraltar, the Taiwan Strait, the Cape of Good Hope…): ships a day over the last 7 days against
+  the same days a year earlier and the 2025 daily average, by vessel type, with a year's chart
+  for each, and PortWatch's own disruption register beside the figures. On the map the
+  chokepoints are points (`MAP shipping`), coloured by the change and sized by ships a day,
+  and **Port calls against a year earlier** colours the countries. On a country's profile
+  (`EGY LANE`), **Ports and shipping**: its main ports by share of its sea trade, with port
+  calls and cargo over the last 28 days against a year earlier. An alert is recorded when a
+  chokepoint's traffic first falls 30% or more below a year earlier. Counts come from ships'
+  AIS signals; PortWatch updates them weekly and revises them.
 - **One profile template** for 12 entity types (country, state, county, city, region,
   IGO, person, party, company, commodity, industry, event) with facts, relationships
   (bidirectional), timeline, events, news, your notes and sources.
