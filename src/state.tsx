@@ -21,8 +21,10 @@ export interface MapConfig {
   classify: 'quantile' | 'equal' | 'log';
   showCities: boolean;
   showAdmin: boolean;
+  /** Point overlays drawn over the layer (src/map/overlays.ts), e.g. ['quakes']. */
+  points: string[];
 }
-export const DEFAULT_MAP: MapConfig = { fill: 'wb:NY.GDP.PCAP.CD', igos: ['igo:nato'], igoYear: null, overlayIgo: null, year: null, classify: 'quantile', showCities: true, showAdmin: true };
+export const DEFAULT_MAP: MapConfig = { fill: 'wb:NY.GDP.PCAP.CD', igos: ['igo:nato'], igoYear: null, overlayIgo: null, year: null, classify: 'quantile', showCities: true, showAdmin: true, points: [] };
 export interface MapView { center: [number, number]; zoom: number; }
 
 interface AppState {

@@ -108,7 +108,8 @@ HTTP servers: limits, gaps, Retry-After, circuit breaker, readable errors; and t
 central-bank dates read from the banks' pages, meetings from Wikidata; offline) ·
 `npm run check:terminal` (function codes, the command line and its entity resolution, keys;
 offline) · `npm run check:monitors` (share-index board, currency cross table, table export;
-offline).
+offline) · `npm run check:map` (points on the map: the registry, the earthquake feed parser, dot
+colours and sizes; offline).
 
 ## Working like a terminal
 
@@ -184,6 +185,12 @@ project's own.
   of ~50 products (oil, LNG, chips, wheat, lithium…), commodity producers, current account;
   currency vs the dollar (1M / YTD / 1Y / 5Y), central-bank policy rates, 10-year bond
   yields, lending rates, market depth, FDI; your exposure; Cold War "Three Worlds".
+- **Points on the map**: events at a place, drawn over whichever layer colours the countries
+  (Layers › Points on the map, or `MAP earthquakes`). First: earthquakes of magnitude 4.5 and
+  above in the past 7 days (USGS, updated every minute), sized and coloured by magnitude.
+  Hover a dot for what it is; click it for the time, depth, impact alert and a link to the
+  USGS event page. The legend counts each band and lists the strongest, which keyboard users
+  can open.
 - **One profile template** for 12 entity types (country, state, county, city, region,
   IGO, person, party, company, commodity, industry, event) with facts, relationships
   (bidirectional), timeline, events, news, your notes and sources.

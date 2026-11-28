@@ -18,7 +18,7 @@ import {
 import { startLiveData, liveStatus, onLiveRefresh } from './augment.js';
 import { startNews, retagAll, newsFor, latestStories, allSignals, newsStatus, countryAttention, FEEDS } from './newsroom.js';
 import { audit, summarize, coverage, entityProvenance, CATEGORY_LABEL } from './consistency.js';
-import { providerHealth, retryFailedNow } from './cache.js';
+import { providerHealth, providerName, retryFailedNow } from './cache.js';
 import { electionCandidates, startElectionDetails, electionDetailsStatus } from './elections.js';
 import { allMarkets, marketsForElection, PLATFORM, clearMarketTags } from './predictionMarkets.js';
 import { mayorsWithin } from './localPolitics.js';
@@ -50,6 +50,8 @@ import { PRODUCTS, productByHs } from '../shared/products.js';
 import { HOST, PORT } from './config.js';
 import { resolveCommandEntities } from './command.js';
 import { indexBoard, fxMatrix } from './marketBoards.js';
+import { overlaysData, overlayIds, registeredLayer } from './mapRegistry.js';
+import './hazards.js';
 import type { Entity } from '../shared/types.js';
 
 const QUOTE_RANGES = new Set(['1mo', '6mo', '1y', '5y', 'max']);
@@ -220,10 +222,20 @@ const THREE_WORLDS = {
 const DIVERGING = new Set(['NY.GDP.MKTP.KD.ZG', 'BN.CAB.XOKA.GD.ZS', 'GC.NLD.TOTL.GD.ZS']);
 const SANCTION_TIERS = [{ key: 'programme', label: 'Country-wide sanctions programme' }, { key: 'many', label: '25 or more people or entities listed' }, { key: 'some', label: '1–24 people or entities listed' }];
 
+// Points drawn over any layer (earthquakes, alerts, chokepoints…): /api/map/overlays?ids=quakes,…
+api.get('/map/overlays', wrap(async (req, res) => {
+  const ids = String(req.query.ids || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (!ids.length) return res.json({ overlays: {}, errors: {}, available: overlayIds() });
+  res.json({ ...(await overlaysData(ids)), available: overlayIds() });
+}));
+
 api.get('/map/layer/:layer', wrap(async (req, res) => {
   const layer = req.params.layer;
   const year = req.query.year ? String(req.query.year) : undefined;
   const countryIso = (id: string) => getEntity(id)?.iso3;
+  // Layers that feature modules register (server/mapRegistry.ts) come first.
+  const registered = await registeredLayer(layer, Object.fromEntries(Object.entries(req.query).map(([k, v]) => [k, typeof v === 'string' ? v : undefined])));
+  if (registered !== undefined) return res.json(registered);
 
   if (layer.startsWith('wb:')) {
     const code = layer.slice(3);
@@ -758,7 +770,7 @@ function providerRows() {
   return providerHealth().map((h) => {
     const failingNow = !!h.lastErrorAt && (!h.lastOk || h.lastErrorAt > h.lastOk);
     const state = !failingNow ? 'ok' : h.lastStaleAt && h.lastStaleAt >= h.lastErrorAt! ? 'stale' : 'failing';
-    return { ...h, ...(PROVIDER_LABELS[h.provider] || { label: h.provider }), state };
+    return { ...h, ...(PROVIDER_LABELS[h.provider] || providerName(h.provider) || { label: h.provider }), state };
   }).sort((a, b) => a.label.localeCompare(b.label));
 }
 api.get('/provenance/status', (_req, res) => {

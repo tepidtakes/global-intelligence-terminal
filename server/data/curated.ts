@@ -57,6 +57,7 @@ export const SOURCES: Source[] = [
   { id: 'eia', name: 'International Energy Statistics', publisher: 'U.S. Energy Information Administration', url: 'https://www.eia.gov/international/data/world' },
   { id: 'eia-states', name: 'State Energy Profiles', publisher: 'U.S. Energy Information Administration', url: 'https://www.eia.gov/state' },
   { id: 'usgs', name: 'Mineral Commodity Summaries 2025', publisher: 'U.S. Geological Survey', url: 'https://www.usgs.gov/centers/national-minerals-information-center' },
+  { id: 'usgs-earthquakes', name: 'Real-time earthquake feeds (magnitude 4.5+, past 7 days)', publisher: 'U.S. Geological Survey, Earthquake Hazards Program', url: 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php', license: 'Public domain (U.S. Government work)' },
   { id: 'usda-fas', name: 'Production, Supply and Distribution database', publisher: 'USDA Foreign Agricultural Service', url: 'https://apps.fas.usda.gov/psdonline' },
   { id: 'icco', name: 'Quarterly Bulletin of Cocoa Statistics', publisher: 'International Cocoa Organization', url: 'https://www.icco.org' },
   { id: 'wna', name: 'World Uranium Mining Production', publisher: 'World Nuclear Association', url: 'https://world-nuclear.org' },

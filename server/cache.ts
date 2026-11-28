@@ -34,6 +34,12 @@ const hp = (key: string, ttlSec: number) => {
 };
 export function providerHealth() { return [...health.values()]; }
 
+/** Names for cache-key prefixes on the Data page ("usgs" → "USGS earthquakes"). Feature modules
+ *  register their own, next to the code that fetches. */
+const providerNames = new Map<string, { label: string; sourceId?: string }>();
+export function nameProvider(prefix: string, label: string, sourceId?: string) { providerNames.set(prefix, { label, sourceId }); }
+export const providerName = (prefix: string) => providerNames.get(prefix);
+
 // Serve-then-refresh: for data fetched when someone opens a page, an expired copy younger than
 // TTL × (1 + grace) is returned at once (with its real retrieval time) while a fresh copy is
 // fetched in the background — so a page never waits on a slow provider for data it already has.
@@ -41,7 +47,7 @@ export function providerHealth() { return [...health.values()]; }
 // wait for a fresh copy, so election-night results are never a cycle behind.
 const GRACE: Record<string, number> = {
   wb: 2, comtrade: 1, treasury: 1, yahoo: 2, spark: 2, sec: 2, gnews: 1, gdelt: 1, bis: 1, fred: 1, oecd: 1, ecb: 1,
-  curve: 1, imf: 1, consensus: 1, pm: 1, 'wp:positions': 1,
+  curve: 1, imf: 1, consensus: 1, pm: 1, 'wp:positions': 1, usgs: 1,
 };
 const graceFor = (key: string) => GRACE[key.split(':').slice(0, 2).join(':')] ?? GRACE[key.split(':')[0]] ?? 0;
 

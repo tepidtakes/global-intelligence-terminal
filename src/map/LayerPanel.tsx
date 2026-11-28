@@ -5,6 +5,7 @@ import { LAYERS, GROUPS, COMMODITY_LAYERS, PRODUCTS, layerDefFor, defaultFill, p
 import { TYPE_ICON } from '../format';
 import { Link } from 'react-router-dom';
 import { EntityPicker, useDebounced } from '../components/common';
+import { OVERLAYS, overlayColor, type OverlayDef } from './overlays';
 
 const YEARS = ['', '2024', '2020', '2015', '2010', '2005', '2000', '1995', '1990'];
 type Tab = 'layers' | 'places' | 'saved';
@@ -24,6 +25,8 @@ export function LayerPanel({ nav, onNavigate }: { nav: any[]; onNavigate: (id: s
   const matches = (d: LayerDef) => !q || `${d.label} ${d.hint} ${d.keywords || ''}`.toLowerCase().includes(q.toLowerCase());
   const pick = (d: LayerDef) => { if (layerDefFor(cfg.fill)?.id !== d.id) setMap({ fill: defaultFill(d) }); };
   const anyMatch = LAYERS.some(matches);
+  const pointMatches = (o: OverlayDef) => !q || `${o.label} ${o.hint} ${o.keywords || ''}`.toLowerCase().includes(q.toLowerCase());
+  const anyPoint = OVERLAYS.some(pointMatches);
   const dq = useDebounced(q.trim(), 250);
   const catalog = useApi<any[]>(dq.length >= 3 ? `/catalog/metrics?q=${encodeURIComponent(dq)}&limit=12` : null, 600_000);
   const featured = new Set(LAYERS.flatMap((l) => [l.id, ...(l.variants || []).map((v) => v.id)]));
@@ -73,7 +76,8 @@ export function LayerPanel({ nav, onNavigate }: { nav: any[]; onNavigate: (id: s
                 </div>
               );
             })}
-            {!anyMatch && !catalogHits.length && <div className="small muted" style={{ padding: '8px 14px' }}>{dq.length >= 3 && catalog.loading ? 'Searching the indicator catalog…' : `No layer matches “${q}”.`}</div>}
+            <PointsGroup items={OVERLAYS.filter(pointMatches)} forceOpen={!!q} />
+            {!anyMatch && !anyPoint && !catalogHits.length && <div className="small muted" style={{ padding: '8px 14px' }}>{dq.length >= 3 && catalog.loading ? 'Searching the indicator catalog…' : `No layer matches “${q}”.`}</div>}
             {catalogHits.length > 0 && (
               <div className="lgroup">
                 <div className="lgHead" style={{ cursor: 'default' }}><span className="gi" aria-hidden>🔎</span><span className="gl">From the indicator catalog</span><span className="cnt">{catalogHits.length}</span></div>
@@ -327,5 +331,43 @@ function WebPicker({ fill, setFill }: { fill: string; setFill: (f: string) => vo
       <EntityPicker placeholder="Any country, organization, company, person…" onPick={(x) => setFill(`web:${x.id}`)} />
       <div className="tiny muted">Tip: “Map connections” on any profile opens this layer for that entity.</div>
     </>
+  );
+}
+
+/** Point overlays (earthquakes, alerts, chokepoints…): several can be on at once, over any layer. */
+function PointsGroup({ items, forceOpen }: { items: OverlayDef[]; forceOpen: boolean }) {
+  const { map: cfg, setMap } = useApp();
+  const dark = useIsDark();
+  const [open, setOpen] = useState<boolean>(() => load('git.sb.points', true));
+  if (!items.length) return null;
+  const on = Array.isArray(cfg.points) ? cfg.points : [];
+  const shown = forceOpen || open;
+  const toggle = (id: string, yes: boolean) => setMap({ points: yes ? [...new Set([...on, id])] : on.filter((x) => x !== id) });
+  return (
+    <div className={`lgroup${on.length ? ' hasActive' : ''}`}>
+      <button className="lgHead" onClick={() => { setOpen(!shown); save('git.sb.points', !shown); }} aria-expanded={shown}>
+        <span className="chev" aria-hidden>{shown ? '▾' : '▸'}</span>
+        <span className="gi" aria-hidden>📍</span>
+        <span className="gl">Points on the map</span>
+        {on.length > 0 && <span className="lbadge">{on.length} on</span>}
+        <span className="cnt">{items.length}</span>
+      </button>
+      {shown && (
+        <div className="lgItems">
+          {items.map((o) => {
+            const first = Object.keys(o.colors)[0];
+            return (
+              <label key={o.id} className={`litem${on.includes(o.id) ? ' on' : ''}`} title={o.hint}>
+                <input type="checkbox" checked={on.includes(o.id)} onChange={(e) => toggle(o.id, e.target.checked)} aria-label={o.label} />
+                <span className="dotSw" style={{ background: overlayColor(o, first, dark) }} aria-hidden />
+                <span className="ll">{o.label}</span>
+                <span className="lbadge" title="Loaded live from the source">live</span>
+              </label>
+            );
+          })}
+          <div className="tiny muted" style={{ padding: '2px 14px 6px' }}>Drawn over whichever layer colours the countries. Click a dot for details.</div>
+        </div>
+      )}
+    </div>
   );
 }

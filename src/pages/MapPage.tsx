@@ -2,12 +2,14 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, useApi } from '../api';
 import { useApp, useAuth, useIsDark } from '../state';
-import { WorldMap, type HoverInfo, type CityPoint } from '../map/WorldMap';
+import { WorldMap, type HoverInfo, type CityPoint, type PointFeature, type PointHit } from '../map/WorldMap';
+import { overlayDef, overlayColor, radiusFor, overlayByWords, type OverlayData, type OverlayPoint } from '../map/overlays';
 import { colorize, palette, layerDefFor, defaultFill, tooltipValue, LAYERS, type LayerData, type LayerDef } from '../map/layers';
 import { LayerPanel } from '../map/LayerPanel';
 import { PreviewPane } from './PreviewPane';
 import { fmtUnit, TYPE_ICON } from '../format';
 import { SourceRef } from '../components/common';
+import { fmtWhen } from '../map/pointText';
 
 let lastHandledFly = 0;
 
@@ -39,18 +41,27 @@ export function MapPage() {
   const [hover, setHover] = useState<HoverInfo | null>(null);
   const [showSidebar, setShowSidebar] = useState(false);
   const [fly, setFly] = useState<{ id: string; n: number; coords?: [number, number] } | null>(null);
+  const onPoints = Array.isArray(cfg.points) ? cfg.points.filter((id) => overlayDef(id)) : [];
+  const [pointHover, setPointHover] = useState<PointHit | null>(null);
+  const [pinned, setPinned] = useState<{ oid: string; pid: string } | null>(null);
   // Links can open the map on a layer: /?fill=sanctions:ALL (the parameter is removed once applied).
   const [sp, setSp] = useSearchParams();
   // Also on an entity (/?show=country:DEU selects it and flies there) and on a layer named in words
   // (/?layer=inflation picks the layer whose label fits best): how the command line opens the map.
   useEffect(() => {
-    const f = sp.get('fill'), show = sp.get('show'), words = sp.get('layer');
-    if (!f && !show && !words) return;
+    const f = sp.get('fill'), show = sp.get('show'), words = sp.get('layer'), pts = sp.get('points');
+    if (!f && !show && !words && !pts) return;
     if (f && layerDefFor(f)) setMap({ fill: f });
-    if (words) { const def = layerByWords(words); if (def) setMap({ fill: defaultFill(def) }); else toast(`No map layer is called “${words}”`); }
+    // /?points=quakes,… turns point overlays on, keeping the layer underneath.
+    const addPoints = (ids: string[]) => { const known = ids.filter((id) => overlayDef(id)); if (known.length) setMap({ points: [...new Set([...onPoints, ...known])] }); };
+    if (pts) addPoints(pts.split(','));
+    if (words) {
+      const def = layerByWords(words); const ov = def ? undefined : overlayByWords(words);
+      if (def) setMap({ fill: defaultFill(def) }); else if (ov) addPoints([ov.id]); else toast(`No map layer is called “${words}”`);
+    }
     // Flying to an organization colours the map by its members: not when a layer was asked for in the same breath.
     if (show) select(show, { fly: !(words && show.startsWith('igo:')) });
-    sp.delete('fill'); sp.delete('show'); sp.delete('layer'); setSp(sp, { replace: true });
+    sp.delete('fill'); sp.delete('show'); sp.delete('layer'); sp.delete('points'); setSp(sp, { replace: true });
   }, [sp]);
 
   const nav = useApi<any[]>('/geo/nav', 3600_000);
@@ -76,6 +87,24 @@ export function MapPage() {
   const layer = useApi<LayerData>(layerPath, 600_000);
   const fillDef = layerDefFor(cfg.fill);
   const { colors, legend } = useMemo(() => colorize(layer.data, pal, cfg.classify, fillDef, cfg.fill), [layer.data, pal, cfg.classify, fillDef, cfg.fill]);
+
+  // Point overlays: one request for all that are on; each one's failure is reported on its own.
+  const ov = useApi<{ overlays: Record<string, OverlayData>; errors: Record<string, string> }>(onPoints.length ? `/map/overlays?ids=${onPoints.join(',')}` : null, 300_000);
+  const pointFeatures: PointFeature[] = useMemo(() => {
+    const out: PointFeature[] = [];
+    for (const oid of onPoints) {
+      const d = ov.data?.overlays[oid]; const def = overlayDef(oid); if (!d) continue;
+      const sizes = d.points.map((p) => p.size).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+      const min = Math.min(...sizes), max = Math.max(...sizes);
+      const catIndex = new Map(d.categories.map((c, i) => [c.key, i]));
+      for (const p of d.points) out.push({ oid, pid: p.id, lon: p.lon, lat: p.lat, color: overlayColor(def, p.level, dark, catIndex.get(p.level) ?? 0), r: radiusFor(p.size, min, max, d.sizeScale) });
+    }
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ov.data, onPoints.join(','), dark]);
+  const findPoint = (h: { oid: string; pid: string } | null): OverlayPoint | undefined => (h ? ov.data?.overlays[h.oid]?.points.find((p) => p.id === h.pid) : undefined);
+  const pinnedPoint = findPoint(pinned);
+  useEffect(() => { if (pinned && !onPoints.includes(pinned.oid)) setPinned(null); }, [onPoints.join(','), pinned]);
 
   const overlay = useApi<any[]>(cfg.overlayIgo ? `/igo/${encodeURIComponent(cfg.overlayIgo)}/members` : null, 600_000);
   const overlayIso = useMemo(() => (overlay.data || []).filter((m) => m.active).map((m) => m.iso3), [overlay.data]);
@@ -119,6 +148,16 @@ export function MapPage() {
     );
   })();
 
+  const hoverPoint = findPoint(pointHover);
+  const pointTip = pointHover && hoverPoint && (
+    <div className="tooltip" style={{ left: pointHover.x + 14, top: pointHover.y + 14 }}>
+      <div className="t">{hoverPoint.label}</div>
+      {hoverPoint.when && <div className="small">{fmtWhen(hoverPoint.when)}</div>}
+      {hoverPoint.detail && <div className="tiny muted">{hoverPoint.detail}</div>}
+      <div className="tiny muted">Click for details</div>
+    </div>
+  );
+
   const crumbs = preview.data ? [...(preview.data.parents || []), preview.data.entity] : [];
   const def = layerDefFor(cfg.fill);
 
@@ -129,7 +168,8 @@ export function MapPage() {
         {nav.data ? (
           <WorldMap ccn3ToIso3={ccn3ToIso3} colors={colors} overlayIso={overlayIso} pal={pal} highlightId={highlightId}
             showAdmin={cfg.showAdmin} showCities={cfg.showCities} cities={cities} viewRef={viewRef} fly={fly}
-            onHover={setHover} onSelect={onSelect} />
+            onHover={setHover} onSelect={onSelect}
+            points={pointFeatures} onPointHover={setPointHover} onPointClick={(h) => setPinned({ oid: h.oid, pid: h.pid })} />
         ) : <div className="empty" style={{ paddingTop: 80 }}>{nav.error ? `Could not load geography: ${nav.error.message}` : 'Loading map…'}</div>}
         <div className="breadcrumbs">
           <button className="chip" onClick={() => setShowSidebar((s) => !s)} style={{ cursor: 'pointer' }} aria-label="Toggle layers panel">☰ Layers</button>
@@ -140,10 +180,14 @@ export function MapPage() {
             </button>
           ))}
         </div>
-        {tooltip}
-        {(legend || layer.loading || layer.error || (cfg.fill === 'exposure' && !user)) && (
+        {pointTip || tooltip}
+        {pinned && pinnedPoint && (
+          <PointCard p={pinnedPoint} overlayLabel={ov.data?.overlays[pinned.oid]?.label || overlayDef(pinned.oid)?.label || ''} page={overlayDef(pinned.oid)?.page}
+            onClose={() => setPinned(null)} onOpen={(id) => select(id, { fly: true })} />
+        )}
+        {(legend || layer.loading || layer.error || (cfg.fill === 'exposure' && !user) || onPoints.length > 0) && (
           <div className="legend" aria-live="polite">
-            {cfg.fill === 'exposure' && !user ? <div>Sign in to map your positions’ exposure.</div> :
+            {cfg.fill === 'none' ? null : cfg.fill === 'exposure' && !user ? <div>Sign in to map your positions’ exposure.</div> :
               layer.error && !layer.data ? <div className="err">Layer unavailable: {layer.error.message}</div> :
               !legend ? <div className="muted">Loading {def?.label || 'layer'}…</div> : (
               <>
@@ -157,10 +201,68 @@ export function MapPage() {
                 {cfg.overlayIgo && <div className="tiny" style={{ marginTop: 4 }}><span className="sw" style={{ border: `2px dashed ${pal.overlay}`, background: 'transparent' }} />Outline: {cfg.overlayIgo.replace('igo:', '').toUpperCase()} members</div>}
               </>
             )}
+            {onPoints.map((oid) => <OverlayLegend key={oid} id={oid} data={ov.data?.overlays[oid]} error={ov.data?.errors[oid] || (ov.error && !ov.data ? ov.error.message : undefined)} loading={ov.loading} dark={dark}
+              onOff={() => setMap({ points: onPoints.filter((x) => x !== oid) })}
+              onPick={(pt) => { setPinned({ oid, pid: pt.id }); setFly((f) => ({ id: `point:${oid}:${pt.id}`, coords: [pt.lon, pt.lat], n: (f?.n || 0) + 1 })); }} />)}
           </div>
         )}
       </div>
       {selected && <PreviewPane id={selected} data={preview.data} loading={preview.loading} error={preview.error?.message} onClose={() => select(null)} />}
+    </div>
+  );
+}
+
+/** The legend of one point overlay: what the colours and sizes mean, how many points, the source. */
+function OverlayLegend({ id, data, error, loading, dark, onOff, onPick }: { id: string; data?: OverlayData; error?: string; loading: boolean; dark: boolean; onOff: () => void; onPick: (p: OverlayPoint) => void }) {
+  const def = overlayDef(id);
+  const counts = new Map<string, number>();
+  for (const p of data?.points || []) counts.set(p.level, (counts.get(p.level) || 0) + 1);
+  return (
+    <div className="ovLegend">
+      <div className="ttl row" style={{ justifyContent: 'space-between', gap: 8 }}>
+        <span>{data?.label || def?.label}{loading && data && <span className="muted"> · updating…</span>}</span>
+        <button className="btn ghost sm" onClick={onOff} aria-label={`Hide ${def?.label || id}`} title="Hide these points">✕</button>
+      </div>
+      {error && !data ? <div className="err small">Points unavailable: {error}</div> : !data ? <div className="muted small">Loading…</div> : (
+        <>
+          {data.categories.map((c, i) => (
+            <div className="lr" key={c.key}><span className="dotSw" style={{ background: overlayColor(def, c.key, dark, i) }} />{c.label}<span className="muted" style={{ marginLeft: 'auto', paddingLeft: 8 }}>{counts.get(c.key) || 0}</span></div>
+          ))}
+          {data.points.length > 0 && (
+            <div className="ovTop" aria-label={`Most important of the ${data.label.toLowerCase()}`}>
+              {data.points.slice(0, 3).map((p) => (
+                <button key={p.id} className="linkish tiny" onClick={() => onPick(p)} title="Show on the map and open its details">{p.label}</button>
+              ))}
+            </div>
+          )}
+          {data.sizeLabel && <div className="tiny muted" style={{ marginTop: 4 }}>Dot size: {data.sizeLabel}</div>}
+          {data.note && <div className="tiny muted" style={{ marginTop: 4 }}>{data.note}</div>}
+          {data.stale && <div className="tiny" style={{ color: 'var(--warn)' }}>Provider unreachable — showing last cached copy.</div>}
+          <div className="tiny muted" style={{ marginTop: 4 }}>{data.fetchedAt && <>Retrieved {fmtWhen(data.fetchedAt)} · </>}{[...new Set(data.sourceIds)].map((s) => <SourceRef key={s} id={s} />)}</div>
+          {def?.page && <div className="tiny" style={{ marginTop: 2 }}><a href={def.page.path}>{def.page.label} →</a></div>}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** Details of the dot that was clicked, kept open until closed. */
+function PointCard({ p, overlayLabel, page, onClose, onOpen }: { p: OverlayPoint; overlayLabel: string; page?: { path: string; label: string }; onClose: () => void; onOpen: (id: string) => void }) {
+  return (
+    <div className="pointCard" role="dialog" aria-label={p.label}>
+      <div className="row" style={{ justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
+        <div className="tiny muted">{overlayLabel}</div>
+        <button className="btn ghost sm" onClick={onClose} aria-label="Close">✕</button>
+      </div>
+      <div className="t">{p.label}</div>
+      {p.when && <div className="small">{fmtWhen(p.when)}</div>}
+      {p.detail && <div className="small muted" style={{ marginTop: 2 }}>{p.detail}</div>}
+      <div className="tiny muted" style={{ marginTop: 6 }}><SourceRef id={p.sourceId} /></div>
+      <div className="row" style={{ gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+        {p.url && <a className="btn sm" href={p.url} target="_blank" rel="noopener noreferrer">Details at the source ↗</a>}
+        {p.entityId && <button className="btn sm" onClick={() => onOpen(p.entityId!)}>Open profile</button>}
+        {page && <a className="btn ghost sm" href={page.path}>{page.label}</a>}
+      </div>
     </div>
   );
 }

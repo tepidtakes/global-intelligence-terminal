@@ -25,7 +25,8 @@
     "check:quality": "tsx scripts/check-quality.mts",
     "check:updates": "tsx scripts/check-updates.mts",
     "check:terminal": "tsx scripts/check-terminal.mts",
-    "check:monitors": "tsx scripts/check-monitors.mts"
+    "check:monitors": "tsx scripts/check-monitors.mts",
+    "check:map": "tsx scripts/check-map.mts"
   },
   "dependencies": {
     "@tiptap/extension-link": "~2.11.5",

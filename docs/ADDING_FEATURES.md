@@ -52,13 +52,30 @@ Add an entry to `FUNCTIONS` in `shared/functions.ts`:
   `var(--down)`, always with a sign or an arrow as well as the colour.
 - Every number shows its unit, its period or date, and its source.
 
-## 4. A map layer
+## 4. A map layer or points on the map
+
+A layer colours the countries:
 
 - An entry in `LAYERS` in `src/map/layers.ts`: `id`, `label`, `group`, `hint`, `keywords` and the
   colour rule (`better`, `signed`, `target`, `magnitude` or `categories`).
-- A branch in `GET /api/map/layer/:layer` (`server/index.ts`) returning `kind` (`numeric`,
-  `categorical`, `ordinal`), `label`, `unit`, `scale`, `values` keyed by ISO3, `detail`,
-  `sourceIds`, `fetchedAt` and a `note` that says what the colour measures.
+- On the server, `registerLayer('<id>', fn)` from `server/mapRegistry.ts`, in your own module.
+  `fn(layer, query)` returns `kind` (`numeric`, `categorical`, `ordinal`), `label`, `unit`,
+  `scale`, `values` keyed by ISO3, `detail`, `sourceIds`, `fetchedAt` and a `note` that says what
+  the colour measures. (The older layers are branches in `GET /api/map/layer/:layer` in
+  `server/index.ts`; new ones register instead.)
+
+Points show things that happen at a place (a disaster alert, a chokepoint, a conflict event):
+
+- On the server, `registerOverlay('<id>', fn)` in your module; `fn()` returns an
+  `OverlayPayload`: `categories` (strongest or most severe first), `points` (most important first,
+  each with `lon`, `lat`, `label`, `level`, optional `size`, `when`, `detail`, `url` to the
+  provider's own page, `entityId`, `iso3` and its `sourceId`), `sizeLabel` and `sizeScale` if
+  dots are sized, `sourceIds`, `fetchedAt`, `stale` and a `note` that counts what is shown and
+  says what it leaves out. Import the module once in `server/index.ts` so it registers.
+- On the client, an entry in `OVERLAYS` in `src/map/overlays.ts`: `id`, `label`, `hint`,
+  `keywords` and a colour per category key (light and dark), plus `page` if a page lists the
+  points in full. Links can turn points on with `/?points=<id>`.
+- Name your cache prefix for the Data page with `nameProvider(prefix, label, sourceId)`.
 
 ## 5. A profile section
 

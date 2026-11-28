@@ -11,6 +11,9 @@ import { save } from '../state';
 
 export interface HoverInfo { id: string; name: string; kind: 'country' | 'state' | 'county' | 'city'; iso3?: string; x: number; y: number; }
 export interface CityPoint { id: string; name: string; coords: [number, number]; tier: number; capital: boolean; }
+/** A dot of a point overlay, already coloured and sized by the page (src/map/overlays.ts). */
+export interface PointFeature { oid: string; pid: string; lon: number; lat: number; color: string; r: number; }
+export interface PointHit { oid: string; pid: string; x: number; y: number; }
 
 interface Props {
   ccn3ToIso3: Record<string, string>;
@@ -25,6 +28,9 @@ interface Props {
   fly: { id: string; n: number; coords?: [number, number] } | null;
   onHover: (h: HoverInfo | null) => void;
   onSelect: (id: string) => void;
+  points?: PointFeature[];
+  onPointHover?: (h: PointHit | null) => void;
+  onPointClick?: (h: PointHit) => void;
 }
 
 type BBox = [number, number, number, number];
@@ -80,6 +86,12 @@ function buildStates() {
 }
 
 const FILL_LAYERS = ['counties-fill', 'states-fill', 'countries-fill'] as const;
+// Dots are outlined in the ink colour of the theme, which stands out on pale and saturated fills alike.
+const pointStroke = (dark: boolean) => (dark ? '#f5f5f4' : '#1c1917');
+const toFC = (pts: PointFeature[] = []): any => ({
+  type: 'FeatureCollection',
+  features: pts.map((f) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [f.lon, f.lat] }, properties: { oid: f.oid, pid: f.pid, color: f.color, r: f.r } })),
+});
 
 export function WorldMap(p: Props) {
   const el = useRef<HTMLDivElement>(null);
@@ -116,6 +128,11 @@ export function WorldMap(p: Props) {
         m.addLayer({ id: `${s}-hover`, type: 'line', source: s, minzoom: s === 'states' ? 2.8 : 0, paint: { 'line-color': pal.hover, 'line-width': ['case', ['boolean', ['feature-state', 'hover'], false], 1.6, 0] } });
         m.addLayer({ id: `${s}-sel`, type: 'line', source: s, filter: ['==', ['get', 'eid'], NO_ID], paint: { 'line-color': pal.sel, 'line-width': 2.6 } });
       }
+      // Point overlays above the countries; small dots drawn over big ones so none hides another.
+      m.addSource('points', { type: 'geojson', data: toFC(props.current.points) });
+      m.addLayer({ id: 'points-circle', type: 'circle', source: 'points', layout: { 'circle-sort-key': ['-', 0, ['get', 'r']] },
+        paint: { 'circle-color': ['get', 'color'], 'circle-radius': ['interpolate', ['linear'], ['zoom'], 1, ['*', ['get', 'r'], 0.85], 4, ['*', ['get', 'r'], 1.1], 8, ['*', ['get', 'r'], 1.6]],
+          'circle-stroke-color': pointStroke(pal.dark), 'circle-stroke-width': 1.2, 'circle-opacity': 0.92 } });
       setReady(true);
     });
     m.on('moveend', () => {
@@ -124,7 +141,19 @@ export function WorldMap(p: Props) {
       save('git.view', props.current.viewRef.current);
     });
     m.on('zoom', () => { updateMarkers(); maybeLoadCounties(); });
+    /** The overlay dot under the pointer, with a few pixels of slack: dots are small. */
+    const pointAt = (pt: maplibregl.Point) => m.getLayer('points-circle')
+      ? m.queryRenderedFeatures([[pt.x - 4, pt.y - 4], [pt.x + 4, pt.y + 4]], { layers: ['points-circle'] })[0] : undefined;
     m.on('mousemove', (e) => {
+      const dot = pointAt(e.point);
+      if (dot) {
+        if (hovered.current) { m.setFeatureState({ source: hovered.current.source, id: hovered.current.id }, { hover: false }); hovered.current = null; }
+        m.getCanvas().style.cursor = 'pointer';
+        props.current.onHover(null);
+        props.current.onPointHover?.({ oid: dot.properties!.oid, pid: dot.properties!.pid, x: e.point.x, y: e.point.y });
+        return;
+      }
+      props.current.onPointHover?.(null);
       const avail = FILL_LAYERS.filter((l) => m.getLayer(l));
       const feats = m.queryRenderedFeatures(e.point, { layers: avail as any });
       const f = feats.find((x) => x.properties?.eid);
@@ -139,8 +168,10 @@ export function WorldMap(p: Props) {
         props.current.onHover({ id: f.properties!.eid, name: f.properties!.name, kind, iso3: f.properties!.iso3, x: e.point.x, y: e.point.y });
       } else { m.getCanvas().style.cursor = ''; props.current.onHover(null); }
     });
-    m.on('mouseout', () => { props.current.onHover(null); if (hovered.current) { m.setFeatureState({ source: hovered.current.source, id: hovered.current.id }, { hover: false }); hovered.current = null; } });
+    m.on('mouseout', () => { props.current.onHover(null); props.current.onPointHover?.(null); if (hovered.current) { m.setFeatureState({ source: hovered.current.source, id: hovered.current.id }, { hover: false }); hovered.current = null; } });
     m.on('click', (e) => {
+      const dot = pointAt(e.point);
+      if (dot) { props.current.onPointClick?.({ oid: dot.properties!.oid, pid: dot.properties!.pid, x: e.point.x, y: e.point.y }); return; }
       const avail = FILL_LAYERS.filter((l) => m.getLayer(l));
       const f = m.queryRenderedFeatures(e.point, { layers: avail as any }).find((x) => x.properties?.eid);
       if (f) props.current.onSelect(f.properties!.eid);
@@ -192,7 +223,14 @@ export function WorldMap(p: Props) {
     for (const l of ['countries-hover', 'states-hover', 'counties-hover']) if (m.getLayer(l)) m.setPaintProperty(l, 'line-color', p.pal.hover);
     for (const l of ['countries-sel', 'states-sel', 'counties-sel']) if (m.getLayer(l)) m.setPaintProperty(l, 'line-color', p.pal.sel);
     m.setPaintProperty('overlay-line', 'line-color', p.pal.overlay);
+    if (m.getLayer('points-circle')) m.setPaintProperty('points-circle', 'circle-stroke-color', pointStroke(p.pal.dark));
   }, [ready, p.pal]);
+
+  // Point overlays
+  useEffect(() => {
+    const m = map.current; if (!ready || !m) return;
+    (m.getSource('points') as maplibregl.GeoJSONSource | undefined)?.setData(toFC(p.points));
+  }, [ready, p.points]);
 
   useEffect(() => {
     const m = map.current; if (!ready || !m || !m.getLayer('countries-fill')) return;
