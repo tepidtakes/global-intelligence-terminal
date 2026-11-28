@@ -129,9 +129,15 @@ export async function runCommand(text: string, ctx: CommandCtx): Promise<Command
   if (words) {
     if (!fn.on) { go(findUrl(typed)); return done(typed, { ok: false, message: `${fn.code} (${fn.title}) takes no entity: showing everything that matches “${typed}”` }); }
     try { entities = await resolve(words, fn.entity?.second ? 2 : 1); } catch (err: any) { return done(typed, { ok: false, message: `Could not look up “${words}”: ${err?.message || 'the server did not answer'}` }); }
+    // Words typed after a code that name nothing were probably a phrase that starts with a word
+    // that is also a code ("food security", "terms of trade"): search the whole phrase, where the
+    // function is listed too. Words typed before the code were meant as a name: search for those.
+    const afterCode = !parsed.head;
     if (!entities.length) {
-      go(findUrl(words));
-      return done(typed, { ok: false, message: `${fn.code}: nothing is called “${words}”. Showing everything that comes close` });
+      go(findUrl(afterCode ? typed : words));
+      return done(typed, { ok: false, message: afterCode
+        ? `Nothing is called “${words}”, so this is not ${fn.code} (${fn.title}) on anything: showing everything that matches “${typed}”`
+        : `${fn.code}: nothing is called “${words}”. Showing everything that comes close` });
     }
     // Several things can share the words (Georgia the country and the state, "new"): take the one the function can act on.
     entities = entities.map((e) => {
@@ -145,6 +151,12 @@ export async function runCommand(text: string, ctx: CommandCtx): Promise<Command
     entities = [{ ...ctx.loaded, score: 0, exact: true, sure: true }];
   }
   const out = commandUrl(fn, entities.map(cmd), tail);
+  // A phrase after a code that only loosely matched something the function cannot use: the phrase
+  // was not meant as a command, so search for it instead of stopping on an error.
+  if ('error' in out && words && !parsed.head && entities.every((e) => !e.exact)) {
+    go(findUrl(typed));
+    return done(typed, { ok: false, message: `${out.error} Showing everything that matches “${typed}”` });
+  }
   if ('error' in out) return done(typed, { ok: false, message: out.error });
   if (entities[0]) ctx.load(asLoaded(entities[0]));
   go(out.url);

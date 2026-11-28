@@ -102,7 +102,7 @@ for (const f of F.FUNCTIONS) for (const ex of f.examples) {
     const at = F.fnAt(loc(r.url));
     // LAST aside, the address a command leads to shows that same function.
     if (!r.url || (at?.fn !== f && !(f.code === 'NOTE' && r.url.startsWith('/research/new')))) exampleProblems.push(`${ex} → ${r.url} shows ${at?.fn.code}`);
-  } else if (/nothing is called/.test(r.message) && c.went[0]?.startsWith('/find?q=')) offlineUnknown.add(ex); // an entity the offline web does not hold (it is loaded from Wikidata)
+  } else if (/nothing is called/i.test(r.message) && c.went[0]?.startsWith('/find?q=')) offlineUnknown.add(ex); // an entity the offline web does not hold (it is loaded from Wikidata)
   else exampleProblems.push(`${ex}: ${r.message}`);
 }
 ok(!exampleProblems.length, 'every example in the registry runs: it reaches its own function', exampleProblems);
@@ -126,6 +126,26 @@ for (const f of F.FUNCTIONS) {
   }
 }
 ok(!roundTrip.length, 'fnAt(commandUrl(…)) is the same function, and the same entity, for every function with a page', roundTrip);
+// Rules every function must keep (new ones included): one that takes an entity says where it goes
+// with it; no two functions share a profile section, or a page with the same fixed query.
+const noEntitySpec = F.FUNCTIONS.filter((f: any) => f.on && !f.special && !(f.entity && (f.entity.page ? f.entity.param : f.entity.hash !== undefined || f.entity.hashByType))).map((f: any) => f.code);
+ok(!noEntitySpec.length, 'every function that takes an entity says where it goes with one (entity.hash, or entity.page and entity.param)', noEntitySpec);
+const sectionOwners = new Map<string, string[]>();
+for (const f of F.FUNCTIONS) {
+  if (!f.entity || f.entity.page) continue;
+  for (const h of new Set([f.entity.hash ?? '', ...Object.values(f.entity.hashByType || {})])) sectionOwners.set(String(h), [...(sectionOwners.get(String(h)) || []), f.code]);
+}
+const sharedSections = [...sectionOwners].filter(([, codes]) => codes.length > 1);
+ok(!sharedSections.length, 'no two functions open the same profile section', sharedSections);
+const pageOwners = new Map<string, string[]>();
+for (const f of F.FUNCTIONS) if (f.entity?.page) { const k = `${f.entity.page}?${f.entity.param}&${JSON.stringify(f.entity.query || {})}`; pageOwners.set(k, [...(pageOwners.get(k) || []), f.code]); }
+const sharedPages = [...pageOwners].filter(([, codes]) => codes.length > 1);
+ok(!sharedPages.length, 'no two functions take an entity on the same page with the same fixed query', sharedPages);
+const twoOnOnePage = { code: 'XQA', title: 'Test A', group: 'World', about: '', examples: [], related: [], on: ['country'], need: 'one', entity: { page: '/markets', param: 'place', query: { tab: 'a' } } };
+const twoOnOnePageB = { ...twoOnOnePage, code: 'XQB', entity: { page: '/markets', param: 'place', query: { tab: 'b' } } };
+F.FUNCTIONS.push(twoOnOnePage, twoOnOnePageB);
+ok(F.fnAt(loc('/markets?place=DEU&tab=b'))?.fn.code === 'XQB' && F.fnAt(loc('/markets?place=DEU&tab=a'))?.fn.code === 'XQA', 'two functions on one page with different fixed queries are told apart by fnAt', [F.fnAt(loc('/markets?place=DEU&tab=b'))?.fn.code, F.fnAt(loc('/markets?place=DEU&tab=a'))?.fn.code]);
+F.FUNCTIONS.splice(F.FUNCTIONS.indexOf(twoOnOnePage), 2);
 const url = (code: string, es: any[] = [], tail: string[] = []) => { const o = F.commandUrl(F.fnByCode(code), es, tail); return o.url || `error: ${o.error}`; };
 const DEU = byType.country[0], CHN = { id: 'country:CHN', type: 'country', name: 'China', iso3: 'CHN' }, AAPL = { id: 'company:apple', type: 'company', name: 'Apple Inc.' };
 ok(url('BUDG', [DEU]) === '/entity/country%3ADEU#budget', 'a section of a profile', url('BUDG', [DEU]));
@@ -183,6 +203,11 @@ r = await R.runCommand('zzzqq xxyyq', c);
 ok(!r.ok && c.went[4] === '/find?q=zzzqq%20xxyyq' && r.message, 'words that match nothing go to the search page', [c.went[4], r.message]);
 r = await R.runCommand('zzzqq BUDG', c);
 ok(!r.ok && c.went[5] === '/find?q=zzzqq' && /nothing is called “zzzqq”/.test(r.message), 'a command on an unknown entity: says so, and searches for it', [c.went[5], r.message]);
+r = await R.runCommand('GOV zzzqq shutdown', c);
+ok(!r.ok && c.went[6] === '/find?q=GOV%20zzzqq%20shutdown' && /not GOV \(Government\) on anything/.test(r.message), 'words after a code that name nothing: the whole phrase is searched (a phrase like “food security” that starts with a code)', [c.went[6], r.message]);
+r = await R.runCommand('CAL zzzqq', c);
+ok(!r.ok && c.went[7] === '/find?q=CAL%20zzzqq', 'the same for any code that takes an entity', c.went[7]);
+c.went.splice(6, 2);
 r = await R.runCommand('georgia GOV', c);
 ok(r.ok && c.went[6] === '/entity/country%3AGEO#government', 'a shared name: the better known entity');
 r = await R.runCommand('new york GOV', c);

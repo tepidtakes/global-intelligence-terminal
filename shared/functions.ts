@@ -223,9 +223,12 @@ export function fnAt(loc: { pathname: string; search: string; hash: string }): {
   let best: { fn: FnDef; entityId?: string; score: number } | undefined;
   for (const f of FUNCTIONS) {
     if (f.entity?.page === loc.pathname && sp.get(f.entity.param!)) {
-      const raw = sp.get(f.entity.param!)!;
-      const c = { fn: f, entityId: f.entity.as === 'iso3' ? `country:${raw}` : raw, score: 10 };
-      if (!best || c.score > best.score) best = c;
+      const fixed = Object.entries(f.entity.query || {});
+      if (fixed.every(([k, v]) => sp.get(k) === v)) {
+        const raw = sp.get(f.entity.param!)!;
+        const c = { fn: f, entityId: f.entity.as === 'iso3' ? `country:${raw}` : raw, score: 10 + fixed.length * 2 };
+        if (!best || c.score > best.score) best = c;
+      }
     }
     if (f.page === loc.pathname) {
       const want = Object.entries(f.query || {});
