@@ -574,8 +574,10 @@ export function newsFor(entityId: string, days = 21): NewsItem[] {
   return [...best.values()].map((a) => toItem(a, clusters, entityId)).sort((a, b) => b.date.localeCompare(a.date));
 }
 
-/** Story list for the newsroom page: one row per story, with every outlet that carried it. */
-export function latestStories(o: { topic?: string; entityId?: string; type?: string; minCorroboration?: number; trustedOnly?: boolean; q?: string; hours?: number; limit?: number } = {}) {
+/** Story list for the newsroom page: one row per story, with every outlet that carried it. Stories
+ *  carried by the most independent trusted outlets come first, newest first among equals (what TOP
+ *  promises); `sort: 'newest'` lists them by time alone. */
+export function latestStories(o: { topic?: string; entityId?: string; type?: string; minCorroboration?: number; trustedOnly?: boolean; q?: string; hours?: number; limit?: number; sort?: 'outlets' | 'newest' } = {}) {
   const cutoff = new Date(Date.now() - (o.hours || 72) * 3600_000).toISOString();
   const clusters = clusterInfo();
   const q = o.q?.toLowerCase().trim();
@@ -597,7 +599,8 @@ export function latestStories(o: { topic?: string; entityId?: string; type?: str
     item.tags = [...tagIds].slice(0, 10).map((id) => { const s = stub(id); return s && { id: s.id, name: s.name, type: s.type, flag: s.flag }; }).filter(Boolean) as NewsItem['tags'];
     rows.push({ ...item, lastUpdate: list.reduce((m, a) => (a.published > m ? a.published : m), lead.published) });
   }
-  return rows.sort((a, b) => b.lastUpdate.localeCompare(a.lastUpdate)).slice(0, o.limit || 100);
+  const newest = (a: { lastUpdate: string }, b: { lastUpdate: string }) => b.lastUpdate.localeCompare(a.lastUpdate);
+  return rows.sort(o.sort === 'newest' ? newest : (a, b) => b.corroboration - a.corroboration || newest(a, b)).slice(0, o.limit || 100);
 }
 
 /** Stories per country (title mentions, trusted outlets) — the "In the news" map layer. */

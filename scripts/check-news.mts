@@ -120,6 +120,18 @@ const news = N.newsFor('company:apple');
 ok(news.length === 1 && news[0].corroboration === 3, 'entity news returns one story with corroboration 3', news.map((n: any) => [n.title, n.corroboration]));
 ok(news[0].tier === 'wire', 'lead headline is from the highest-tier outlet', news[0]?.tier);
 
+console.log('\nTop news: the order of the story list');
+// One more headline, newer than all the others and carried by a single outlet.
+N._test.ingest(feed('bbc-world', 'publisher', 'bbc'), `<?xml version="1.0"?><rss version="2.0"><channel><title>BBC News</title><item><title>Volcano erupts on Iceland's Reykjanes peninsula, flights diverted</title><link>https://www.bbc.com/news/articles/c0volcano01</link><pubDate>${new Date(Date.now() - 30 * 60_000).toUTCString()}</pubDate></item></channel></rss>`);
+const top = N.latestStories({ hours: 72 });
+const carried = top.map((s: any) => s.corroboration);
+ok(/Ternus/.test(top[0]?.title) && top[0].corroboration === 3 && /Paz/.test(top[1]?.title) && top[1].corroboration === 2, 'stories carried by the most trusted outlets come first (Ternus: 3 outlets, Bolivia: 2)', top.slice(0, 3).map((s: any) => [s.title, s.corroboration]));
+ok(carried.every((n: number, i: number) => i === 0 || carried[i - 1] >= n), 'no story is ranked above one carried by more outlets', carried);
+const singles = top.filter((s: any) => s.corroboration === 1);
+ok(/Volcano/.test(singles[0]?.title) && singles.every((s: any, i: number) => i === 0 || singles[i - 1].lastUpdate >= s.lastUpdate), 'among stories carried by as many outlets, the newest comes first', singles.map((s: any) => [s.title, s.lastUpdate]));
+ok(/Ternus/.test(N.latestStories({ hours: 72, limit: 1 })[0]?.title), 'a short list still starts with the most widely carried story');
+ok(/Volcano/.test(N.latestStories({ hours: 72, sort: 'newest' })[0]?.title), '“Newest first” lists stories by time alone');
+
 function relsCurrent(id: string) { return G.relsOfType(id, 'leads', 'out').some((r: any) => r.to === 'company:apple' && !r.validTo); }
 
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
