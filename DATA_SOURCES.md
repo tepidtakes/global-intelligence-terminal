@@ -227,8 +227,11 @@ Wednesday mid-month — shown until the real date is published). US releases mis
 live calendars (BLS covers only its own releases) are shown at usual timing unless
 `FRED_API_KEY` is set. Importance = base for the kind of event + how much that economy
 matters worldwide + context, kept within 1–10, with every reason listed. Results are posted
-from FRED, Eurostat and the BIS within about 15 minutes of appearing there; consensus
-forecasts are licensed data and are not shown.
+from FRED, Eurostat and the BIS within about 15 minutes of appearing there; other releases
+(UK, Japanese and Canadian inflation, for example) are listed without a result, and the
+calendar says the terminal does not read it rather than that it is not published. A
+result's previous figure ("prev.") comes from the same download, so it is the figure as
+revised, not as first published. Consensus forecasts are licensed data and are not shown.
 
 ## Sanctions and tariffs
 
