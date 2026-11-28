@@ -41,8 +41,11 @@ export function ShippingPage() {
     const next = new URLSearchParams(sp); next.set('cp', id); setSp(next, { replace: true });
     setTimeout(() => detail.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
   };
+  // Largest fall first puts chokepoints without a comparison last (a plain subtraction of two missing
+  // values would give NaN and an unstable order).
+  const byFall = (a: Choke, b: Choke) => (a.changePct == null ? (b.changePct == null ? 0 : 1) : b.changePct == null ? -1 : a.changePct - b.changePct);
   const rows = useMemo(() => [...list].sort((a, b) => sort === 'name' ? a.name.localeCompare(b.name)
-    : sort === 'fall' ? (a.changePct ?? Infinity) - (b.changePct ?? Infinity) : (b.week.avg ?? -1) - (a.week.avg ?? -1)), [list, sort]);
+    : sort === 'fall' ? byFall(a, b) || a.name.localeCompare(b.name) : (b.week.avg ?? -1) - (a.week.avg ?? -1)), [list, sort]);
 
   if (loading && !data) return <div className="page wide"><h1>Shipping lanes and chokepoints</h1><Loading lines={10} /></div>;
   if (error && !data) return <div className="page wide"><h1>Shipping lanes and chokepoints</h1><Unavailable>Shipping data unavailable: {error.message}</Unavailable></div>;
@@ -86,7 +89,7 @@ export function ShippingPage() {
                   {liveEvents(c).map((e) => <div key={e.id} className="tiny"><span className="badge" title={`${e.title} · ${eventDates(e)}`}>Register: {e.name}</span></div>)}
                 </td>
                 <td className="r num">{fmtShips(c.week.avg)}</td>
-                <td className="r"><ChangeText pct={c.changePct} none="no comparison" /><div className="tiny muted nowrap">a year earlier: {fmtShips(c.yearAgo.avg)}</div></td>
+                <td className="r"><ChangeText pct={c.changePct} none="no comparison" /><div className="tiny muted nowrap">a year earlier: {fmtShips(c.yearAgo.avg)}</div>{c.fewShips && <div className="tiny muted">few ships</div>}</td>
                 <td className="r num">{fmtShips(c.week.byType.tanker)}</td>
                 <td className="r num">{fmtShips(c.week.byType.container)}</td>
                 <td className="r num">{fmtShips(c.week.byType.dry_bulk)}</td>
@@ -98,7 +101,7 @@ export function ShippingPage() {
           </table>
         </div>
         <div className="row wrap tiny muted" style={{ gap: 6, marginTop: 8 }}>
-          <Quality q="estimate" /> <span>Ships a day of each type, 7-day averages. A year earlier: {fmtDate(data.window.yearEarlierFrom)} to {fmtDate(data.window.yearEarlierTo)}. The line shows the 7-day average through the year. Click a chokepoint for its chart by vessel type.</span>
+          <Quality q="estimate" /> <span>Ships a day of each type, 7-day averages. A year earlier: {fmtDate(data.window.yearEarlierFrom)} to {fmtDate(data.window.yearEarlierTo)}. The line shows the 7-day average through the year. “Few ships”: under {data.fewShipsBelow} a day a year earlier, so a few ships either way swing the percentage. Click a chokepoint for its chart by vessel type.</span>
         </div>
       </Card>
 
@@ -270,8 +273,10 @@ function AlertsCard() {
   const list: any[] = data?.changes || [];
   return (
     <Card title="Shipping alerts" id="alerts" actions={<Link className="btn ghost sm" to="/alerts">Alerts →</Link>}>
+      {/* Alert rules follow countries, places and other entities; PortWatch ties its chokepoints to none. */}
+      <div className="tiny muted" style={{ marginBottom: 6 }}>These alerts are not tied to a country, because PortWatch names none for its chokepoints. Alert rules follow countries and places, so they do not pick these up: they are listed here.</div>
       {loading && !data ? <Loading lines={2} /> : !list.length ? (
-        <div className="small muted">None recorded yet. The terminal records one when a chokepoint’s 7-day average falls 30% or more below the same days a year earlier, for the first time after four weeks that were not.</div>
+        <div className="small muted">None recorded yet. The terminal records one when a chokepoint’s average over a week (Monday to Sunday) falls 30% or more below the same days a year earlier, for the first time after four weeks that were not, and one more if that fall deepens to half or more.</div>
       ) : (
         <div className="stack" style={{ gap: 8 }}>
           {list.map((c) => (

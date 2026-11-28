@@ -10,7 +10,7 @@
 
 export const LATEST = '2026-11-22'; // a Sunday, in ISO week 2026-W47
 export const PORTS_LATEST = '2026-11-20';
-export const FETCH_DAYS = 409; // must match server/shipping.ts (the check compares)
+export const FETCH_DAYS = 485; // must match server/shipping.ts (the check compares)
 
 const DAY = 86400_000;
 const t0 = (d: string) => Date.parse(`${d}T00:00:00Z`);

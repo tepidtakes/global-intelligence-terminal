@@ -10,20 +10,27 @@ export const LEVELS: { key: Level; label: string }[] = [
   { key: 'up15', label: 'Up 15% or more' },
   { key: 'nocmp', label: 'No comparison (counts missing)' },
 ];
+/** The level of a change, judged on the change as fmtPct writes it, so the colour always agrees with
+ *  the number beside it: −14.8% is written "−15%" and coloured as a fall of 15% or more. */
 export function levelFor(pct: number | null | undefined): Level {
   if (pct == null || !Number.isFinite(pct)) return 'nocmp';
-  if (pct <= -50) return 'down50';
-  if (pct <= -15) return 'down15';
-  if (pct < 15) return 'flat';
+  const p = shownPct(pct);
+  if (p <= -50) return 'down50';
+  if (p <= -15) return 'down15';
+  if (p < 15) return 'flat';
   return 'up15';
 }
 
 export const DASH = '—';
 /** Ships a day: one decimal below ten ("2.7"), whole numbers above ("1,234"). Missing stays missing. */
 export const fmtShips = (v: number | null | undefined) => (v == null || !Number.isFinite(v) ? DASH : v < 9.95 ? v.toFixed(1) : Math.round(v).toLocaleString('en-US'));
+/** The digits of a change: one decimal below 10%, whole numbers from there. */
+const pctDigits = (a: number) => (a < 9.95 ? a.toFixed(1) : String(Math.round(a)));
+/** A change as the reader sees it, as a number (fmtPct's rounding). */
+export const shownPct = (p: number) => Math.sign(p) * Number(pctDigits(Math.abs(p)));
 /** "−96%", "+4.2%", "0%": a sign every time, with a real minus sign. */
 export function fmtPct(p: number) {
-  const a = Math.abs(p); const s = a < 9.95 ? a.toFixed(1) : String(Math.round(a));
+  const s = pctDigits(Math.abs(p));
   if (Number(s) === 0) return '0%';
   return `${p < 0 ? '−' : '+'}${s}%`;
 }

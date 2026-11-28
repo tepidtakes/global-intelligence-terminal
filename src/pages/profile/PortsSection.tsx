@@ -53,7 +53,12 @@ export function PortsSection({ iso3, name, landlocked }: { iso3: string; name: s
           <div className="kpi"><div className="k">Cargo loaded (exports)</div><div className="v">{fmtTonnes(t.exports.now)}</div><div className="m"><ChangeText pct={t.exports.pct} /> · estimated</div></div>
         </div>
       )}
-      <div className="tiny muted" style={{ marginBottom: 6 }}>Totals: the {t.ports} ports PortWatch lists, added up by the terminal{t.leftOut ? `; ${t.leftOut} without complete figures left out` : ''}. Shares: of the country’s seaborne trade, as PortWatch gives them. <Quality q="estimate" /></div>
+      <div className="tiny muted" style={{ marginBottom: 6 }}>
+        {t.ports > 0
+          ? <>Totals: {t.ports === ports.length ? `all ${t.ports}` : `${t.ports} of the ${ports.length}`} ports PortWatch lists, added up by the terminal{t.ports < ports.length ? '; the others do not have figures for every day of both periods' : ''}.</>
+          : <>No port has figures for every day of both periods, so there are no totals.</>}
+        {' '}Shares: of the country’s seaborne imports and exports, as PortWatch gives them; PortWatch does not say which period they cover. <Quality q="estimate" />
+      </div>
       <div className="shipScroll">
         {/* On a phone each port becomes a block with labelled lines (data-label), instead of six narrow columns. */}
         <table className="data shipPortTable">

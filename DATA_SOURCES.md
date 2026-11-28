@@ -278,18 +278,21 @@ failure on the Data page, never a quiet switch to another layer.
   bulk, general cargo, ro-ro). All of these are the terminal's own calculations from
   PortWatch's counts, and recent days can change when PortWatch revises them.
 - **Map colours**: down by half or more, down 15–50%, within 15%, up 15% or more, or no
-  comparison. Falls are warm colours and rises cool ones, and each label says the change in
-  words. Where fewer than 5 ships a day passed a year earlier, a few ships either way swing
-  the percentage, and the dot says so.
+  comparison, judged on the change as it is written (−14.8% is written −15% and coloured as a
+  fall of 15% or more). Falls are warm colours and rises cool ones, and each label says the
+  change in words. Where fewer than 5 ships a day passed a year earlier, a few ships either way
+  swing the percentage, and the dot and the table say so.
 - **Disruption context** comes only from PortWatch's register, in its own words: event name,
   type, alert level, dates, the countries it gives and the ports it affects (named from
   PortWatch's port list, or counted if that list is unavailable). The terminal does not explain
   a fall itself.
-- **Alerts**: a shipping alert is recorded when a chokepoint's 7-day average falls 30% or more
-  below the same days a year earlier for the first time after four weeks that were not, once
-  per chokepoint and week, at chokepoints that had at least 5 ships a day a year earlier.
-  PortWatch's chokepoint list names no countries, so these alerts are not attached to a
-  country: the chokepoint is named in the title.
+- **Alerts**: a shipping alert is recorded when a chokepoint's average over a week (Monday to
+  Sunday) falls 30% or more below the same days a year earlier for the first time after four
+  weeks that were not, and once more if that fall deepens to half or more, at chokepoints that
+  had at least 5 ships a day a year earlier. PortWatch's chokepoint list names no countries, so
+  these alerts are not attached to a country (the chokepoint is named in the title) and alert
+  rules, which follow countries, places and other entities, do not pick them up: the shipping
+  page lists them.
 - **Ports**: a country's ports are ranked by PortWatch's shares of its seaborne imports and
   exports (the average of the two); the layer does not state the period the shares cover.
   Port calls and cargo tonnes (PortWatch's estimates) are summed over the last 28 days and the

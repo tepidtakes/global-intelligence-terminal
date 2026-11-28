@@ -44,7 +44,8 @@ const G = await imp('server/graph.ts');
 
 // ───────────────────────── Dates, numbers, words ─────────────────────────
 console.log('Dates and numbers');
-ok(S.FETCH_DAYS === X.FETCH_DAYS && S.FETCH_DAYS === 7 * (2 + S.ALERT_QUIET_WEEKS) + 367, 'the fixtures and the module fetch the same span of days', [S.FETCH_DAYS, X.FETCH_DAYS]);
+ok(S.FETCH_DAYS === X.FETCH_DAYS && S.FETCH_DAYS === 7 * (S.ALERT_EPISODE_WEEKS + S.ALERT_QUIET_WEEKS) + 367 + 6, 'the fixtures and the module fetch the same span of days', [S.FETCH_DAYS, X.FETCH_DAYS]);
+ok(S.weekEnd('2026-11-22') === '2026-11-22' && S.weekEnd('2026-11-23') === '2026-11-22' && S.weekEnd('2026-11-28') === '2026-11-22' && S.weekEnd('2026-11-29') === '2026-11-29' && S.weekEnd('2027-01-01') === '2026-12-27', 'alert weeks end on the last Sunday on or before a day', [S.weekEnd('2026-11-23'), S.weekEnd('2027-01-01')]);
 ok(S.shiftYears('2025-03-01', -1) === '2024-03-01' && S.shiftYears('2024-02-29', -1) === '2023-02-28' && S.shiftYears('2026-11-22', -1) === '2025-11-22', 'the same calendar day a year earlier; 29 February becomes the 28th');
 ok(S.isoWeek('2026-11-22') === '2026-W47' && S.isoWeek('2026-11-16') === '2026-W47' && S.isoWeek('2021-01-03') === '2020-W53' && S.isoWeek('2024-12-30') === '2025-W01', 'ISO weeks, across year ends', [S.isoWeek('2026-11-22'), S.isoWeek('2021-01-03'), S.isoWeek('2024-12-30')]);
 ok(S.dayOf('2026-11-22') === '2026-11-22' && S.dayOf(Date.UTC(2026, 7, 14, 21, 58)) === '2026-08-14' && S.dayOf('2026-02-30') === null && S.dayOf('not-a-date') === null && S.dayOf(NaN) === null && S.dayOf(null) === null, 'provider dates: date-only strings and epoch milliseconds; anything else is no date');
@@ -54,7 +55,15 @@ ok(near(S.pctChange(3, 80), -96.25) && S.pctChange(5, 0) === null && S.pctChange
 ok(Sh.fmtShips(2.714) === '2.7' && Sh.fmtShips(0) === '0.0' && Sh.fmtShips(223.4) === '223' && Sh.fmtShips(1234.5) === '1,235' && Sh.fmtShips(null) === '—', 'ships a day: one decimal below ten, whole numbers above; missing stays missing');
 ok(Sh.fmtPct(-96.25) === '−96%' && Sh.fmtPct(4.24) === '+4.2%' && Sh.fmtPct(0.01) === '0%' && Sh.fmtPct(-0.04) === '0%', 'changes carry a sign (a real minus), and nothing is shown as a signed zero', [Sh.fmtPct(-96.25), Sh.fmtPct(4.24)]);
 ok(Sh.fmtTonnes(2_500_000) === '2.5 million t' && Sh.fmtTonnes(12_400_000) === '12 million t' && Sh.fmtTonnes(940_123) === '940,123 t' && Sh.fmtTonnes(null) === '—', 'tonnes in words');
-ok(Sh.levelFor(-50) === 'down50' && Sh.levelFor(-49.9) === 'down15' && Sh.levelFor(-15) === 'down15' && Sh.levelFor(-14.9) === 'flat' && Sh.levelFor(14.9) === 'flat' && Sh.levelFor(15) === 'up15' && Sh.levelFor(null) === 'nocmp' && Sh.levelFor(NaN) === 'nocmp', 'levels: down by half or more, down 15–50%, within 15%, up 15% or more, no comparison');
+ok(Sh.levelFor(-50) === 'down50' && Sh.levelFor(-49.4) === 'down15' && Sh.levelFor(-15) === 'down15' && Sh.levelFor(-14.4) === 'flat' && Sh.levelFor(14.4) === 'flat' && Sh.levelFor(15) === 'up15' && Sh.levelFor(null) === 'nocmp' && Sh.levelFor(NaN) === 'nocmp', 'levels: down by half or more, down 15–50%, within 15%, up 15% or more, no comparison');
+ok(Sh.levelFor(-14.8) === 'down15' && Sh.fmtPct(-14.8) === '−15%' && Sh.levelFor(-49.5) === 'down50' && Sh.fmtPct(-49.5) === '−50%' && Sh.levelFor(14.5) === 'up15' && Sh.fmtPct(14.5) === '+15%', 'a level is judged on the change as written: −14.8% is written −15% and coloured as a fall of 15% or more', [Sh.levelFor(-14.8), Sh.fmtPct(-14.8)]);
+const disagree: [number, string, string][] = [];
+for (let i = -2000; i <= 2000; i++) {
+  const p = i / 20; const s = Sh.fmtPct(p); const n = s === '0%' ? 0 : Number(s.replace('−', '-').replace('%', ''));
+  const want = n <= -50 ? 'down50' : n <= -15 ? 'down15' : n < 15 ? 'flat' : 'up15';
+  if (Sh.levelFor(p) !== want) disagree.push([p, s, Sh.levelFor(p)]);
+}
+ok(!disagree.length, 'from −100% to +100% in steps of 0.05, the colour always agrees with the percentage written beside it', disagree.slice(0, 5));
 
 console.log('Talking to ArcGIS');
 const url = new URL(S.queryUrl(S.PW_LAYERS.chokepointDays, { where: "date >= DATE '2026-01-01'", outFields: 'date,portid' }));
@@ -115,6 +124,7 @@ ok(cp('chokepoint10').lon === undefined && cp('chokepoint10').week.avg === 45, '
 const bering = cp('chokepoint26');
 ok(near(bering.week.avg, 0.43, 0.005) && bering.yearAgo.avg === 2 && bering.level === 'down50' && bering.fewShips === true && suez.fewShips === false, 'a tiny chokepoint is marked as having few ships, so its percentage swings', { week: bering.week.avg, few: bering.fewShips });
 ok(view.counts.down50 === 2 && view.counts.down15 === 3 && view.counts.flat === 2 && view.counts.up15 === 1 && view.counts.nocmp === 2, 'chokepoints counted by level', view.counts);
+ok(view.chokepoints.every((c: any) => (c.week.avg == null ? c.level === 'nocmp' : c.level === Sh.levelFor(c.changePct))), 'every chokepoint’s level is judged on the change it publishes (one decimal), so the dot, the table and the label agree');
 const partial = S.windowStat([{ total: 5 }, undefined, { total: 7 }] as any, '2026-01-01', '2026-01-01', '2026-01-03');
 ok(partial.avg === null && partial.days === 2 && partial.span === 3, 'a window with a missing day has no average (and says how many days it had)', partial);
 ok(throws(() => S.buildChokepoints({ info: null, meta: null, latest: null, days: [], base: null }), /no daily chokepoint counts/), 'no counts at all is an error, not an empty table');
@@ -166,6 +176,32 @@ ok(/^24 ships a day in the week to 22 Nov 2026 \(7-day average\), against 40 in 
 ok(changes[1].at === '2026-11-15T12:00:00Z' && changes[1].title === 'Malacca Strait: ships a day down 40% on a year earlier', 'the catch-up is dated to the week of the fall', changes[1]);
 ok(!changes.some((c: any) => /chokepoint6|chokepoint7|chokepoint26/.test(c.key)), 'no alert for a long collapse (Hormuz), a noisy fall (Cape of Good Hope) or a tiny chokepoint (Bering)');
 ok(Ch.CHANGE_KINDS.shipping?.label === 'Shipping disruptions' && Ch.CHANGE_KINDS.shipping.icon, 'the change kind is registered for alert rules and the inbox');
+// PortWatch publishes weekly, normally up to a Sunday; whatever weekday its latest day is, the same
+// fall must keep the same key, or it would be recorded again.
+const bundleAt = (latest: string) => ({ ...X.chokepointBundle(), latest: X.latestStats(latest), days: [X.dayPage(X.chokepointDayRows(S.addDays(latest, -S.FETCH_DAYS), latest), false)] });
+const keysSeen = new Map<string, string[]>();
+for (const d of ['2026-11-22', '2026-11-23', '2026-11-25', '2026-11-28', '2026-11-29', '2026-12-02']) {
+  for (const c of S.fallChanges(S.buildChokepoints(bundleAt(d)))) keysSeen.set(c.key, [...(keysSeen.get(c.key) || []), d]);
+}
+ok([...keysSeen.keys()].sort().join() === 'shipping:fall30:chokepoint4:2026-W47,shipping:fall30:chokepoint5:2026-W46', 'a fall keeps one key whether the latest day is a Sunday, a Monday, a Wednesday or a Saturday, and later weeks add none', Object.fromEntries(keysSeen));
+const monday = S.fallChanges(S.buildChokepoints(bundleAt('2026-11-23')));
+ok(monday[0]?.at === '2026-11-22T12:00:00Z' && /in the week to 22 Nov 2026/.test(monday[0]?.detail), 'with a Monday as the latest day, the alert still describes the week to Sunday', monday[0]);
+// A fall that deepens, then eases: Suez (40 a day a year earlier) made to fall to 26 a day in the week
+// to 15 Nov (−35%), 16 a day the next week (−60%), then 24 a day (−40%).
+const reshape = (fn: (d: string) => number | null) => (latest: string) => {
+  const rows = X.chokepointDayRows(S.addDays(latest, -S.FETCH_DAYS), latest).map((r: any) => (r.portid === 'chokepoint1' && typeof r.date === 'string' && fn(r.date) != null ? { ...r, n_total: fn(r.date) } : r));
+  return { ...X.chokepointBundle(), latest: X.latestStats(latest), days: [X.dayPage(rows, false)] };
+};
+const deepening = reshape((d) => (d < '2026-11-09' ? null : d <= '2026-11-15' ? 26 : d <= '2026-11-22' ? 16 : 24));
+const suezFalls = (b: any) => S.fallChanges(S.buildChokepoints(b)).filter((c: any) => c.key.includes(':chokepoint1:'));
+const s15 = suezFalls(deepening('2026-11-15')), s22 = suezFalls(deepening('2026-11-22')), s29 = suezFalls(deepening('2026-11-29')), s06 = suezFalls(deepening('2026-12-06'));
+ok(s15.map((c: any) => c.key).join() === 'shipping:fall30:chokepoint1:2026-W46' && s15[0].magnitude === 35 && s15[0].grp === 'shipping:fall:chokepoint1:2026-W46', 'a fall begins (−35%): reported, keyed to the week it began', s15);
+ok(s22.map((c: any) => c.key).join() === 'shipping:fall50:chokepoint1:2026-W46' && s22[0].grp === s15[0].grp && s22[0].magnitude === 60 && s22[0].at === '2026-11-22T12:00:00Z' && /The fall began in the week to 15 Nov 2026 \(−35%\)\./.test(s22[0].detail), 'it deepens to −60%: one more change, for the week it reached half, in the same group', s22);
+ok(s29.map((c: any) => c.key).join() === 'shipping:fall50:chokepoint1:2026-W46' && !s06.length, 'it eases to −40%: the deeper step is offered again (already recorded), never the first one; two weeks on, nothing', [s29.map((c: any) => c.key), s06]);
+const sharp = reshape((d) => (d >= '2026-11-16' ? 1 : null));
+const sharpKeys = new Set<string>();
+for (const d of ['2026-11-22', '2026-11-25', '2026-11-29']) for (const c of suezFalls(sharp(d))) sharpKeys.add(c.key);
+ok([...sharpKeys].join() === 'shipping:fall50:chokepoint1:2026-W47', 'a fall that is down by half in its first week is reported once, never also as a 30% fall', [...sharpKeys]);
 
 // ───────────────────────── Ports of a country ─────────────────────────
 console.log('Ports of a country');
@@ -262,6 +298,9 @@ const run3 = await S.refreshShipping();
 ok(run3.recorded === 0 && run3.published === false, 'the same data again: nothing recorded, nobody told');
 const stored = Ch.recentChanges({ kinds: ['shipping'] });
 ok(stored.length === 1 && stored[0].key === 'shipping:fall30:chokepoint4:2026-W47' && stored[0].importance === 7 && stored[0].entityIds.length === 0 && stored[0].sourceId === 'imf-portwatch', 'the change feed holds the alert once', stored.map((c: any) => c.key));
+Ch.recordChange(s15[0]); Ch.recordChange(s22[0]);
+const grouped = Ch.recentChanges({ kinds: ['shipping'] }).filter((c: any) => c.grp === s15[0].grp);
+ok(grouped.length === 1 && grouped[0].key === 'shipping:fall50:chokepoint1:2026-W46', 'in the change feed, the two steps of one fall show as the deeper one', grouped.map((c: any) => c.key));
 
 // ───────────────────────── Stale copies and missing layers ─────────────────────────
 console.log('Stale copies and missing layers');
@@ -282,6 +321,85 @@ const ov3 = (await R.overlaysData(['chokepoints'])).overlays.chokepoints;
 ok(ov3?.stale === true && ov3.fetchedAt === old, 'the map’s points are marked stale too');
 const run4 = await S.refreshShipping();
 ok(run4.stale === true && run4.recorded === 0, 'no alerts are raised from a stale copy', run4);
+
+// ───────────────────────── The queries themselves, against a fake ArcGIS ─────────────────────────
+// A stand-in for PortWatch's layers that answers from the synthetic rows and, like a layer whose record
+// limit was lowered, sends at most PAGE_LIMIT rows a page whatever is asked. It checks what the module
+// asks for: the layers, the date windows, the statistics, the paging.
+console.log('The queries sent to PortWatch (a fake ArcGIS layer server)');
+const PAGE_LIMIT = 1500;
+let sent: URL[] = [];
+const answer = (j: unknown) => new Response(JSON.stringify(j), { status: 200, headers: { 'content-type': 'application/json' } });
+const statsOf = (u: URL): { statisticType: string; onStatisticField: string; outStatisticFieldName: string }[] => JSON.parse(u.searchParams.get('outStatistics') || '[]');
+const paged = (u: URL, rows: Record<string, unknown>[], page: (rows: Record<string, unknown>[], more: boolean) => unknown) => {
+  const off = Number(u.searchParams.get('resultOffset') || 0); const n = Math.min(Number(u.searchParams.get('resultRecordCount') || PAGE_LIMIT), PAGE_LIMIT);
+  const slice = rows.slice(off, off + n);
+  return page(slice, off + slice.length < rows.length);
+};
+const whereOf = (u: URL) => u.searchParams.get('where') || '';
+const layerOf = (u: URL) => u.pathname.split('/services/')[1]?.split('/')[0] || '';
+const fakeArcgis = (async (input: unknown) => {
+  const u = new URL(String(input)); sent.push(u);
+  const layer = layerOf(u);
+  if (!u.pathname.endsWith('/query')) return answer(layer === 'Daily_Chokepoints_Data' ? X.chokepointInfo() : layer === 'portwatch_disruptions_database' ? X.disruptionInfo() : X.ARCGIS_ERRORS.missing);
+  const st = statsOf(u);
+  if (layer === 'PortWatch_chokepoints_database') return answer(X.chokepointMeta());
+  if (layer === 'Daily_Chokepoints_Data') {
+    if (st.some((s) => s.statisticType === 'max')) return answer(X.latestStats(X.LATEST));
+    if (st.some((s) => s.statisticType === 'avg')) return answer(X.baselineStats());
+    return answer(paged(u, X.chokepointDayRows(), X.dayPage));
+  }
+  if (layer === 'portwatch_disruptions_database') return answer(X.disruptionEvents());
+  if (layer === 'PortWatch_ports_database') {
+    const iso = /ISO3 = '([A-Z]{3})'/.exec(whereOf(u))?.[1];
+    if (iso) return answer(X.portsDb(iso));
+    return answer(paged(u, X.PORT_ROWS.map(({ portid, portname, ISO3 }: any) => ({ portid, portname, ISO3 })), (rows, more) => X.envelope([], rows, more)));
+  }
+  if (layer === 'Daily_Ports_Data') {
+    if (st.some((s) => s.statisticType === 'max')) return answer(X.latestStats(X.PORTS_LATEST));
+    const which = whereOf(u).includes(`DATE '${X.PORTS_LATEST.slice(0, 4)}`) ? 'now' : 'before';
+    const iso = /ISO3 = '([A-Z]{3})'/.exec(whereOf(u))?.[1];
+    return answer(iso ? X.portAgg(iso, which) : X.countryAgg(which));
+  }
+  return answer(X.ARCGIS_ERRORS.missing);
+}) as any;
+globalThis.fetch = fakeArcgis;
+
+const fetched = await S.fetchChokepoints();
+const dayQueries = sent.filter((u) => layerOf(u) === 'Daily_Chokepoints_Data' && u.pathname.endsWith('/query') && !u.searchParams.get('outStatistics'));
+const rowsTotal = X.chokepointDayRows().length;
+ok(sent.length > 0 && sent.every((u) => u.origin === 'https://services9.arcgis.com' && u.pathname.startsWith('/weJ1QsnbMYJlCHdG/arcgis/rest/services/') && u.searchParams.get('f') === 'json'), 'every request goes to PortWatch’s ArcGIS layers, as JSON');
+ok(dayQueries.length === Math.ceil(rowsTotal / PAGE_LIMIT) && dayQueries.map((u) => Number(u.searchParams.get('resultOffset'))).join() === Array.from({ length: dayQueries.length }, (_, i) => i * PAGE_LIMIT).join(), 'the daily counts come in pages that start after the rows actually returned (a lowered record limit still gives every row)', dayQueries.map((u) => u.searchParams.get('resultOffset')));
+ok(dayQueries.every((u) => whereOf(u) === `date >= DATE '${S.addDays(X.LATEST, -S.FETCH_DAYS)}' AND date <= DATE '${X.LATEST}'` && u.searchParams.get('orderByFields') === 'date ASC,portid ASC' && ['date', 'portid', 'n_total', 'n_tanker', 'n_container', 'n_dry_bulk', 'n_general_cargo', 'n_roro'].every((f) => u.searchParams.get('outFields')!.split(',').includes(f))), 'the days asked for: from the latest date back over the span the figures need, in a stable order, with every vessel type', whereOf(dayQueries[0]));
+const baseQ = sent.find((u) => statsOf(u).some((s) => s.statisticType === 'avg'))!;
+ok(baseQ && whereOf(baseQ) === "date >= DATE '2025-01-01' AND date <= DATE '2025-12-31'" && baseQ.searchParams.get('groupByFieldsForStatistics') === 'portid' && statsOf(baseQ).some((s) => s.onStatisticField === 'n_total' && s.statisticType === 'avg') && statsOf(baseQ).some((s) => s.statisticType === 'count'), 'the 2025 baseline: the provider’s own averages per chokepoint, in one request', baseQ && whereOf(baseQ));
+ok(JSON.stringify(S.buildChokepoints(fetched, events).chokepoints) === JSON.stringify(S.buildChokepoints(X.chokepointBundle(), events).chokepoints), 'the answers put together give the same figures as the stored copy');
+
+sent = [];
+const fc = await S.fetchCountry('EGY');
+const aggs = sent.filter((u) => layerOf(u) === 'Daily_Ports_Data' && statsOf(u).some((s) => s.statisticType === 'sum'));
+ok(aggs.length === 2 && whereOf(aggs[0]) === "ISO3 = 'EGY' AND date >= DATE '2026-10-24' AND date <= DATE '2026-11-20'" && whereOf(aggs[1]) === "ISO3 = 'EGY' AND date >= DATE '2025-10-24' AND date <= DATE '2025-11-20'" && aggs.every((u) => u.searchParams.get('groupByFieldsForStatistics') === 'portid'), 'a country’s ports: 28 days to the latest port date and the same days a year earlier, summed per port by the provider', aggs.map(whereOf));
+ok(sent.some((u) => layerOf(u) === 'PortWatch_ports_database' && whereOf(u) === "ISO3 = 'EGY'"), 'and its ports from the port list');
+ok(JSON.stringify(S.buildCountryPorts(fc, 'EGY', events)) === JSON.stringify(S.buildCountryPorts(X.countryBundle('EGY'), 'EGY', events)), 'the answers put together give the same ports and totals as the stored copy');
+sent = [];
+ok(await rejects(S.fetchCountry("EGY' OR '1'='1"), /three capital letters/) && !sent.length, 'a country code that is not three capital letters is refused before anything is sent');
+sent = [];
+const fcs = await S.fetchCountries();
+const caggs = sent.filter((u) => statsOf(u).some((s) => s.statisticType === 'sum'));
+ok(caggs.length === 2 && caggs.every((u) => u.searchParams.get('groupByFieldsForStatistics') === 'ISO3' && !/ISO3 =/.test(whereOf(u))) && S.portCallsLayer(fcs).values.EGY?.value === -1.8, 'the country layer: two requests, summed per country by the provider', caggs.map(whereOf));
+sent = [];
+const names = S.parsePortNames(await S.fetchPortNames());
+ok(names.size === 7 && sent.every((u) => u.searchParams.get('outFields') === 'portid,portname,ISO3'), 'the port list for naming the register’s ports: ids, names and countries only');
+const reg = await S.fetchDisruptions();
+ok(S.parseDisruptions(reg).length === 6 && S.registerStatus(reg, S.parseDisruptions(reg)).lastEdited === new Date(X.REG_EDITED).toISOString(), 'the register and when it was last edited');
+// A layer that says more rows follow but sends none, and one that never stops: failures, not loops.
+globalThis.fetch = (async () => answer(X.envelope([], [], true))) as any;
+ok(await rejects(S.fetchPortNames(), /said more rows follow but sent none/), 'a page that promises more rows and sends none is a failure');
+globalThis.fetch = (async () => answer(X.envelope([], [{ portid: 'port1', portname: 'A', ISO3: 'AAA' }], true))) as any;
+ok(await rejects(S.fetchPortNames(), /more rows than this query expects/), 'a layer that never stops sending pages is a failure after a few pages');
+globalThis.fetch = (async (input: unknown) => (layerOf(new URL(String(input))) === 'PortWatch_chokepoints_database' ? answer(X.ARCGIS_ERRORS.missing) : fakeArcgis(input))) as any;
+ok(await rejects(S.fetchChokepoints(), /PortWatch_chokepoints_database is missing or inaccessible/), 'the chokepoint list gone: the chokepoints fail, naming the layer');
+globalThis.fetch = offline;
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll shipping checks passed');
 process.exit(failures ? 1 : 0);

@@ -200,8 +200,9 @@ project's own.
   and **Port calls against a year earlier** colours the countries. On a country's profile
   (`EGY LANE`), **Ports and shipping**: its main ports by share of its sea trade, with port
   calls and cargo over the last 28 days against a year earlier. An alert is recorded when a
-  chokepoint's traffic first falls 30% or more below a year earlier. Counts come from ships'
-  AIS signals; PortWatch updates them weekly and revises them.
+  chokepoint's traffic first falls 30% or more below a year earlier, and again if that fall
+  deepens to half. Counts come from ships' AIS signals; PortWatch updates them weekly and
+  revises them.
 - **One profile template** for 12 entity types (country, state, county, city, region,
   IGO, person, party, company, commodity, industry, event) with facts, relationships
   (bidirectional), timeline, events, news, your notes and sources.

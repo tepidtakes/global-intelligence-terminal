@@ -40,26 +40,33 @@ export const DISRUPTION_SOURCE_ID = 'imf-portwatch-disruptions';
 const TTL = 12 * 3600;
 /** The longer baseline: a fixed calendar year, always named with its year. */
 export const BASELINE_YEAR = 2025;
-/** The alert rule: a 7-day average 30% or more below the same days a year earlier…
+/** The alert rule: a week's average (Monday to Sunday) 30% or more below the same days a year earlier…
  *  …for the first time after four weeks that were not (weekly counts at mid-size chokepoints swing by
  *  a quarter either way, so a fall is new only after a quiet spell)… */
 export const ALERT_FALL_PCT = -30;
+/** …and once more if that same fall deepens to half or more (the map's "down by half or more"). */
+export const ALERT_DEEP_PCT = -50;
 export const ALERT_QUIET_WEEKS = 4;
-/** …in the latest week, or the week before (a refresh that was missed catches up, under the same key)… */
+/** …reported in the latest complete week, or the week before (a refresh that was missed catches up,
+ *  under the same key)… */
 const ALERT_LOOKBACK = 2;
-const ALERT_WEEKS = ALERT_LOOKBACK + ALERT_QUIET_WEEKS;
+/** …for a fall that began at most this many weeks ago (an older one is followed no further). */
+export const ALERT_EPISODE_WEEKS = 12;
+const ALERT_WEEKS = ALERT_EPISODE_WEEKS + ALERT_QUIET_WEEKS;
 /** …at a chokepoint that had at least this many ships a day then (below it a handful of ships either
  *  way swings the percentage). */
 export const ALERT_MIN_SHIPS = 5;
 /** Days of daily chokepoint counts fetched before the latest date: a year of 7-day averages, the same
- *  days a year earlier, and the alert rule's earlier weeks with their own year-earlier weeks (the
- *  oldest of those starts 41 days back, a year and a day more across a 29 February). */
-export const FETCH_DAYS = 7 * ALERT_WEEKS + 367;
+ *  days a year earlier, and the alert rule's earlier weeks with their own year-earlier weeks. Alert
+ *  weeks end on the last Sunday, up to 6 days before the latest date; the oldest starts 7 × 16 − 1
+ *  days before that, and its year-earlier week a year and a day earlier still across a 29 February. */
+export const FETCH_DAYS = 7 * ALERT_WEEKS + 367 + 6;
 export const PORT_WINDOW_DAYS = 28;
 /** The country layer leaves out countries with fewer port calls than this a year earlier. */
 export const LAYER_MIN_CALLS = 30;
-/** Data older than this many days means PortWatch has missed its weekly update. */
-export const OVERDUE_DAYS = 16;
+/** The latest day is normally 2 to 9 days old (data to Sunday, published on Tuesday); older than this
+ *  means PortWatch has missed a weekly update, with a day's slack for a late one. */
+export const OVERDUE_DAYS = 10;
 
 export const KEYS = {
   chokepoints: 'portwatch:chokepoints',
@@ -92,6 +99,9 @@ export function shiftYears(d: string, n: number) {
   const y = +d.slice(0, 4) + n; const md = d.slice(5) === '02-29' && !leap(y) ? '02-28' : d.slice(5);
   return `${String(y).padStart(4, '0')}-${md}`;
 }
+/** The last Sunday on or before a day. Alert weeks run Monday to Sunday (ISO weeks), so a fall keeps
+ *  one key whichever weekday PortWatch's latest day falls on. */
+export function weekEnd(d: string) { const dow = (new Date(t0(d)).getUTCDay() + 6) % 7; return addDays(d, -((dow + 1) % 7)); }
 /** ISO 8601 week, e.g. "2026-W47". */
 export function isoWeek(d: string) {
   const dow = (t: number) => (new Date(t).getUTCDay() + 6) % 7; // Monday = 0
@@ -382,19 +392,22 @@ export function buildChokepoints(b: ChokepointBundle, events: Disruption[] = [])
   const ids = [...new Set([...meta.keys(), ...byPort.keys()])].filter((id) => /^chokepoint\d+$/.test(id)).sort(byNumber);
   const yearIdx = daysBetween(start, addDays(latest, -364)); // the first day of the one-year charts
   const sparkDates: string[] = []; for (let k = 52; k >= 0; k--) sparkDates.push(addDays(latest, -7 * k));
+  // The alert rule's weeks run Monday to Sunday, ending on the last Sunday on or before the latest day.
+  const alertEnd = weekEnd(latest);
   const computed: Computed[] = ids.map((id) => {
     const arr = byPort.get(id); const m = meta.get(id);
-    const weekAt = (k: number) => { const to = addDays(latest!, -7 * k); const from = addDays(to, -6); return { now: windowStat(arr, start, from, to), before: windowStat(arr, start, shiftYears(from, -1), shiftYears(to, -1)) }; };
-    const { now: week, before: yearAgo } = weekAt(0);
+    const weekAt = (end: string, k: number) => { const to = addDays(end, -7 * k); const from = addDays(to, -6); return { now: windowStat(arr, start, from, to), before: windowStat(arr, start, shiftYears(from, -1), shiftYears(to, -1)) }; };
+    const { now: week, before: yearAgo } = weekAt(latest!, 0);
     const changeByType = {} as Record<VesselKey, number | null>;
     for (const k of VKEYS) changeByType[k] = round(pctChange(week.byType[k], yearAgo.byType[k]), 1);
     const bl = base.get(id);
     const ma = movingAverage(arr, 'total', yearIdx);
-    const weeks = Array.from({ length: ALERT_WEEKS }, (_, k) => { const w = k ? weekAt(k) : { now: week, before: yearAgo }; return { to: w.now.to, avg: w.now.avg, before: w.before.avg, pct: pctChange(w.now.avg, w.before.avg) }; });
-    const changePct = pctChange(week.avg, yearAgo.avg);
+    const weeks = Array.from({ length: ALERT_WEEKS }, (_, k) => { const w = !k && alertEnd === latest ? { now: week, before: yearAgo } : weekAt(alertEnd, k); return { to: w.now.to, avg: w.now.avg, before: w.before.avg, pct: pctChange(w.now.avg, w.before.avg) }; });
+    // The level is judged on the change as published (one decimal) and written, so colour and words agree.
+    const changePct = round(pctChange(week.avg, yearAgo.avg), 1);
     return {
       id, name: m?.name || names.get(id) || id, lat: m?.lat, lon: m?.lon, url: m?.url || PW_SITE, latestDate: latest!,
-      week: roundWin(week), yearAgo: roundWin(yearAgo), changePct: round(changePct, 1), changeByType,
+      week: roundWin(week), yearAgo: roundWin(yearAgo), changePct, changeByType,
       baseline: bl ? { year: BASELINE_YEAR, avg: round(bl.avg), byType: Object.fromEntries(VKEYS.map((k) => [k, round(bl.byType[k])])) as Record<VesselKey, number | null>, days: bl.days } : null,
       vsBaselinePct: round(pctChange(week.avg, bl?.avg), 1), level: week.avg == null ? 'nocmp' : levelFor(changePct),
       fewShips: yearAgo.avg != null && yearAgo.avg < ALERT_MIN_SHIPS,
@@ -457,29 +470,39 @@ export function overlayFrom(v: ChokepointView, fetchedAt?: string, stale?: boole
 
 // ───────────────────────── Alerts: a chokepoint's traffic collapses ─────────────────────────
 registerChangeKind('shipping', 'Shipping disruptions', '🚢');
-/** A change for each chokepoint whose 7-day average has just fallen 30% or more below the same days a
- *  year earlier: down in the latest week (and, catching up, in every week back to the one where it
- *  fell), after four weeks that were not. One key per chokepoint and week of the fall, so it is never
- *  repeated. PortWatch names no countries for its chokepoints, so the change carries none and names
- *  the chokepoint in its title. */
+/** A change for each chokepoint whose traffic has just fallen. A fall is a run of weeks (Monday to
+ *  Sunday), up to the latest complete week, each 30% or more below the same days a year earlier, after
+ *  four weeks that were not. It is reported when it begins and once more if it deepens to half or
+ *  more: each step in the week it is first reached, if that is the latest week or the one before (a
+ *  refresh that was missed catches up). Only the deepest step reached so far is ever offered, so a
+ *  fall that is already down by half in its first week is reported once. Keys carry the chokepoint and
+ *  the ISO week the fall began (`shipping:fall30:…`, then `shipping:fall50:…`), whatever weekday
+ *  PortWatch's latest day is, so nothing is repeated; both share a group, so views show the deeper.
+ *  PortWatch names no countries for its chokepoints, so the change carries none and names the
+ *  chokepoint in its title. */
 export function fallChanges(v: ChokepointView): Change[] {
   const out: Change[] = [];
-  const down = (p: number | null) => p != null && p <= ALERT_FALL_PCT;
+  const step = (p: number | null) => (p == null ? 0 : p <= ALERT_DEEP_PCT ? 2 : p <= ALERT_FALL_PCT ? 1 : 0);
   for (const c of v.computed) {
-    let k = -1;
-    for (let i = 0; i < ALERT_LOOKBACK; i++) {
-      const quiet = c.weeks.slice(i + 1, i + 1 + ALERT_QUIET_WEEKS);
-      if (quiet.length < ALERT_QUIET_WEEKS) break;
-      if (c.weeks.slice(0, i + 1).every((w) => down(w.pct)) && quiet.every((w) => w.pct != null && !down(w.pct))) { k = i; break; }
-    }
-    if (k < 0) continue;
-    const w = c.weeks[k];
-    if ((w.before ?? 0) < ALERT_MIN_SHIPS || w.avg == null || w.pct == null) continue;
+    const W = c.weeks; // the latest complete week first
+    let run = 0; while (run < W.length && step(W[run].pct) > 0) run++;
+    if (!run || run > ALERT_EPISODE_WEEKS) continue; // no fall, or one that began too long ago to follow
+    const quiet = W.slice(run, run + ALERT_QUIET_WEEKS);
+    if (quiet.length < ALERT_QUIET_WEEKS || !quiet.every((w) => w.pct != null && step(w.pct) === 0)) continue;
+    const first = W[run - 1];
+    if ((first.before ?? 0) < ALERT_MIN_SHIPS) continue;
+    // The deepest step so far, and the week it was first reached.
+    let deepest = 0; let at = run - 1;
+    for (let k = run - 1; k >= 0; k--) if (step(W[k].pct) > deepest) { deepest = step(W[k].pct); at = k; }
+    if (at >= ALERT_LOOKBACK) continue; // reported when it was reached
+    const w = W[at];
+    if (w.avg == null || w.pct == null || w.before == null) continue;
+    const began = isoWeek(first.to);
     const ev = c.events.filter((e) => e.noEnd || (e.to && e.to >= addDays(w.to, -60))).slice(0, 2);
     out.push({
-      key: `shipping:fall30:${c.id}:${isoWeek(w.to)}`, kind: 'shipping', entityIds: [],
+      key: `shipping:${deepest === 2 ? 'fall50' : 'fall30'}:${c.id}:${began}`, grp: `shipping:fall:${c.id}:${began}`, kind: 'shipping', entityIds: [],
       title: `${c.name}: ships a day down ${Math.round(-w.pct)}% on a year earlier`,
-      detail: `${fmtShips(w.avg)} ships a day in the week to ${fmtDay(w.to)} (7-day average), against ${fmtShips(w.before!)} in the same days of ${+w.to.slice(0, 4) - 1}. Ships are counted from their AIS signals; PortWatch revises the counts later.${ev.length ? ` PortWatch's disruption register lists ${ev.map(eventText).join('; ')}.` : ''} ${CITATION}.`,
+      detail: `${fmtShips(w.avg)} ships a day in the week to ${fmtDay(w.to)} (7-day average), against ${fmtShips(w.before)} in the same days of ${+w.to.slice(0, 4) - 1}.${at < run - 1 ? ` The fall began in the week to ${fmtDay(first.to)} (${fmtPct(first.pct!)}).` : ''} Ships are counted from their AIS signals; PortWatch revises the counts later.${ev.length ? ` PortWatch's disruption register lists ${ev.map(eventText).join('; ')}.` : ''} ${CITATION}.`,
       url: c.url, sourceId: SOURCE_ID, quality: 'estimate', importance: 7, magnitude: Math.round(-w.pct), at: `${w.to}T12:00:00Z`,
     });
   }
@@ -610,7 +633,7 @@ const dataAgeDays = (latest: string) => Math.max(0, Math.floor((Date.now() - t0(
 const METHOD = [
   'Ships a day: the average of PortWatch’s daily counts over the 7 days to the latest date. A year earlier: the same calendar days one year before. Change: the difference between the two, in percent. These, the 2025 daily average and the one-year 7-day moving averages are the terminal’s own calculations from PortWatch’s counts.',
   'Counts are ships detected from their AIS transponder signals as they pass each chokepoint. PortWatch updates them weekly, 2 to 8 days behind, and revises earlier days, so recent figures can change.',
-  `A shipping alert is recorded when a chokepoint’s 7-day average falls ${-ALERT_FALL_PCT}% or more below the same days a year earlier for the first time after ${ALERT_QUIET_WEEKS} weeks that were not, once per chokepoint and week, at chokepoints that had at least ${ALERT_MIN_SHIPS} ships a day a year earlier.`,
+  `A shipping alert is recorded when a chokepoint’s average over a week (Monday to Sunday) falls ${-ALERT_FALL_PCT}% or more below the same days a year earlier for the first time after ${ALERT_QUIET_WEEKS} weeks that were not, and once more if that fall deepens to ${-ALERT_DEEP_PCT}% or more, at chokepoints that had at least ${ALERT_MIN_SHIPS} ships a day a year earlier.`,
 ];
 export async function shippingOverview() {
   const { view: v, fetchedAt, stale, disruptions } = await chokepointView();
