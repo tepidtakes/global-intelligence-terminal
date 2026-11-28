@@ -847,7 +847,8 @@ api.get('/fundamentals/:id', wrap(async (req, res) => {
 
 api.get('/news/latest', (req, res) => {
   res.json({ stories: latestStories({ topic: String(req.query.topic || 'all'), entityId: req.query.entity ? String(req.query.entity) : undefined, type: req.query.type ? String(req.query.type) : undefined,
-    trustedOnly: req.query.trusted !== '0', minCorroboration: Number(req.query.min) || 0, q: req.query.q ? String(req.query.q).slice(0, 100) : undefined, hours: Math.min(336, Number(req.query.hours) || 72), limit: Math.min(300, Number(req.query.limit) || 120) }),
+    trustedOnly: req.query.trusted !== '0', minCorroboration: Number(req.query.min) || 0, q: req.query.q ? String(req.query.q).slice(0, 100) : undefined, hours: Math.min(336, Number(req.query.hours) || 72), limit: Math.min(300, Number(req.query.limit) || 120),
+    sort: req.query.sort === 'newest' ? 'newest' : 'outlets' }),
     status: newsStatus(), sourceId: 'trusted-news' });
 });
 api.get('/news/signals', (_req, res) => res.json({ signals: allSignals(), sourceId: 'trusted-news' }));

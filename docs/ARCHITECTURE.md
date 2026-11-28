@@ -206,9 +206,9 @@ it creates the note, and saving a note with that title re-points the link).
 | Company fundamentals (US filers) | SEC EDGAR XBRL company facts | 24 h | official |
 | Equity, futures quotes and price history | Yahoo Finance chart endpoint | 5 min | **delayed** (personal research use; swap for a licensed feed in production) |
 | News headlines (per-entity search) | Google News RSS, GDELT DOC 2.0 fallback | 1–2 h, GDELT throttled 1 req / 6 s | each headline labelled with its outlet's tier |
-| Trusted news feeds (newsroom, entity news, signals, "In the news" layer) | 27 feeds: publisher RSS (BBC, Guardian, NYT, NPR, DW, France 24, Al Jazeera, CNBC, CBC, ABC AU), official sources (Fed, ECB, BoE, IMF, UN, SEC, WTO) and wire headlines via Google News site searches (Reuters, AP, Bloomberg, FT, WSJ) | 30 min; kept 14 days in `data/news/store.json` | outlet tier; signals → **reported** |
+| Trusted news feeds (newsroom, entity news, signals, "In the news" layer) | 67 feeds (`FEEDS` in `server/newsroom.ts`): publisher RSS (BBC, Guardian, NYT, NPR, DW, France 24, Al Jazeera, CNBC, CBC, ABC AU, MarketWatch, Politico, Axios, SCMP, Japan Times, The Hindu, Straits Times, CNA, Yonhap, Le Monde, Spiegel, Euronews, Kyiv Independent, Times of Israel, Foreign Policy, The Diplomat, Defense News), subscription outlets' own feeds (WSJ, FT, The Economist, Bloomberg, Nikkei Asia, Washington Post), official sources (Fed, ECB, BoE, BoJ, RBA, IMF, UN, SEC, WTO, White House, Council of the EU, NATO) and wire headlines via Google News site searches (Reuters, AP, Bloomberg, FT, WSJ) | 30 min; kept 14 days in `data/news/store.json` | outlet tier; signals → **reported** |
 | Exports/imports of one product by every country (≈50 HS codes, `shared/products.ts`) | UN Comtrade public preview API (all reporters, partner = world) | 7 d | official |
-| FX (≈150 currencies vs USD) and ≈45 commodity futures | Yahoo spark endpoint (≤20 symbols/call) | 15 min | **delayed**; quotes >10 days old show price + date only |
+| FX (≈150 currencies vs USD) and 33 commodity futures | Yahoo spark endpoint (≤20 symbols/call) | 15 min | **delayed**; quotes >10 days old show price + date only |
 | Central-bank policy rates | BIS WS_CBPOL (≈40 banks; ECB applied to euro members) | 6 h | official |
 | 10-year government yields (monthly) | OECD MEI via FRED `IRLTLT01xxM156N` | 24 h | official |
 | Daily yield curves | US Treasury · ECB AAA curve · Bank of England zero-coupon · Japan MOF · Bank of Canada Valet | 6 h | official |
@@ -232,7 +232,7 @@ any other disagreement, or several open-ended holders on Wikidata → a "verify"
 country (`attrs.leaderNotes`). Nothing is resolved silently.
 
 **Trusted newsroom** (`server/newsroom.ts`, pure helpers in `server/newsParse.ts`, outlet
-registry in `shared/newsSources.ts`). Every 30 minutes the feeds above are fetched (4 at a
+registry in `shared/newsSources.ts`). Every 30 minutes the feeds above are fetched (6 at a
 time), parsed (RSS 2.0, Atom, RSS 1.0/RDF), normalised (canonical URL without tracking
 parameters, publisher suffix stripped) and stored once per URL. Headlines from different
 outlets that share most content words within 72 h join one *story* (cluster); a story's

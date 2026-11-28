@@ -44,7 +44,7 @@ Missing values are shown as "—" or "no data", never as 0.
 | Ongoing wars and conflicts, deaths by year | Wikipedia "List of ongoing armed conflicts" (which cites ACLED and UCDP) | 12 h | CC BY-SA 4.0 |
 | National elections (this year and next) | Wikipedia "national electoral calendar" pages | 12 h | CC BY-SA 4.0 |
 | Economic & IGO calendar — US release dates | BLS release calendar (iCalendar); with `FRED_API_KEY`, the FRED release calendar | 6 h | Public domain / FRED terms |
-| Central-bank decision dates, summits, assemblies and votes | Fed, ECB, Bank of England, Bank of Japan, Bank of Canada schedules; UN, EU, G20, APEC, ASEAN, OPEC+ announcements — entered by hand, checked against several sources | Edited in `server/econCalendar.ts` | Official publications |
+| Central-bank decision dates, summits, assemblies and votes | Fed, ECB, Bank of England, Bank of Japan, Bank of Canada schedules; UN, EU, G20, IMF and World Bank, APEC, ASEAN, OPEC+ announcements — entered by hand, checked against several sources where there are several (a date from a single source is labelled "to verify") | Edited in `server/econCalendar.ts`; meetings are added once their dates are announced | Official publications |
 | Release results | FRED (BLS, BEA, Census series) · Eurostat HICP · BIS policy rates | 15 min after an event | Public domain / free with attribution |
 | Sanctions | US OFAC SDN list · UN Security Council consolidated list · EU financial sanctions file · UK Sanctions List (FCDO) | 12 h (checked every 6 h) | Public domain · UN terms · EU reuse · OGL v3 |
 | US tariff actions | Federal Register API (proclamations, executive orders, USTR, Commerce, CBP) | 6 h | Public domain |
@@ -69,17 +69,26 @@ The full list with links is in the app (every profile has a **Sources** section)
 
 ## Trusted news
 
-<a id="trusted-news"></a>Every 30 minutes the terminal reads 27 news feeds and keeps the
+<a id="trusted-news"></a>Every 30 minutes the terminal reads 67 news feeds and keeps the
 headlines for 14 days (`data/news/store.json`). It stores the headline, a short summary
 where the feed provides one, the outlet, the time and the link — never the article.
 
 **Which feeds.** Publishers' own RSS: BBC (world, business), The Guardian (world, business),
 The New York Times (world, business), NPR, Deutsche Welle (world, business), France 24,
-Al Jazeera, CNBC (world, economy), CBC, ABC (Australia). Official sources: Federal Reserve,
-European Central Bank, Bank of England, IMF, UN News, SEC, WTO. Wire services and paywalled
-papers publish no open feed, so their headlines come from Google News searches limited to
-their sites: Reuters, Associated Press, Bloomberg, Financial Times, Wall Street Journal.
-The Data page shows whether each feed worked on the last run, and why not.
+Al Jazeera, CNBC (world, economy), CBC, ABC (Australia), MarketWatch, Politico (US, Europe),
+Axios, South China Morning Post (world, China), The Japan Times, The Hindu (international,
+business), The Straits Times, CNA, Yonhap, Le Monde (English), Der Spiegel International,
+Euronews, The Kyiv Independent, The Times of Israel, Foreign Policy, The Diplomat and Defense
+News. Subscription outlets' own feeds (headline and summary): The Wall Street Journal (world,
+markets, business, technology), Financial Times (world, markets, companies), The Economist
+(finance and economics, international, business), Bloomberg (markets, politics, economics),
+Nikkei Asia and The Washington Post. Official sources: Federal Reserve, European Central Bank,
+Bank of England, Bank of Japan, Reserve Bank of Australia, IMF, UN News, SEC, WTO, the White
+House, the Council of the EU and NATO. Reuters and the Associated Press publish no open feed,
+so their headlines come from Google News searches limited to their sites; the same searches
+also cover Bloomberg, the Financial Times and The Wall Street Journal. The full list, with each
+feed's address, is `FEEDS` in `server/newsroom.ts`. The Data page shows whether each feed
+worked on the last run, and why not.
 
 **Outlet tiers.** Every headline anywhere in the terminal is labelled with what kind of
 outlet published it (the full list is in `shared/newsSources.ts` and on the Data page):
@@ -218,8 +227,16 @@ Wednesday mid-month — shown until the real date is published). US releases mis
 live calendars (BLS covers only its own releases) are shown at usual timing unless
 `FRED_API_KEY` is set. Importance = base for the kind of event + how much that economy
 matters worldwide + context, kept within 1–10, with every reason listed. Results are posted
-from FRED, Eurostat and the BIS within about 15 minutes of appearing there; consensus
-forecasts are licensed data and are not shown.
+from FRED, Eurostat and the BIS within about 15 minutes of appearing there; other releases
+(UK, Japanese and Canadian inflation, for example) are listed without a result, and the
+calendar says the terminal does not read it rather than that it is not published. A
+result's previous figure ("prev.") comes from the same download, so it is the figure as
+revised, not as first published. Consensus forecasts are licensed data and are not shown.
+Summits, assemblies and votes are entered by hand from the organisers' own announcements
+(the European Council's planning notes, the European Parliament's calendar, the UN climate
+secretariat, the host government…) and only once a date is announced: a meeting whose date
+is not out yet is added when it is, and the Data page warns 60 days before the list runs
+out. Meanwhile a date found in Wikidata is shown, labelled as such.
 
 ## Sanctions and tariffs
 
@@ -281,7 +298,7 @@ as such — they measure different things and are no longer both called "Govt de
      Added to the app's knowledge graph, replacing the previous batch
 
   Separately, every 30 minutes:
-     27 trusted news feeds ─► de-duplicate into stories ─► link to profiles
+     67 trusted news feeds ─► de-duplicate into stories ─► link to profiles
             │
             ▼
      Signals (new CEO, new prime minister, election winner) checked against the records

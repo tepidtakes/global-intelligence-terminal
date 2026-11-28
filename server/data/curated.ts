@@ -94,7 +94,7 @@ export const SOURCES: Source[] = [
   { id: 'pboc', name: 'Loan prime rate', publisher: 'People’s Bank of China', url: 'http://www.pbc.gov.cn/en/3688006/index.html' },
   { id: 'statcan', name: 'The Daily — release schedule', publisher: 'Statistics Canada', url: 'https://www150.statcan.gc.ca/n1/dai-quo/cal2-eng.htm' },
   { id: 'mospi', name: 'Consumer Price Index releases', publisher: 'Ministry of Statistics and Programme Implementation (India)', url: 'https://www.mospi.gov.in/' },
-  { id: 'igo-calendars', name: 'Meeting calendars of the UN, EU institutions, OPEC, ASEAN, APEC (entered by hand from official announcements, checked against several sources)', publisher: 'Respective organisations', url: 'https://www.consilium.europa.eu/en/meetings/calendar/' },
+  { id: 'igo-calendars', name: 'Meeting calendars of the UN, EU institutions, G20, IMF and World Bank, OPEC, ASEAN, APEC (entered by hand from official announcements; a date from a single source is labelled to verify)', publisher: 'Respective organisations', url: 'https://www.consilium.europa.eu/en/meetings/calendar/' },
   { id: 'us-budget-law', name: '31 U.S.C. § 1105 — President’s budget deadline', publisher: 'U.S. Code', url: 'https://www.law.cornell.edu/uscode/text/31/1105', license: 'Public domain' },
   { id: 'india-budget', name: 'Union Budget', publisher: 'Ministry of Finance, Government of India', url: 'https://www.indiabudget.gov.in/' },
   { id: 'bis-policy', name: 'Central bank policy rates', publisher: 'Bank for International Settlements', url: 'https://data.bis.org/topics/CBPOL', license: 'BIS terms of use — free reuse with attribution' },

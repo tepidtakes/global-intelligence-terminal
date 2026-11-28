@@ -1,6 +1,6 @@
 // Offline checks for the live monitors: the world share-index board and the currency cross table
-// (server/marketBoards.ts, functions EQ and FXM) with seeded quotes, and the table export text
-// (src/tableExport.ts). Run: npm run check:monitors
+// (server/marketBoards.ts, functions EQ and FXM) and the commodity futures board (CMD) with seeded
+// quotes, and the table export text (src/tableExport.ts). Run: npm run check:monitors
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -106,6 +106,16 @@ ok(hkd?.unavailable && twd?.unavailable && hkd.perUsd === undefined, 'a currency
 const mx2 = await B.fxMatrix();
 const differ = mx2.currencies.filter((c: any) => c.code !== 'USD' && c.country?.id !== fb.rows.find((r: any) => r.code === c.code)?.country?.id);
 ok(mx2.currencies.length >= 8 && !differ.length, 'each currency on the cross table links to the same economy on the board', differ.map((c: any) => `${c.code}: table ${c.country?.id}, board ${fb.rows.find((r: any) => r.code === c.code)?.country?.id}`));
+
+// ───────────────────────── Commodity futures ─────────────────────────
+console.log('Commodity futures board');
+const G = await imp('server/graph.ts');
+const futures = [...new Set([...G.entities.values()].filter((e: any) => e.type === 'commodity' && e.attrs?.quoteSymbol).map((e: any) => e.attrs.quoteSymbol as string))];
+seedSpark(futures, (s) => series(s, 50, 55));
+const cmd = await M.commodityBoard();
+ok(cmd.rows.length === futures.length && cmd.rows.every((r: any) => !r.unavailable) && cmd.rows.filter((r: any) => r.symbol === 'BZ=F').length === 1, 'one row per futures contract (crude oil is listed once, as Brent)', [cmd.rows.length, futures.length]);
+const futuresInDocs = ['README.md', 'DATA_SOURCES.md', 'docs/ARCHITECTURE.md'].flatMap((f) => [...fs.readFileSync(f, 'utf8').matchAll(/(\d+) commodity futures/g)].map((m) => `${f}: ${m[1]}`));
+ok(futuresInDocs.length > 0 && futuresInDocs.every((s) => s.endsWith(`: ${cmd.rows.length}`)), `the docs give the board’s number of futures (${cmd.rows.length})`, futuresInDocs);
 
 // ───────────────────────── Export ─────────────────────────
 console.log('Export of tables');
