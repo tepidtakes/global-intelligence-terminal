@@ -28,6 +28,7 @@ const POLICIES: Record<string, Partial<HostPolicy>> = {
   'services9.arcgis.com': { concurrency: 2, minGapMs: 100 },
   'www.gdacs.org': { concurrency: 2, minGapMs: 500 }, 'mapping.emergency.copernicus.eu': { concurrency: 2, minGapMs: 250 },
   'www.gov.uk': { concurrency: 2, minGapMs: 250 },
+  'api.imf.org': { concurrency: 2 }, 'jonathanmpowell.com': { concurrency: 1, minGapMs: 1000 },
 };
 
 interface Gate {

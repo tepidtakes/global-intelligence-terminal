@@ -37,6 +37,8 @@ Missing values are shown as "—" or "no data", never as 0.
 | Travel advice — Canada | Government of Canada travel advice and advisories (open data): the risk level, whether regional advisories apply (their levels are not in the feed), the date and what changed. | 6 h | Open Government Licence – Canada |
 | Travel advice — United Kingdom | FCDO foreign travel advice through the GOV.UK Content API: the index lists every country with its last update, and a country's document (its alert status) is read again only when that time changed. | 6 h (index); a country only when it changed | Open Government Licence v3.0 |
 | Travel advice — Germany (off unless `TRAVEL_ADVICE_GERMANY=1`) | Auswärtiges Amt open-data interface: its travel warning (Reisewarnung) and partial travel warning (Teilreisewarnung) flags, shown in German with an English gloss. | 6 h | The Office's terms: each user writes to it and accepts them first; shown complete, current and marked as the Office's |
+| Reported unrest by country and month (`COUP`, map layer, country profiles) | IMF Reported Social Unrest Index through the IMF's SDMX API (dataflow `IMF.WHD:RSUI`, no key): each country's index and the months the IMF codes as major unrest, about 130 countries. It counts press reports, not events, and runs about three months behind ([details below](#unrest-and-coups)). | 24 h | IMF terms for statistical data: free reuse with attribution, figures unaltered; commercial reuse by request to the IMF |
+| Coup attempts since 1950, successful and failed (`COUP`, map layer, profiles, alerts) | Powell & Thyne, *Global Instances of Coups*: the newest CSV linked from the authors' dataset page (the file name changes with each version, so the page is read first) | 7 days | Free download, no licence stated; cite Powell & Thyne (2011) |
 | Fed projections (FOMC medians) | Federal Reserve, via FRED | 24 h | Public domain |
 | Company financials (US filers) | SEC EDGAR | 24 h | Public domain |
 | Share prices, FX, commodity futures, fed funds futures | Yahoo Finance (unofficial endpoints) | 5–15 min | **Personal use only** — see below |
@@ -429,6 +431,70 @@ leaves Germany out unless `TRAVEL_ADVICE_GERMANY=1` is set, and then shows only 
 with a gloss, linked to its full advice. Gaps: a government does not advise on its own country; the
 US "French West Indies" page is not matched to a country (its islands have their own advisories);
 Canada's open data does not give its regional levels.
+
+## Unrest and coups
+
+**The IMF's Reported Social Unrest Index** (`COUP`, the map layer **Reported unrest (IMF)** and
+the *Unrest and coups* card on country profiles) is read daily from the IMF's SDMX API: the last
+36 months of every country's series. It counts articles about protests, riots and unrest in a
+country in major English-language newspapers and broadcasters (mostly American, British and
+Canadian), divided by how much those outlets published in a month on average over the year
+before, and scales each country so that its own long-run average is 100 (the series start in
+1986, 1990 for Belarus and Burundi; Barrett, Appendino, Nguyen and de Leon Miranda, 2022). So
+300 means three times the country's usual amount of unrest coverage. It measures reporting, not
+events: it rises with media attention and favours countries the English-language press covers.
+So a high figure means far above that country's own usual coverage, not more unrest than
+elsewhere, and the ranking on `/unrest` orders countries by how far each is above its own usual
+level. The IMF publishes each month about three months after it ends (in late November 2026 the
+newest month was August 2026), and a few countries trail by a few months more: they are shown
+with their own latest month and marked as not yet published, never filled in. A month the IMF
+has not published is a gap in the bars, not a zero; a zero is a month with no unrest reported.
+An answer with fewer than 100 countries is not taken for the index: the last good copy stays,
+marked as such. The IMF notes that some of its sources mislabel China and Hong Kong, and that
+note is shown beside both.
+
+**Major unrest.** The IMF's own *events* series flags a month when three things hold (Barrett et
+al., section 3.3): the index is higher than in the month before and the month after; it is among
+the country's highest 2% of months, or at least four standard deviations above the country's
+mean (over all months, or over a rolling 20 years); and the month's unrest articles come to more
+than a tenth of the country's average monthly coverage over the year before (the paper's "B"
+index above 0.1). The newest month has no month after it yet, so its flag can change when the
+next month is published (in the August 2026 data only Zambia's newest month is flagged); such a
+flag is marked "provisional" wherever it is shown. The terminal shows those flags as they are
+(▲), does not recompute them (the API does not publish the B index), and lists the flagged
+months of the last 12 on `/unrest`. The map's bands (four or more times the usual level, two to
+four, one to two, below) are the terminal's own reading of the index and are labelled as such;
+the default view is each country's highest month of the last 12 (the strongest shade when the
+IMF flagged a month), the other the latest month alone.
+
+**Coups.** Jonathan Powell and Clayton Thyne list every coup attempt since 1950: "illegal and
+overt attempts by the military or other elites within the state apparatus to unseat the
+sitting executive", successful when the plotters hold power for at least seven days. The
+terminal reads the authors' dataset page weekly and takes the newest CSV it links to (a newer
+version offered only as a spreadsheet is reported, not read), with the authors' dated note
+about the latest update shown beside the list (in November 2026 it said the Niger attempt of
+29 August 2026 was coded tentatively). Successful coups and failed attempts are always counted
+apart, never added into one number. Countries are Correlates of War codes. An attempt in a state
+that no longer exists is shown under that state's own name and is never counted as today's
+country's: the list files South Vietnam with Vietnam, North and South Yemen with Yemen, and the
+Soviet Union's August 1991 attempt under Russia's code, so Vietnam's, Yemen's and Russia's
+profiles list those attempts apart ("a former state, until 1975"), with their own counts, and on
+the map such a country has its own shade ("only in a former state here"). Two codes changed
+state without changing number, so the date decides: 365 is the Soviet Union before 26 December
+1991, 345 is Yugoslavia (Serbia and Montenegro from 2003) before 5 June 2006. Sudan before 2011
+and Ethiopia before 1993 are the same states as today. The list covers independent states only,
+so a territory (or Palestine) says it is not covered rather than showing "no coups". A file that
+reads as fewer than 100 rows, or no longer has the expected columns, is not used: the last good
+copy stays, marked as such, and the reason is on the Data page.
+
+**Alerts.** When the list gains an attempt dated in the last 12 months, it becomes an alert of
+kind *Coup attempts* for that country: importance 9 for a successful coup, 7 for a failed
+attempt, with the version it came from. An attempt whose outcome is recoded (the authors said
+they would update the Niger outcome) is a new alert that says what it was before. An attempt
+that a new version only moves by a few days (within a week, or within the month when a day is
+missing) is a correction, announced with importance 3 as "now dated …", not as a second coup.
+The first load is a silent baseline, and a revision that adds or re-dates old attempts is
+listed, not announced.
 
 ## How the live updating works
 
