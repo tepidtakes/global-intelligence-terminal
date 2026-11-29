@@ -39,6 +39,15 @@ const seed = (key: string, payload: unknown, at = new Date(Date.now() - 60_000).
   fs.writeFileSync(cacheFile(key), JSON.stringify({ fetchedAt: at, payload }));
 };
 const unseed = (key: string) => { try { fs.unlinkSync(cacheFile(key)); } catch { /* not there */ } };
+// The cache writes a fresh copy to disk without waiting; wait until that write has landed, so it
+// cannot overwrite a copy seeded afterwards (a race seen when the suites run side by side).
+const settled = async (key: string, at: string) => {
+  for (let i = 0; i < 250; i++) {
+    try { if (JSON.parse(fs.readFileSync(cacheFile(key), 'utf8')).fetchedAt === at) return; } catch { /* not written yet */ }
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  throw new Error(`the cache copy of ${key} retrieved ${at} never reached the disk`);
+};
 let failures = 0;
 const ok = (cond: unknown, label: string, detail?: unknown) => { console.log(`${cond ? '  ✓' : '  ✗'} ${label}${!cond && detail !== undefined ? ` — got ${JSON.stringify(detail)}` : ''}`); if (!cond) failures++; };
 const throws = (fn: () => unknown, re?: RegExp) => { try { fn(); return false; } catch (e: any) { return !re || re.test(String(e?.message)); } };
@@ -207,12 +216,12 @@ ok(longNote?.date === '2027-01-05' && longNote.text.length <= 400 && longNote.te
 // ───────────────────────── Fetching through the gate and the cache ─────────────────────────
 console.log('Fetching, cache and staleness');
 served.set(U.COUP_PAGE, () => PAGE); served.set(CSV_URL, () => CSV);
-const live = await U.coupData();
+const live = await U.coupData(); await settled(U.COUP_KEY, live.fetchedAt);
 ok(live.stale === false && live.data.file.file === 'pt_20260829.csv' && live.data.rows.length === 66 && !live.data.newerNotRead && Date.now() - Date.parse(live.fetchedAt) < 60_000, 'the page is read, its newest CSV fetched and parsed; the retrieval time is kept', { file: live.data.file.file, rows: live.data.rows.length, at: live.fetchedAt });
 const resetCoups = () => { Cache._test.forget(U.COUP_KEY); unseed(U.COUP_KEY); Cache.retryFailedNow('coups'); Net.resetHosts(); Net.setHostPolicy('jonathanmpowell.com', { minGapMs: 0 }); };
 resetCoups();
 served.set(U.COUP_PAGE, () => newerPage.replace('https://elsewhere.example/pt_20270101.csv', '#'));
-const newer = await U.coupData();
+const newer = await U.coupData(); await settled(U.COUP_KEY, newer.fetchedAt);
 ok(newer.data.newerNotRead?.file === 'pt_20261120.xlsx' && newer.data.file.file === 'pt_20260829.csv', 'a newer spreadsheet-only version is reported, and the CSV used is named', { used: newer.data.file.file, newer: newer.data.newerNotRead });
 resetCoups();
 const oldAt = new Date(Date.now() - 9 * 86400_000).toISOString();
@@ -250,7 +259,7 @@ ok(r2.stale === true && r2.fetchedAt === rsuiOld, 'three days old (a day’s lif
 // Fetched through the gate: the saved answer reads as ten countries; an answer with three is refused.
 Cache._test.forget(U.RSUI_KEY); unseed(U.RSUI_KEY); Cache.retryFailedNow('imf-rsui'); Net.resetHosts(); Net.setHostPolicy('jonathanmpowell.com', { minGapMs: 0 });
 served.set(U.RSUI_URL, () => XML);
-const r3 = await U.rsuiData();
+const r3 = await U.rsuiData(); await settled(U.RSUI_KEY, r3.fetchedAt);
 ok(r3.stale === false && Object.keys(r3.data.countries).length === 10 && r3.data.latest === '2026-08', 'the IMF answer is fetched and read', Object.keys(r3.data.countries).length);
 Cache._test.forget(U.RSUI_KEY); unseed(U.RSUI_KEY); Cache.retryFailedNow('imf-rsui'); seed(U.RSUI_KEY, d, rsuiOld);
 const three = XML.replace(/<Series COUNTRY="(?:BDI|BGD|CHN|FRA|HKG|MDG|NER)"[\s\S]*?<\/Series>/g, '');
