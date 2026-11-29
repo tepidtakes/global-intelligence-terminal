@@ -53,6 +53,20 @@ export function ProfilePage() {
   useEffect(() => { if (shown && !IS_PANE) load({ id: shown.id, type: shown.type, name: shown.name, flag: shown.flag, iso3: shown.iso3 }); }, [shown?.id, load]);
 
   useEffect(() => { if (loc.hash) setTimeout(() => document.getElementById(loc.hash.slice(1))?.scrollIntoView({ behavior: 'smooth' }), 300); }, [loc.hash, data?.entity?.id]);
+  // The section menu lists only the sections on the page: some show nothing when there is nothing
+  // to show (a country with no armed conflict has no conflicts card, travel advice can be switched
+  // off), and some appear only once their data has loaded, so the page is watched as it changes.
+  const [present, setPresent] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    const root = document.querySelector('.profile');
+    if (!root) return;
+    let frame = 0;
+    const read = () => { frame = 0; const ids = new Set([...root.querySelectorAll('[id]')].map((n) => n.id)); setPresent((prev) => (prev && prev.size === ids.size && [...ids].every((x) => prev.has(x)) ? prev : ids)); };
+    read();
+    const watch = new MutationObserver(() => { if (!frame) frame = requestAnimationFrame(read); });
+    watch.observe(root, { childList: true, subtree: true });
+    return () => { watch.disconnect(); if (frame) cancelAnimationFrame(frame); };
+  }, [data?.entity?.id]);
   useEffect(() => { if (data?.entity) document.title = `${data.entity.name} — Global Intelligence Terminal`; return () => { document.title = 'Global Intelligence Terminal'; }; }, [data?.entity?.name]);
 
   if (error && !data) return <div className="page"><Unavailable>{error.status === 404 ? 'This entity does not exist in the database.' : error.message}</Unavailable></div>;
@@ -64,7 +78,9 @@ export function ProfilePage() {
   const showOnMap = () => { select(e.id, { fly: true }); nav('/'); };
   const sections: [string, string][] = [['overview', 'Overview']];
   if (t === 'country' || t === 'state' || t === 'city') sections.push(['government', 'Government']);
-  if (t === 'country') sections.push(['macro', 'Macro'], ['outlook', 'Outlook'], ['yields', 'Rates'], ['currency', 'Currency'], ['budget', 'Budget'], ['reserves', 'Reserves'], ['trade', 'Trade'], ['sanctions', 'Sanctions & tariffs']);
+  if (t === 'country' || t === 'state') sections.push(['conflicts', 'Conflicts']);
+  if (t === 'country' && e.iso3) sections.push(['hazards', 'Disasters'], ['travel', 'Travel advice'], ['unrest', 'Unrest & coups']);
+  if (t === 'country') sections.push(['macro', 'Macro'], ['outlook', 'Outlook'], ['yields', 'Rates'], ['currency', 'Currency'], ['budget', 'Budget'], ['reserves', 'Reserves'], ['trade', 'Trade'], ...(e.iso3 ? [['ports', 'Ports'] as [string, string]] : []), ['sanctions', 'Sanctions & tariffs']);
   if (t === 'company' || (t === 'commodity' && e.attrs?.quoteSymbol)) sections.push(['market', 'Market data']);
   if (t === 'commodity' && PRODUCTS.some((p) => p.commodity === e.id)) sections.push(['traders', 'Exporters']);
   if (t === 'company') sections.push(['financials', 'Financials'], ...(e.attrs?.public ? [['consensus', 'Consensus'] as [string, string]] : []), ['position', 'My position']);
@@ -111,7 +127,7 @@ export function ProfilePage() {
           </div>
         </div>
       </div>
-      <nav className="toc" aria-label="Profile sections">{sections.map(([k, l]) => <a key={k} href={`#${k}`} onClick={(ev) => { ev.preventDefault(); document.getElementById(k)?.scrollIntoView({ behavior: 'smooth' }); }}>{l}</a>)}</nav>
+      <nav className="toc" aria-label="Profile sections">{sections.filter(([k]) => !present || present.has(k)).map(([k, l]) => <a key={k} href={`#${k}`} onClick={(ev) => { ev.preventDefault(); document.getElementById(k)?.scrollIntoView({ behavior: 'smooth' }); }}>{l}</a>)}</nav>
 
       <div className="colMain">
         <FactsCard e={e} />
