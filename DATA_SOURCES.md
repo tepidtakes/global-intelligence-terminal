@@ -29,7 +29,7 @@ Missing values are shown as "—" or "no data", never as 0.
 | 10-year government bond yields | Daily: US Treasury, Bank of Canada, Japan MOF, Bank of England (par yields). Monthly: ECB convergence yields (all EU members), OECD via FRED (others) | 6–24 h | Free with attribution / OECD terms |
 | Daily yield curves | US Treasury · European Central Bank · Bank of England · Japan Ministry of Finance · Bank of Canada | 6 h | Public / free with attribution |
 | Earthquakes on the map (magnitude 4.5+, past 7 days) | U.S. Geological Survey real-time GeoJSON feed. The feed changes every minute; recent magnitudes and locations are automatic solutions and are revised, and each dot says whether a seismologist has reviewed it. The impact alert is USGS PAGER's estimate of losses; the "ocean event" flag only says the quake was large and at sea, not that a tsunami happened. | 10 min | Public domain |
-| Leaders and tenure: who held each country's top offices when, acting holders, how terms ended, leaders leaving office ([details below](#leaders-and-tenure)) | Wikidata: head of state (P35) and head of government (P6) statements on each country's item, current and ended, with start (P580) and end (P582) dates and their precision. Time in office is the terminal's own calculation from those dates. Whose term ends within 12 months also uses the election calendar above (Wikipedia) | 24 h (loaded every 12 h) | CC0; community-edited, so verify with an official source |
+| Leaders and tenure: who held each country's top offices when, acting holders, how terms ended, leaders leaving office ([details below](#leaders-and-tenure)) | Wikidata: head of state (P35) and head of government (P6) statements on each country's item, current and ended, with start (P580) and end (P582) dates and their precision; each term's office name from the holder's own positions held (P39). Time in office is the terminal's own calculation from those dates. Whose term ends within 12 months also uses the election calendar above (Wikipedia) | 24 h (loaded every 12 h) | CC0; community-edited, so verify with an official source |
 | Fed projections (FOMC medians) | Federal Reserve, via FRED | 24 h | Public domain |
 | Company financials (US filers) | SEC EDGAR | 24 h | Public domain |
 | Share prices, FX, commodity futures, fed funds futures | Yahoo Finance (unofficial endpoints) | 5–15 min | **Personal use only** — see below |
@@ -288,6 +288,26 @@ and `LEAD` lists who has been in office longest and whose term ends soon. Until 
 change, statements with an end date were dropped when the leaders were loaded, so the
 history was lost and a leader leaving office never became an alert.
 
+**Which office, by name.** A country's item names only today's offices (Barbados: "President
+of Barbados"), so each term takes its name from the holder's own record instead: the office,
+among the country's head-of-state or head-of-government offices past and present, that the
+person's "position held" (P39) lists, with the dates deciding between two (Recep Tayyip
+Erdoğan headed Turkey's government as prime minister until 2014 and as president from
+2018). Elizabeth II is thus monarch of Barbados from 1966, not its president, and Iran's
+Supreme Leader is not called its president. Where the record names none of the offices, or
+two at once, the term is shown as "Head of state" or "Head of government", not under a
+guessed title. A term counts as both offices only when its office is also the other one's
+and nobody else held that meanwhile (US presidents, recorded on Wikidata as heads of
+government only), not merely because the two offices share a name.
+
+**Who is in office now.** The statement Wikidata ranks first ("preferred") is the holder,
+unless one of normal rank began later (the rank was left on the predecessor); without a
+ranking, the latest start. A statement with no dates at all, not ranked first, whose holder
+Wikidata also records leaving that office before someone else took it (Edgar Lungu, listed
+without dates as Zambia's head of government five years after his presidency ended) is a
+leftover: it is listed under "Gaps in the record", not as a person in office. A successor
+listed before taking office counts from that day.
+
 **Time in office** is the terminal's own calculation: from the start date to today (or to
 the end date), in years and months. Back-to-back terms of the same person in the same office
 (Wikidata often starts a new statement at each re-election) count as one spell; a gap of
@@ -300,21 +320,28 @@ date Wikidata already records for a term still running, or else the next nationa
 in the terminal's election calendar that decides the office — a presidential vote for a
 president (including one who also heads the government), the lower house's or a general
 election for a prime minister or chancellor. Monarchs and other offices no vote decides get
-no date; referendums, local votes and upper-house-only votes are left out. An election is
-not the end of a term: the holder may be re-elected.
+no date; referendums, local votes and upper-house-only votes are left out (a vote for both
+houses, such as Poland's "Sejm and Senate", counts). Where a holder has no title of their
+own, the country's name for the office decides which vote applies. An election is not the
+end of a term: the holder may stay on after it.
 
 **Leaving office.** At each load the terminal compares who was in office at the last load
 with who is now. A holder whose term gained an end date, or whose statement was removed
 while someone else took office, is recorded once as "Leaders leaving office" (an alert kind
 of its own), with the end date, how the term ended where Wikidata says (resignation, death
 in office, a coup…) and the successor. The arrival of the successor stays a separate "New
-leaders" alert. A clean-up that dates a decades-old term announces nothing, nor does an
-answer from Wikidata that lists far fewer holders than the last one.
+leaders" alert. Only news is announced: a term whose end date is more than 120 days old
+when it appears (a clean-up, even of the holder shown until then) announces nothing, nor
+does a statement replaced by a successor who took office long ago, nor an answer from
+Wikidata that lists far fewer holders than the last one.
 
 **Gaps, shown not filled.** Acting and interim holders are marked as such. A term with no
-start date has no length ("not reported"). A term Wikidata says ended on an unknown date,
-and an earlier holder's statement left open after a successor took office, are listed under
-"Gaps in the record" on the country's `LEAD` page instead of being placed on the timeline.
+start date has no length ("not reported"), and the longest-in-office ranking names the
+holders it cannot rank for that reason (Brunei's sultan, in office since 1967, among them).
+A term Wikidata says ended on an unknown date, an earlier holder's statement left open after
+a successor took office, a leftover without dates and a successor not yet in office are
+listed under "Gaps in the record" on the country's `LEAD` page instead of being placed on
+the timeline.
 Coverage differs by country: the history goes back as far as editors have entered it on
 the country's own item (to 1862 for Romania's prime ministers, to 2007 for France's), and
 holders recorded only on the office's item are not read. A holder known on Wikidata only by
