@@ -1,0 +1,36 @@
+/* Leaders and tenure (LEAD) and the government section's previous holders. */
+/* Sortable headings: the label is text, the arrow a button that keyboards reach. */
+.thBtn { border: 0; background: none; padding: 0 2px; margin-left: 4px; font: inherit; color: var(--muted); cursor: pointer; line-height: 1; }
+.thBtn:hover, .thBtn:focus-visible { color: var(--text); }
+.thBtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+th[aria-sort="ascending"] .thBtn, th[aria-sort="descending"] .thBtn { color: var(--text); }
+.leadTools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
+.leadTools input[type="search"] { min-width: 0; flex: 0 1 220px; }
+.leadNote { border-left: 3px solid var(--border-strong); padding: 2px 0 2px 10px; margin: 0 0 10px; }
+.leadNote.warn { border-left-color: var(--warn); }
+.leadWhy { font-size: 12px; }
+/* Phone: key columns stay, the rest fold into the holder's cell (and stay in exports). */
+table.data.leadT td { overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .card .bd > table.data.leadT { display: table; width: 100%; overflow: visible; }
+  table.data.leadT .wideOnly { display: none; }
+  table.data.leadT th, table.data.leadT td { padding: 6px 5px; }
+}
+@media (min-width: 641px) { table.data.leadT .narrowOnly { display: none; } }
+.narrowOnly > div { margin-top: 1px; }
+/* Timeline: drawn at the card's width in pixels, so text keeps its size. */
+.leadTimeline { width: 100%; overflow: hidden; }
+.leadTimeline svg { display: block; max-width: 100%; }
+.leadTimeline .lane { fill: var(--surface-2); }
+.leadTimeline .term { stroke: var(--surface); stroke-width: 1; }
+.leadTimeline .term.t0 { fill: var(--s1); } .leadTimeline .term.t1 { fill: var(--s3); }
+.leadTimeline .term.acting { fill: var(--s5); }
+.leadTimeline .term.now { fill: var(--s2); }
+.leadTimeline text { fill: var(--text-2); font-size: 11px; font-family: var(--font); }
+.leadTimeline text.laneLabel { fill: var(--muted); font-size: 11px; font-weight: 600; }
+.leadTimeline text.in { fill: #fff; font-size: 10.5px; }
+.leadTimeline .tick { stroke: var(--grid); }
+.leadKey { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-2); margin-top: 6px; }
+.leadKey i { display: inline-block; width: 12px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+.prevHolders td.who { min-width: 9em; }
+@media (max-width: 640px) { .prevHolders td.who { min-width: 0; } }

@@ -17,6 +17,7 @@ function detailOf(type: string, it: any): string {
   if (type === 'mentioned_with') return `${it.value} ${it.value === 1 ? 'story' : 'stories'}`;
   if (type === 'sanctions') return `${(it.data?.programmes || []).map((p: any) => p.program).slice(0, 2).join(', ')}${it.value ? ` · ${it.value} listed` : ''}`;
   if (type === 'member_of') return it.current ? (it.since ? `since ${yr(it.since)}` : '') : `${it.since ? `${yr(it.since)}–` : 'until '}${yr(it.until)}`;
+  if ((type === 'head_of_state' || type === 'head_of_government') && !it.current) return `${it.role ? `${it.role}, ` : ''}${it.since ? yr(it.since) : '?'}–${yr(it.until)}`;
   if (it.role && !/^(Chief executive officer|Chair|Governor|Secretary-General|Director),/.test(it.role)) return it.role;
   if (it.role) return it.role.split(',')[0];
   if (it.value != null) return fmtUnit(it.value, it.unit);

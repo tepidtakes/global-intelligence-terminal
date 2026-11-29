@@ -412,7 +412,7 @@ const missingIso = [...Cow.COW_STATES.values()].map((s: any) => s.iso3).filter((
 ok(!missingIso.length, 'every Correlates of War state maps to a country the terminal has', missingIso);
 ok(Cow.cowToIso3(347)?.iso3 === 'UNK' && Cow.cowToIso3(817)?.was && Cow.cowToIso3(436)?.iso3 === 'NER' && Cow.cowToIso3(1) === undefined, 'Kosovo is UNK; former states are marked; unknown codes give nothing');
 const fn = F.fnByCode('COUP');
-ok(fn && fn.group === 'World' && fn.page === '/unrest' && fn.entity.hash === 'unrest' && fn.need === 'optional' && fn.on.join() === 'country' && fn.examples.join() === 'COUP,NER COUP' && fn.related.join() === 'WAR,GOV,ELEC,NEWS', 'COUP is registered as the brief says', fn);
+ok(fn && fn.group === 'World' && fn.page === '/unrest' && fn.entity.hash === 'unrest' && fn.need === 'optional' && fn.on.join() === 'country' && fn.examples.join() === 'COUP,NER COUP' && fn.related.slice(0, 4).join() === 'WAR,GOV,ELEC,NEWS', 'COUP is registered as the brief says (the briefed related codes first, so their digits stay)', fn);
 ok(!G.byIso3.has('COUP') && F.FUNCTIONS.filter((f: any) => f.code === 'COUP' || f.aliases?.includes('COUP')).length === 1, 'the code is not a country code and is used once');
 const loc = (u: string) => { const x = new URL(u, 'http://x'); return { pathname: x.pathname, search: x.search, hash: x.hash }; };
 const alone = F.commandUrl(fn, []);

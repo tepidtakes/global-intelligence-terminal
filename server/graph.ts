@@ -30,6 +30,9 @@ const byType = new Map<string, Set<string>>();
 let personIndex: Map<string, string> | null = null;
 function put(e: Entity) {
   const prev = entities.get(e.id);
+  // An overlay that does not restate the type (the curated country records) keeps the entity's type:
+  // without this the 61 hand-checked countries dropped out of listByType('country').
+  if (!e.type && prev) e = { ...e, type: prev.type };
   if (!prev || prev.type !== e.type) {
     if (prev) byType.get(prev.type)?.delete(e.id);
     (byType.get(e.type) || byType.set(e.type, new Set()).get(e.type)!).add(e.id);
@@ -196,6 +199,7 @@ export function connectionPath(a: string, b: string, maxDepth = 3): RelView[][] 
     if (path.length >= maxDepth) continue;
     for (const rv of relationshipsFor(id)) {
       if (rv.rel.type === 'in_region' || (rv.rel.type === 'member_of' && rv.rel.to === 'igo:un')) continue; // too generic
+      if ((rv.rel.type === 'head_of_state' || rv.rel.type === 'head_of_government') && ended(rv.rel) && !(path.length === 0 && rv.other.id === b)) continue; // a former leader links only directly: not a present path between places (Jamaica and Barbados through Elizabeth II)
       const next = rv.other.id;
       // Trade and news links connect almost everything: use them only as the final step.
       if ((rv.rel.type === 'trades_with' || rv.rel.type === 'mentioned_with') && next !== b) continue;
@@ -253,6 +257,10 @@ const SYMMETRIC = new Set<RelType>(['borders', 'mentioned_with']);
 const sameLink = (a: Pick<Relationship, 'from' | 'to' | 'type'>, b: Pick<Relationship, 'from' | 'to' | 'type'>) =>
   a.type === b.type && ((a.from === b.from && a.to === b.to) || (SYMMETRIC.has(a.type) && a.from === b.to && a.to === b.from));
 const ended = (r: Pick<Relationship, 'validTo'>) => !!r.validTo && r.validTo.slice(0, 10) <= new Date().toISOString().slice(0, 10);
+/** Two spells of the same link (a second term in office, a country that left and rejoined): one
+ *  ended before the other began, so neither confirms nor disputes the other. */
+const apart = (a: Pick<Relationship, 'validFrom' | 'validTo'>, b: Pick<Relationship, 'validFrom' | 'validTo'>) =>
+  (!!a.validTo && !!b.validFrom && a.validTo.slice(0, 10) <= b.validFrom.slice(0, 10)) || (!!b.validTo && !!a.validFrom && b.validTo.slice(0, 10) <= a.validFrom.slice(0, 10));
 
 /** Replace one live source's batch of links. A link another source already records is not
  *  duplicated: it is marked as corroborated ("✓ 2 sources"), or as disputed when the two
@@ -274,7 +282,7 @@ export function setLiveRels(origin: string, rels: Omit<Relationship, 'id' | 'ori
     if (!entities.has(r.from) || !entities.has(r.to)) continue;
     // Same link twice in one batch (e.g. duplicate statements): keep the first.
     if (batch.some((b) => sameLink(b, r) && (b.validFrom || '') === (r.validFrom || '') && (b.validTo || '') === (r.validTo || ''))) continue;
-    const others = [...(relsOut.get(r.from) || []), ...(SYMMETRIC.has(r.type) ? relsOut.get(r.to) || [] : [])].filter((x) => x.origin !== origin && sameLink(x, r));
+    const others = [...(relsOut.get(r.from) || []), ...(SYMMETRIC.has(r.type) ? relsOut.get(r.to) || [] : [])].filter((x) => x.origin !== origin && sameLink(x, r) && !apart(x, r));
     const src = r.sourceId || origin;
     const agree = others.find((x) => ended(x) === ended(r));
     if (agree) {

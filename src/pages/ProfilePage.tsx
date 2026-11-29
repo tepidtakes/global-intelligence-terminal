@@ -26,6 +26,7 @@ import { PortsSection } from './profile/PortsSection';
 import { HazardsSection } from './profile/HazardsSection';
 import { TravelSection } from './profile/TravelSection';
 import { UnrestSection } from './profile/UnrestSection';
+import { fmtPrecise } from './profile/PreviousHolders';
 
 // Organisations that run sanctions lists (their profiles list the regimes they impose), and
 // commodities with country stock data (JODI oil, USDA grain): kept with the function registry, so a
@@ -268,7 +269,7 @@ function RolesCard({ rels }: { rels: RelView[] }) {
       {roles.length > 0 && (
         <table className="data" style={{ marginBottom: 10 }}>
           <thead><tr><th>Position</th><th>Of</th><th>From</th><th>To</th></tr></thead>
-          <tbody>{roles.map((r) => <tr key={r.rel.id}><td>{r.rel.role || r.label}</td><td><Link to={`/entity/${encodeURIComponent(r.other.id)}`}>{r.other.flag || TYPE_ICON[r.other.type]} {r.other.name}</Link></td><td className="tab">{fmtDate(r.rel.validFrom)}</td><td className="tab">{r.rel.validTo ? fmtDate(r.rel.validTo) : 'present'}</td></tr>)}</tbody>
+          <tbody>{roles.map((r) => <tr key={r.rel.id}><td>{r.rel.role || r.label}</td><td><Link to={`/entity/${encodeURIComponent(r.other.id)}`}>{r.other.flag || TYPE_ICON[r.other.type]} {r.other.name}</Link></td><td className="tab">{fmtPrecise(r.rel.validFrom, r.rel.data?.startPrecision) || fmtDate(r.rel.validFrom)}</td><td className="tab">{r.rel.validTo ? fmtPrecise(r.rel.validTo, r.rel.data?.endPrecision) : 'present'}</td></tr>)}</tbody>
         </table>
       )}
       {party.length > 0 ? <div className="relGroup"><div className="lbl">Political party</div><div className="chips">{party.map((r) => <EntityChip key={r.rel.id} e={r.other} />)}</div></div> : <div className="small muted">No party affiliation recorded.</div>}

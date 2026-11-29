@@ -30,6 +30,7 @@
     "check:hazards": "tsx scripts/check-hazards.mts",
     "check:travel": "tsx scripts/check-travel.mts",
     "check:unrest": "tsx scripts/check-unrest.mts",
+    "check:leaders": "tsx scripts/check-leaders.mts",
     "check:map": "tsx scripts/check-map.mts"
   },
   "dependencies": {

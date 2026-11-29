@@ -625,7 +625,7 @@ const def = O.overlayDef('disasters');
 ok(def && ['red', 'orange', 'green'].every((k) => Array.isArray(def.colors[k]) && def.colors[k][0] !== def.colors[k][1]) && def.page?.path === '/hazards', 'the overlay has light and dark colours per level, and its page');
 ok(O.overlayByWords('disasters')?.id === 'disasters' && O.overlayByWords('cyclones')?.id === 'disasters' && O.overlayByWords('earthquakes')?.id === 'quakes', 'MAP disasters / cyclones finds the alerts; MAP earthquakes still finds the quakes');
 const haz = F.fnByCode('HAZ');
-ok(haz && haz.group === 'World' && haz.examples.join() === 'HAZ,JPN HAZ' && haz.related.join() === 'MAP,WAR,NEWS,ALRT', 'HAZ is registered in World with its examples and related codes');
+ok(haz && haz.group === 'World' && haz.examples.join() === 'HAZ,JPN HAZ' && haz.related.slice(0, 4).join() === 'MAP,WAR,NEWS,ALRT', 'HAZ is registered in World with its examples and related codes (the briefed ones first, so their digits stay)', haz?.related);
 const u1 = F.commandUrl(haz, []); const u2 = F.commandUrl(haz, [{ id: 'country:JPN', type: 'country', name: 'Japan', iso3: 'JPN' }]);
 ok(u1.url === '/hazards' && u2.url === '/entity/country%3AJPN#hazards', 'HAZ opens the page; JPN HAZ the profile section', [u1, u2]);
 const back = F.fnAt({ pathname: '/entity/country%3AJPN', search: '', hash: '#hazards' });

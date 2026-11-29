@@ -14,6 +14,7 @@ import { USER_AGENT } from './config.js';
 import { loadMayors } from './localPolitics.js';
 import { loadLocalElections, refreshElectionDetails } from './elections.js';
 import { emitNew, type Change } from './changes.js';
+import { termsQuery, titlesQuery, descQuery, officesQuery, parseOffices, parseTerms, applyTitles, applyDescriptions, isEnded, termData, historyLinks, recordDepartures, openTerms, pickHolders, titleOf, type Term } from './leaders.js';
 
 type NewRel = Omit<Relationship, 'id' | 'origin'>;
 /** Each background loader's last run. `fetchedAt` is when its source data was downloaded; `stale`
@@ -83,17 +84,24 @@ interface Holder { key: string; qid: string; name: string; desc?: string; start?
 const holderRows = (rows: any[], keyVar: string): Holder[] => rows.map((r) => ({ key: r[keyVar].value, qid: qid(r.person.value), name: r.name.value, desc: r.desc?.value, start: r.start?.value?.slice(0, 10), preferred: /PreferredRank/.test(r.rank?.value || '') }));
 
 async function wikidataLeaders() {
-  return cached('wd:leaders:v1', 24 * 3600, async () => {
-    const holders = (prop: string) => sparql(`SELECT ?iso ?person ?name ?desc ?start ?rank WHERE { ?country wdt:P298 ?iso ; p:${prop} ?st . ?st ps:${prop} ?person ; wikibase:rank ?rank . FILTER NOT EXISTS { ?st pq:P582 ?end } FILTER(?rank != wikibase:DeprecatedRank) OPTIONAL { ?st pq:P580 ?start } ?person rdfs:label ?name . FILTER(LANG(?name) = "en") OPTIONAL { ?person schema:description ?desc . FILTER(LANG(?desc) = "en") } }`);
-    const hos = holderRows(await holders('P35'), 'iso');
-    const hog = holderRows(await holders('P6'), 'iso');
+  return cached('wd:leaders:v3', 24 * 3600, async () => {
+    // Every term, ended ones included (server/leaders.ts). Statements with an end date used to be
+    // filtered out here, so the history was lost and a leader's departure never became a change.
+    const hos: Term[] = parseTerms(await sparql(termsQuery('P35')));
+    const hog: Term[] = parseTerms(await sparql(termsQuery('P6')));
+    // Each term's own office name, and people's descriptions: small extra queries, and the terms
+    // still load without them (then today's office names and generated summaries are used).
+    let titled = false;
+    try { applyTitles(hos, await sparql(titlesQuery('P35'))); applyTitles(hog, await sparql(titlesQuery('P6'))); titled = true; } catch (e: any) { console.warn(`[leaders] office names per term not loaded: ${e.message}`); }
+    try {
+      const people = [...new Set([...hos, ...hog].map((t) => t.qid))];
+      for (let i = 0; i < people.length; i += 150) applyDescriptions([...hos, ...hog], await sparql(descQuery(people.slice(i, i + 150))));
+    } catch (e: any) { console.warn(`[leaders] descriptions not loaded: ${e.message}`); }
     const governors = holderRows(await sparql(`SELECT ?code ?person ?name ?desc ?start ?rank WHERE { ?state wdt:P31 wd:Q35657; wdt:P300 ?code; p:P6 ?st . ?st ps:P6 ?person ; wikibase:rank ?rank . FILTER NOT EXISTS { ?st pq:P582 [] } FILTER(?rank != wikibase:DeprecatedRank) OPTIONAL { ?st pq:P580 ?start } ?person rdfs:label ?name . FILTER(LANG(?name)="en") OPTIONAL { ?person schema:description ?desc . FILTER(LANG(?desc) = "en") } }`), 'code');
-    const offices: Record<string, { hos?: string; hog?: string }> = {};
-    for (const r of await sparql(`SELECT ?iso ?hosName ?hogName WHERE { ?c wdt:P298 ?iso . OPTIONAL { ?c wdt:P1906 ?ho . ?ho rdfs:label ?hosName . FILTER(LANG(?hosName)="en") } OPTIONAL { ?c wdt:P1313 ?hg . ?hg rdfs:label ?hogName . FILTER(LANG(?hogName)="en") } }`)) {
-      const o = offices[r.iso.value] ||= {};
-      o.hos ||= r.hosName?.value; o.hog ||= r.hogName?.value;
-    }
-    const ids = [...new Set([...hos, ...hog, ...governors].map((h) => h.qid))];
+    const offices = parseOffices(await sparql(officesQuery));
+    // Parties and other names: for people in office now (a former holder's current party says
+    // nothing about the term).
+    const ids = [...new Set([...hos.filter((t) => !isEnded(t)), ...hog.filter((t) => !isEnded(t)), ...governors].map((h) => h.qid))];
     const parties: Record<string, { qid: string; name: string }[]> = {}; const aliases: Record<string, string[]> = {};
     for (let i = 0; i < ids.length; i += 150) {
       const values = ids.slice(i, i + 150).map((q) => `wd:${q}`).join(' ');
@@ -102,24 +110,11 @@ async function wikidataLeaders() {
       for (const r of await sparql(`SELECT ?person ?alt WHERE { VALUES ?person { ${values} } ?person skos:altLabel ?alt . FILTER(LANG(?alt)="en") }`))
         (aliases[qid(r.person.value)] ||= []).push(r.alt.value);
     }
-    return { hos, hog, governors, offices, parties, aliases };
+    return { hos, hog, governors, offices, titled, parties, aliases };
   });
 }
 
-/** The likeliest current holder(s): latest start date wins; preferred rank breaks ties.
- *  Other candidates without an end date are returned so the UI can say "verify". */
-function current(rows: Holder[]) {
-  const by = new Map<string, Holder[]>();
-  for (const r of rows) { const l = by.get(r.key) || by.set(r.key, []).get(r.key)!; if (!l.some((x) => x.qid === r.qid)) l.push(r); }
-  const out = new Map<string, { best: Holder; others: Holder[] }>();
-  for (const [k, l] of by) {
-    const sorted = [...l].sort((a, b) => (b.start || '').localeCompare(a.start || '') || Number(b.preferred) - Number(a.preferred));
-    out.set(k, { best: sorted[0], others: sorted.slice(1) });
-  }
-  return out;
-}
-
-async function loadLeaders(): Promise<LoadResult> {
+export async function loadLeaders(): Promise<LoadResult> {
   const r = await wikidataLeaders();
   retrieved = r.fetchedAt;
   const d = r.data;
@@ -157,7 +152,7 @@ async function loadLeaders(): Promise<LoadResult> {
     const curated = relsOfType(placeId, type, 'in').filter((x) => !x.origin && !x.validTo && isCurated(x));
     const w = h.best;
     const sameAs = (pid: string) => { const p = getEntity(pid); if (!p) return false; const names = new Set([p.name, ...(p.aliases || [])].map(normName)); return [w.name, ...(d.aliases[w.qid] || [])].some((n) => names.has(normName(n))); };
-    if (h.others.length) (notes[placeId] ||= []).push(`Wikidata lists more than one current ${lcRole(role)} without an end date: ${[w, ...h.others].map((x) => `${x.name}${x.start ? ` (since ${x.start})` : ''}`).join('; ')}. Showing the most recent — verify.`);
+    if (h.others.length) (notes[placeId] ||= []).push(`Wikidata lists more than one current ${type === 'leads' ? lcRole(role) : type === 'head_of_state' ? 'head of state' : 'head of government'} without an end date: ${[w, ...h.others].map((x) => `${x.name}${x.start ? ` (since ${x.start})` : ''}`).join('; ')}. Showing the one Wikidata ranks first, or else the most recent — verify.`);
     if (curated.some((c) => sameAs(c.from))) { matched++; for (const c of curated) if (sameAs(c.from)) { const p = getEntity(c.from)!; p.attrs = { ...(p.attrs || {}), wikidata: w.qid }; } return; }
     if (curated.length && (!w.start || w.start <= VERIFIED_THROUGH)) {
       (notes[placeId] ||= []).push(`Wikidata lists ${w.name}${w.start ? ` (since ${w.start})` : ''} as ${role}; the curated record (June 2026) lists ${curated.map((c) => getEntity(c.from)?.name).join(', ')}. Verify with an official source.`);
@@ -180,18 +175,23 @@ async function loadLeaders(): Promise<LoadResult> {
       if (ministers.length) (notes[placeId] ||= []).push(`The ${lcRole(role)} changed on ${fmtDay(w.start)} (per Wikidata). Other officeholders below were verified in June 2026 and may since have been replaced: ${ministers.map((m) => `${getEntity(m.from)?.name} (${m.role})`).join(', ')}.`);
     }
     const pid = personFor(w, placeId, role);
-    rels.push({ from: pid, to: placeId, type, role, validFrom: w.start, sourceId: 'wikidata' });
+    rels.push({ from: pid, to: placeId, type, role, validFrom: w.start, sourceId: 'wikidata', ...(retrieved ? { retrievedAt: retrieved } : {}), ...termData(w) });
     added++;
   };
 
-  const hos = current(d.hos), hog = current(d.hog), gov = current(d.governors);
-  for (const [iso, h] of hos) reconcile(`country:${iso}`, 'head_of_state', h, d.offices[iso]?.hos || 'Head of state', () => true);
-  for (const [iso, h] of hog) reconcile(`country:${iso}`, 'head_of_government', h, d.offices[iso]?.hog || 'Head of government', () => true);
+  // Who is in office now (server/leaders.ts): terms not ended and already begun, leftovers without
+  // dates set aside, the statement Wikidata ranks first unless a later one began after it.
+  const hos = pickHolders(openTerms(d, 'hos')), hog = pickHolders(openTerms(d, 'hog')), gov = pickHolders(d.governors);
+  for (const [iso, h] of hos) reconcile(`country:${iso}`, 'head_of_state', h, titleOf(d, h.best, iso, 'hos'), () => true);
+  for (const [iso, h] of hog) reconcile(`country:${iso}`, 'head_of_government', h, titleOf(d, h.best, iso, 'hog'), () => true);
   for (const [code, h] of gov) {
     const st = getEntity(`state:${code}`); if (!st) continue;
     reconcile(st.id, 'leads', h, `Governor of ${st.name}`, (x) => /governor/i.test(x.role || ''));
   }
   for (const e of entities.values()) if ((e.type === 'country' || e.type === 'state') && (e.attrs?.leaderNotes || notes[e.id])) e.attrs = { ...(e.attrs || {}), leaderNotes: notes[e.id] || [] };
+  // Earlier terms as dated links, in the same batch as the current ones.
+  const history = historyLinks(d, r.fetchedAt);
+  rels.push(...history.rels);
   setLiveRels('wikidata-leaders', rels);
   // Change feed: a new current officeholder anywhere (first run records the baseline).
   const holderItems: Change[] = [];
@@ -201,12 +201,14 @@ async function loadLeaders(): Promise<LoadResult> {
     holderItems.push({ key: `holder:${placeId}:${type}:${h.best.qid}`, kind: 'leader', entityIds: [placeId, ...(pid ? [pid] : [])], title: `${place.name}: ${h.best.name} is now ${lcRole(role)}${h.best.start ? ` (since ${fmtDay(h.best.start)})` : ''}`,
       detail: 'Per Wikidata (community-maintained) — verify with an official source.', url: `https://www.wikidata.org/wiki/${h.best.qid}`, sourceId: 'wikidata', quality: 'community', importance, at: h.best.start ? `${h.best.start}T00:00:00Z` : new Date().toISOString() });
   };
-  for (const [iso, h] of hos) addHolders(`country:${iso}`, 'hos', h, d.offices[iso]?.hos || 'Head of state', 7);
-  for (const [iso, h] of hog) addHolders(`country:${iso}`, 'hog', h, d.offices[iso]?.hog || 'Head of government', 8);
+  for (const [iso, h] of hos) addHolders(`country:${iso}`, 'hos', h, titleOf(d, h.best, iso, 'hos'), 7);
+  for (const [iso, h] of hog) addHolders(`country:${iso}`, 'hog', h, titleOf(d, h.best, iso, 'hog'), 8);
   for (const [code, h] of gov) addHolders(`state:${code}`, 'gov', h, 'Governor', 5);
   emitNew('leaders', holderItems);
+  // …and a holder who left office (compared with the last load; first run records the baseline).
+  const exits = recordDepartures({ hos, hog }, d, { fetchedAt: r.fetchedAt, stale: r.stale });
   setLiveRels('wikidata-parties', partyRels);
-  return { detail: `${added} leaders added from Wikidata, ${matched} matched curated records, ${superseded} curated terms closed`, fetchedAt: r.fetchedAt, stale: r.stale };
+  return { detail: `${added} leaders added from Wikidata, ${matched} matched curated records, ${superseded} curated terms closed, ${history.rels.length} earlier terms${exits.departures ? `, ${exits.departures} departure${exits.departures === 1 ? '' : 's'}` : ''}`, fetchedAt: r.fetchedAt, stale: r.stale };
 }
 
 export function findParty(name: string, countryId: string) {

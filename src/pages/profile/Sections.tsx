@@ -8,6 +8,7 @@ import { perf } from '../../components/entityBits';
 import { compact, fmtUnit, money, pct, fmtDate, ago, TYPE_ICON } from '../../format';
 import type { Entity, Indicator, Quote, RelView } from '../../../shared/types';
 import { Tick } from '../../components/Tick';
+import { PreviousHolders, SinceCell } from './PreviousHolders';
 
 const HS_TO_COMMODITY: Record<string, string> = { '27': 'commodity:crude-oil', '71': 'commodity:gold', '74': 'commodity:copper', '26': 'commodity:iron-ore', '10': 'commodity:wheat', '12': 'commodity:soybeans', '09': 'commodity:coffee', '18': 'commodity:cocoa', '17': 'commodity:sugar', '85': 'commodity:semiconductors', '87': 'commodity:automobiles' };
 
@@ -22,7 +23,6 @@ export function GovernmentSection({ e, rels, events, partyOf = {}, mayors = [] }
   const current = (r: RelView) => !r.rel.validTo || r.rel.validTo > today;
   const hos = relsBy(rels, 'head_of_state', 'in').filter(current), hog = relsBy(rels, 'head_of_government', 'in').filter(current);
   const leaders = relsBy(rels, 'leads', 'in').filter(current), officials = relsBy(rels, 'holds_office', 'in').filter(current);
-  const former = [...relsBy(rels, 'head_of_state', 'in'), ...relsBy(rels, 'head_of_government', 'in')].filter((r) => !current(r));
   const parties = relsBy(rels, 'party_in', 'in'), governing = new Set(relsBy(rels, 'governing_party', 'in').map((r) => r.other.id));
   const igos = relsBy(rels, 'member_of', 'out');
   const ratings: any[] = e.attrs?.ratings || [];
@@ -45,11 +45,11 @@ export function GovernmentSection({ e, rels, events, partyOf = {}, mayors = [] }
           <thead><tr><th>Role</th><th>Person</th><th>Since</th><th>Party</th></tr></thead>
           <tbody>{exec.map(({ r, role }) => (
             <tr key={r.rel.id + role}><td>{role}{hog.some((h) => h.other.id === r.other.id) && hos.some((h) => h.other.id === r.other.id) ? <span className="tiny muted"> (head of state & government)</span> : null}</td>
-              <td><Link to={`/entity/${encodeURIComponent(r.other.id)}`}><strong>{r.other.name}</strong></Link>{tag(r)}</td><td className="tab">{fmtDate(r.rel.validFrom)}</td><td>{party(r.other.id)}</td></tr>
+              <td><Link to={`/entity/${encodeURIComponent(r.other.id)}`}><strong>{r.other.name}</strong></Link>{tag(r)}</td><td className="tab"><SinceCell rel={r.rel} /></td><td>{party(r.other.id)}</td></tr>
           ))}</tbody>
         </table>
       )}
-      {former.length > 0 && <div className="tiny muted" style={{ marginTop: -6, marginBottom: 10 }}>Recently replaced: {former.map((r) => `${r.other.name} (${r.rel.role || r.label}, until ${fmtDate(r.rel.validTo)})`).join('; ')}.</div>}
+      <PreviousHolders rels={rels} iso3={e.type === 'country' ? e.iso3 : undefined} />
       {legislators.length > 0 && (
         <div className="relGroup">
           <div className="lbl">Congressional delegation ({legislators.filter((r) => /Senator/.test(r.rel.role || '')).length} senators · {legislators.filter((r) => !/Senator/.test(r.rel.role || '')).length} House members) {tag(legislators[0])}</div>
