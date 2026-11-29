@@ -29,7 +29,7 @@ Missing values are shown as "—" or "no data", never as 0.
 | 10-year government bond yields | Daily: US Treasury, Bank of Canada, Japan MOF, Bank of England (par yields). Monthly: ECB convergence yields (all EU members), OECD via FRED (others) | 6–24 h | Free with attribution / OECD terms |
 | Daily yield curves | US Treasury · European Central Bank · Bank of England · Japan Ministry of Finance · Bank of Canada | 6 h | Public / free with attribution |
 | Earthquakes on the map (magnitude 4.5+, past 7 days) | U.S. Geological Survey real-time GeoJSON feed. The feed changes every minute; recent magnitudes and locations are automatic solutions and are revised, and each dot says whether a seismologist has reviewed it. The impact alert is USGS PAGER's estimate of losses; the "ocean event" flag only says the quake was large and at sea, not that a tsunami happened. | 10 min | Public domain |
-| Disaster alerts: earthquakes, tropical cyclones, floods, volcanoes, droughts and forest fires with a Green, Orange or Red level (page `/hazards`, map points and country layer, country profiles, alerts) | GDACS, the Global Disaster Alert and Coordination System (European Commission Joint Research Centre and UN OCHA): its event search and RSS feeds — [details below](#disaster-alerts) | 15 min (the 90-day list of Green alerts: daily) | © European Union, CC BY 4.0, credit GDACS; provided as is: automated estimates, not official warnings |
+| Disaster alerts: earthquakes, tropical cyclones, floods, volcanoes, droughts and forest fires with a Green, Orange or Red level (page `/hazards`, map points and country layer, country profiles, alerts) | GDACS, the Global Disaster Alert and Coordination System (European Commission Joint Research Centre and UN OCHA): its event search and RSS feeds — [details below](#disaster-alerts) | 15 min (the 90-day list of Green alerts: in ten-day blocks, recent ones daily, older ones weekly) | © European Union, CC BY 4.0, credit GDACS; provided as is: automated estimates, not official warnings |
 | Satellite damage mapping activations (linked from disaster alerts and profiles) | Copernicus Emergency Management Service, On-Demand (Rapid) Mapping API (European Commission Joint Research Centre) | 1 h | Free, full and open access (Regulation (EU) 2021/696), cited as its guidelines ask |
 | Fed projections (FOMC medians) | Federal Reserve, via FRED | 24 h | Public domain |
 | Company financials (US filers) | SEC EDGAR | 24 h | Public domain |
@@ -270,21 +270,34 @@ sudden-onset event an alert level from computer models run minutes to hours afte
 an event in "episodes". The level shown is the highest GDACS has given the event, and the table
 says when the latest update is lower ("Red at its peak, down to Green in the latest update").
 
-- **What is listed.** Orange and Red alerts going on or updated in the past 30 days, and Green
+- **What is listed.** Orange and Red alerts going on or ended in the past 30 days, and Green
   alerts while GDACS marks them current. Green forest-fire notices are left out everywhere: they
   are most of GDACS's feed (135 of 164 items on 28 November 2026) and minor. GDACS re-assesses
   droughts about every ten days and never marks them current, so a drought assessed in the last
   30 days counts as going on. A country's profile lists every alert of the last 90 days that
   named it.
-- **Where it comes from.** GDACS's event search (`/gdacsapi/api/events/geteventlist/SEARCH`):
-  Orange and Red alerts of the past 90 days and Green alerts of the past 3 days every 15 minutes,
-  Green alerts of the past 90 days once a day. GDACS's RSS feeds add what the search's list lacks,
-  the people exposed (earthquakes: people in shaking of intensity VII or more on the Modified
-  Mercalli scale; tropical cyclones: people in winds of 120 km/h or more, and in tropical-storm
-  winds), and stand in when the search does not answer. The search can take a minute or more when
-  it is busy (on 28 November 2026 it answered after 60 seconds that its database was overloaded),
-  so the feeds are read first, the last copy of the search is used while a fresh one loads, and
-  the page says when the list comes from the feeds only or is more than 45 minutes old.
+- **Where it comes from.** GDACS's event search (`/gdacsapi/api/events/geteventlist/SEARCH`),
+  fetched again every 15 minutes: Orange and Red alerts of the past 90 days, and the Green alerts
+  going on now (earthquakes, cyclones, floods and volcanoes of the past 5 days, since GDACS keeps an
+  earthquake current for about four days; droughts of the past 30 days, since they are re-assessed
+  only about every ten days). The 90-day list of Green alerts, about 1,600 alerts or 16 pages, is
+  searched in ten-day blocks that load one at a time and stay once loaded (recent blocks are
+  searched again daily, older ones weekly), because a busy GDACS rarely answers 16 pages in a row;
+  after a failed search the blocks wait a minute. The window always spans ten blocks, kept in ten
+  places, so the stored copies do not pile up. A block whose copy was taken before its last days
+  (the searches failed for days) does not count as complete. GDACS answers a search that finds
+  nothing, and a page past the last, with "204 No Content": an empty list, not an error. GDACS's RSS
+  feeds add what the search's list lacks, the people exposed (earthquakes: people in shaking of
+  intensity VII or more on the Modified Mercalli scale; tropical cyclones: people in winds of
+  120 km/h or more, and in tropical-storm winds), and stand in when the search does not answer.
+  They are thinner: the feed of current events lists only the larger Green earthquakes (5 of the 46
+  the search listed as current on 29 November 2026), and alerts that have ended are there only for
+  Orange and Red earthquakes and for tropical cyclones; the page says so when the list comes from
+  them. The search can take
+  a minute or more when it is busy (on 28 November 2026 it answered after 60 seconds that its
+  database was overloaded), so the feeds are read first, the last copy of the search is used while
+  a fresh one loads, and the page says when the list comes from the feeds only or is more than 45
+  minutes old.
 - **Missing is missing.** The people exposed are shown only where GDACS gives the figure ("not
   given by GDACS" otherwise). Flood "population" lines mix deaths and displaced people and
   disagree with the event's own text, so they are not used. A country is coloured "No GDACS
@@ -297,11 +310,17 @@ says when the latest update is lower ("Red at its peak, down to Green in the lat
   three days before it first shows up here is listed but not announced, and neither are its later
   routine updates at the same level.
 - **Satellite damage mapping.** Copernicus Emergency Management Service rapid-mapping activations
-  of the past 90 days (`mapping.emergency.copernicus.eu/activations/api/activations/`) are shown
-  for the countries they name, and linked to a GDACS event of the same kind and country that was
-  going on from two days before the activation to fourteen days after it. Credited as the
-  service's citation guidelines ask: "Copernicus Emergency Management Service On-Demand Mapping
-  (© European Union, 2012–2026)".
+  (codes EMSR: maps of the damage made in the days after a disaster) of the past 90 days
+  (`mapping.emergency.copernicus.eu/activations/api/activations/`, read in pages of 50 back to 90
+  days) are shown for the countries they name. Risk-and-recovery activations (codes EMSN:
+  preparedness studies and recovery assessments) are not damage mapping of an emergency and are
+  left out. Copernicus does not name GDACS events, so an activation is shown beside a GDACS alert of
+  the same kind of hazard in the same country when it came between two days before the event
+  started and fourteen days after its last date, worded "at the time", not "of this event".
+  Credited as the service's citation guidelines ask: "Copernicus Emergency Management Service
+  On-Demand Mapping (© European Union, 2012–2026)" for the service, and for each activation a link
+  written "[EMSR934] Earthquake in Los Santos, Panama" with "Copernicus Emergency Management Service
+  (© 2026 European Union), EMSR934".
 - **Terms.** GDACS's terms are a disclaimer, not a licence: its notifications are automatic, not
   reviewed by experts, may contain errors, come as is, and do not replace official warnings from
   national authorities. Content of the European Union may be reused under CC BY 4.0 with credit.
