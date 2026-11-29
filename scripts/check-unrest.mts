@@ -309,6 +309,10 @@ ok(gc && gc.importance === 9 && gc.title === 'Guinea-Bissau: successful coup on 
 ok(!got.some((x: any) => x.key.startsWith('coup:581:')), 'an attempt dated more than a year before it appears is not announced');
 const e2 = U.emitCoupChanges({ rows: c.rows, version: c.version }, AUG);
 ok(e2.recorded === 0 && Ch.recentChanges({ kinds: ['coup'] }).length === 2, 'loading the same version again announces nothing', e2);
+// A new version that only re-issues the same rows (each row carries the new version), built here.
+const reissued = c.rows.map((r: any) => ({ ...r, version: 'V2026.09.02' }));
+const e2b = U.emitCoupChanges({ rows: reissued, version: 'V2026.09.02' }, AUG + 86400_000);
+ok(e2b.recorded === 0 && Ch.recentChanges({ kinds: ['coup'] }).length === 2, 'a new version that re-issues the same attempts announces nothing', e2b);
 // A recode, built here: the authors said the outcome of the Niger attempt would be updated.
 const recoded = c.rows.map((r: any) => (r.ccode === 436 && r.date === '2026-08-29' ? { ...r, outcome: 'successful' } : r));
 const e3 = U.emitCoupChanges({ rows: recoded, version: 'V2026.09.05' }, AUG + 4 * 86400_000);
