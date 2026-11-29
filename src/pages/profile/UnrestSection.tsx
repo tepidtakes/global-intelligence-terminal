@@ -24,7 +24,7 @@ export function timesUsual(v: number) {
   if (v === 0) return 'no unrest reported';
   const x = v / 100;
   if (x < 0.95) return 'below its usual level';
-  if (x < 1.5) return 'about its usual level';
+  if (x < 1.25) return 'about its usual level';
   return `about ${x >= 10 ? Math.round(x) : Math.round(x * 2) / 2} times its usual level`;
 }
 /** A flagged month, marked provisional when it is the country's newest month (the IMF's peak test
