@@ -288,29 +288,30 @@ Canadian), divided by how much those outlets published in a month on average ove
 before, and scales each country so that its own long-run average is 100 (the series start in
 1986, 1990 for Belarus and Burundi; Barrett, Appendino, Nguyen and de Leon Miranda, 2022). So
 300 means three times the country's usual amount of unrest coverage. It measures reporting, not
-events: it rises with media attention and favours countries the English-language press covers,
-so a country is compared with its own past, never ranked against others as if the scale were
-shared. The IMF publishes each month about three months after it ends (in late November 2026
-the newest month was August 2026), and a few countries trail by a few months more: they are
-shown with their own latest month and marked as not yet published, never filled in. A month
-the IMF has not published is a gap in the bars, not a zero; a zero is a month with no unrest
-reported. An answer with fewer than 100 countries is not taken for the index: the last good copy
-stays, marked as such. The IMF notes that some of its sources mislabel China and Hong Kong, and
-that note is shown beside both.
+events: it rises with media attention and favours countries the English-language press covers.
+So a high figure means far above that country's own usual coverage, not more unrest than
+elsewhere, and the ranking on `/unrest` orders countries by how far each is above its own usual
+level. The IMF publishes each month about three months after it ends (in late November 2026 the
+newest month was August 2026), and a few countries trail by a few months more: they are shown
+with their own latest month and marked as not yet published, never filled in. A month the IMF
+has not published is a gap in the bars, not a zero; a zero is a month with no unrest reported.
+An answer with fewer than 100 countries is not taken for the index: the last good copy stays,
+marked as such. The IMF notes that some of its sources mislabel China and Hong Kong, and that
+note is shown beside both.
 
-**Major unrest.** The IMF's own *events* series flags a month when three things hold (Barrett
-et al., section 3.3): the index is higher than in the month before and the month after; it is
-among the country's highest 2% of months, or at least four standard deviations above the
-country's mean (over all months, or over a rolling 20 years); and the month's unrest articles
-come to more than a tenth of the country's average monthly coverage over the year before (the
-paper's "B" index above 0.1). The newest month has no month after it yet, so its flag can
-change when the next month is published (in the August 2026 data only Zambia's newest month is
-flagged); such a flag is marked "provisional" wherever it is shown. The terminal shows those
-flags as they are (▲), does not recompute them (the API does
-not publish the B index), and lists the flagged months of the last 12 on `/unrest`. The map's
-bands (four or more times the usual level, two to four, one to two, below) are the terminal's
-own reading of the index and are labelled as such; the default view is each country's highest
-month of the last 12 (darkest when the IMF flagged a month), the other the latest month alone.
+**Major unrest.** The IMF's own *events* series flags a month when three things hold (Barrett et
+al., section 3.3): the index is higher than in the month before and the month after; it is among
+the country's highest 2% of months, or at least four standard deviations above the country's
+mean (over all months, or over a rolling 20 years); and the month's unrest articles come to more
+than a tenth of the country's average monthly coverage over the year before (the paper's "B"
+index above 0.1). The newest month has no month after it yet, so its flag can change when the
+next month is published (in the August 2026 data only Zambia's newest month is flagged); such a
+flag is marked "provisional" wherever it is shown. The terminal shows those flags as they are
+(▲), does not recompute them (the API does not publish the B index), and lists the flagged
+months of the last 12 on `/unrest`. The map's bands (four or more times the usual level, two to
+four, one to two, below) are the terminal's own reading of the index and are labelled as such;
+the default view is each country's highest month of the last 12 (the strongest shade when the
+IMF flagged a month), the other the latest month alone.
 
 **Coups.** Jonathan Powell and Clayton Thyne list every coup attempt since 1950: "illegal and
 overt attempts by the military or other elites within the state apparatus to unseat the

@@ -60,7 +60,7 @@ export function UnrestPage() {
           <div className="filters">
             <input type="search" className="input" placeholder="Find a country…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a country in the unrest table" />
             {!q.trim() && rows.length > TOP && <button className="btn sm" onClick={() => setAll(!all)} aria-expanded={all}>{all ? `Show the first ${TOP}` : `Show all ${rows.length} countries`}</button>}
-            <span className="tiny muted">Ranked by the index in {monthLabel(rs.latestMonth)}; ties by the highest month of the last 12. 100 = the country’s own long-run average. Countries the IMF has not yet published for {monthLabel(rs.latestMonth)} come last.</span>
+            <span className="tiny muted">Ranked by the index in {monthLabel(rs.latestMonth)}: how far each country is above its own usual level, not how much unrest it has. Ties by the highest month of the last 12. 100 = the country’s own long-run average. Countries the IMF has not yet published for {monthLabel(rs.latestMonth)} come last.</span>
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table className="data">
