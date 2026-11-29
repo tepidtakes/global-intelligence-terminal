@@ -18,8 +18,9 @@ const SRC = 'wikidata-local';
 const VERIFIED_THROUGH = `${AS_OF}-30`;
 const qid = (uri: string) => uri.split('/').pop()!;
 
+// Urgent, like the leaders load: conflicts and elections wait for this step (server/augment.ts).
 async function sparql(q: string): Promise<any[]> {
-  const j = await fetchJson(`https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(q)}`, { Accept: 'application/sparql-results+json', 'User-Agent': USER_AGENT }, 90000);
+  const j = await fetchJson(`https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(q)}`, { Accept: 'application/sparql-results+json', 'User-Agent': USER_AGENT }, 90000, { urgent: true });
   return j?.results?.bindings || [];
 }
 

@@ -47,6 +47,42 @@ console.log('Network gate: limits');
   ok(Date.now() - t0 >= 280, 'six 100 ms requests, two at a time, take three rounds', Date.now() - t0);
   s.close();
 }
+console.log('Network gate: urgent requests');
+{
+  // One at a time: a slow ordinary request is running and two more wait. An urgent request starts
+  // at once on the reserved slot; a second urgent one waits for an urgent slot and still goes before
+  // the ordinary ones; the reserved slot is never used by an ordinary request.
+  const log: string[] = []; let active = 0, peak = 0;
+  const s = await serve((q, res) => { active++; peak = Math.max(peak, active); log.push(`start ${q.url}`); setTimeout(() => { active--; log.push(`end ${q.url}`); res.end('ok'); }, q.url === '/slow' ? 400 : 60); });
+  N.setHostPolicy(s.host, { concurrency: 1, minGapMs: 0 });
+  const slow = N.netFetch(s.url + 'slow').then((r: Response) => r.text());
+  await sleep(30);
+  const plain = [N.netFetch(s.url + 'a').then((r: Response) => r.text()), N.netFetch(s.url + 'b').then((r: Response) => r.text())];
+  await sleep(10);
+  const u1 = N.netFetch(s.url + 'u1', { urgent: true }).then((r: Response) => r.text());
+  const u2 = N.netFetch(s.url + 'u2', { urgent: true }).then((r: Response) => r.text());
+  await sleep(10);
+  const busy = health(s.host);
+  await Promise.all([slow, ...plain, u1, u2]);
+  const at = (x: string) => log.indexOf(x);
+  ok(at('start /u1') > -1 && at('start /u1') < at('end /slow'), 'an urgent request starts while a slow ordinary one runs (the reserved slot)', log);
+  ok(at('start /u2') > at('end /u1') && at('start /u2') < at('start /a') && at('start /u2') < at('start /b'), 'a second urgent request waits for an urgent slot, then goes before the ordinary ones waiting', log);
+  ok(peak === 2, 'never more than the limit plus the one reserved slot', { peak });
+  ok(at('start /a') > at('end /slow') && at('start /b') > at('end /a'), 'ordinary requests still go one at a time, in order, and never on the reserved slot', log);
+  ok(busy?.active === 2 && busy?.queued === 3, 'the health report counts the reserved slot and the urgent queue', busy);
+  const idle = health(s.host);
+  ok(idle?.active === 0 && idle?.queued === 0, 'every slot is given back afterwards', idle);
+  s.close();
+}
+{
+  // The reserved slot keeps the host's minimum gap.
+  const starts: number[] = [];
+  const s = await serve((_q, res) => { starts.push(Date.now()); setTimeout(() => res.end('ok'), 200); });
+  N.setHostPolicy(s.host, { concurrency: 1, minGapMs: 150 });
+  await Promise.all([N.netFetch(s.url).then((r: Response) => r.text()), N.netFetch(s.url, { urgent: true }).then((r: Response) => r.text())]);
+  ok(starts.length === 2 && starts[1] - starts[0] >= 135, 'an urgent request still keeps the minimum gap between starts', starts.slice(1).map((t, i) => t - starts[i]));
+  s.close();
+}
 {
   const starts: number[] = [];
   const s = await serve((_q, res) => { starts.push(Date.now()); res.end('ok'); });

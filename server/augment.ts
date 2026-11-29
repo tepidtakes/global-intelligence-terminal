@@ -76,8 +76,10 @@ async function loadCongress(): Promise<LoadResult> {
 
 // ───────────────────────── Wikidata: leaders and US governors ─────────────────────────
 const qid = (uri: string) => uri.split('/').pop()!;
+// Urgent: the live-data chain (conflicts, elections) waits for this loader, so its queries go ahead
+// of the bulk Wikidata connectors (server/net.ts).
 async function sparql(q: string): Promise<any[]> {
-  const j = await fetchJson(`https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(q)}`, { Accept: 'application/sparql-results+json', 'User-Agent': USER_AGENT }, 90000);
+  const j = await fetchJson(`https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(q)}`, { Accept: 'application/sparql-results+json', 'User-Agent': USER_AGENT }, 90000, { urgent: true });
   return j?.results?.bindings || [];
 }
 interface Holder { key: string; qid: string; name: string; desc?: string; start?: string; preferred: boolean; }
@@ -93,9 +95,12 @@ async function wikidataLeaders() {
     // still load without them (then today's office names and generated summaries are used).
     let titled = false;
     try { applyTitles(hos, await sparql(titlesQuery('P35'))); applyTitles(hog, await sparql(titlesQuery('P6'))); titled = true; } catch (e: any) { console.warn(`[leaders] office names per term not loaded: ${e.message}`); }
+    // Descriptions only word the summaries of people the web does not otherwise describe: they get
+    // at most 90 seconds, so a slow Wikidata does not hold up conflicts and elections behind them.
     try {
-      const people = [...new Set([...hos, ...hog].map((t) => t.qid))];
-      for (let i = 0; i < people.length; i += 150) applyDescriptions([...hos, ...hog], await sparql(descQuery(people.slice(i, i + 150))));
+      const people = [...new Set([...hos, ...hog].map((t) => t.qid))]; const until = Date.now() + 90_000; let i = 0;
+      for (; i < people.length && Date.now() < until; i += 150) applyDescriptions([...hos, ...hog], await sparql(descQuery(people.slice(i, i + 150))));
+      if (i < people.length) console.warn(`[leaders] descriptions loaded for ${i} of ${people.length} people within the time allowed`);
     } catch (e: any) { console.warn(`[leaders] descriptions not loaded: ${e.message}`); }
     const governors = holderRows(await sparql(`SELECT ?code ?person ?name ?desc ?start ?rank WHERE { ?state wdt:P31 wd:Q35657; wdt:P300 ?code; p:P6 ?st . ?st ps:P6 ?person ; wikibase:rank ?rank . FILTER NOT EXISTS { ?st pq:P582 [] } FILTER(?rank != wikibase:DeprecatedRank) OPTIONAL { ?st pq:P580 ?start } ?person rdfs:label ?name . FILTER(LANG(?name)="en") OPTIONAL { ?person schema:description ?desc . FILTER(LANG(?desc) = "en") } }`), 'code');
     const offices = parseOffices(await sparql(officesQuery));
