@@ -1,0 +1,39 @@
+{
+ "base_path": "/foreign-travel-advice/denmark",
+ "content_id": "8d0d439c-dcf3-4239-8049-4a7c465baad6",
+ "description": "FCDO travel advice for Denmark. Includes safety and security, insurance, entry requirements and legal differences.  ",
+ "document_type": "travel_advice",
+ "first_published_at": "2013-01-18T00:00:00+00:00",
+ "locale": "en",
+ "public_updated_at": "2026-08-11T10:18:28+01:00",
+ "schema_name": "travel_advice",
+ "title": "Denmark travel advice",
+ "updated_at": "2026-11-26T13:37:47+00:00",
+ "details": {
+  "alert_status": [],
+  "change_description": "Updated information on European Entry-Exit System (EES) (‘Entry requirements’ page).  ",
+  "change_history": [
+   {
+    "note": "Updated information on European Entry-Exit System (EES) (‘Entry requirements’ page).  ",
+    "public_timestamp": "2026-08-11T09:18:28Z"
+   },
+   {
+    "note": "New information about delays at passport control for passengers flying to and from Copenhagen airport ('Entry requirements' page).",
+    "public_timestamp": "2026-05-29T11:32:56Z"
+   }
+  ],
+  "country": {
+   "name": "Denmark",
+   "slug": "denmark",
+   "synonyms": [
+    "arctic",
+    "Faroe Islands",
+    "Faroes",
+    "Copenhagen",
+    "Greenland"
+   ]
+  },
+  "reviewed_at": "2026-08-11T09:18:28Z",
+  "updated_at": "2026-10-07T11:52:00Z"
+ }
+}

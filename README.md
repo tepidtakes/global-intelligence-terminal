@@ -219,6 +219,18 @@ its premise, and the order in which they are being closed, is in
   earthquakes of the week are listed beside the alerts. GDACS alerts are automated estimates,
   not official warnings, and every place that shows them says so. Tested offline by
   `npm run check:hazards`.
+- **Travel advice** (`WARN`, the page `/travel`, the map layer **Travel advice** under Conflict &
+  security, and a *Travel advice* card on every country profile): what the US State Department,
+  Global Affairs Canada and the UK Foreign, Commonwealth & Development Office currently advise
+  their own citizens about travel to each country, each in its own words and levels, with the date
+  it last updated that advice; advice for regions only is marked "parts of the country". The map
+  colours each country by the highest of the governments' advice, in four steps that group their
+  wording, labelled as the terminal's own grouping: the levels are not comparable and reflect each
+  government's interests and consular capacity, not an objective measure of risk. Read every six
+  hours (the UK only for countries whose advice changed); a government raising or lowering its
+  advice for a country you follow becomes an alert. Germany's Federal Foreign Office can be added as
+  a fourth government with `TRAVEL_ADVICE_GERMANY=1` once you have accepted its open-data terms.
+  Tested offline by `npm run check:travel`.
 - **One profile template** for 12 entity types (country, state, county, city, region,
   IGO, person, party, company, commodity, industry, event) with facts, relationships
   (bidirectional), timeline, events, news, your notes and sources.

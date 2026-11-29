@@ -43,6 +43,7 @@ const FindPage = page(() => import('./pages/FindPage'), 'FindPage');
 const BoardPage = page(() => import('./pages/BoardPage'), 'BoardPage');
 const ShippingPage = page(() => import('./pages/ShippingPage'), 'ShippingPage');
 const HazardsPage = page(() => import('./pages/HazardsPage'), 'HazardsPage');
+const TravelPage = page(() => import('./pages/TravelPage'), 'TravelPage');
 
 // Once the first page is up, fetch the two most-visited pages in the background so moving
 // between the map and a profile never waits on a download.
@@ -78,6 +79,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
             <Route path="/web" element={<WebPage />} />
             <Route path="/shipping" element={<ShippingPage />} />
             <Route path="/hazards" element={<HazardsPage />} />
+            <Route path="/travel" element={<TravelPage />} />
             <Route path="/data" element={<DataPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/help" element={<HelpPage />} />

@@ -54,6 +54,7 @@ import { overlaysData, overlayIds, registeredLayer } from './mapRegistry.js';
 import './hazards.js';
 import { registerShippingRoutes } from './shipping.js';
 import { registerHazardRoutes } from './hazards.js';
+import { registerTravelRoutes } from './travelAdvice.js';
 import type { Entity } from '../shared/types.js';
 
 const QUOTE_RANGES = new Set(['1mo', '6mo', '1y', '5y', 'max']);
@@ -912,6 +913,7 @@ registerObsidianRoutes(priv);
 registerAlertRoutes(priv);
 api.use(priv);
 app.use('/api', api);
+registerTravelRoutes(api);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
 // ───────────── Front end ─────────────

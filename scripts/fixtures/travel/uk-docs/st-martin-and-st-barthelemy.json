@@ -1,0 +1,38 @@
+{
+ "base_path": "/foreign-travel-advice/st-martin-and-st-barthelemy",
+ "content_id": "98c0a9e6-54b0-4c67-8007-43bde256e8ad",
+ "description": "FCDO travel advice for St Martin and St Barthélemy. Includes safety and security, insurance, entry requirements and legal differences. ",
+ "document_type": "travel_advice",
+ "first_published_at": "2018-09-13T15:58:15+01:00",
+ "locale": "en",
+ "public_updated_at": "2025-12-10T12:39:06+00:00",
+ "schema_name": "travel_advice",
+ "title": "St Martin and St Barthélemy travel advice",
+ "updated_at": "2026-11-26T13:39:08+00:00",
+ "details": {
+  "alert_status": [],
+  "change_description": "New information about dual nationals returning to the UK (‘ Entry requirements’ page).",
+  "change_history": [
+   {
+    "note": "New information about dual nationals returning to the UK (‘ Entry requirements’ page).",
+    "public_timestamp": "2025-12-10T12:39:06Z"
+   },
+   {
+    "note": "This travel advice was reviewed for style and accuracy.",
+    "public_timestamp": "2024-09-17T13:00:23Z"
+   }
+  ],
+  "country": {
+   "name": "St Martin and St Barthélemy",
+   "slug": "st-martin-and-st-barthelemy",
+   "synonyms": [
+    "St Barts",
+    "St Barthelemy",
+    "Saint Martin",
+    "Saint Barts"
+   ]
+  },
+  "reviewed_at": "2025-12-10T12:39:06Z",
+  "updated_at": "2026-10-07T10:50:31Z"
+ }
+}

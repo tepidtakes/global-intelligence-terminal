@@ -1,0 +1,99 @@
+{
+ "_note": "Synthetic sample in the exact schema of the Auswärtiges Amt open-data interface (GET /opendata/travelwarning). The Office's terms allow reuse only when its information is complete and current, so no real records are copied here: ids, dates and flags are invented for the tests.",
+ "response": {
+  "lastModified": 1795000000,
+  "900001": {
+   "lastModified": 1795000000,
+   "effective": 1794990000,
+   "title": "Mali: Reise- und Sicherheitshinweise",
+   "countryCode": "ML",
+   "iso3CountryCode": "MLI",
+   "countryName": "Mali",
+   "warning": true,
+   "partialWarning": false,
+   "situationWarning": false,
+   "situationPartWarning": false
+  },
+  "900002": {
+   "lastModified": 1795000000,
+   "effective": 1794990000,
+   "title": "Kolumbien: Reise- und Sicherheitshinweise",
+   "countryCode": "CO",
+   "iso3CountryCode": "COL",
+   "countryName": "Kolumbien",
+   "warning": false,
+   "partialWarning": true,
+   "situationWarning": false,
+   "situationPartWarning": false
+  },
+  "900003": {
+   "lastModified": 1795000000,
+   "effective": 1794990000,
+   "title": "Ukraine: Reise- und Sicherheitshinweise",
+   "countryCode": "UA",
+   "iso3CountryCode": "UKR",
+   "countryName": "Ukraine",
+   "warning": true,
+   "partialWarning": false,
+   "situationWarning": false,
+   "situationPartWarning": false
+  },
+  "900004": {
+   "lastModified": 1795000000,
+   "effective": 1794990000,
+   "title": "Kosovo: Reise- und Sicherheitshinweise",
+   "countryCode": "XK",
+   "iso3CountryCode": "XKX",
+   "countryName": "Kosovo",
+   "warning": false,
+   "partialWarning": false,
+   "situationWarning": false,
+   "situationPartWarning": false
+  },
+  "900005": {
+   "lastModified": 1795000000,
+   "effective": 1794990000,
+   "title": "Frankreich: Reise- und Sicherheitshinweise",
+   "countryCode": "FR",
+   "iso3CountryCode": "FRA",
+   "countryName": "Frankreich",
+   "warning": false,
+   "partialWarning": false,
+   "situationWarning": false,
+   "situationPartWarning": false
+  },
+  "900006": {
+   "lastModified": 1795000000,
+   "effective": 1794990000,
+   "title": "Palästinensische Gebiete: Reise- und Sicherheitshinweise",
+   "countryCode": "PS",
+   "iso3CountryCode": "PSE",
+   "countryName": "Palästinensische Gebiete",
+   "warning": true,
+   "partialWarning": false,
+   "situationWarning": false,
+   "situationPartWarning": false
+  },
+  "900007": {
+   "lastModified": 1795000000,
+   "effective": 1794990000,
+   "title": "Ohne Land",
+   "countryCode": "",
+   "iso3CountryCode": "",
+   "countryName": "",
+   "warning": false,
+   "partialWarning": false,
+   "situationWarning": false,
+   "situationPartWarning": false
+  },
+  "contentList": [
+   "900001",
+   "900002",
+   "900003",
+   "900004",
+   "900005",
+   "900006",
+   "900007"
+  ]
+ }
+}

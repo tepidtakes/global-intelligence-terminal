@@ -1,0 +1,38 @@
+{
+ "base_path": "/foreign-travel-advice/myanmar",
+ "content_id": "ed343e59-83ca-496b-84b1-8f85c71a747d",
+ "description": "FCDO travel advice for Myanmar. Includes safety and security, insurance, entry requirements and legal differences. ",
+ "document_type": "travel_advice",
+ "first_published_at": "2013-02-21T00:00:00+00:00",
+ "locale": "en",
+ "public_updated_at": "2026-08-04T11:16:35+01:00",
+ "schema_name": "travel_advice",
+ "title": "Myanmar travel advice",
+ "updated_at": "2026-11-26T13:48:16+00:00",
+ "details": {
+  "alert_status": [
+   "avoid_all_travel_to_parts",
+   "avoid_all_but_essential_travel_to_parts"
+  ],
+  "change_description": "New information about mobile device registration and drone use (‘Safety and security’ page).",
+  "change_history": [
+   {
+    "note": "New information about mobile device registration and drone use (‘Safety and security’ page).",
+    "public_timestamp": "2026-08-04T10:16:35Z"
+   },
+   {
+    "note": "Addition of information to reflect end of the military regime’s elections and lifting of city-wide curfew in Yangon ('Safety and security' page).",
+    "public_timestamp": "2026-01-28T12:08:16Z"
+   }
+  ],
+  "country": {
+   "name": "Myanmar (Burma)",
+   "slug": "myanmar",
+   "synonyms": [
+    "Burma"
+   ]
+  },
+  "reviewed_at": "2026-08-04T10:16:35Z",
+  "updated_at": "2026-10-07T11:13:12Z"
+ }
+}

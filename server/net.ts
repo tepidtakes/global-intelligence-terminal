@@ -27,6 +27,7 @@ const POLICIES: Record<string, Partial<HostPolicy>> = {
   'query1.finance.yahoo.com': { concurrency: 4 }, 'query2.finance.yahoo.com': { concurrency: 4 },
   'services9.arcgis.com': { concurrency: 2, minGapMs: 100 },
   'www.gdacs.org': { concurrency: 2, minGapMs: 500 }, 'mapping.emergency.copernicus.eu': { concurrency: 2, minGapMs: 250 },
+  'www.gov.uk': { concurrency: 2, minGapMs: 250 },
 };
 
 interface Gate {

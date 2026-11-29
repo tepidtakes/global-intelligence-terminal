@@ -33,6 +33,10 @@ Missing values are shown as "—" or "no data", never as 0.
 | Disruptions at ports and chokepoints (the shipping page, profiles, alerts) | IMF PortWatch disruption register (with GDACS): events, alert levels and dates as the register gives them. It is edited when PortWatch sees fit, so it can lag behind GDACS; the page says when it was last edited | 12 h | IMF terms of use; cite "Sources: GDACS; IMF PortWatch" |
 | Disaster alerts: earthquakes, tropical cyclones, floods, volcanoes, droughts and forest fires with a Green, Orange or Red level (page `/hazards`, map points and country layer, country profiles, alerts) | GDACS, the Global Disaster Alert and Coordination System (European Commission Joint Research Centre and UN OCHA): its event search and RSS feeds — [details below](#disaster-alerts) | 15 min (the 90-day list of Green alerts: in ten-day blocks, recent ones daily, older ones weekly) | © European Union, CC BY 4.0, credit GDACS; provided as is: automated estimates, not official warnings |
 | Satellite damage mapping activations (linked from disaster alerts and profiles) | Copernicus Emergency Management Service, On-Demand (Rapid) Mapping API (European Commission Joint Research Centre) | 1 h | Free, full and open access (Regulation (EU) 2021/696), cited as its guidelines ask |
+| Travel advice — United States (WARN, map layer, profiles) | U.S. Department of State travel advisories API: each advisory's level (1–4) and words, its date, and any higher level it states for some areas. The country is read from each advisory's address: its Category field holds the State Department's own codes, not ISO (DA is Denmark, CH China). | 6 h | Public domain |
+| Travel advice — Canada | Government of Canada travel advice and advisories (open data): the risk level, whether regional advisories apply (their levels are not in the feed), the date and what changed. | 6 h | Open Government Licence – Canada |
+| Travel advice — United Kingdom | FCDO foreign travel advice through the GOV.UK Content API: the index lists every country with its last update, and a country's document (its alert status) is read again only when that time changed. | 6 h (index); a country only when it changed | Open Government Licence v3.0 |
+| Travel advice — Germany (off unless `TRAVEL_ADVICE_GERMANY=1`) | Auswärtiges Amt open-data interface: its travel warning (Reisewarnung) and partial travel warning (Teilreisewarnung) flags, shown in German with an English gloss. | 6 h | The Office's terms: each user writes to it and accepts them first; shown complete, current and marked as the Office's |
 | Fed projections (FOMC medians) | Federal Reserve, via FRED | 24 h | Public domain |
 | Company financials (US filers) | SEC EDGAR | 24 h | Public domain |
 | Share prices, FX, commodity futures, fed funds futures | Yahoo Finance (unofficial endpoints) | 5–15 min | **Personal use only** — see below |
@@ -387,6 +391,44 @@ says when the latest update is lower ("Red at its peak, down to Green in the lat
   reviewed by experts, may contain errors, come as is, and do not replace official warnings from
   national authorities. Content of the European Union may be reused under CC BY 4.0 with credit.
   The page, the profile section and the map legend say this in plain words.
+
+## Travel advice
+
+What the US State Department, Global Affairs Canada and the UK Foreign, Commonwealth & Development
+Office advise their own citizens about travel to each country (`WARN`, the map layer **Travel
+advice**, and the *Travel advice* card on country profiles), read every six hours. Each government's
+advice is shown in its own words and on its own scale, with its own date: the last time it updated
+its advice for that country, which is often a small edit rather than a change of level. Where a
+government advises more strongly for some regions than for the whole country, the country is marked
+**parts of the country** (Canada's regional-advisory flag, without levels; the UK's alert statuses
+for parts; the levels the US states for some areas, read from the text of its advisory: only a
+sentence that names its reason, "Do Not Travel to … due to …", or heads a list of places counts, and
+where the advisory only says "Some areas have increased risk" that sentence is quoted with no level).
+
+The levels are **never merged into one number**. The map and the WARN page show the *highest of the
+governments' advice* in four steps that group their wording (US Level 4, Canada's "Avoid all
+travel" and the UK's "against all travel" are one step, and so on). That grouping is the
+terminal's own and is labelled as such: advice reflects each government's interests, its citizens
+and how much consular help it can give, and is not an objective measure of risk.
+
+The UK publishes one document per country; the terminal reads GOV.UK's index (one request, with
+every country's last update) and fetches a country's document only when its update time changed —
+all of them once on the first run, then a handful a day. A government that does not answer is tried
+again after 15 and 45 minutes; until it answers, its last copy is shown marked stale, or, if there is
+none, the page, the profiles and the map say it has not been read rather than that it lists nothing. When a government's level for a country
+changes between two checks, the change enters the alerts feed (kind *Travel advice changes*;
+importance 8 against all travel, 7 reconsider or only essential travel, 6 against all travel to
+parts, 5 for anything lower, so an alert rule at the default threshold hears every raise and every
+lowering). The first check is a silent baseline, so the terminal only knows of changes from the day
+it started watching.
+
+Germany's Federal Foreign Office answers without a key, but its open-data terms ask each user to
+write to it (www.diplo.de/kontakt), say where the data is shown and confirm that they accept the
+terms; they also require its information to be shown complete and current. The terminal therefore
+leaves Germany out unless `TRAVEL_ADVICE_GERMANY=1` is set, and then shows only its flags, in German
+with a gloss, linked to its full advice. Gaps: a government does not advise on its own country; the
+US "French West Indies" page is not matched to a country (its islands have their own advisories);
+Canada's open data does not give its regional levels.
 
 ## How the live updating works
 

@@ -1,0 +1,36 @@
+{
+ "base_path": "/foreign-travel-advice/ukraine",
+ "content_id": "ed654721-0bf5-415e-ad51-4fe93e6b3a0b",
+ "description": "FCDO travel advice for Ukraine. Includes safety and security, insurance, entry requirements and legal differences.",
+ "document_type": "travel_advice",
+ "first_published_at": "2013-02-22T00:00:00+00:00",
+ "locale": "en",
+ "public_updated_at": "2026-10-02T09:30:25+01:00",
+ "schema_name": "travel_advice",
+ "title": "Ukraine travel advice",
+ "updated_at": "2026-11-26T13:48:18+00:00",
+ "details": {
+  "alert_status": [
+   "avoid_all_travel_to_parts",
+   "avoid_all_but_essential_travel_to_parts"
+  ],
+  "change_description": "Updated information about the Russian invasion of Ukraine ('Warnings and insurance' page).",
+  "change_history": [
+   {
+    "note": "Updated information about the Russian invasion of Ukraine ('Warnings and insurance' page).",
+    "public_timestamp": "2026-10-02T08:30:25Z"
+   },
+   {
+    "note": "Updated information about Russian invasion of Ukraine ('Warnings and insurance' page).",
+    "public_timestamp": "2026-09-15T14:41:54Z"
+   }
+  ],
+  "country": {
+   "name": "Ukraine",
+   "slug": "ukraine",
+   "synonyms": []
+  },
+  "reviewed_at": "2026-10-02T08:30:25Z",
+  "updated_at": "2026-10-30T13:01:27Z"
+ }
+}

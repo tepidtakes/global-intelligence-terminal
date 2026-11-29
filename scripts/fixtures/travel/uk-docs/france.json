@@ -1,0 +1,36 @@
+{
+ "base_path": "/foreign-travel-advice/france",
+ "content_id": "05a8e85c-5a65-406e-923d-79c04a4433f6",
+ "description": "FCDO travel advice for France. Includes safety and security, insurance, entry requirements and legal differences.",
+ "document_type": "travel_advice",
+ "first_published_at": "2013-03-18T15:33:05+00:00",
+ "locale": "en",
+ "public_updated_at": "2026-10-22T17:57:33+01:00",
+ "schema_name": "travel_advice",
+ "title": "France travel advice",
+ "updated_at": "2026-11-26T13:21:51+00:00",
+ "details": {
+  "alert_status": [],
+  "change_description": "Updated information about demonstrations (‘Warnings and insurance’ page).",
+  "change_history": [
+   {
+    "note": "Updated information about demonstrations (‘Warnings and insurance’ page).",
+    "public_timestamp": "2026-10-22T16:57:33Z"
+   },
+   {
+    "note": "Updated information on local curfews (‘Warnings and insurance’ page)",
+    "public_timestamp": "2026-10-19T17:40:21Z"
+   }
+  ],
+  "country": {
+   "name": "France",
+   "slug": "france",
+   "synonyms": [
+    "Paris",
+    "Corsica"
+   ]
+  },
+  "reviewed_at": "2026-10-22T16:57:33Z",
+  "updated_at": "2026-10-22T16:57:33Z"
+ }
+}

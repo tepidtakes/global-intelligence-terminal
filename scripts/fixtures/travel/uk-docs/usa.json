@@ -1,0 +1,44 @@
+{
+ "base_path": "/foreign-travel-advice/usa",
+ "content_id": "f2cecaae-77ce-4df3-bf27-7783c3975706",
+ "description": "FCDO travel advice for USA. Includes safety and security, insurance, entry requirements and legal differences. ",
+ "document_type": "travel_advice",
+ "first_published_at": "2013-03-06T00:00:00+00:00",
+ "locale": "en",
+ "public_updated_at": "2026-11-20T19:57:12+00:00",
+ "schema_name": "travel_advice",
+ "title": "USA travel advice",
+ "updated_at": "2026-11-26T13:48:52+00:00",
+ "details": {
+  "alert_status": [],
+  "change_description": "Removal of information about air traffic disruptions across the US",
+  "change_history": [
+   {
+    "note": "Removal of information about air traffic disruptions across the US",
+    "public_timestamp": "2026-11-20T19:57:12Z"
+   },
+   {
+    "note": "Updated information on air traffic disruptions across the US",
+    "public_timestamp": "2026-11-14T02:26:03Z"
+   }
+  ],
+  "country": {
+   "name": "USA",
+   "slug": "usa",
+   "synonyms": [
+    "United States",
+    "America",
+    "Arctic",
+    "Puerto Rico",
+    "US Virgin Islands",
+    "Florida",
+    "Orlando",
+    "American Samoa",
+    "Guam",
+    "Hawaii"
+   ]
+  },
+  "reviewed_at": "2026-11-20T19:57:12Z",
+  "updated_at": "2026-11-20T19:57:12Z"
+ }
+}

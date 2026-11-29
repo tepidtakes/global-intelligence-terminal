@@ -1,0 +1,35 @@
+{
+ "base_path": "/foreign-travel-advice/colombia",
+ "content_id": "8c40f35a-ff29-4d28-93cf-90e4432de4e5",
+ "description": "FCDO travel advice for Colombia. Includes safety and security, insurance, entry requirements and legal differences.",
+ "document_type": "travel_advice",
+ "first_published_at": "2013-03-21T00:00:00+00:00",
+ "locale": "en",
+ "public_updated_at": "2026-11-23T10:55:23+00:00",
+ "schema_name": "travel_advice",
+ "title": "Colombia travel advice",
+ "updated_at": "2026-11-26T13:37:42+00:00",
+ "details": {
+  "alert_status": [
+   "avoid_all_but_essential_travel_to_parts"
+  ],
+  "change_description": "Removal of information about the the temporary deployment of security forces in the city of Cucuta (‘Warnings and Insurance’ page).",
+  "change_history": [
+   {
+    "note": "Removal of information about the the temporary deployment of security forces in the city of Cucuta (‘Warnings and Insurance’ page).",
+    "public_timestamp": "2026-11-23T10:55:23Z"
+   },
+   {
+    "note": "New information about the the temporary deployment of security forces in the city of Cucuta (‘Warnings and Insurance’ page).",
+    "public_timestamp": "2026-10-30T00:40:46Z"
+   }
+  ],
+  "country": {
+   "name": "Colombia",
+   "slug": "colombia",
+   "synonyms": []
+  },
+  "reviewed_at": "2026-11-23T10:55:23Z",
+  "updated_at": "2026-11-23T10:55:23Z"
+ }
+}

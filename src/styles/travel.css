@@ -1,0 +1,30 @@
+/* Travel advice: the WARN page and the profile card. */
+.travelTable td { vertical-align: top; }
+.travelTable .words { font-weight: 600; }
+.travelTable .tcell { min-width: 9.5rem; }
+.travelTable .tcell .w { font-size: 12.5px; }
+.tstep { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+.tstep .sw { width: 11px; height: 11px; border-radius: 2px; border: 1px solid var(--border-strong); flex: none; }
+.tparts { font-size: 11.5px; color: var(--text-2); margin-top: 2px; }
+.tnot { color: var(--muted); font-style: italic; }
+.warnText { color: var(--warn); }
+.tfresh { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.tchange { line-height: 1.4; }
+.tcaveat { border: 1px solid var(--border-strong); border-left: 3px solid var(--warn); border-radius: 6px; padding: 8px 12px; background: var(--surface); font-size: 13px; max-width: 920px; margin-bottom: 14px; }
+.tsteps td, .tsteps th { font-size: 12px; }
+.tfilters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 2px 0 10px; }
+.tfilters input[type="search"] { min-width: 0; flex: 1 1 200px; max-width: 320px; padding: 5px 9px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; }
+.tfilters .seg { flex-wrap: wrap; }
+
+/* Phones: each row becomes a block with labelled cells, instead of a table wider than the screen. */
+@media (max-width: 760px) {
+  table.data.stackOnPhone, table.data.stackOnPhone tbody, table.data.stackOnPhone tr, table.data.stackOnPhone td { display: block; width: 100%; }
+  table.data.stackOnPhone thead { display: none; }
+  table.data.stackOnPhone tr { border-bottom: 1px solid var(--border-strong); padding: 6px 0; }
+  table.data.stackOnPhone td { border: 0; padding: 3px 2px; }
+  table.data.stackOnPhone td.r { text-align: left; }
+  table.data.stackOnPhone td[data-label]::before { content: attr(data-label); display: block; font-size: 10.5px; font-style: normal; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+  table.data.stackOnPhone tr:hover td { background: transparent; }
+  .travelTable .tcell { min-width: 0; }
+  .tfilters input[type="search"] { max-width: none; }
+}
