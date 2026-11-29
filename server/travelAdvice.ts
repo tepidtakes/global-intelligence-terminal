@@ -578,7 +578,10 @@ const govWords = (a: Advice) => {
   const parts = a.parts ? (a.gov === 'US' ? (a.parts.areas?.some((x) => x.name) ? `; ${a.parts.words}` : a.parts.tier ? ` (some areas: Level ${a.parts.tier})` : ' (some areas higher)') : a.gov === 'UK' ? `; ${a.parts.words.replace(/^Advises /, '').replace(/ of the country/g, '')}` : a.gov === 'CA' && a.parts.tier ? ` (${a.parts.words.split(' · ').slice(1).join(' · ')})` : '') : '';
   return `${a.words}${parts}`;
 };
-export const detailLine = (v: CountryView) => clip((Object.keys(v.advice) as Gov[]).map((g) => `${GOVS[g].short}: ${govWords(v.advice[g]!)}`).join(' · '), 420);
+/** Each government's words, then the most recent of their own dates for this country (the hover line on the map). */
+export const detailLine = (v: CountryView) => `${clip((Object.keys(v.advice) as Gov[]).map((g) => `${GOVS[g].short}: ${govWords(v.advice[g]!)}`).join(' · '), 380)}${v.latest ? ` · last updated ${fmtDay(v.latest)}` : ''}`;
+/** A retrieval time for a note: "29 Nov 2026, 18:00 UTC". */
+const fmtStamp = (iso?: string) => (iso ? `${fmtDay(iso)}, ${iso.slice(11, 16)} UTC` : '');
 export async function travelLayer(layer: string) {
   if (!builtAt) throw new Error(LOADING);
   const mode = layer === 'travel' ? 'whole' : layer === 'travel:parts' ? 'parts' : layer === 'travel:changes' ? 'changes' : null;
@@ -593,6 +596,7 @@ export async function travelLayer(layer: string) {
   const stale = st.some((g) => g.stale);
   const names = govNames(st.map((g) => g.id));
   const notRead = unread.length ? ` Not read yet, so not counted: the advice of ${govNames(unread.map((g) => g.id))}.` : '';
+  const read = ` Copies read from the governments on ${fmtStamp(fetched[0])}${fetched.length > 1 && fetched.at(-1)!.slice(0, 16) !== fetched[0].slice(0, 16) ? ` to ${fmtStamp(fetched.at(-1))}` : ''}${stale ? '; at least one is an older copy, as its government did not answer' : ''}.`;
   const values: Record<string, string> = {}; const detail: Record<string, string> = {};
   if (mode === 'changes') {
     const first = kvGet<string | null>(FIRST, null);
@@ -604,7 +608,7 @@ export async function travelLayer(layer: string) {
     }
     return { kind: 'categorical', label: 'Travel advice raised or lowered in the last 30 days (seen by the terminal)', categories: [{ key: 'raised', label: '▲ Raised by at least one government' }, { key: 'lowered', label: '▼ Lowered (none raised)' }],
       values, detail, sourceIds, fetchedAt: fetched[0], stale,
-      note: `Changes the terminal saw between its six-hourly checks of ${names}${first ? `, watching since ${fmtDay(first)}` : ''}. The date shown is the government’s own. ${recent.length ? '' : 'No change seen in the last 30 days. '}A government lowering its advice is not a statement that a place is safe.${notRead}` };
+      note: `Changes the terminal saw between its six-hourly checks of ${names}${first ? `, watching since ${fmtDay(first)}` : ''}. The date shown is the government’s own. ${recent.length ? '' : 'No change seen in the last 30 days. '}A government lowering its advice is not a statement that a place is safe.${read}${notRead}` };
   }
   for (const v of allViews()) {
     const h = mode === 'parts' ? v.highestAny : v.highest; if (!h) continue;
@@ -614,7 +618,7 @@ export async function travelLayer(layer: string) {
   return {
     kind: 'ordinal', label: mode === 'parts' ? 'Travel advice — highest of the governments’ advice for any part of the country' : 'Travel advice — highest of the governments’ advice for the whole country',
     categories: TIERS.map((t) => ({ key: t.key, label: t.label })), values, detail, sourceIds, fetchedAt: fetched[0], stale,
-    note: `The strongest step that any of ${names} gives each country${mode === 'parts' ? ', counting advice for parts of it' : ''}. The steps are the terminal’s own grouping of their wording (WARN shows how): levels are not comparable across governments and reflect each one’s interests and consular capacity, not an objective measure of risk. Hover a country for each government’s words.${notRead}`,
+    note: `The strongest step that any of ${names} gives each country${mode === 'parts' ? ', counting advice for parts of it' : ''}. The steps are the terminal’s own grouping of their wording (WARN shows how): levels are not comparable across governments and reflect each one’s interests and consular capacity, not an objective measure of risk. Hover a country for each government’s words and the date of its latest update.${read}${notRead}`,
   };
 }
 

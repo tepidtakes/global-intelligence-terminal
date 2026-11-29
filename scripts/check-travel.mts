@@ -174,6 +174,9 @@ ok(lay.kind === 'ordinal' && /highest of the governments’ advice/.test(lay.lab
 ok(lay.values.MLI === 'all' && lay.values.COL === 'essential' && lay.values.FRA === 'normal' && lay.values.THA === 'caution' && !('ATL' in lay.values), 'values by ISO3: the strongest step any government gives', lay.values);
 ok(/US: Level 3: Reconsider Travel \(some areas: Level 4\)/.test(lay.detail.COL) && /Canada: Exercise a high degree of caution \(with regional advisories\)/.test(lay.detail.COL) && /UK: No advice against travel to the whole country; against all but essential travel to parts/.test(lay.detail.COL) && /Germany: Teilreisewarnung \(partial travel warning\)/.test(lay.detail.COL), 'the detail line gives each government’s own words', lay.detail.COL);
 ok(/not comparable across governments/.test(lay.note) && /terminal’s own/.test(lay.note) && /not an objective measure of risk/.test(lay.note), 'the note says the grouping is the terminal’s and the levels are not comparable');
+const stamp = (iso: string) => `${new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}, ${iso.slice(11, 16)} UTC`;
+const day = (iso: string) => new Date(iso.length === 10 ? `${iso}T12:00:00Z` : iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+ok(lay.note.includes(`Copies read from the governments on ${stamp(minuteAgo)}.`) && T.viewOf('MLI')?.latest === T.viewOf('MLI')?.advice.DE?.updated && lay.detail.MLI.endsWith(` · last updated ${day(T.viewOf('MLI')!.latest)}`) && !/older copy/.test(lay.note), 'provenance on the map: the note gives when the copies were read, each country’s line the date of its latest update', { note: lay.note.slice(-90), mli: lay.detail.MLI.slice(-40) });
 ok(lay.sourceIds.join() === 'us-travel-advisories,ca-travel-advice,uk-fcdo-travel-advice,de-aa-travel-warnings' && lay.stale === false && lay.fetchedAt === minuteAgo, 'sources, retrieval time and staleness', lay.sourceIds);
 const layParts = await R.registeredLayer('travel:parts', {});
 ok(/any part of the country/.test(layParts.label) && layParts.values.COL === 'all' && layParts.values.THA === 'caution' && layParts.values.UKR === 'all', 'travel:parts counts advice for parts of the country', layParts.values.COL);
@@ -255,7 +258,8 @@ Cache._test.forget(T.CACHE_KEYS.US); seed(T.CACHE_KEYS.US, T.lightUs(FX('us-advi
 await T.refreshTravelAdvice();
 const st3 = Object.fromEntries(T.govStatus().map((g: any) => [g.id, g]));
 ok(st3.US.stale && st3.US.ok && st3.US.fetchedAt === sevenHoursAgo && T.viewOf('COL')?.advice.US.tier === 4 && recent().length === 6, 'the State Department unreachable: its last copy is served, marked stale, and no change is made up', st3.US);
-ok((await R.registeredLayer('travel', {})).stale === true, 'the map layer is marked stale');
+const layStale = await R.registeredLayer('travel', {});
+ok(layStale.stale === true && /at least one is an older copy, as its government did not answer/.test(layStale.note) && layStale.note.includes(stamp(sevenHoursAgo)), 'the map layer is marked stale, and its note says which copy is older', layStale.note.slice(-160));
 const later = Object.fromEntries(T.govStatus(Date.now() + 14 * 3600_000).map((g: any) => [g.id, g]));
 ok(later.CA.stale && later.UK.stale && !st3.CA.stale, 'a copy older than two missed runs (13 h) is stale too');
 await settle(); Cache._test.forget(T.CACHE_KEYS.DE); fs.rmSync(cacheFile(T.CACHE_KEYS.DE)); served.delete(T.DE_URL); Cache.retryFailedNow('advice-');
