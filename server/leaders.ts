@@ -422,6 +422,8 @@ export interface HolderRow {
   /** Days in office to today: the terminal's own calculation from the start date; null when Wikidata has none. */ days: number | null; approx: boolean;
   acting?: string; sourceId: string; live: boolean; termEnds?: string; termEndsPrecision?: DatePrecision;
   /** Several current records for this office (a joint office, or sources that disagree). */ several?: number;
+  /** The country's name for the office where the holder's own title is not known (Haiti's
+   *  transitional council): it says which vote decides the office. */ officeName?: string;
 }
 
 const byCountry = (terms: Term[]) => { const m = new Map<string, Term[]>(); for (const t of terms) (m.get(t.key) || m.set(t.key, []).get(t.key)!).push(t); return m; };
@@ -442,11 +444,12 @@ function currentRows(today: string, terms: Pick<LeaderData, 'hos' | 'hog' | 'off
         // says whether the holder is acting and when the term is due to end.
         const wd = r.origin ? undefined : mine.find((t) => t.qid === qid && !isEnded(t, today));
         const data = { ...(wd ? termData(wd, today).data : {}), ...(r.data || {}) };
+        const generic = !r.role || r.role === OFFICE_LABEL[office]; const officeName = generic ? terms.offices[c.iso3]?.[office] : undefined;
         per[office].push({
           country: { id: c.id, name: c.name, flag: c.flag, iso3: c.iso3, independent: !!c.attrs?.independent }, office, role: r.role || OFFICE_LABEL[office],
           person: { id: p.id, name: p.name }, since: r.validFrom?.slice(0, 10), sincePrecision: r.data?.startPrecision || 'day', spellStart: sp.start, spellPrecision: sp.precision,
           days: days != null && days >= 0 ? days : null, approx: sp.precision !== 'day', ...(data.acting ? { acting: data.acting } : {}), sourceId: r.sourceId || 'curated', live: !!r.origin,
-          ...(data.termEnds ? { termEnds: data.termEnds, termEndsPrecision: data.termEndsPrecision || 'day' } : {}), ...(links.length > 1 ? { several: links.length } : {}),
+          ...(data.termEnds ? { termEnds: data.termEnds, termEndsPrecision: data.termEndsPrecision || 'day' } : {}), ...(links.length > 1 ? { several: links.length } : {}), ...(officeName ? { officeName } : {}),
         });
       }
     }
@@ -487,7 +490,7 @@ export function termEndings(rows: HolderRow[], today: string, elections = electi
   const until = addDays(today, EXT_DAYS); const out: EndingRow[] = [];
   for (const r of rows) {
     if (r.termEnds && r.termEnds > today && r.termEnds <= until) { out.push({ ...r, basis: 'wikidata-end', date: r.termEnds, datePrecision: r.termEndsPrecision || 'day' }); continue; }
-    const kind = electionFor(r.office === 'both' ? 'hog' : r.office, r.role, r.office === 'both');
+    const kind = electionFor(r.office === 'both' ? 'hog' : r.office, r.officeName || r.role, r.office === 'both');
     if (!kind) continue;
     const e = (elections.get(r.country.id) || []).find((x) => electionDecides(String(x.attrs?.office || ''), x.name)[kind]);
     if (e) out.push({ ...r, basis: 'election', date: String(e.attrs!.date).slice(0, 10), datePrecision: 'day', election: { id: e.id, name: e.name, office: e.attrs?.office, decides: kind } });

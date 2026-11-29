@@ -321,6 +321,9 @@ ok(pick('JPN', 'hog')[0]?.date === day(200) && pick('JPN', 'hog')[0]?.person.id 
 ok(pick('POL', 'hog')[0]?.date === day(300) && pick('POL', 'hog')[0]?.person.name === 'Donald Tusk' && !pick('POL', 'hos').length, 'Poland: the prime minister faces the Sejm and Senate election; the president does not', pick('POL'));
 ok(!pick('FRA').length && !pick('DEU').length, 'elections more than 12 months ahead, and local ones, are left out');
 ok(ending.every((e: any, i: number) => i === 0 || ending[i - 1].date <= e.date), 'soonest first');
+const council = { country: { id: 'country:HTI', name: 'Haiti', iso3: 'HTI', independent: true }, office: 'hos', role: 'Head of state', officeName: 'President of Haiti', person: { id: 'x', name: 'Transitional Presidential Council' }, sincePrecision: 'day', spellPrecision: 'day', days: null, approx: false, sourceId: 'wikidata', live: true };
+const hti = new Map([['country:HTI', [{ id: 'event:test-hti', name: 'Test general election, HTI', attrs: { date: day(50), office: 'President, Senate and Chamber of Deputies' } }]]]);
+ok(L.termEndings([council], today, hti)[0]?.election?.decides === 'presidential' && !L.termEndings([{ ...council, officeName: undefined }], today, hti).length, 'a holder without a title of its own (Haiti’s transitional council) is matched to a vote by the country’s name for the office (written here)');
 const nldHere = call('/leaders/:iso3', { iso3: 'NLD' }).body;
 ok(nldHere.ending.length === 1 && nldHere.ending[0].basis === 'election', 'a country’s page says which vote comes next for which office');
 
