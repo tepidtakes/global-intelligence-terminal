@@ -21,7 +21,8 @@ export const RSUI_URL = 'https://api.imf.org/external/sdmx/2.1/data/IMF.WHD,RSUI
 export const RSUI_KEY = 'imf-rsui:last36:v1';
 export const RSUI_PAGE = 'https://data.imf.org/en/datasets/IMF.WHD:RSUI';
 export const COUP_PAGE = 'https://jonathanmpowell.com/coups/';
-export const COUP_KEY = 'coups:list:v1';
+/** v2: rows carry the former state they were in (was, ended), dated for codes that changed state. */
+export const COUP_KEY = 'coups:list:v2';
 /** Fewer rows than this is not the coup list (an error page, a cut-off file): the last good copy
  *  stays. The checks lower it for their trimmed copy of the file. */
 export const COUP_LIMITS = { minRows: 100 };
@@ -66,7 +67,17 @@ function place(iso3: string) {
   const id = byIso3.get(iso3); const e = id ? getEntity(id) : undefined;
   return { iso3, id: e?.id, name: e?.name || iso3, flag: e?.flag };
 }
-const coupView = (r: P.CoupRow) => ({ ...(r.iso3 ? place(r.iso3) : { iso3: undefined, id: undefined, name: r.country, flag: undefined }), country: r.country, was: r.was, date: r.date, precision: r.precision, outcome: r.outcome, version: r.version });
+/** An attempt as the screens show it. One in a state that no longer exists keeps that state's name
+ *  (no link: the terminal has no profile for it) and says which country the list files it with
+ *  (`former.now`), so it is never presented as the present-day country's own. */
+const coupView = (r: P.CoupRow) => {
+  const at = { country: r.country, date: r.date, precision: r.precision, outcome: r.outcome, version: r.version };
+  if (r.was) {
+    const now = r.iso3 ? place(r.iso3) : undefined;
+    return { iso3: r.iso3, id: undefined, name: r.was, flag: undefined, former: { ended: r.ended, now: now && { id: now.id, name: now.name } }, ...at };
+  }
+  return { ...(r.iso3 ? place(r.iso3) : { iso3: undefined, id: undefined, name: r.country, flag: undefined }), ...at };
+};
 const rsuiMeta = (r: { data: P.RsuiData; fetchedAt: string; stale: boolean }, now: number) => ({
   latestMonth: r.data.latest, lagMonths: r.data.latest ? P.monthsBetween(r.data.latest, P.monthAt(now)) : null,
   countryCount: Object.keys(r.data.countries).length, citation: r.data.meta.citation, license: r.data.meta.license,
@@ -111,7 +122,9 @@ export async function unrestPage(now = Date.now(), years = 10) {
   return { rsui, coups, status: unrestStatus() };
 }
 
-/** One country: its 24 months of the index and every coup attempt since 1950. */
+/** One country: its 24 months of the index and every coup attempt since 1950. Attempts in former
+ *  states the list files with the country (South Vietnam with Vietnam, the Soviet Union with
+ *  Russia) are in `former`, each state with its own counts, never in the country's own `counts`. */
 export async function unrestFor(iso3: string, now = Date.now()) {
   const [rsui, coups] = await Promise.all([
     rsuiData().then((r) => {
@@ -126,8 +139,12 @@ export async function unrestFor(iso3: string, now = Date.now()) {
       };
     }).catch((e) => ({ ok: false as const, reason: plain('The IMF’s unrest index', e) })),
     coupData().then((r) => {
-      const rows = r.data.rows.filter((x) => x.iso3 === iso3).sort(P.byDateDesc);
-      return { ok: true as const, covered: COW_ISO3.has(iso3) || rows.length > 0, ...coupMeta(r), rows: rows.map(coupView), counts: P.coupCounts(rows),
+      const mine = r.data.rows.filter((x) => x.iso3 === iso3).sort(P.byDateDesc);
+      const own = mine.filter((x) => !x.was);
+      const states = new Map<string, P.CoupRow[]>();
+      for (const x of mine) if (x.was) (states.get(x.was) || states.set(x.was, []).get(x.was)!).push(x);
+      return { ok: true as const, covered: COW_ISO3.has(iso3) || mine.length > 0, ...coupMeta(r), rows: own.map(coupView), counts: P.coupCounts(own),
+        former: [...states].map(([name, xs]) => ({ name, ended: xs[0].ended, counts: P.coupCounts(xs), rows: xs.map(coupView) })),
         from: Math.min(...r.data.rows.map((x) => Number(x.date.slice(0, 4)))) };
     }).catch((e) => ({ ok: false as const, reason: plain('The coup list', e) })),
   ]);

@@ -7,7 +7,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useApi } from '../api';
 import { useApp } from '../state';
 import { Card, Loading, SourceRef, Unavailable } from '../components/common';
-import { CoupAbout, MiniBars, OutcomeBadge, Retrieved, UnrestAbout, coupCountText, dateLabel, fmtIndex, monthLabel, sameName, timesUsual } from './profile/UnrestSection';
+import { CoupAbout, FormerNote, MiniBars, OutcomeBadge, Retrieved, UnrestAbout, coupCountText, dateLabel, fmtIndex, monthLabel, sameName, timesUsual } from './profile/UnrestSection';
 import '../styles/unrest.css';
 
 const TOP = 30;
@@ -60,7 +60,7 @@ export function UnrestPage() {
           <div className="filters">
             <input type="search" className="input" placeholder="Find a country…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a country in the unrest table" />
             {!q.trim() && rows.length > TOP && <button className="btn sm" onClick={() => setAll(!all)} aria-expanded={all}>{all ? `Show the first ${TOP}` : `Show all ${rows.length} countries`}</button>}
-            <span className="tiny muted">Ranked by the index in {monthLabel(rs.latestMonth)}; ties by the highest month of the last 12. 100 = the country’s own average since 1986. Countries the IMF has not yet published for {monthLabel(rs.latestMonth)} come last.</span>
+            <span className="tiny muted">Ranked by the index in {monthLabel(rs.latestMonth)}; ties by the highest month of the last 12. 100 = the country’s own long-run average. Countries the IMF has not yet published for {monthLabel(rs.latestMonth)} come last.</span>
           </div>
           <div style={{ overflowX: 'auto' }}>
             <table className="data">
@@ -133,7 +133,7 @@ export function UnrestPage() {
                 <tbody>{co.rows.map((r: any) => (
                   <tr key={`${r.iso3 || r.country}-${r.date}-${r.outcome}`}>
                     <td className="tab">{dateLabel(r.date)}{r.precision === 'month' && <div className="tiny muted">day not recorded</div>}</td>
-                    <td><Place c={r} />{r.was ? <div className="tiny muted">as {r.was}</div> : !sameName(r.country, r.name) ? <div className="tiny muted">listed as {r.country}</div> : null}</td>
+                    <td><Place c={r} />{r.former ? <FormerNote f={r.former} /> : !sameName(r.country, r.name) ? <div className="tiny muted">listed as {r.country}</div> : null}</td>
                     <td><OutcomeBadge o={r.outcome} /></td>
                     <td className="tiny muted wideOnly">{r.version || 'not stated'}</td>
                   </tr>

@@ -4,7 +4,7 @@
 // /unrest page shares: the outcome badge, the month labels, the small month bars and the notes that
 // say what the index and the coup list measure.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useApi } from '../../api';
 import { useApp } from '../../state';
 import { Card, Loading, SourceRef, Unavailable } from '../../components/common';
@@ -48,6 +48,16 @@ export function OutcomeBadge({ o }: { o: Outcome }) {
 export const coupCountText = (c: { successful: number; failed: number }) =>
   `${c.successful ? `${c.successful} successful coup${c.successful === 1 ? '' : 's'}` : 'no successful coup'} and ${c.failed ? `${c.failed} failed attempt${c.failed === 1 ? '' : 's'}` : 'no failed attempt'}`;
 
+/** Under an attempt in a state that no longer exists (South Vietnam, the Soviet Union): that it was a
+ *  former state, and the present-day country the list files it with, which is not where it happened. */
+export function FormerNote({ f }: { f: { ended?: number; now?: { id?: string; name: string } } }) {
+  return (
+    <div className="tiny muted">
+      former state{f.ended ? `, until ${f.ended}` : ''}{f.now && <>; the list files it with {f.now.id ? <Link to={`/entity/${encodeURIComponent(f.now.id)}#unrest`}>{f.now.name}</Link> : f.now.name}</>}
+    </div>
+  );
+}
+
 /** When a copy was retrieved; a stale copy says so in words, not only in colour. */
 export const Retrieved = ({ at, stale, who }: { at?: string; stale?: boolean; who: string }) => (
   at ? <span className={`tiny ${stale ? 'issue warning' : 'muted'}`}>{stale ? <><span aria-hidden>⚠ </span>Showing the copy retrieved {fmtWhen(at)}: {who} has not answered since.</> : <>Retrieved {fmtWhen(at)}.</>}</span> : null
@@ -57,9 +67,9 @@ export const Retrieved = ({ at, stale, who }: { at?: string; stale?: boolean; wh
 export function UnrestAbout({ lag, latest }: { lag?: number | null; latest?: string }) {
   return (
     <p className="tiny muted unrestAbout">
-      <strong>What this measures:</strong> how much major English-language newspapers and broadcasters wrote about protests, riots and unrest in the country, as a share of everything they published that month (the IMF’s Reported Social Unrest Index, Barrett et al. 2022). Each country is scaled so that its own average since 1986 is 100: 300 means three times its usual amount of unrest coverage. It counts reporting, not events: it rises with media attention and favours countries the English-language press covers, so compare a country with its own past rather than with other countries.
+      <strong>What this measures:</strong> how many articles major English-language newspapers and broadcasters wrote about protests, riots and unrest in the country, relative to everything they publish (the IMF’s Reported Social Unrest Index, Barrett et al. 2022). Each country is scaled so that its own long-run average is 100 (since 1986 for most countries): 300 means three times its usual amount of unrest coverage. It counts reporting, not events: it rises with media attention and favours countries the English-language press covers, so compare a country with its own past rather than with other countries.
       {latest ? ` The newest month is ${monthLabel(latest, true)}${lag != null && lag > 0 ? `, ${lag} month${lag === 1 ? '' : 's'} before this one` : ''}: the IMF publishes each month about three months later.` : ' The IMF publishes each month about three months later.'}
-      {' '}A month is <strong>flagged as major unrest</strong> (▲) when the IMF’s coding finds a peak that is extreme for that country (among its highest 2% of months, or far above its average) and enough of its coverage is about unrest.
+      {' '}The IMF <strong>flags a month as major unrest</strong> (▲) when three things hold: the index is higher than in the month before and the month after; it is among the country’s highest 2% of months, or at least four standard deviations above its average (over all years or the last 20); and the month’s unrest articles come to more than a tenth of the country’s usual monthly coverage. The newest month has no month after it yet, so its flag can change when the next month is published.
     </p>
   );
 }
@@ -165,7 +175,7 @@ export function MonthBars({ months, name }: { months: MonthPoint[]; name: string
       <div className="row wrap tiny muted unrestKey">
         <span><span className="sw urBar" aria-hidden /> Index by month</span>
         <span><span className="sw urFlag" aria-hidden /> ▲ Flagged as major unrest</span>
-        <span><span className="swLine" aria-hidden /> 100 = {name}’s average since 1986</span>
+        <span><span className="swLine" aria-hidden /> 100 = {name}’s long-run average</span>
         {missing.length > 0 && <span>× not published</span>}
       </div>
     </div>
@@ -185,6 +195,21 @@ function MonthTable({ months }: { months: MonthPoint[] }) {
         ))}</tbody>
       </table>
     </details>
+  );
+}
+
+/** A country's (or a former state's) attempts: the date and the outcome, newest first. */
+function CoupDates({ rows }: { rows: any[] }) {
+  return (
+    <table className="data">
+      <thead><tr><th>Date</th><th>Outcome</th></tr></thead>
+      <tbody>{rows.map((r: any) => (
+        <tr key={`${r.date}-${r.outcome}`}>
+          <td className="tab">{dateLabel(r.date)}{r.precision === 'month' && <div className="tiny muted">day not recorded</div>}</td>
+          <td><OutcomeBadge o={r.outcome} /></td>
+        </tr>
+      ))}</tbody>
+    </table>
   );
 }
 
@@ -222,18 +247,17 @@ export function UnrestSection({ iso3, name }: { iso3: string; name: string }) {
             <h3 id={`unrest-co-${iso3}`}>Coups and coup attempts since {co?.from || 1950}</h3>
             {!co?.ok ? <Unavailable>{co?.reason || 'The coup list is not available.'}</Unavailable>
               : !co.covered ? <p className="small muted">Powell & Thyne list attempts in independent states; {name} is not one of the states they cover.</p>
-              : !co.rows.length ? <p className="small">No coup attempt in {name} is recorded since {co.from} (Powell & Thyne, version {co.version || 'not stated'}).</p>
+              : !co.rows.length && !co.former?.length ? <p className="small">No coup attempt in {name} is recorded since {co.from} (Powell & Thyne, version {co.version || 'not stated'}).</p>
               : <>
-                <p className="small" style={{ margin: '4px 0 6px' }}>{name}: <strong>{coupCountText(co.counts)}</strong> since {co.from}.</p>
-                <table className="data">
-                  <thead><tr><th>Date</th><th>Outcome</th></tr></thead>
-                  <tbody>{co.rows.map((r: any) => (
-                    <tr key={`${r.date}-${r.outcome}`}>
-                      <td className="tab">{dateLabel(r.date)}{r.precision === 'month' && <div className="tiny muted">day not recorded</div>}{r.was && <div className="tiny muted">as {r.was}</div>}</td>
-                      <td><OutcomeBadge o={r.outcome} /></td>
-                    </tr>
-                  ))}</tbody>
-                </table>
+                {co.rows.length
+                  ? <><p className="small" style={{ margin: '4px 0 6px' }}>{name}: <strong>{coupCountText(co.counts)}</strong> since {co.from}.</p><CoupDates rows={co.rows} /></>
+                  : <p className="small" style={{ margin: '4px 0 6px' }}>No coup attempt in {name} itself is recorded since {co.from}.</p>}
+                {(co.former || []).map((st: any) => (
+                  <div key={st.name} className="unrestFormer">
+                    <p className="small" style={{ margin: '10px 0 6px' }}><strong>{st.name}</strong>, a former state{st.ended ? ` (until ${st.ended})` : ''} that the list files with {name}, counted apart from {name}’s own: {coupCountText(st.counts)}.</p>
+                    <CoupDates rows={st.rows} />
+                  </div>
+                ))}
               </>}
             {co?.ok && <CoupAbout co={co} showNote={!!co.pageNote && namesCountry(co.pageNote.text, name)} />}
           </section>

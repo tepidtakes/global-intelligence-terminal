@@ -3,18 +3,22 @@
 //
 //   • The IMF's Reported Social Unrest Index (dataflow IMF.WHD:RSUI, SDMX 2.1 structure-specific
 //     XML): two monthly series per country, HEADLINE (the index) and EVENT (months the IMF codes as
-//     major unrest). The index is the "A" index of Barrett et al. (2022): articles in major
-//     English-language newspapers and broadcasters about unrest in the country, as a share of all
-//     the articles they published that month, scaled so that the country's own average since 1986
-//     is 100. An event month is a local peak that is extreme for that country (in its top 2 % of
-//     months, or four standard deviations above its mean) with enough of its coverage about unrest.
+//     major unrest). The index is the "A" index of Barrett et al. (2022): the month's articles in
+//     major English-language newspapers and broadcasters about unrest in the country, divided by
+//     the outlets' average monthly output over the 12 months before, scaled so that the country's
+//     own long-run average is 100 (the series starts in 1986, 1990 for a few countries). The IMF
+//     codes an event month when three things hold (section 3.3 of the paper): the index is a local
+//     peak (above the month before and the month after); it is in the country's top 2 % of months,
+//     or at least four standard deviations above its mean (over all months or a rolling 20 years);
+//     and the "B" index (unrest articles over the country's average monthly coverage in the year
+//     before) exceeds 0.1. The newest month has no month after it yet, so its flag can change.
 //   • The Powell & Thyne list of coups (CSV): one row per attempt since 1950, with the day and the
 //     outcome (2 = successful, 1 = failed). Countries are Correlates of War codes.
 //   • The dataset page: the CSV's name changes with each version, so the newest link is read there,
 //     with the authors' dated note about the latest update.
 //   • What is built from them: a country's months, the flagged months, the two map layers and the
 //     changes announced when an attempt is added.
-import { cowToIso3 } from './data/cowCodes.js';
+import { cowAt } from './data/cowCodes.js';
 import type { Change } from './changes.js';
 
 // ───────────────────────── Months and dates ─────────────────────────
@@ -46,7 +50,7 @@ export const rsuiIso3 = (code: string) => IMF_TO_ISO3[code] || code;
 export interface RsuiCountry {
   /** The IMF's own code (KOS, WBG…); the key in `countries` is the terminal's code. */
   code: string;
-  /** Index by month ('2026-08'). 100 = the country's own average since 1986. */
+  /** Index by month ('2026-08'). 100 = the country's own long-run average (since 1986 for most). */
   index: Record<string, number>;
   /** Major unrest events the IMF codes in that month (0 = none). */
   events: Record<string, number>;
@@ -160,7 +164,7 @@ export function flaggedMonths(data: RsuiData) {
 export const fmtIndex = (v: number) => (v >= 10 ? Math.round(v).toLocaleString('en-US') : String(Math.round(v * 10) / 10));
 
 // ───────────────────────── The unrest map layer ─────────────────────────
-/** Bands are the terminal's, on the IMF's scale (100 = the country's own average since 1986). */
+/** Bands are the terminal's, on the IMF's scale (100 = the country's own long-run average). */
 export const UNREST_BANDS = [
   { key: 'flagged', label: 'Major unrest flagged by the IMF' },
   { key: 'x4', label: '4 or more times its usual level' },
@@ -194,7 +198,7 @@ export function unrestLayer(data: RsuiData, variant: 'peak' | 'latest') {
     }
   }
   const label = variant === 'latest' ? `Reported unrest (IMF), ${monthLabel(last)}` : `Reported unrest (IMF), highest month from ${monthLabel(from)} to ${monthLabel(last)}`;
-  const note = `${variant === 'latest' ? `The IMF’s index for ${monthLabel(last)}` : `Each country’s highest month of the 12 to ${monthLabel(last)}`}. The index counts articles about protests, riots and unrest in the country in major English-language newspapers and broadcasters, as a share of all their articles; 100 = the country’s own average since 1986. It follows media attention, so compare a country with its own past. The IMF publishes each month about three months later; the bands are the terminal’s.${behind ? ` ${behind} ${behind === 1 ? 'country has' : 'countries have'} no figure yet for ${monthLabel(last)} and ${behind === 1 ? 'is' : 'are'} left blank.` : ''} ${Object.keys(data.countries).length} countries covered.`;
+  const note = `${variant === 'latest' ? `The IMF’s index for ${monthLabel(last)}` : `Each country’s highest month of the 12 to ${monthLabel(last)}`}. The index counts articles about protests, riots and unrest in the country in major English-language newspapers and broadcasters, relative to everything they publish; 100 = the country’s own long-run average (since 1986 for most countries). It follows media attention, so compare a country with its own past. The IMF publishes each month about three months later, and the newest month’s flag can change once the next month is in; the bands are the terminal’s.${behind ? ` ${behind} ${behind === 1 ? 'country has' : 'countries have'} no figure yet for ${monthLabel(last)} and ${behind === 1 ? 'is' : 'are'} left blank.` : ''} ${Object.keys(data.countries).length} countries covered.`;
   return { kind: 'ordinal' as const, label, categories: UNREST_BANDS.map((b) => ({ ...b })), values, detail, note };
 }
 
@@ -207,8 +211,11 @@ export interface CoupRow {
   ccode: number;
   /** The terminal's country code; undefined when the code and the name are unknown. */
   iso3?: string;
-  /** The state as it was, when it no longer exists (mapped to its successor). */
+  /** The state the attempt was in, when that state no longer exists: the attempt is shown under this
+   *  name and counted apart from `iso3`'s own (iso3 is the country the list files it with). */
   was?: string;
+  /** The year that former state ended. */
+  ended?: number;
   date: string; precision: 'day' | 'month';
   outcome: CoupOutcome;
   /** The dataset version on the row ("V2026.08.29"). */
@@ -265,9 +272,9 @@ export function parseCoupCsv(text: string, opts: { nameToIso3?: (name: string) =
     const k = `${ccode}:${date}:${outcome}`;
     if (seen.has(k)) { skip('the same attempt is listed twice'); continue; }
     seen.add(k);
-    const cow = cowToIso3(ccode);
+    const cow = cowAt(ccode, date);
     const iso3 = cow?.iso3 || opts.nameToIso3?.(country);
-    rows.push({ country, ccode, iso3, ...(cow?.was ? { was: cow.was } : {}), date, precision: day ? 'day' : 'month', outcome, version: get('version') });
+    rows.push({ country, ccode, iso3, ...(cow?.was ? { was: cow.was, ended: cow.ended } : {}), date, precision: day ? 'day' : 'month', outcome, version: get('version') });
   }
   const version = rows.map((r) => r.version).filter(Boolean).sort().at(-1);
   return { rows, skipped, version };
@@ -301,7 +308,11 @@ export function findCoupFiles(html: string, pageUrl: string): { csv?: DataLink; 
     links.set(url, { url, file, ext, date, text: prev && prev.text.length > text.length ? prev.text : text });
   }
   const list = [...links.values()];
-  const newestOf = (xs: DataLink[]) => [...xs].sort((a, b) => (b.date || '').localeCompare(a.date || ''))[0];
+  // Newest by the date in the file name; on the same date, the link the page calls "current", then
+  // the later upload of the same name (the site adds "-1", "-2"…).
+  const current = (l: DataLink) => (/\bcurrent\b/i.test(l.text) ? 1 : 0);
+  const upload = (l: DataLink) => Number(/-(\d+)\.\w+$/.exec(l.file)?.[1] || 0);
+  const newestOf = (xs: DataLink[]) => [...xs].sort((a, b) => (b.date || '').localeCompare(a.date || '') || current(b) - current(a) || upload(b) - upload(a))[0];
   return { csv: newestOf(list.filter((l) => l.ext === 'csv')), newest: newestOf(list), links: list };
 }
 
@@ -326,30 +337,43 @@ export const COUP_CATEGORIES = [
   { key: 'both', label: 'Successful and failed attempts' },
   { key: 'successful', label: 'Successful coups only' },
   { key: 'failed', label: 'Failed attempts only' },
+  { key: 'former', label: 'Only in a former state here' },
   { key: 'none', label: 'No attempt recorded' },
 ] as const;
-/** Countries by the outcome of their attempts since `since` (a year). Successful and failed attempts
- *  are counted apart, and the detail lists both. `states` are the countries the list covers: those
- *  with no attempt since `since` are "none" (a known zero), not left blank like a territory. */
+/** "4 successful (dates) · 3 failed (dates)": the two outcomes apart, each with its dates. */
+function outcomeText(xs: CoupRow[]) {
+  const list = (ys: CoupRow[]) => { const d = [...ys].sort(byDateDesc).map((r) => dateLabel(r.date)); return d.length > 4 ? `${d.slice(0, 4).join(', ')} and ${d.length - 4} more` : d.join(', '); };
+  const s = xs.filter((r) => r.outcome === 'successful'); const f = xs.filter((r) => r.outcome === 'failed');
+  return [s.length ? `${s.length} successful (${list(s)})` : 'no successful coup', f.length ? `${f.length} failed (${list(f)})` : 'no failed attempt'].join(' · ');
+}
+/** Countries by the outcome of their own attempts since `since` (a year). Successful and failed
+ *  attempts are counted apart, and the detail lists both. An attempt in a state that no longer exists
+ *  (South Vietnam, the Soviet Union…) is never counted as the present-day country's: a country with
+ *  only such attempts is "former", and the detail names the state. `states` are the countries the
+ *  list covers: those with no attempt since `since` are "none" (a known zero), not left blank like a
+ *  territory. */
 export function coupLayer(rows: CoupRow[], since: number, states: Iterable<string> = []) {
-  const by = new Map<string, CoupRow[]>();
-  for (const r of rows) if (r.iso3 && Number(r.date.slice(0, 4)) >= since) (by.get(r.iso3) || by.set(r.iso3, []).get(r.iso3)!).push(r);
+  const own = new Map<string, CoupRow[]>(); const former = new Map<string, CoupRow[]>();
+  for (const r of rows) if (r.iso3 && Number(r.date.slice(0, 4)) >= since) { const m = r.was ? former : own; (m.get(r.iso3) || m.set(r.iso3, []).get(r.iso3)!).push(r); }
   const values: Record<string, string> = {}; const detail: Record<string, string> = {};
-  const list = (xs: CoupRow[]) => { const d = xs.sort(byDateDesc).map((r) => dateLabel(r.date)); return d.length > 4 ? `${d.slice(0, 4).join(', ')} and ${d.length - 4} more` : d.join(', '); };
-  for (const [iso, xs] of by) {
-    const s = xs.filter((r) => r.outcome === 'successful'); const f = xs.filter((r) => r.outcome === 'failed');
-    values[iso] = s.length && f.length ? 'both' : s.length ? 'successful' : 'failed';
-    detail[iso] = [s.length ? `${s.length} successful (${list(s)})` : 'no successful coup', f.length ? `${f.length} failed (${list(f)})` : 'no failed attempt'].join(' · ')
-      + (xs.some((r) => r.was) ? ` · includes ${[...new Set(xs.filter((r) => r.was).map((r) => r.was))].join(', ')}` : '');
+  for (const iso of new Set([...own.keys(), ...former.keys()])) {
+    const xs = own.get(iso) || [];
+    const s = xs.some((r) => r.outcome === 'successful'); const f = xs.some((r) => r.outcome === 'failed');
+    values[iso] = s && f ? 'both' : s ? 'successful' : f ? 'failed' : 'former';
+    const byState = new Map<string, CoupRow[]>();
+    for (const r of former.get(iso) || []) (byState.get(r.was!) || byState.set(r.was!, []).get(r.was!)!).push(r);
+    detail[iso] = [xs.length ? outcomeText(xs) : `No attempt in today’s state since ${since}`,
+      ...[...byState].map(([was, ys]) => `in the former ${was}${ys[0].ended ? `, until ${ys[0].ended}` : ''}: ${outcomeText(ys)}`)].join('; ');
   }
   let none = 0;
   for (const iso of states) if (!values[iso]) { values[iso] = 'none'; detail[iso] = `No coup attempt recorded since ${since}`; none++; }
   const all = rows.filter((r) => Number(r.date.slice(0, 4)) >= since);
   const c = coupCounts(all);
+  const gone = [...new Set(all.filter((r) => r.was).map((r) => r.was!))];
   return {
     kind: 'ordinal' as const, label: `Coup attempts since ${since}, by outcome`,
     categories: COUP_CATEGORIES.map((x) => ({ ...x, label: x.key === 'none' ? `No attempt since ${since}` : x.label })), values, detail,
-    note: `${c.successful} successful coup${c.successful === 1 ? '' : 's'} and ${c.failed} failed attempt${c.failed === 1 ? '' : 's'} since ${since} in ${by.size} countries, counted apart. A coup is an “illegal and overt attempt by the military or other elites within the state apparatus to unseat the sitting executive”; it is successful when the plotters hold power for seven days (Powell & Thyne).${none ? ` ${none} independent states had none since ${since};` : ''} territories are not covered.`,
+    note: `${c.successful} successful coup${c.successful === 1 ? '' : 's'} and ${c.failed} failed attempt${c.failed === 1 ? '' : 's'} since ${since}, counted apart, in ${own.size} countries${gone.length ? ` and ${gone.length} former state${gone.length === 1 ? '' : 's'} (${gone.join('; ')}), whose attempts are not counted as today’s country’s: a country with only those is shaded “${COUP_CATEGORIES.find((x) => x.key === 'former')!.label}”` : ''}. A coup is an “illegal and overt attempt by the military or other elites within the state apparatus to unseat the sitting executive”; it is successful when the plotters hold power for seven days (Powell & Thyne).${none ? ` ${none} independent states had none since ${since};` : ''} territories are not covered.`,
   };
 }
 
@@ -370,8 +394,8 @@ export function coupChanges(rows: CoupRow[], o: { now: number; previous?: Record
     const recoded = !!was && was !== r.outcome;
     const when = r.precision === 'day' ? `on ${dateLabel(r.date)}` : `in ${dateLabel(r.date)} (day not recorded)`;
     const title = recoded
-      ? `${r.country}: the coup attempt of ${dateLabel(r.date)} is now coded as ${r.outcome} (it was ${was})`
-      : `${r.country}: ${r.outcome === 'successful' ? 'successful coup' : 'failed coup attempt'} ${when}`;
+      ? `${r.was || r.country}: the coup attempt of ${dateLabel(r.date)} is now coded as ${r.outcome} (it was ${was})`
+      : `${r.was || r.country}: ${r.outcome === 'successful' ? 'successful coup' : 'failed coup attempt'} ${when}`;
     return {
       key: `coup:${r.ccode}:${r.date}:${r.outcome}`, kind: 'coup', entityIds: r.iso3 ? [`country:${r.iso3}`] : [],
       title, detail: `${recoded ? 'Recoded in' : 'Added to'} Powell & Thyne’s Global Instances of Coups${r.version || o.version ? `, version ${r.version || o.version}` : ''}. An attempt counts as successful when the plotters hold power for at least seven days; the authors revise their coding.`,

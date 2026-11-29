@@ -194,14 +194,16 @@ its premise, and the order in which they are being closed, is in
   USGS event page. The legend counts each band and lists the strongest, which keyboard users
   can open.
 - **Unrest and coups** (`COUP`, page `/unrest`; `NER COUP` opens Niger's profile at it): how
-  much major English-language newspapers and broadcasters reported protests, riots and unrest
-  in each of about 130 countries, month by month (the IMF's Reported Social Unrest Index; 100 =
-  the country's own average since 1986; about three months behind), the months the IMF flags as
-  major unrest, and every coup attempt since 1950 from Powell & Thyne's list, successful coups
-  and failed attempts always counted apart. Map layers **Reported unrest (IMF)** (each country's
-  highest month of the last 12, or the latest month) and **Coup attempts** (since 2000, 2020 or
-  1950, by outcome); a profile card with 24 months of the index and the country's attempts; an
-  alert (*Coup attempts*) when the list gains an attempt.
+  much major English-language newspapers and broadcasters reported protests, riots and unrest in
+  each of about 130 countries, month by month (the IMF's Reported Social Unrest Index; 100 = the
+  country's own long-run average; about three months behind), the months the IMF flags as major
+  unrest, and every coup attempt since 1950 from Powell & Thyne's list, successful coups and
+  failed attempts always counted apart, and attempts in states that no longer exist (South
+  Vietnam, the Soviet Union) under their own names, never as today's country's. Map layers
+  **Reported unrest (IMF)** (each country's highest month of the last 12, or the latest month)
+  and **Coup attempts** (since 2000, 2020 or 1950, by outcome); a profile card with 24 months of
+  the index and the country's attempts; an alert (*Coup attempts*) when the list gains an
+  attempt.
 - **One profile template** for 12 entity types (country, state, county, city, region,
   IGO, person, party, company, commodity, industry, event) with facts, relationships
   (bidirectional), timeline, events, news, your notes and sources.

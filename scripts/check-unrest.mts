@@ -119,7 +119,7 @@ console.log('Map layer: reported unrest');
 ok(P.unrestBand(450, false) === 'x4' && P.unrestBand(400, false) === 'x4' && P.unrestBand(399.9, false) === 'x2' && P.unrestBand(200, false) === 'x2' && P.unrestBand(199, false) === 'x1' && P.unrestBand(100, false) === 'x1' && P.unrestBand(99.9, false) === 'low' && P.unrestBand(0, false) === 'low' && P.unrestBand(5, true) === 'flagged', 'bands: 4×, 2–4×, 1–2× the usual level, below; a flagged month above all');
 const peakL = P.unrestLayer(d, 'peak');
 ok(peakL.kind === 'ordinal' && peakL.values.MDG === 'flagged' && peakL.values.ZMB === 'flagged' && peakL.values.BGD === 'flagged' && peakL.values.NER !== 'flagged', 'peak view: countries with a flagged month in the 12 are in the top band', peakL.values);
-ok(/^Reported unrest \(IMF\), highest month from Sep 2025 to Aug 2026$/.test(peakL.label) && /highest month of the 12 to Aug 2026/.test(peakL.note) && /bands are the terminal’s/.test(peakL.note), 'the label and the note say it is the highest month of the 12, and whose bands they are', [peakL.label, peakL.note]);
+ok(/^Reported unrest \(IMF\), highest month from Sep 2025 to Aug 2026$/.test(peakL.label) && /highest month of the 12 to Aug 2026/.test(peakL.note) && /bands are the terminal’s/.test(peakL.note) && /newest month’s flag can change/.test(peakL.note), 'the label and the note say it is the highest month of the 12, whose bands they are, and that the newest flag is provisional', [peakL.label, peakL.note]);
 ok(/Highest month: Oct 2025, index 12,170/.test(peakL.detail.MDG) && /major unrest flagged: Oct 2025/.test(peakL.detail.MDG), 'the detail gives the month and the index', peakL.detail.MDG);
 ok(/not published for Jun 2026 to Aug 2026/.test(peakL.detail.BDI) && peakL.values.BDI === 'low', 'a country with a gap: the peak of the months published, and the gap said', peakL.detail.BDI);
 const lastL = P.unrestLayer(d, 'latest');
@@ -139,8 +139,12 @@ ok(nerAttempt?.outcome === 'failed' && nerAttempt.iso3 === 'NER' && nerAttempt.c
 const haiti = c.rows.find((r: any) => r.ccode === 41);
 ok(haiti?.date === '1950-05-10' && haiti.outcome === 'successful' && haiti.iso3 === 'HTI', 'an old one: Haiti, 10 May 1950', haiti);
 const rvn = c.rows.find((r: any) => r.ccode === 817); const yar = c.rows.find((r: any) => r.ccode === 678); const ypr = c.rows.find((r: any) => r.ccode === 680);
-ok(rvn?.iso3 === 'VNM' && /South Vietnam/.test(rvn.was) && rvn.country === 'Republic of Vietnam' && yar?.iso3 === 'YEM' && /North Yemen/.test(yar.was) && ypr?.iso3 === 'YEM' && /South Yemen/.test(ypr.was), 'states that no longer exist go to their successor and say which state they were', [rvn, yar, ypr].map((r: any) => r && `${r.country} → ${r.iso3} (${r.was})`));
-ok(c.rows.find((r: any) => r.ccode === 365)?.iso3 === 'RUS', 'COW 365 (the August 1991 attempt) is Russia');
+ok(rvn?.iso3 === 'VNM' && /South Vietnam/.test(rvn.was) && rvn.ended === 1975 && rvn.country === 'Republic of Vietnam' && yar?.iso3 === 'YEM' && /North Yemen/.test(yar.was) && yar.ended === 1990 && ypr?.iso3 === 'YEM' && /South Yemen/.test(ypr.was), 'states that no longer exist say which state they were and when it ended (filed with today’s country only so they can be found)', [rvn, yar, ypr].map((r: any) => r && `${r.country} → ${r.iso3} (${r.was}, ${r.ended})`));
+const ussr = c.rows.find((r: any) => r.ccode === 365);
+ok(ussr?.date === '1991-08-21' && ussr.iso3 === 'RUS' && ussr.was === 'Soviet Union (USSR)' && ussr.ended === 1991 && ussr.country === 'Russia', 'COW 365 in August 1991 is the Soviet Union, not Russia, although the list names it Russia', ussr);
+ok(Cow.cowAt(365, '1993-10-03')?.was === undefined && Cow.cowAt(365, '1991-12')?.was === 'Soviet Union (USSR)' && Cow.cowAt(365, '1991-12-26')?.was === undefined, 'the same code from 26 December 1991 is Russia (a month-only date in December 1991 is still the Soviet Union)');
+ok(/Yugoslavia/.test(Cow.cowAt(345, '1999-03-24')?.was || '') && /Yugoslavia/.test(Cow.cowAt(345, '2006-06')?.was || '') && Cow.cowAt(345, '2006-06-05')?.iso3 === 'SRB' && Cow.cowAt(345, '2006-06-05')?.was === undefined, 'COW 345 is Yugoslavia (Serbia and Montenegro from 2003) until 5 June 2006, Serbia after');
+ok(Cow.cowAt(625, '1989-06-30')?.was === undefined && Cow.cowAt(530, '1974-09-12')?.was === undefined && Cow.cowAt(625, '1989-06-30')?.iso3 === 'SDN', 'Sudan before 2011 and Ethiopia before 1993 are the same states as today (not former ones)');
 const cnt = P.coupCounts(c.rows);
 ok(cnt.successful + cnt.failed === 66 && cnt.successful === c.rows.filter((r: any) => r.outcome === 'successful').length, 'successful and failed are counted apart', cnt);
 // A malformed file, built from the real one: rows that cannot be read are skipped and reported.
@@ -175,6 +179,11 @@ const newerPage = PAGE.replace('</main>', '<a href="/wp-content/uploads/2026/11/
 const nf = P.findCoupFiles(newerPage, U.COUP_PAGE);
 ok(nf.newest?.file === 'pt_20261120.xlsx' && nf.newest.url === 'https://jonathanmpowell.com/wp-content/uploads/2026/11/pt_20261120.xlsx' && nf.csv?.file === 'pt_20260829.csv', 'a relative link resolves to the page’s site; a newer version offered only as a spreadsheet is newest, the CSV stays the August one; a CSV on another site is ignored', { newest: nf.newest, csv: nf.csv?.file });
 ok(P.findCoupFiles('<p>No links</p>', U.COUP_PAGE).csv === undefined, 'a page with no coup file gives none');
+// Built here: the same date twice, as when a file is uploaded again (the site adds "-1").
+const twice = P.findCoupFiles('<a href="/wp-content/uploads/2026/08/pt_20260829.csv">August 29, 2026</a><a href="/wp-content/uploads/2026/09/pt_20260829-1.csv">List of coups</a>', U.COUP_PAGE);
+ok(twice.csv?.file === 'pt_20260829-1.csv', 'on the same date, the later upload of the same name wins', twice.csv);
+const cur = P.findCoupFiles('<a href="/a/pt_20260829-1.csv">August 29, 2026 (archived)</a><a href="/b/pt_20260829.csv">August 29, 2026 (current)</a>', U.COUP_PAGE);
+ok(cur.csv?.file === 'pt_20260829.csv', 'and the link the page calls “current” comes first', cur.csv);
 const note = P.findCoupNote(PAGE);
 ok(note?.date === '2026-08-29' && /^Data have been tentatively updated to reflect a coup attempt in Niger on August 29, 2026\./.test(note.text) && /archived below\.$/.test(note.text), 'the authors’ dated note on the page (8.29.2026, month first) is read: the Niger row is tentative', note);
 // Variants built here: a note with a date that cannot be, a page without a note, a long note.
@@ -244,7 +253,11 @@ ok(/^2 successful \(26 Jul 2023, 18 Feb 2010\) · 2 failed \(29 Aug 2026, 31 Mar
 const c2020 = await R.registeredLayer('coups:2020', {});
 ok(c2020.label === 'Coup attempts since 2020, by outcome' && c2020.values.TUR === 'none' && c2020.values.NER === 'both' && /since 2020/.test(c2020.note), 'coups:2020 counts from 2020 (Turkey’s 2016 attempt is before it: no attempt since 2020)', { TUR: c2020.values.TUR, NER: c2020.values.NER });
 const c1950 = await R.registeredLayer('coups:1950', {});
-ok(c1950.values.VNM === 'both' && /South Vietnam/.test(c1950.detail.VNM), 'since 1950: the Republic of Vietnam’s coups are on Vietnam, and say so', c1950.detail.VNM);
+ok(c1950.values.VNM === 'former' && /^No attempt in today’s state since 1950; in the former South Vietnam \(Republic of Vietnam\), until 1975: 4 successful \(11 Jun 1965, 27 Jan 1965, 30 Jan 1964, 1 Nov 1963\) · 3 failed \(19 Feb 1965, 13 Sep 1964, 11 Nov 1960\)$/.test(c1950.detail.VNM), 'since 1950: South Vietnam’s coups are not Vietnam’s; Vietnam is “former” and the detail names the state', c1950.detail.VNM);
+ok(c1950.values.YEM === 'former' && /North Yemen.*: 3 successful .* · 2 failed .*; in the former South Yemen.*: 2 successful .* · 2 failed/.test(c1950.detail.YEM), 'North and South Yemen, each counted apart, neither as today’s Yemen', c1950.detail.YEM);
+ok(c1950.values.RUS === 'former' && /^No attempt in today’s state since 1950; in the former Soviet Union \(USSR\), until 1991: no successful coup · 1 failed \(21 Aug 1991\)$/.test(c1950.detail.RUS), 'Russia: the August 1991 attempt is the Soviet Union’s', c1950.detail.RUS);
+ok(c1950.values.NER === 'both' && /and 4 former states \(/.test(c1950.note) && /Soviet Union/.test(c1950.note) && c1950.categories.find((x: any) => x.key === 'former')?.label === 'Only in a former state here', 'the note counts the former states apart and names them; the legend has their own category', c1950.note);
+ok(coupL.values.VNM === 'none' && coupL.values.RUS === 'none', 'since 2000 none of that applies: Vietnam and Russia had no attempt', { VNM: coupL.values.VNM, RUS: coupL.values.RUS });
 ok(await R.registeredLayer('coups:1800', {}).then(() => false, (e: any) => /No coup layer/.test(e.message)), 'a year before 1950 is refused');
 const ldef = L.layerDefFor('unrest'); const cdef = L.layerDefFor('coups:2020');
 ok(ldef?.group === 'security' && ldef.label === 'Reported unrest (IMF)' && P.UNREST_BANDS.every((x: any) => Array.isArray(ldef.color.colors[x.key])), 'the client has the unrest layer in Conflict & security, with light and dark colours for every band');
@@ -281,6 +294,10 @@ ok(Ch.recentChanges({ kinds: ['coup'] }).filter((x: any) => x.grp === 'coup:436:
 ok(Ch.changesFor(['country:NER']).some((x: any) => x.kind === 'coup'), 'the change reaches whoever follows Niger');
 const late = P.coupChanges([{ country: 'Mali', ccode: 432, iso3: 'MLI', date: '2020-08-18', precision: 'day', outcome: 'successful', version: 'V1' }], { now: NOW, pageUrl: U.COUP_PAGE, sourceId: 'powell-thyne-coups' });
 ok(late.length === 0, 'coupChanges: an attempt from 2020 found in 2026 is not news');
+// Built here: a row of a former state inside the window (none can occur in the real list) is titled
+// with that state's name, never today's country's.
+const gone = P.coupChanges([{ country: 'Russia', ccode: 365, iso3: 'RUS', was: 'Soviet Union (USSR)', ended: 1991, date: '1991-08-21', precision: 'day', outcome: 'failed', version: 'V1' }], { now: Date.parse('1991-09-01T00:00:00Z'), pageUrl: U.COUP_PAGE, sourceId: 'powell-thyne-coups' });
+ok(gone.length === 1 && gone[0].title === 'Soviet Union (USSR): failed coup attempt on 21 Aug 1991', 'an alert about a former state names that state', gone[0]?.title);
 // One round of the refresh loop on the copies already held: nothing new, both sources reported.
 const cyc = await U.unrestCycle(AUG + 5 * 86400_000);
 ok(cyc.recorded === 0 && /IMF index: 10 countries to 2026-08/.test(cyc.detail) && /coup list V2026\.08\.29: 66 attempts/.test(cyc.detail), 'a refresh round on unchanged data records nothing and says what it read', cyc);
@@ -307,7 +324,16 @@ ok(pse.rsui.covered && pse.rsui.imfCode === 'WBG' && pse.coups.covered === false
 const pri = await U.unrestFor('PRI', NOW);
 ok(pri.rsui.ok && pri.rsui.covered === false && pri.rsui.countryCount === 10 && pri.coups.covered === false, 'a territory: not covered by either, said as such (not as zero)');
 const fra = await U.unrestFor('FRA', NOW);
-ok(fra.coups.covered === true && fra.coups.rows.length === 0, 'a covered state with no attempt in the list: an empty list, which the section words as “none recorded”');
+ok(fra.coups.covered === true && fra.coups.rows.length === 0 && fra.coups.former.length === 0, 'a covered state with no attempt in the list: an empty list, which the section words as “none recorded”');
+const vnm = await U.unrestFor('VNM', NOW);
+ok(vnm.coups.rows.length === 0 && vnm.coups.counts.successful === 0 && vnm.coups.counts.failed === 0 && vnm.coups.former.length === 1, 'Vietnam’s own attempts: none; South Vietnam’s are not counted as Vietnam’s', vnm.coups.counts);
+const svn = vnm.coups.former[0];
+ok(svn.name === 'South Vietnam (Republic of Vietnam)' && svn.ended === 1975 && svn.counts.successful === 4 && svn.counts.failed === 3 && svn.rows.length === 7 && svn.rows.every((r: any) => r.name === svn.name && !r.id && r.former?.now?.id === 'country:VNM' && r.former.now.name === 'Vietnam'), 'South Vietnam apart, under its own name, with its own counts (4 successful, 3 failed) and a pointer to Vietnam', { name: svn.name, counts: svn.counts, row: svn.rows[0] });
+const yem = await U.unrestFor('YEM', NOW);
+ok(yem.coups.rows.length === 0 && yem.coups.former.map((x: any) => `${x.name.split(' (')[0]}:${x.counts.successful}/${x.counts.failed}`).sort().join() === 'North Yemen:3/2,South Yemen:2/2', 'Yemen: North Yemen 3 successful / 2 failed and South Yemen 2 / 2, each apart', yem.coups.former.map((x: any) => [x.name, x.counts]));
+const rus = await U.unrestFor('RUS', NOW);
+ok(rus.coups.rows.length === 0 && rus.coups.counts.failed === 0 && rus.coups.former.length === 1 && rus.coups.former[0].name === 'Soviet Union (USSR)' && rus.coups.former[0].rows[0].date === '1991-08-21', 'Russia: the August 1991 attempt is listed as the Soviet Union’s, not counted as Russia’s', rus.coups.former);
+ok(prof.coups.former.length === 0, 'Niger has no former state: all nine attempts are its own');
 
 // The routes, mounted on a bare router as the server does.
 const express = (await import('express')).default;

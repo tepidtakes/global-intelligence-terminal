@@ -284,8 +284,9 @@ as such — they measure different things and are no longer both called "Govt de
 the *Unrest and coups* card on country profiles) is read daily from the IMF's SDMX API: the last
 36 months of every country's series. It counts articles about protests, riots and unrest in a
 country in major English-language newspapers and broadcasters (mostly American, British and
-Canadian), as a share of everything they published that month, and scales each country so that
-its own average since 1986 is 100 (Barrett, Appendino, Nguyen and de Leon Miranda, 2022). So
+Canadian), divided by how much those outlets published in a month on average over the year
+before, and scales each country so that its own long-run average is 100 (the series start in
+1986, 1990 for Belarus and Burundi; Barrett, Appendino, Nguyen and de Leon Miranda, 2022). So
 300 means three times the country's usual amount of unrest coverage. It measures reporting, not
 events: it rises with media attention and favours countries the English-language press covers,
 so a country is compared with its own past, never ranked against others as if the scale were
@@ -296,10 +297,15 @@ the IMF has not published is a gap in the bars, not a zero; a zero is a month wi
 reported. The IMF notes that some of its sources mislabel China and Hong Kong, and that note is
 shown beside both.
 
-**Major unrest.** The IMF's own *events* series flags a month when the index makes a local peak
-that is extreme for that country (among its highest 2% of months, or four standard deviations
-above its average) and enough of the country's coverage is about unrest. The terminal shows
-those flags as they are (▲) and lists the flagged months of the last 12 on `/unrest`. The map's
+**Major unrest.** The IMF's own *events* series flags a month when three things hold (Barrett
+et al., section 3.3): the index is higher than in the month before and the month after; it is
+among the country's highest 2% of months, or at least four standard deviations above the
+country's mean (over all months, or over a rolling 20 years); and the month's unrest articles
+come to more than a tenth of the country's average monthly coverage over the year before (the
+paper's "B" index above 0.1). The newest month has no month after it yet, so its flag can
+change when the next month is published (in the August 2026 data only Zambia's newest month is
+flagged). The terminal shows those flags as they are (▲), does not recompute them (the API does
+not publish the B index), and lists the flagged months of the last 12 on `/unrest`. The map's
 bands (four or more times the usual level, two to four, one to two, below) are the terminal's
 own reading of the index and are labelled as such; the default view is each country's highest
 month of the last 12 (darkest when the IMF flagged a month), the other the latest month alone.
@@ -311,11 +317,16 @@ terminal reads the authors' dataset page weekly and takes the newest CSV it link
 version offered only as a spreadsheet is reported, not read), with the authors' dated note
 about the latest update shown beside the list (in November 2026 it said the Niger attempt of
 29 August 2026 was coded tentatively). Successful coups and failed attempts are always counted
-apart, never added into one number. Countries are Correlates of War codes; states that no
-longer exist are shown under their successor and say which state they were (the Republic of
-Vietnam's coups on Vietnam, North and South Yemen's on Yemen). The list covers independent
-states only, so a
-territory (or Palestine) says it is not covered rather than showing "no coups". A file that
+apart, never added into one number. Countries are Correlates of War codes. An attempt in a state
+that no longer exists is shown under that state's own name and is never counted as today's
+country's: the list files South Vietnam with Vietnam, North and South Yemen with Yemen, and the
+Soviet Union's August 1991 attempt under Russia's code, so Vietnam's, Yemen's and Russia's
+profiles list those attempts apart ("a former state, until 1975"), with their own counts, and on
+the map such a country has its own shade ("only in a former state here"). Two codes changed
+state without changing number, so the date decides: 365 is the Soviet Union before 26 December
+1991, 345 is Yugoslavia (Serbia and Montenegro from 2003) before 5 June 2006. Sudan before 2011
+and Ethiopia before 1993 are the same states as today. The list covers independent states only,
+so a territory (or Palestine) says it is not covered rather than showing "no coups". A file that
 reads as fewer than 100 rows, or no longer has the expected columns, is not used: the last good
 copy stays, marked as such, and the reason is on the Data page.
 
