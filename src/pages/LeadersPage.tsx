@@ -203,7 +203,7 @@ function CountryLeaders({ iso3 }: { iso3: string }) {
     <div className="page wide">
       <div className="row wrap" style={{ alignItems: 'baseline', gap: 12 }}>
         <h1>{c.flag} {c.name}: leaders over time</h1>
-        <Link className="btn sm" to={data.govUrl}>Government section (GOV) ›</Link>
+        {(current.length > 0 || (data.rows || []).length > 0) && <Link className="btn sm" to={data.govUrl}>Government section (GOV) ›</Link>}
         <Link className="btn ghost sm" to="/leaders">All countries ›</Link>
       </div>
       <p className="small muted" style={{ maxWidth: 900, marginTop: 0 }}>
