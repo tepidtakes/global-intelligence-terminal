@@ -79,3 +79,15 @@ export function electionFor(office: Office, role: string | undefined, sameAsHos:
 
 /** Words that mark a temporary holder on Wikidata (subject or object "has role" qualifiers). */
 export const ACTING = /\b(acting|interim|caretaker|provisional|ad interim)\b/i;
+
+/** A short name for a bar: the family name (first where it comes first: China, Korea, Vietnam,
+ *  Cambodia, Taiwan), a regnal name with its number ("Charles III", "Carl XVI Gustaf"), "X bin Y". */
+const FAMILY_FIRST = new Set(['CHN', 'TWN', 'KOR', 'PRK', 'VNM', 'KHM']);
+export function shortName(name: string, iso3?: string) {
+  const n = name.replace(/\s*\(.*\)$/, '').split(',')[0].trim().replace(/\s+of\s+.+$/i, '').replace(/^(King|Queen|Emperor|Empress|Prince|Princess|Sultan|Emir|Sheikh|Pope|Grand Duke)\s+/i, '');
+  const w = n.split(/\s+/).filter(Boolean);
+  if (w.length > 1 && w.slice(1).some((x) => /^[IVXL]+$/.test(x))) return n;
+  const bin = w.findIndex((x) => /^(bin|ibn)$/i.test(x));
+  if (bin > 0 && w[bin + 1]) return w.slice(0, bin + 2).join(' ');
+  return (iso3 && FAMILY_FIRST.has(iso3) ? w[0] : w.at(-1)) || name;
+}

@@ -14,6 +14,7 @@ export function RelGroups({ rels, maxGroups = 99, maxPer = 12, hide = [] }: { re
   for (const r of rels) {
     if (hide.includes(r.rel.type)) continue;
     if (r.direction === 'in' && (r.rel.type === 'head_of_state' || r.rel.type === 'head_of_government') && r.rel.validTo && r.rel.validTo.slice(0, 10) <= new Date().toISOString().slice(0, 10)) continue; // former leaders: in GOV and LEAD
+    if (r.direction === 'out' && (r.rel.type === 'head_of_state' || r.rel.type === 'head_of_government') && r.rel.validTo && r.rel.validTo.slice(0, 10) <= new Date().toISOString().slice(0, 10)) { const k = `Formerly ${r.label.charAt(0).toLowerCase()}${r.label.slice(1)}`; (groups.get(k) || groups.set(k, []).get(k)!).push(r); continue; } // a person's ended offices, not in the present tense
     (groups.get(r.label) || groups.set(r.label, []).get(r.label)!).push(r);
   }
   const rank = (list: RelView[]) => { const i = REL_ORDER.indexOf(list[0].rel.type); return i < 0 ? 99 : i; };

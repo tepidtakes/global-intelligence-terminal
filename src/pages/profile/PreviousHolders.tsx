@@ -24,7 +24,11 @@ export function SinceCell({ rel }: { rel: Relationship }) {
   return <>{fmtPrecise(rel.validFrom, p)}{days != null && days >= 0 && <div className="tiny muted">{tenureText(days, p !== 'day')}</div>}</>;
 }
 
-interface Row { office: string; person: RelView['other']; role?: string; from?: string; fromP: DatePrecision; to: string; toP: DatePrecision; acting?: string; days: number | null; approx: boolean; wikidata: boolean }
+interface Row { type: string; office: string; person: RelView['other']; role?: string; from?: string; fromP: DatePrecision; to: string; toP: DatePrecision; acting?: string; days: number | null; approx: boolean; wikidata: boolean }
+/** Same day, or a day apart (the two statements of one term often differ by a day). */
+const near = (a?: string, b?: string) => a === b || Math.abs(daysBetween(a, b) ?? 9) <= 1;
+/** Wikidata writes some office names in lower case ("monarch of Barbados"). */
+const cap = (s?: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 export function PreviousHolders({ rels, iso3 }: { rels: RelView[]; iso3?: string }) {
   const today = new Date().toISOString().slice(0, 10);
@@ -32,13 +36,14 @@ export function PreviousHolders({ rels, iso3 }: { rels: RelView[]; iso3?: string
   const rows: Row[] = [];
   for (const r of rels) {
     if (r.direction !== 'in' || !LEADER.has(r.rel.type) || !ended(r.rel, today)) continue;
-    const office = r.rel.type === 'head_of_state' ? 'Head of state' : 'Head of government';
+    // Both offices at once: flagged by the server (a president recorded under one of them only), or
+    // the same person's two statements for the same term, which make one row.
+    const office = r.rel.data?.both ? 'Head of state and government' : r.rel.type === 'head_of_state' ? 'Head of state' : 'Head of government';
     const fromP: DatePrecision = r.rel.data?.startPrecision || 'day', toP: DatePrecision = r.rel.data?.endPrecision || 'day';
-    // A term held as head of state and of government at once is one row.
-    const twin = rows.find((x) => x.person.id === r.other.id && x.from === r.rel.validFrom && x.to === r.rel.validTo && x.office !== office);
+    const twin = rows.find((x) => x.person.id === r.other.id && x.type !== r.rel.type && near(x.from, r.rel.validFrom) && near(x.to, r.rel.validTo));
     if (twin) { twin.office = 'Head of state and government'; continue; }
     const days = daysBetween(r.rel.validFrom, r.rel.validTo);
-    rows.push({ office, person: r.other, role: r.rel.role, from: r.rel.validFrom, fromP, to: r.rel.validTo!, toP, acting: r.rel.data?.acting, days: days != null && days >= 0 ? days : null, approx: fromP !== 'day' || toP !== 'day', wikidata: r.rel.sourceId === 'wikidata' });
+    rows.push({ type: r.rel.type, office, person: r.other, role: cap(r.rel.role), from: r.rel.validFrom, fromP, to: r.rel.validTo!, toP, acting: r.rel.data?.acting, days: days != null && days >= 0 ? days : null, approx: fromP !== 'day' || toP !== 'day', wikidata: r.rel.sourceId === 'wikidata' });
   }
   if (!rows.length) return null;
   rows.sort((a, b) => b.to.localeCompare(a.to) || (b.from || '').localeCompare(a.from || ''));

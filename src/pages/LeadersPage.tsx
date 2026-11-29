@@ -10,7 +10,7 @@ import { useApi } from '../api';
 import { Card, Loading, Quality, SourceRef, Unavailable, useDebounced, useSources } from '../components/common';
 import { BarList } from '../components/Charts';
 import { ago } from '../format';
-import { OFFICE_LABEL, tenureText, type DatePrecision } from '../../shared/leaders';
+import { OFFICE_LABEL, shortName, tenureText, type DatePrecision } from '../../shared/leaders';
 import { fmtPrecise } from './profile/PreviousHolders';
 import '../styles/leaders.css';
 
@@ -28,6 +28,8 @@ interface TermRow {
 }
 
 const officeLabel = (o: OfficeKey) => (o === 'both' ? 'Head of state and government' : OFFICE_LABEL[o]);
+/** Wikidata writes some office names in lower case ("monarch of Barbados"). */
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const profile = (id: string) => `/entity/${encodeURIComponent(id)}`;
 const YEAR_DAYS = 365.25;
 type OfficeFilter = 'all' | 'hos' | 'hog';
@@ -104,6 +106,8 @@ function WorldLeaders() {
     });
   }, [holders, office, territories, dq, sort]);
   const longest = useMemo(() => holders.filter((h) => h.country.independent && h.days != null).sort((a, b) => b.days! - a.days!).slice(0, 12), [holders]);
+  // Holders Wikidata gives no start date cannot be ranked: named under the chart, not left out silently.
+  const unranked = useMemo(() => holders.filter((h) => h.country.independent && h.days == null), [holders]);
   const ending: Ending[] = (data?.ending || []).filter((e: Ending) => territories || e.country.independent);
   // The heading's text stays outside the button (the Export menu leaves buttons out); the button
   // carries the sort for keyboards, and a click anywhere on the heading sorts too.
@@ -133,12 +137,12 @@ function WorldLeaders() {
                   <tr key={`${e.country.id}|${e.office}|${e.person.id}`}>
                     <td className="tab small">{fmtPrecise(e.date, e.datePrecision)}</td>
                     <td className="wideOnly"><Link to={`/leaders?country=${e.country.iso3}`}>{e.country.flag} {e.country.name}</Link></td>
-                    <td className="small wideOnly">{e.role}</td>
+                    <td className="small wideOnly">{cap(e.role)}</td>
                     <td><Link to={profile(e.person.id)}>{e.person.name}</Link><Acting what={e.acting} />
-                      <Folded lines={[<Link key="c" to={`/leaders?country=${e.country.iso3}`}>{e.country.flag} {e.country.name}</Link>, e.role]} /></td>
+                      <Folded lines={[<Link key="c" to={`/leaders?country=${e.country.iso3}`}>{e.country.flag} {e.country.name}</Link>, cap(e.role)]} /></td>
                     <td className="leadWhy">{e.basis === 'wikidata-end'
                       ? <>End of term recorded on Wikidata <Quality q="community" /></>
-                      : <><Link to={profile(e.election!.id)}>{e.election!.name}</Link> <span className="muted">· {e.election!.decides === 'presidential' ? 'presidential vote' : 'legislative vote'} from the election calendar (ELEC). The holder may stay on if re-elected.</span></>}</td>
+                      : <><Link to={profile(e.election!.id)}>{e.election!.name}</Link> <span className="muted">· {e.election!.decides === 'presidential' ? 'presidential vote' : 'legislative vote'} from the election calendar (ELEC). The holder may stay on after the vote.</span></>}</td>
                   </tr>
                 ))}</tbody>
               </table>
@@ -146,9 +150,10 @@ function WorldLeaders() {
           </Card>
           {longest.length > 0 && (
             <Card title="Longest in office now (sovereign states)">
-              <BarList rows={longest.map((h) => ({ key: `${h.country.id}|${h.office}|${h.person.id}`, label: <><Link to={profile(h.person.id)}>{h.person.name}</Link> <span className="muted">· {h.country.flag} {h.country.name}, {officeLabel(h.office).toLowerCase()}</span></>, value: h.days! / YEAR_DAYS, sub: `since ${(h.spellStart || '').slice(0, 4)}` }))}
+              <BarList rows={longest.map((h) => ({ key: `${h.country.id}|${h.office}|${h.person.id}`, label: <><Link to={profile(h.person.id)}>{h.person.name}</Link> <span className="muted">· {h.country.flag} {h.country.name}, {officeLabel(h.office).toLowerCase()}</span></>, value: h.days! / YEAR_DAYS, sub: `since ${(h.spellStart || '').slice(0, 4)}${h.approx ? ', approximate' : ''}` }))}
                 format={(v) => `${v.toFixed(1)} years`} />
-              <div className="tiny muted" style={{ marginTop: 6 }}>Years in the office now held, to today, counting back-to-back terms as one. The terminal’s own calculation from Wikidata’s and the hand-checked start dates.</div>
+              <div className="tiny muted" style={{ marginTop: 6 }}>Years in the office now held, to today, counting back-to-back terms as one. The terminal’s own calculation from Wikidata’s and the hand-checked start dates; “approximate” where the start is known only to the month or year.</div>
+              {unranked.length > 0 && <div className="tiny muted" style={{ marginTop: 4 }}>Not ranked, for want of a start date on Wikidata ({unranked.length}): {unranked.slice(0, 8).map((h) => `${h.person.name} (${h.country.name})`).join(', ')}{unranked.length > 8 ? ' and others' : ''}. Some may have held office longer than those above.</div>}
             </Card>
           )}
           <Card title={`Heads of state and government in office (${shown.length})`}>
@@ -164,9 +169,9 @@ function WorldLeaders() {
                 <tbody>{shown.map((h) => (
                   <tr key={`${h.country.id}|${h.office}|${h.person.id}`}>
                     <td><Link to={`/leaders?country=${h.country.iso3}`}>{h.country.flag} {h.country.name}</Link>{!h.country.independent && <div className="tiny muted">territory</div>}</td>
-                    <td className="small wideOnly">{h.role}<div className="tiny muted">{officeLabel(h.office)}{h.several ? ` · ${h.several} current records` : ''}</div></td>
+                    <td className="small wideOnly">{cap(h.role)}<div className="tiny muted">{officeLabel(h.office)}{h.several ? ` · ${h.several} current records` : ''}</div></td>
                     <td><Link to={profile(h.person.id)}><strong>{h.person.name}</strong></Link><Acting what={h.acting} />
-                      <Folded lines={[h.role, h.spellStart ? `since ${sinceText(h)}` : 'no start date', srcName(h.sourceId)]} /></td>
+                      <Folded lines={[cap(h.role), h.spellStart ? `since ${sinceText(h)}` : 'no start date', srcName(h.sourceId)]} /></td>
                     <td className="small wideOnly"><Since h={h} /></td>
                     <td className="small"><Tenure days={h.days} approx={h.approx} /></td>
                     <td className="wideOnly"><Src id={h.sourceId} /></td>
@@ -213,9 +218,9 @@ function CountryLeaders({ iso3 }: { iso3: string }) {
           <table className="data leadT">
             <thead><tr><th className="wideOnly">Office</th><th>Holder</th><th className="wideOnly">In office since</th><th>Time in office</th><th className="wideOnly">Source</th></tr></thead>
             <tbody>{current.map((h) => (
-              <tr key={`${h.office}|${h.person.id}`}><td className="small wideOnly">{h.role}<div className="tiny muted">{officeLabel(h.office)}</div></td>
+              <tr key={`${h.office}|${h.person.id}`}><td className="small wideOnly">{cap(h.role)}<div className="tiny muted">{officeLabel(h.office)}</div></td>
                 <td><Link to={profile(h.person.id)}><strong>{h.person.name}</strong></Link><Acting what={h.acting} />
-                  <Folded lines={[h.role, h.spellStart ? `since ${sinceText(h)}` : 'no start date', srcName(h.sourceId)]} /></td>
+                  <Folded lines={[cap(h.role), h.spellStart ? `since ${sinceText(h)}` : 'no start date', srcName(h.sourceId)]} /></td>
                 <td className="small wideOnly"><Since h={h} /></td><td className="small"><Tenure days={h.days} approx={h.approx} /></td><td className="wideOnly"><Src id={h.sourceId} /></td></tr>
             ))}</tbody>
           </table>
@@ -224,12 +229,12 @@ function CountryLeaders({ iso3 }: { iso3: string }) {
           <div key={`${e.office}|${e.person.id}`} className="small" style={{ marginTop: 8 }}>
             {e.basis === 'wikidata-end'
               ? <>{e.person.name}’s term ends on <strong>{fmtPrecise(e.date, e.datePrecision)}</strong> (end of term recorded on Wikidata).</>
-              : <>Next vote for this office: <Link to={profile(e.election!.id)}>{e.election!.name}</Link> on <strong>{fmtPrecise(e.date)}</strong> <span className="muted">({e.election!.decides === 'presidential' ? 'presidential' : 'legislative'}, from the election calendar; {e.person.name} may stay on if re-elected).</span></>}
+              : <>Next vote for this office: <Link to={profile(e.election!.id)}>{e.election!.name}</Link> on <strong>{fmtPrecise(e.date)}</strong> <span className="muted">({e.election!.decides === 'presidential' ? 'presidential' : 'legislative'}, from the election calendar; {e.person.name} may stay on after it).</span></>}
           </div>
         ))}
         <div className="tiny muted" style={{ marginTop: 6 }}>Time in office is the terminal’s own calculation from the start date to today; back-to-back terms of the same person count as one spell.</div>
       </Card>
-      <Timeline rows={data.rows || []} />
+      <Timeline rows={data.rows || []} iso3={c.iso3} />
       <Card title={`Holders over time (${rows.length})`}>
         <div className="leadTools"><OfficeSeg value={office} set={setOffice} all="Both" /></div>
         {!rows.length ? <Unavailable>Wikidata records no terms for this office on {c.name}’s item.</Unavailable> : (
@@ -237,10 +242,10 @@ function CountryLeaders({ iso3 }: { iso3: string }) {
             <thead><tr><th className="wideOnly">Office</th><th>Holder</th><th className="wideOnly">From</th><th className="wideOnly">To</th><th>Time in office</th><th className="wideOnly">Source</th></tr></thead>
             <tbody>{rows.map((r, i) => (
               <tr key={`${r.office}|${r.person.id}|${r.from || i}`}>
-                <td className="small wideOnly">{r.role}<div className="tiny muted">{officeLabel(r.office)}</div></td>
+                <td className="small wideOnly">{cap(r.role)}<div className="tiny muted">{officeLabel(r.office)}</div></td>
                 <td><Link to={profile(r.person.id)}>{r.current ? <strong>{r.person.name}</strong> : r.person.name}</Link><Acting what={r.acting} />
                   {r.endCause && <div className="tiny muted">Ended by: {r.endCause}</div>}{r.note && <div className="tiny muted">{r.note}</div>}
-                  <Folded lines={[r.role, span(r), srcName(r.sourceId)]} /></td>
+                  <Folded lines={[cap(r.role), span(r), srcName(r.sourceId)]} /></td>
                 <td className="tab small wideOnly">{r.from ? fmtPrecise(r.from, r.fromPrecision) : <span className="muted">not recorded</span>}</td>
                 <td className="tab small wideOnly">{r.current ? <strong>in office</strong> : r.to ? fmtPrecise(r.to, r.toPrecision) : <span className="muted">not recorded</span>}</td>
                 <td className="small"><Tenure days={r.days} approx={r.approx} reversed={r.reversed} /></td>
@@ -280,7 +285,7 @@ function useWidth<T extends HTMLElement>() {
 /** Terms as bars on a time axis, one lane per office: who held power when, at a glance. Drawn at the
  *  card's own width (so text stays at its real size on a phone); the table below holds the same terms
  *  with exact dates, for screen readers too. */
-function Timeline({ rows }: { rows: TermRow[] }) {
+function Timeline({ rows, iso3 }: { rows: TermRow[]; iso3?: string }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const today = new Date().toISOString().slice(0, 10);
   const dated = rows.filter((r) => r.from && !r.reversed && (r.current || r.to));
@@ -310,7 +315,7 @@ function Timeline({ rows }: { rows: TermRow[] }) {
                   <rect className="lane" x={1} y={y0} width={W - 3} height={laneH} rx={3} />
                   {terms.map((r, i) => {
                     const x1 = x(year(r.from!)), x2 = Math.max(x1 + 2, x(year(r.current ? today : r.to!)));
-                    const surname = r.person.name.split(/\s+/).at(-1) || r.person.name;
+                    const surname = shortName(r.person.name, iso3);
                     return (
                       <g key={`${r.person.id}|${r.from}`}>
                         <rect className={`term ${r.current ? 'now' : r.acting ? 'acting' : `t${i % 2}`}`} x={x1} y={y0} width={x2 - x1} height={laneH} rx={2}>

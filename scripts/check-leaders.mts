@@ -43,6 +43,8 @@ ok(S.daysBetween('2017-05-14', '2017-05-15') === 1 && S.daysBetween('2020-02-28'
 ok(S.tenureText(3108) === '8 years 6 months' && S.tenureText(45) === '1 month' && S.tenureText(12) === '12 days' && S.tenureText(1) === '1 day' && S.tenureText(366) === '1 year' && S.tenureText(30 * 365.25 + 40) === '30 years', 'time in office in words', [S.tenureText(3108), S.tenureText(45), S.tenureText(12), S.tenureText(366), S.tenureText(30 * 365.25 + 40)]);
 ok(S.tenureText(800, true) === 'about 2 years 2 months' && S.tenureText(null) === '' && S.tenureText(-3) === '', '"about" when a date is known only to the month or year; nothing for a missing or reversed term', [S.tenureText(800, true)]);
 ok(S.preciseDate('1982-01-01', 'year') === '1982' && S.preciseDate('2017-05-01', 'month') === 'May 2017' && S.preciseDate('2017-05-14') === '14 May 2017' && S.preciseDate('x') === '', 'a year-only date is never shown as 1 January');
+const short = ['Barack Obama', 'Xi Jinping|CHN', 'Lee Jae Myung|KOR', 'Hans-Adam II, Prince of Liechtenstein', 'Carl XVI Gustaf of Sweden', 'King Charles III', 'Mohammed bin Salman', 'Emperor Naruhito', 'Rama X of Thailand'].map((x) => S.shortName(...(x.split('|') as [string, string])));
+ok(short.join('|') === 'Obama|Xi|Lee|Hans-Adam II|Carl XVI Gustaf|Charles III|Mohammed bin Salman|Naruhito|Rama X', 'short names on the timeline: family names (first in China and Korea), regnal names with their number, never a country’s name', short);
 
 console.log('Which election decides which office');
 const dec = (o: string, n = '') => { const d = S.electionDecides(o, n); return `${d.presidential ? 'P' : '-'}${d.legislative ? 'L' : '-'}`; };
