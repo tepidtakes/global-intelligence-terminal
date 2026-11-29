@@ -34,13 +34,43 @@ export interface Term {
   preferred: boolean;
   /** "acting", "interim"…, from the statement's role qualifiers (P2868, P3831). */ acting?: string;
   /** How the term ended, where Wikidata records it (P1534: resignation, death in office, a coup…). */ endCause?: string;
+  /** The office's name for this term, from the person's own "position held" (P39) record: see
+   *  applyTitles. Absent when the record does not say which of the country's offices it was. */ title?: string;
 }
 
 /** Every head-of-state (P35) or head-of-government (P6) statement on items with an ISO alpha-3
  *  code, ended ones included, with date precision, acting role and end cause. A person known only
  *  by a "mul" (all-languages) label still has a name: the English-only label used before dropped
- *  some current leaders entirely. */
-export const termsQuery = (prop: 'P35' | 'P6') => `SELECT ?iso ?st ?person ?en ?mul ?desc ?start ?startPrec ?end ?endPrec ?rank ?role ?cause WHERE { ?country wdt:P298 ?iso ; p:${prop} ?st . ?st ps:${prop} ?person ; wikibase:rank ?rank . FILTER(?rank != wikibase:DeprecatedRank) OPTIONAL { ?st pq:P580 ?start } OPTIONAL { ?st pqv:P580/wikibase:timePrecision ?startPrec } OPTIONAL { ?st pq:P582 ?end } OPTIONAL { ?st pqv:P582/wikibase:timePrecision ?endPrec } OPTIONAL { ?st pq:P2868|pq:P3831 ?r . ?r rdfs:label ?role FILTER(LANG(?role)="en") } OPTIONAL { ?st pq:P1534 ?c . ?c rdfs:label ?cause FILTER(LANG(?cause)="en") } OPTIONAL { ?person rdfs:label ?en FILTER(LANG(?en)="en") } OPTIONAL { ?person rdfs:label ?mul FILTER(LANG(?mul)="mul") } OPTIONAL { ?person schema:description ?desc FILTER(LANG(?desc)="en") } }`;
+ *  some current leaders entirely. Descriptions come separately (descQuery): asked for here, they made
+ *  the head-of-government query four times slower (about 25 s of Wikidata's 60 s limit). */
+export const termsQuery = (prop: 'P35' | 'P6') => `SELECT ?iso ?st ?person ?en ?mul ?start ?startPrec ?end ?endPrec ?rank ?role ?cause WHERE { ?country wdt:P298 ?iso ; p:${prop} ?st . ?st ps:${prop} ?person ; wikibase:rank ?rank . FILTER(?rank != wikibase:DeprecatedRank) OPTIONAL { ?st pq:P580 ?start } OPTIONAL { ?st pqv:P580/wikibase:timePrecision ?startPrec } OPTIONAL { ?st pq:P582 ?end } OPTIONAL { ?st pqv:P582/wikibase:timePrecision ?endPrec } OPTIONAL { ?st pq:P2868|pq:P3831 ?r . ?r rdfs:label ?role FILTER(LANG(?role)="en") } OPTIONAL { ?st pq:P1534 ?c . ?c rdfs:label ?cause FILTER(LANG(?cause)="en") } OPTIONAL { ?person rdfs:label ?en FILTER(LANG(?en)="en") } OPTIONAL { ?person rdfs:label ?mul FILTER(LANG(?mul)="mul") } }`;
+
+/** For each statement, the offices among the country's head-of-state (P1906) or head-of-government
+ *  (P1313) offices, current or former, that the person's own record lists as a position held (P39),
+ *  with that position's dates. The country item names only today's office: without this, Elizabeth II
+ *  was "President of Barbados" from 1966 and Turkey's former prime ministers "President of Turkey". */
+export const titlesQuery = (prop: 'P35' | 'P6') => {
+  const office = prop === 'P35' ? 'P1906' : 'P1313';
+  return `SELECT ?st ?label ?ps ?pe WHERE { ?country wdt:P298 ?iso ; p:${prop} ?st ; p:${office}/ps:${office} ?office . ?st ps:${prop} ?person ; wikibase:rank ?rank . FILTER(?rank != wikibase:DeprecatedRank) ?person p:P39 ?pst . ?pst ps:P39 ?office . OPTIONAL { ?pst pq:P580 ?ps } OPTIONAL { ?pst pq:P582 ?pe } ?office rdfs:label ?label FILTER(LANG(?label)="en") }`;
+};
+/** The offices each country item names for its head of state (P1906) and of government (P1313), with
+ *  their rank (about 5 s; the label lookup it replaces took 14 to 25 s). */
+export const officesQuery = `SELECT ?iso ?prop ?label ?rank WHERE { VALUES (?prop ?p ?ps) { ("hos" p:P1906 ps:P1906) ("hog" p:P1313 ps:P1313) } ?c wdt:P298 ?iso ; ?p ?st . ?st ?ps ?office ; wikibase:rank ?rank . FILTER(?rank != wikibase:DeprecatedRank) ?office rdfs:label ?label FILTER(LANG(?label)="en") }`;
+/** Today's office name per country and role: the best-ranked one (what `wdt:` gives), the first if several. */
+export function parseOffices(rows: any[]) {
+  const best: Record<string, Partial<Record<Office, { label: string; preferred: boolean }>>> = {};
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const iso = lit(r?.iso); const prop = lit(r?.prop); const label = lit(r?.label)?.trim();
+    if (!iso || (prop !== 'hos' && prop !== 'hog') || !label) continue;
+    const preferred = /PreferredRank$/.test(String(r.rank?.value || '')); const o = (best[iso] ||= {}); const cur = o[prop];
+    if (!cur || (preferred && !cur.preferred)) o[prop] = { label, preferred };
+  }
+  const offices: Record<string, { hos?: string; hog?: string }> = {};
+  for (const [iso, o] of Object.entries(best)) offices[iso] = { ...(o.hos ? { hos: o.hos.label } : {}), ...(o.hog ? { hog: o.hog.label } : {}) };
+  return offices;
+}
+/** English descriptions of up to a few hundred people ("President of France from 2012 to 2017"). */
+export const descQuery = (qids: string[]) => `SELECT ?person ?desc WHERE { VALUES ?person { ${qids.filter((q) => /^Q\d+$/.test(q)).map((q) => `wd:${q}`).join(' ')} } ?person schema:description ?desc FILTER(LANG(?desc)="en") }`;
 
 const PREC: Record<string, DatePrecision> = { '11': 'day', '10': 'month', '9': 'year' };
 const lit = (b: any): string | undefined => (b && (b.type === 'literal' || b.type === 'typed-literal') && typeof b.value === 'string' ? b.value : undefined);
@@ -73,6 +103,46 @@ export function parseTerms(rows: any[], keyVar = 'iso'): Term[] {
   return [...by.values()];
 }
 
+/** Each term's office name from titlesQuery rows. Of the offices the person's record lists, the one
+ *  whose dates overlap the term most (Recep Tayyip Erdoğan as head of government: "Prime Minister of
+ *  Turkey" for 2003–2014, "President of Turkey" from 2018); undated positions count only when no dated
+ *  one fits. A term the record does not match, or matches two ways at once, gets no name: it is shown
+ *  as "Head of state" or "Head of government" rather than under a guessed title. Returns how many. */
+export function applyTitles(terms: Term[], rows: any[], today = todayIso()) {
+  const by = new Map<string, { label: string; ps?: string; pe?: string }[]>();
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const st = typeof r?.st?.value === 'string' ? r.st.value.slice(r.st.value.lastIndexOf('/') + 1) : ''; const label = lit(r?.label)?.trim();
+    if (!st || !label) continue;
+    (by.get(st) || by.set(st, []).get(st)!).push({ label, ps: dayOf(r.ps), pe: dayOf(r.pe) });
+  }
+  let titled = 0;
+  for (const t of terms) {
+    const c = by.get(t.statement); if (!c?.length) continue;
+    const labels = [...new Set(c.map((x) => x.label))];
+    let title = labels.length === 1 ? labels[0] : undefined;
+    if (!title && t.start) {
+      const s = t.start, e = t.end || today;
+      const ranked = c.filter((x) => x.ps || x.pe).map((x) => ({ label: x.label, overlap: daysBetween(x.ps && x.ps > s ? x.ps : s, x.pe && x.pe < e ? x.pe : e) ?? -1, near: Math.abs(daysBetween(x.ps || s, s) ?? 1e9) }))
+        .filter((x) => x.overlap > 0).sort((a, b) => b.overlap - a.overlap || a.near - b.near);
+      const [a, b] = ranked;
+      if (a && (!b || a.label === b.label || a.overlap !== b.overlap || a.near !== b.near)) title = a.label;
+    }
+    if (!title) { const undated = [...new Set(c.filter((x) => !x.ps && !x.pe).map((x) => x.label))]; if (undated.length === 1) title = undated[0]; }
+    if (title) { t.title = title; titled++; }
+  }
+  return titled;
+}
+
+/** Descriptions from descQuery rows, for terms that have none. */
+export function applyDescriptions(terms: Term[], rows: any[]) {
+  const by = new Map<string, string>();
+  for (const r of Array.isArray(rows) ? rows : []) {
+    const q = typeof r?.person?.value === 'string' ? r.person.value.slice(r.person.value.lastIndexOf('/') + 1) : ''; const desc = lit(r?.desc);
+    if (/^Q\d+$/.test(q) && desc && !by.has(q)) by.set(q, desc);
+  }
+  for (const t of terms) if (!t.desc && by.has(t.qid)) t.desc = by.get(t.qid);
+}
+
 /** Over by today (an end date today or earlier, or an end Wikidata does not date). A future end
  *  date is a term still running, due to end then. */
 export const isEnded = (t: Pick<Term, 'end' | 'endUnknown'>, today = todayIso()) => !!t.endUnknown || (!!t.end && t.end <= today);
@@ -90,12 +160,78 @@ export function termData(t: Partial<Term>, today = todayIso()): { data?: Record<
   return Object.keys(data).length ? { data } : {};
 }
 
-// ───────────────────────── History: ended terms as dated links ─────────────────────────
-export interface LeaderData { hos: Term[]; hog: Term[]; offices: Record<string, { hos?: string; hog?: string }>; }
-const roleOf = (d: Pick<LeaderData, 'offices'>, iso: string, office: Office) => d.offices[iso]?.[office] || OFFICE_LABEL[office];
+// ───────────────────────── Who is in office ─────────────────────────
+/** `offices`: the office each country item names today (P1906, P1313). `titled`: each term's own
+ *  office name was looked up (applyTitles); data loaded without it falls back to today's names. */
+export interface LeaderData { hos: Term[]; hog: Term[]; offices: Record<string, { hos?: string; hog?: string }>; titled?: boolean; }
+/** A term's office name: its own, else (titles looked up, none fits) the generic one, else today's. */
+export const titleOf = (d: Pick<LeaderData, 'offices' | 'titled'>, t: { title?: string } | undefined, iso: string, office: Office) =>
+  t?.title || (d.titled ? OFFICE_LABEL[office] : d.offices[iso]?.[office] || OFFICE_LABEL[office]);
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** "Head of government" reads as a common noun in a sentence; "Prime Minister of France" keeps its capitals. */
 const lcRole = (role: string) => (/^(Head|Governor)/.test(role) ? role.charAt(0).toLowerCase() + role.slice(1) : role);
+const otherOffice = (o: Office): Office => (o === 'hos' ? 'hog' : 'hos');
+/** The two properties name the same office in this country at this term (a president who also heads
+ *  the government): the same title, or, without titles, the same office name on the country today. */
+const sameTitle = (d: Pick<LeaderData, 'offices' | 'titled'>, a: Term, b: Term) =>
+  a.title && b.title ? a.title === b.title : !d.titled && !!d.offices[a.key]?.hos && d.offices[a.key]?.hos === d.offices[a.key]?.hog;
+
+/** Why an open statement is a leftover rather than a current holder, if it is one. Only a statement
+ *  with no dates at all and not of preferred rank can be: its holder left the same office (a dated
+ *  end) and someone else took it after (Edgar Lungu, listed without dates as Zambia's head of
+ *  government though his presidency ended in 2021), or the other property names the same office and
+ *  ranks someone else first (Malawi). Such statements are listed among the gaps instead. */
+export function staleReason(d: Pick<LeaderData, 'hos' | 'hog' | 'offices' | 'titled'>, t: Term, office: Office, today = todayIso()): string | undefined {
+  if (t.start || t.end || t.endUnknown || t.preferred) return undefined;
+  const same = (o: Office, x: Term) => x.key === t.key && (o === office || sameTitle(d, x, t));
+  for (const o of OFFICES) for (const x of d[o]) {
+    if (x === t || x.qid !== t.qid || !same(o, x) || !x.end || !isEnded(x, today)) continue;
+    if (d[o].some((y) => y.key === t.key && y.qid !== t.qid && !!y.start && y.start >= addDays(x.end!, -31)))
+      return `Listed without dates as still in office, though Wikidata also records this term ending on ${preciseDate(x.end, x.endPrecision)} and a successor after it`;
+  }
+  const first = d[otherOffice(office)].find((x) => x.key === t.key && x.preferred && x.qid !== t.qid && !isEnded(x, today) && sameTitle(d, x, t));
+  return first ? `Listed without dates as still in office, though Wikidata ranks ${first.name} first for the same office` : undefined;
+}
+
+/** Terms in office today: not ended, begun (a successor listed ahead of the inauguration waits until
+ *  then) and not a leftover (staleReason). */
+export function openTerms(d: Pick<LeaderData, 'hos' | 'hog' | 'offices' | 'titled'>, office: Office, today = todayIso()) {
+  return d[office].filter((t) => !isEnded(t, today) && !(t.start && t.start > today) && !staleReason(d, t, office, today));
+}
+
+/** The holder of each country's office, and any other open statements ("verify"). Wikidata marks
+ *  the current holder with preferred rank: that statement wins unless a normal one began later (the
+ *  rank was left on the predecessor). Without one, the latest start wins. */
+export function pickHolders(terms: Term[]) {
+  const by = new Map<string, Term[]>();
+  for (const t of terms) (by.get(t.key) || by.set(t.key, []).get(t.key)!).push(t);
+  const out = new Map<string, { best: Term; others: Term[] }>();
+  for (const [k, all] of by) {
+    const sorted = [...all].sort((a, b) => (b.start || '').localeCompare(a.start || '') || Number(b.preferred) - Number(a.preferred));
+    const pref = sorted.find((t) => t.preferred);
+    const best = pref && !(sorted[0].start && pref.start && sorted[0].start > pref.start) ? pref : sorted[0];
+    const seen = new Set([best.qid]);
+    out.set(k, { best, others: sorted.filter((t) => !seen.has(t.qid) && !!seen.add(t.qid)) });
+  }
+  return out;
+}
+
+/** Spans that are of both offices at once: the title is also the other office's, and nobody else
+ *  held the other office meanwhile (US presidents, recorded on Wikidata as heads of government only;
+ *  not Turkey's prime ministers, nor Iran's president beside the Supreme Leader). */
+export interface Span { office: Office | 'both'; who: string; from?: string; to?: string; role: string }
+export function heldBoth(r: Span, all: Span[], otherTitles: Set<string>, today = todayIso()) {
+  if (r.office === 'both') return true;
+  if (!otherTitles.has(r.role.toLowerCase())) return false;
+  const o = otherOffice(r.office);
+  const meet = (x: Span) => !r.from || !x.from || (x.from < (r.to || today) && r.from < (x.to || today));
+  return !all.some((x) => x !== r && (x.office === o || x.office === 'both') && x.who !== r.who && meet(x));
+}
+/** The other office's names in a country: today's, and every term's own. */
+const titlesFor = (d: Pick<LeaderData, 'hos' | 'hog' | 'offices'>, iso: string, office: Office) =>
+  new Set([d.offices[iso]?.[office], ...d[office].filter((t) => t.key === iso).map((t) => t.title)].filter((x): x is string => !!x).map((x) => x.toLowerCase()));
+
+// ───────────────────────── History: ended terms as dated links ─────────────────────────
 
 /** Links for every dated ended term, and the people they need, added to the leaders' live batch
  *  (one batch with the current holders, so a person's earlier and current terms never dispute each
@@ -123,14 +259,19 @@ export function historyLinks(d: LeaderData, retrievedAt: string, today = todayIs
   for (const [qid, { t, office }] of toCreate) {
     const id = `person:wd-${qid.toLowerCase()}`;
     const place = getEntity(`country:${t.key}`);
+    // No nationality is inferred: holding an office is not citizenship (Andorra's French co-prince).
     if (!getEntity(id)) upsertEntity({
       id, type: 'person', name: t.name, depth: 'baseline',
-      summary: t.desc ? `${cap(t.desc)}.` : `Former ${lcRole(roleOf(d, t.key, office))} (${place?.name}), from Wikidata.`,
+      summary: t.desc ? `${cap(t.desc)}.` : `Former ${lcRole(titleOf(d, t, t.key, office))} (${place?.name}), from Wikidata.`,
       facts: [{ label: 'Wikidata', value: `https://www.wikidata.org/wiki/${qid}`, sourceId: 'wikidata', quality: 'community', retrievedAt }],
-      attrs: { wikidata: qid, nationality: place?.name, origin: 'wikidata' }, sources: ['wikidata'],
+      attrs: { wikidata: qid, origin: 'wikidata' }, sources: ['wikidata'],
     } as Entity);
     idFor.set(qid, id);
   }
+  // Terms of both offices at once (heldBoth): flagged on the link, so the government section says so too.
+  const spans = new Map<Term, Span>();
+  for (const office of OFFICES) for (const t of d[office]) if (t.start && (t.end || !isEnded(t, today))) spans.set(t, { office, who: t.qid, from: t.start, to: t.end, role: titleOf(d, t, t.key, office) });
+  const byCountry = new Map<string, Span[]>(); for (const [t, s] of spans) (byCountry.get(t.key) || byCountry.set(t.key, []).get(t.key)!).push(s);
   const rels: NewRel[] = []; let covered = 0;
   for (const { t, office } of ended) {
     const placeId = `country:${t.key}`; const pid = idFor.get(t.qid); if (!pid) continue;
@@ -138,22 +279,24 @@ export function historyLinks(d: LeaderData, retrievedAt: string, today = todayIs
     // A hand-checked record that has this person in office now covers Wikidata's earlier terms of
     // the same spell (Wikidata often starts a new statement at each re-election): not repeated.
     if (relsOfType(placeId, type, 'in').some((x) => !x.origin && x.from === pid && !x.validTo && (!x.validFrom || !t.start || x.validFrom.slice(0, 10) <= t.start))) { covered++; continue; }
-    rels.push({ from: pid, to: placeId, type, role: roleOf(d, t.key, office), validFrom: t.start, validTo: t.end, sourceId: 'wikidata', retrievedAt, ...termData(t, today) });
+    const s = spans.get(t); const both = !!s && heldBoth(s, byCountry.get(t.key) || [], titlesFor(d, t.key, otherOffice(office)), today);
+    const td = termData(t, today);
+    rels.push({ from: pid, to: placeId, type, role: titleOf(d, t, t.key, office), validFrom: t.start, validTo: t.end, sourceId: 'wikidata', retrievedAt, ...(both ? { data: { ...(td.data || {}), both: true } } : td) });
   }
   return { rels, people: toCreate.size, ended: ended.length, covered };
 }
 
 // ───────────────────────── Departures ─────────────────────────
 /** Who held each office at the last load: every open statement, the one shown first. */
-export interface OpenHolder { qid: string; name: string; start?: string; best: boolean; acting?: string }
+export interface OpenHolder { qid: string; name: string; start?: string; best: boolean; acting?: string; title?: string }
 export type HolderState = Record<string, OpenHolder[]>;
-type HolderLike = { qid: string; name: string; start?: string; acting?: string };
+type HolderLike = { qid: string; name: string; start?: string; acting?: string; title?: string };
 export type CurrentMap = Map<string, { best: HolderLike; others: HolderLike[] }>;
 
 export function holderState(cur: Record<Office, CurrentMap>): HolderState {
   const s: HolderState = {};
   for (const office of OFFICES) for (const [key, h] of cur[office]) {
-    s[`${key}|${office}`] = [h.best, ...h.others].map((x, i) => ({ qid: x.qid, name: x.name, ...(x.start ? { start: x.start } : {}), best: i === 0, ...(x.acting ? { acting: x.acting } : {}) }));
+    s[`${key}|${office}`] = [h.best, ...h.others].map((x, i) => ({ qid: x.qid, name: x.name, ...(x.start ? { start: x.start } : {}), best: i === 0, ...(x.acting ? { acting: x.acting } : {}), ...(x.title ? { title: x.title } : {}) }));
   }
   return s;
 }
@@ -161,12 +304,14 @@ export function holderState(cur: Record<Office, CurrentMap>): HolderState {
 export interface Departure {
   /** Stable for one term: the same departure never becomes two changes. */ key: string;
   iso: string; office: Office; holder: OpenHolder; how: 'ended' | 'replaced';
-  end?: string; endPrecision?: DatePrecision; endUnknown?: boolean; endCause?: string; successor?: OpenHolder;
+  end?: string; endPrecision?: DatePrecision; endUnknown?: boolean; endCause?: string; successor?: OpenHolder; title?: string;
 }
-/** Holders who were in office at the last load and are not now. A term that gained an end date is a
- *  departure when its holder was the one shown, or when it ended within `recentDays` (so a clean-up
- *  that dates a century-old term announces nothing). A statement that disappeared is a departure only
- *  when the holder was the one shown and someone else is in office now. */
+/** Holders who were in office at the last load and are not now. Only news counts: a term that gained
+ *  an end date within the last `recentDays` (a clean-up that dates an old term announces nothing, even
+ *  for the holder shown until then: Zambia's head of government was listed without dates five years
+ *  after the term ended), or one Wikidata says ended without a date, for the holder shown. A statement
+ *  that disappeared is a departure when the holder was the one shown and someone else took office
+ *  within `recentDays` (or on a date Wikidata does not give). */
 export function findDepartures(prev: HolderState, next: HolderState, terms: Pick<LeaderData, 'hos' | 'hog'>, today = todayIso(), recentDays = 120): Departure[] {
   const out: Departure[] = [];
   for (const [k, list] of Object.entries(prev)) {
@@ -180,11 +325,12 @@ export function findDepartures(prev: HolderState, next: HolderState, terms: Pick
       const ended = terms[office].filter((t) => t.key === iso && t.qid === p.qid && isEnded(t, today));
       const term = ended.find((t) => (t.start || '') === (p.start || '')) || [...ended].sort((a, b) => (b.end || '').localeCompare(a.end || ''))[0];
       const succ = successor && successor.qid !== p.qid ? successor : undefined;
+      const recent = (d?: string) => (daysBetween(d, today) ?? Infinity) <= recentDays;
+      const title = term?.title || p.title;
       if (term) {
-        const recent = !!term.end && (daysBetween(term.end, today) ?? Infinity) <= recentDays;
-        if (!p.best && !recent) continue;
-        out.push({ key, iso, office, holder: p, how: 'ended', ...(term.end ? { end: term.end, endPrecision: term.endPrecision } : { endUnknown: true }), ...(term.endCause ? { endCause: term.endCause } : {}), ...(succ ? { successor: succ } : {}) });
-      } else if (p.best && succ) out.push({ key, iso, office, holder: p, how: 'replaced', successor: succ });
+        if (term.end ? !recent(term.end) : !p.best) continue;
+        out.push({ key, iso, office, holder: p, how: 'ended', ...(term.end ? { end: term.end, endPrecision: term.endPrecision } : { endUnknown: true }), ...(term.endCause ? { endCause: term.endCause } : {}), ...(succ ? { successor: succ } : {}), ...(title ? { title } : {}) });
+      } else if (p.best && succ && (!succ.start || recent(succ.start))) out.push({ key, iso, office, holder: p, how: 'replaced', successor: succ, ...(title ? { title } : {}) });
     }
   }
   return out;
@@ -194,9 +340,9 @@ const STATE_KEY = 'leaders:open-holders';
 const personId = (qid: string) => { for (const e of entities.values()) if (e.attrs?.wikidata === qid && e.type === 'person') return e.id; return undefined; };
 const fmtDay = (d?: string, p?: DatePrecision) => preciseDate(d, p);
 
-export function departureChange(dep: Departure, d: Pick<LeaderData, 'offices'>): Change {
+export function departureChange(dep: Departure, d: Pick<LeaderData, 'offices' | 'titled'>): Change {
   const placeId = `country:${dep.iso}`; const place = getEntity(placeId);
-  const role = lcRole(roleOf(d, dep.iso, dep.office));
+  const role = lcRole(dep.title || titleOf(d, undefined, dep.iso, dep.office));
   const pid = personId(dep.holder.qid); const sid = dep.successor ? personId(dep.successor.qid) : undefined;
   const who = `${dep.holder.name}${dep.holder.acting ? ` (${dep.holder.acting})` : ''}`;
   const after = dep.successor ? `; ${dep.successor.name}${dep.successor.acting ? ` (${dep.successor.acting})` : ''} ${dep.successor.start ? `has held the office since ${fmtDay(dep.successor.start)}` : 'now holds the office'}` : '';
@@ -212,13 +358,15 @@ export function departureChange(dep: Departure, d: Pick<LeaderData, 'offices'>):
   };
 }
 
-/** A departed holder's profile no longer says they hold the office. */
-function retireFacts(dep: Departure, d: Pick<LeaderData, 'offices'>) {
+/** A departed holder's profile no longer says they hold the office (only the fact about that office). */
+function retireFacts(dep: Departure, d: Pick<LeaderData, 'offices' | 'titled'>) {
   const pid = personId(dep.holder.qid); const e = pid ? getEntity(pid) : undefined; if (!e?.facts) return;
-  const role = roleOf(d, dep.iso, dep.office);
   if (relsOfType(e.id, OFFICE_REL[dep.office], 'out').some((r) => r.to === `country:${dep.iso}` && !r.validTo)) return;
+  const names = new Set([dep.title, titleOf(d, undefined, dep.iso, dep.office), d.offices[dep.iso]?.[dep.office]].filter((x): x is string => !!x));
+  const role = (f: { sourceId: string; label: string; value: unknown }) => f.sourceId === 'wikidata' && f.label === 'Current role' && names.has(String(f.value));
+  if (!e.facts.some(role)) return;
   e.facts = e.facts.filter((f) => !(f.sourceId === 'wikidata' && f.label === 'In office since'))
-    .map((f) => (f.sourceId === 'wikidata' && f.label === 'Current role' && f.value === role ? { ...f, label: 'Last office', note: dep.end ? `Until ${dep.end}` : 'Ended; end date not recorded on Wikidata' } : f));
+    .map((f) => (role(f) ? { ...f, label: 'Last office', note: dep.end ? `Until ${dep.end}` : 'Ended; end date not recorded on Wikidata' } : f));
 }
 
 // ───────────────────────── The load's snapshot (for the pages) ─────────────────────────
@@ -231,7 +379,7 @@ export const leadersSnapshot = () => snap;
  *  answer) records no departures and keeps the last state. */
 export function recordDepartures(cur: Record<Office, CurrentMap>, d: LeaderData, meta: { fetchedAt: string; stale: boolean }, today = todayIso()) {
   const next = holderState(cur);
-  snap = { hos: d.hos, hog: d.hog, offices: d.offices, fetchedAt: meta.fetchedAt, stale: meta.stale, loadedAt: new Date().toISOString(), open: next };
+  snap = { hos: d.hos, hog: d.hog, offices: d.offices, titled: d.titled, fetchedAt: meta.fetchedAt, stale: meta.stale, loadedAt: new Date().toISOString(), open: next };
   const prev = kvGet<HolderState | null>(STATE_KEY, null);
   const count = (s: HolderState) => Object.values(s).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0);
   if (prev && count(next) < 0.8 * count(prev)) {
@@ -277,7 +425,7 @@ export interface HolderRow {
 }
 
 const byCountry = (terms: Term[]) => { const m = new Map<string, Term[]>(); for (const t of terms) (m.get(t.key) || m.set(t.key, []).get(t.key)!).push(t); return m; };
-function currentRows(today: string, terms: Pick<LeaderData, 'hos' | 'hog'>, only?: Entity) {
+function currentRows(today: string, terms: Pick<LeaderData, 'hos' | 'hog' | 'offices'>, only?: Entity) {
   const rows: HolderRow[] = [];
   const idx: Record<Office, Map<string, Term[]>> = { hos: byCountry(terms.hos), hog: byCountry(terms.hog) };
   for (const c of only ? [only] : listByType('country')) {
@@ -302,12 +450,16 @@ function currentRows(today: string, terms: Pick<LeaderData, 'hos' | 'hog'>, only
         });
       }
     }
-    // The same person as head of state and of government (a presidential system): one row.
+    // The same person as head of state and of government (a presidential system): one row. So is a
+    // holder whose office is also the other one's when nobody else holds that (heldBoth: Zambia's
+    // president, whose head-of-government statement is a leftover).
+    const titles = { hos: titlesFor(terms, c.iso3, 'hos'), hog: titlesFor(terms, c.iso3, 'hog') };
+    const alone = (r: HolderRow) => { const o = otherOffice(r.office as Office); return !per[o].length && titles[o].has(r.role.toLowerCase()); };
     for (const h of per.hos) {
       const i = per.hog.findIndex((g) => g.person.id === h.person.id);
-      if (i >= 0) { const g = per.hog.splice(i, 1)[0]; rows.push({ ...h, office: 'both', role: h.role === g.role ? h.role : `${h.role} · ${g.role}`, termEnds: h.termEnds || g.termEnds }); } else rows.push(h);
+      if (i >= 0) { const g = per.hog.splice(i, 1)[0]; rows.push({ ...h, office: 'both', role: h.role.toLowerCase() === g.role.toLowerCase() ? h.role : `${h.role} · ${g.role}`, termEnds: h.termEnds || g.termEnds }); } else rows.push(alone(h) ? { ...h, office: 'both' } : h);
     }
-    rows.push(...per.hog);
+    rows.push(...per.hog.map((g) => (alone(g) ? { ...g, office: 'both' as const } : g)));
   }
   return rows.sort((a, b) => (b.days ?? -1) - (a.days ?? -1) || a.country.name.localeCompare(b.country.name));
 }
@@ -349,8 +501,7 @@ const LOADING = 'Leaders are still loading from Wikidata. The list fills in a mi
 
 export function worldView(status: LoaderStatus, today = todayIso()) {
   if (!snap && (!status || status.ok)) return { error: LOADING };
-  const terms = snap || { hos: [], hog: [] };
-  const holders = currentRows(today, terms);
+  const holders = currentRows(today, snap || { hos: [], hog: [], offices: {} });
   return {
     ready: true, fetchedAt: snap?.fetchedAt, stale: !!snap?.stale, loadedAt: snap?.loadedAt, unavailable: status && !status.ok ? status.detail : undefined,
     holders, ending: termEndings(holders, today), sourceIds: SOURCES,
@@ -377,27 +528,36 @@ export function countryView(iso3: string, status: LoaderStatus, today = todayIso
       ...(r.data?.acting ? { acting: r.data.acting } : {}), ...(r.data?.endCause ? { endCause: r.data.endCause } : {}), ...(current && r.data?.termEnds ? { termEnds: r.data.termEnds } : {}),
       sourceId: r.sourceId || 'curated', live: !!r.origin, ...(r.note ? { note: r.note } : {}) });
   }
-  // One row for a term held as head of state and of government at once. Where Wikidata names the
-  // same office for both roles (a presidential system: "President of the United States"), a term
-  // recorded under either one is a term in both.
-  const sameOffice = !!snap?.offices[iso3]?.hos && snap.offices[iso3].hos === snap.offices[iso3].hog;
+  // One row for a term held as head of state and of government at once: the same person in both
+  // offices on the same dates, or a term whose title is also the other office's while nobody else held
+  // that office (heldBoth: US presidents, on Wikidata as heads of government only; not Turkey's prime
+  // ministers, whose office is now the president's, nor Iran's presidents beside the Supreme Leader).
   const near = (a?: string, b?: string) => a === b || (daysBetween(a, b) ?? 99) ** 2 <= 1;
   const merged: TermRow[] = [];
   for (const r of rows) {
-    if (sameOffice) r.office = 'both';
-    const twin = merged.find((m) => (sameOffice || (m.office !== r.office && m.office !== 'both')) && m.person.id === r.person.id && m.current === r.current && near(m.from, r.from) && near(m.to, r.to));
-    if (twin) { twin.office = 'both'; if (twin.role !== r.role) twin.role = `${twin.role} · ${r.role}`; } else merged.push(r);
+    const twin = merged.find((m) => m.office !== r.office && m.office !== 'both' && m.person.id === r.person.id && m.current === r.current && near(m.from, r.from) && near(m.to, r.to));
+    if (twin) { twin.office = 'both'; if (twin.role.toLowerCase() !== r.role.toLowerCase()) twin.role = `${twin.role} · ${r.role}`; } else merged.push(r);
   }
+  const d = snap || { hos: [], hog: [], offices: {} };
+  const spans: Span[] = merged.map((r) => ({ office: r.office, who: r.person.id, from: r.from, to: r.to, role: r.role }));
+  const titles = { hos: titlesFor(d, iso3, 'hos'), hog: titlesFor(d, iso3, 'hog') };
+  merged.forEach((r, i) => { if (r.office !== 'both' && heldBoth(spans[i], spans, titles[otherOffice(r.office)], today)) r.office = 'both'; });
   merged.sort((a, b) => Number(b.current) - Number(a.current) || (b.from || '').localeCompare(a.from || ''));
   // What Wikidata lists that is not a dated link: terms still open after a later holder took office,
-  // and terms that ended on a date it does not record.
+  // leftovers without dates (staleReason), terms that ended on a date it does not record, and
+  // successors listed ahead of taking office.
   const gaps: { office: Office; name: string; from?: string; fromPrecision?: DatePrecision; problem: string }[] = [];
   for (const office of OFFICES) {
     for (const h of snap?.open[`${iso3}|${office}`] || []) if (!h.best) gaps.push({ office, name: h.name, from: h.start, problem: h.start ? 'Listed as still in office, though a later holder is shown — the end date is probably missing on Wikidata' : 'Listed without start or end dates' });
-    for (const t of (snap?.[office] || []).filter((x) => x.key === iso3 && x.endUnknown)) gaps.push({ office, name: t.name, from: t.start, fromPrecision: t.startPrecision, problem: 'Ended; the end date is not recorded on Wikidata' });
+    for (const t of d[office].filter((x) => x.key === iso3)) {
+      if (t.endUnknown) { gaps.push({ office, name: t.name, from: t.start, fromPrecision: t.startPrecision, problem: 'Ended; the end date is not recorded on Wikidata' }); continue; }
+      if (isEnded(t, today)) continue;
+      if (t.start && t.start > today) { gaps.push({ office, name: t.name, from: t.start, fromPrecision: t.startPrecision, problem: `Listed as taking office on ${preciseDate(t.start, t.startPrecision)}; not counted as in office before then` }); continue; }
+      const why = staleReason(d, t, office, today); if (why) gaps.push({ office, name: t.name, problem: why });
+    }
   }
   const dated = merged.filter((r) => r.from).map((r) => r.from!).sort();
-  const holders = currentRows(today, snap || { hos: [], hog: [] }, c);
+  const holders = currentRows(today, d, c);
   return {
     country: { ...stub(c.id)!, iso3, independent: !!c.attrs?.independent }, govUrl: `/entity/${encodeURIComponent(c.id)}#government`,
     fetchedAt: snap?.fetchedAt, stale: !!snap?.stale, unavailable: status && !status.ok ? status.detail : undefined,

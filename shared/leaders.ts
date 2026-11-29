@@ -61,8 +61,9 @@ export function electionDecides(office = '', name = ''): { presidential: boolean
   const namesLegislature = /parliament|legislat|assembly|congress|chamber|house|diet|duma|majlis|national council|senate/.test(office.toLowerCase());
   const presidential = /presiden/.test(s) || (general && !namesLegislature);
   const lower = /parliament|legislat|general|national assembly|assembly|house of representatives|chamber of deputies|house of commons|congress|diet|duma|majlis|lok sabha|bundestag|sejm|storting|riksdag|folketing|eduskunta|knesset|althing|national council|jatiya|sabor|seimas|saeima|riigikogu|cortes|federal election|house of assembly/.test(s);
-  // A vote for an upper house alone (a senate, the House of Councillors) does not decide a government.
-  const upperOnly = /senate|house of councillors|upper house|house of lords|federal council|bundesrat/.test(s) && !/house of representatives|chamber of deputies|national assembly|parliament|general|congress/.test(s);
+  // A vote for an upper house alone (a senate, the House of Councillors) does not decide a government;
+  // one that also names a lower house does ("Sejm and Senate", "Senate and Congress of Deputies").
+  const upperOnly = /senate|house of councillors|upper house|house of lords|federal council|bundesrat/.test(s) && !lower;
   return { presidential, legislative: lower && !upperOnly };
 }
 
