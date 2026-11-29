@@ -65,7 +65,7 @@ fixed at the cause, and guarded by a check that fails without the fix.
 | FUND's description promised items the financials section does not show. | The words say what the section shows. |
 | TOP said it ranks stories by how many outlets carry them, but sorted them by time. | It ranks by the number of trusted outlets, newest first among equals, with a switch for newest first. |
 | The calendar said "not published" for results it does not read, and its "prev." figure was an unlabelled revision. | It says when the terminal does not read a result, and labels revised figures. |
-| The docs said 27 news feeds (there are 67) and about 45 futures (33). | The counts are corrected and checked against the code. |
+| The docs gave the wrong number of news feeds (27; there are 67) and of futures (about 45; there are 33). | The counts are corrected and checked against the code. |
 | Unknown API addresses answered "sign in" (401). | They answer "not found" (404). |
 | The hand-checked list of summits and meetings ended on 16 December 2026, and had December's European Council a day early. | The 2027 meetings the organisers have announced are in, each with its source, and the list warns before it runs out. |
 | Kalshi changed how it reports trading volume, so every Kalshi market looked empty and thin, and combined election odds were in effect Polymarket's alone. | Volume is read in Kalshi's new form, counted in contracts. |
