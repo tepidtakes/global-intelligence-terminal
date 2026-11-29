@@ -198,6 +198,7 @@ export function MapPage() {
                 {legend.note && <div className="tiny muted" style={{ marginTop: 4 }}>{legend.note}</div>}
                 {legend.stale && <div className="tiny" style={{ color: 'var(--warn)' }}>Provider unreachable — showing last cached copy.</div>}
                 <div style={{ marginTop: 4 }}>{[...new Set(legend.sourceIds || [])].slice(0, 2).map((s) => <div key={s}><SourceRef id={s} /></div>)}</div>
+                {new Set(legend.sourceIds || []).size > 2 && <div>{[...new Set(legend.sourceIds || [])].slice(2, 4).map((s) => <div key={s}><SourceRef id={s} /></div>)}</div>}
                 {cfg.overlayIgo && <div className="tiny" style={{ marginTop: 4 }}><span className="sw" style={{ border: `2px dashed ${pal.overlay}`, background: 'transparent' }} />Outline: {cfg.overlayIgo.replace('igo:', '').toUpperCase()} members</div>}
               </>
             )}

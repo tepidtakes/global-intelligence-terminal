@@ -30,6 +30,7 @@ export function StepBadge({ step, color }: { step?: { key: string; label: string
 /** Whether a government's copy is current, and if not why: shown next to its advice. */
 export function GovFreshness({ g }: { g: any }) {
   if (!g.enabled) return null;
+  if (!g.fetchedAt && g.loading) return <span>{g.short}: still loading</span>;
   if (!g.fetchedAt) return <span className="err">{g.short}: not loaded{g.error ? ` — ${g.error}` : ''}</span>;
   return (
     <span className={g.stale ? 'warnText' : undefined}>
@@ -64,6 +65,8 @@ export function TravelSection({ id, name }: { id: string; name: string }) {
 function Body({ d, name, color }: { d: any; name: string; color: (k: string) => string }) {
   const v = d.view; const govs: any[] = d.governments.filter((g: any) => g.enabled); const off: any[] = d.governments.filter((g: any) => !g.enabled);
   const shortOf = (id: string) => d.governments.find((g: any) => g.id === id)?.short || id;
+  /** Governments whose list the terminal has not read (still loading, or never answered): "none lists it" would be untrue. */
+  const unread = govs.filter((g: any) => !g.fetchedAt);
   return (
     <>
       {v ? (
@@ -72,7 +75,9 @@ function Body({ d, name, color }: { d: any; name: string; color: (k: string) => 
           {v.highestAny && v.highestAny.tier > v.highest.tier && <> · for parts of it: <StepBadge step={v.highestAny} color={color} /> <span className="muted">({v.highestAny.govs.map(shortOf).join(', ')})</span></>}
           <div className="tiny muted">The steps are the terminal’s grouping of each government’s wording, not a common scale.</div>
         </div>
-      ) : <div className="small" style={{ marginBottom: 8 }}>None of the governments the terminal reads lists travel advice for {name}.</div>}
+      ) : <div className="small" style={{ marginBottom: 8 }}>{unread.length
+        ? `No advice for ${name} can be shown yet: ${unread.map((g: any) => g.name).join(' and ')} ${unread.length > 1 ? 'have' : 'has'} not been read${unread.length < govs.length ? ', and the others list none' : ''}.`
+        : `None of the governments the terminal reads lists travel advice for ${name}.`}</div>}
       <table className="data stackOnPhone travelTable">
         <thead><tr><th>Government</th><th>Advice, in its own words</th><th>Parts of the country</th><th>Last updated</th></tr></thead>
         <tbody>{govs.map((g) => {
@@ -91,7 +96,7 @@ function Body({ d, name, color }: { d: any; name: string; color: (k: string) => 
                 </> : <span className="tnot">none stated</span>}</td>
                 <td data-label="Last updated"><span className="num">{fmtDate(a.updated)}</span>{a.updateNote && <div className="tiny muted">{clip(a.updateNote, 180)}</div>}
                   <div className="tiny"><a href={a.url} target="_blank" rel="noreferrer">Full advice on the {g.short === 'Germany' ? 'Office’s' : 'government’s'} site ↗</a></div></td>
-              </> : <td colSpan={3} data-label="Advice" className="tnot">{OWN[g.id as Gov] === d.iso3 ? `${g.office} does not advise on travel to its own country.` : !g.ok && !g.fetchedAt ? `Not loaded: ${g.error || 'the list could not be read'}.` : `${g.name} lists no travel advice for ${name}.`}</td>}
+              </> : <td colSpan={3} data-label="Advice" className="tnot">{OWN[g.id as Gov] === d.iso3 ? `${g.office} does not advise on travel to its own country.` : !g.ok && !g.fetchedAt ? (g.loading ? 'Still loading: the first read of this government’s advice takes about a minute.' :`Not loaded: ${g.error || 'the list could not be read'}.`) : `${g.name} lists no travel advice for ${name}.`}</td>}
             </tr>
           );
         })}</tbody>

@@ -57,7 +57,7 @@ ok(usRaw.find((e: any) => e.Title.startsWith('China')).Category[0] === 'CH' && u
 ok(usA('AUT')?.tier === 1 && usA('AUS')?.tier === 1 && usA('DEU') && usA('BHR')?.tier === 3 && usA('GBR') && usA('DNK') && !usA('ASM') && !usA('GMB') && !usA('BIH'), 'AU is Austria, AS Australia, GM Germany, BA Bahrain, UK the United Kingdom, DA Denmark');
 ok(usA('UNK')?.words === 'Level 2: Exercise Increased Caution' && usA('UNK')?.url.endsWith('destination.xks.html'), 'Kosovo’s own code (xks) is the terminal’s Kosovo (UNK)');
 const pse = usA('PSE');
-ok(pse?.tier === 3 && pse.parts?.tier === 4 && /Gaza: Level 4: Do Not Travel/.test(pse.parts.words) && /\(The West Bank\)/.test(pse.words) && pse.code === 'Gaza:4|The West Bank:3', 'Gaza and the West Bank: one country, the lower level for all of it and the higher one for its part', pse);
+ok(pse?.tier === 3 && pse.parts?.tier === 4 && /Gaza: Level 4: Do Not Travel/.test(pse.parts.words) && /\(The West Bank\)/.test(pse.words) && pse.code === 'xgz:4|xwb:3', 'Gaza and the West Bank: one country, the lower level for all of it and the higher one for its part; the code is the advisories’ address codes, so a retitled advisory is not a change', pse);
 ok(us.advice.get('TON')?.url.endsWith('destination.ton.html') && usRaw.filter((e: any) => e.Title.startsWith('Tonga')).length === 2, 'an old copy of Tonga’s advisory at another address gives way to the current one');
 ok(us.unmatched.includes('French West Indies') && us.unread === 0, 'a group page with no country code (French West Indies) is reported as not matched, not guessed', us.unmatched);
 const mli = usA('MLI');
@@ -70,6 +70,11 @@ ok(usA('MEX')?.parts && !usA('MEX').parts.tier && /^Some areas have increased ri
 ok(usA('THA')?.tier === 1 && usA('THA').parts?.tier === 2 && usA('THA').parts.areas.length === 2, 'Level 1 with increased caution near a border: parts at level 2', usA('THA')?.parts);
 ok(/^Some areas have specific risks\./.test(usA('CHN')?.parts?.words || ''), 'China’s variant (“Some areas have specific risks.”) is quoted as written', usA('CHN')?.parts);
 ok(usA('UNK')?.parts?.tier === 3 && !usA('DNK')?.parts, 'Kosovo: reconsider travel to the north; Denmark: no parts');
+// Kuwait (real text): "Do not travel to areas that are “off the beaten path.”" is a bullet about landmines, with no reason
+// and no list of places, and the advisory has no "Some areas" sentence: no level for parts may be made up from it.
+ok(usA('KWT')?.tier === 3 && !usA('KWT').parts, 'Kuwait: a landmine bullet (“Do not travel to areas that are off the beaten path”) is not a Level 4 for part of the country', usA('KWT')?.parts);
+ok(usA('MRT')?.tier === 3 && usA('MRT').parts?.tier === 4 && /^Do Not Travel to areas marked off-limits by the Mauritanian military\./.test(usA('MRT').parts.areas?.[0]?.words || ''), 'Mauritania: “Do Not Travel to areas marked off-limits … due to security risks” is a Level 4 for parts, in its words', usA('MRT')?.parts);
+ok(T.lightUs([{ Title: 'X - Level 1: Exercise Normal Precautions', Link: '', Summary: '<p>Do not travel to:</p><p>The border area.</p><p>Reconsider travel to the capital due to crime.</p><p>Do not travel to places that are remote.</p>' }])[0].areaLines.join(' | ') === 'Do not travel to: The border area. | Reconsider travel to the capital due to crime.', 'an area line counts when it heads a list of places or names its reason; a bare “Do not travel to places that are remote” does not', T.lightUs([{ Title: 'X - Level 1: Exercise Normal Precautions', Link: '', Summary: '<p>Do not travel to:</p><p>The border area.</p><p>Reconsider travel to the capital due to crime.</p><p>Do not travel to places that are remote.</p>' }])[0].areaLines);
 const bad = T.parseUs(T.lightUs([...usRaw, null, 'x', { Title: 'Nowhere - no level', Link: '' }, { Title: 'Atlantis - Level 5: Unknown', Link: 'https://x/destination.atl.html' }]));
 ok(bad.unread === 2 && bad.advice.size === us.advice.size, 'malformed entries are skipped and counted, not guessed (no level, level 5, not an object)', bad.unread);
 ok(throws(() => T.lightUs({ not: 'a list' })) && throws(() => T.lightUs(null)), 'an answer that is not a list fails loudly (the last good copy stays in use)');
@@ -87,6 +92,7 @@ ok(caA('ISR') && caA('PSE')?.words.startsWith('Avoid non-essential travel') && /
 ok(caA('PRT')?.code === '0' && caA('ESP') && !ca.unmatched.length && ![...ca.advice.values()].some((a: any) => /Azores|Canary/.test(a.words)), 'the Azores (PT-20) and the Canary Islands (IC) are regions of Portugal and Spain, not countries');
 ok(ca.unread === 1, 'a record with an advisory state outside 0–3 is skipped and counted', ca.unread);
 ok(throws(() => T.lightCa({ metadata: {} })), 'an answer without its data object fails loudly');
+ok(T.lightCa(caRaw).generated === '2026-11-27T21:00:18.000Z' && T.lightCa({ data: {} }).generated === undefined, 'when Canada generated its file: read from its timestamp (its date text has no time zone)', T.lightCa(caRaw).generated);
 
 console.log('United Kingdom: alert statuses, the index and its diff');
 const ukIdx = T.lightUkIndex(FX('uk-index.json'));
@@ -103,6 +109,8 @@ const odd = T.ukAdviceOf({ ...T.lightUkDoc(FX('uk-docs/france.json')), statuses:
 ok(odd.code === 'none' && odd.tier === 1, 'an alert status the terminal does not know is left out rather than guessed');
 ok(throws(() => T.lightUkDoc({ details: { country: { slug: 'x' } } })) && T.lightUkIndex({ links: { children: [{ details: { country: { slug: 'Bad Slug!' } } }] } }).length === 0, 'a document without an alert status fails; an index entry with a malformed address is dropped');
 ok(T.ukToRead(ukIdx, {}).length === 10 && T.ukToRead(ukIdx, docs).length === 0, 'nothing stored: every country is read; all stored and unchanged: none');
+{ const raw = FX('uk-index.json'); raw.links.children[0] = { ...raw.links.children[0], withdrawn: true };
+  ok(T.lightUkIndex(raw).length === 9 && !T.lightUkIndex(raw).some((c: any) => c.slug === raw.links.children[0].details.country.slug), 'a page GOV.UK marks withdrawn is left out of the index'); }
 const ukIdx2 = T.lightUkIndex(FX('uk-index-run2.json'));
 ok(JSON.stringify(T.ukToRead(ukIdx2, docs)) === '["colombia"]', 'the next index: only the country whose update time changed is read again', T.ukToRead(ukIdx2, docs));
 
@@ -142,7 +150,10 @@ seed(T.CACHE_KEYS.UK, ukIdx, minuteAgo);
 seed(T.CACHE_KEYS.DE, T.lightDe(FX('de-travelwarning.json')), minuteAgo);
 for (const c of ukIdx) served.set(T.ukDocUrl(c.slug), FX(`uk-docs/${c.slug}.json`));
 calls.length = 0;
-await T.refreshTravelAdvice();
+const run1 = T.refreshTravelAdvice();
+const during = T.govStatus();
+await run1;
+ok(during.every((g: any) => g.loading === true && !g.ok) && T.govStatus().every((g: any) => !g.loading), 'during the first run, governments not read yet are “loading”, not failed; after it, none is', during.map((g: any) => [g.id, g.loading]));
 const docCalls = (list: string[]) => list.filter((u) => u.startsWith(`${T.UK_INDEX_URL}/`));
 ok(T.travelReady() && docCalls(calls).length === 10 && calls.length === 10, 'lists from the cache; the UK documents are read once each (10 of 10)', calls.length);
 const st1 = Object.fromEntries(T.govStatus().map((g: any) => [g.id, g]));
@@ -203,16 +214,17 @@ ok(JSON.stringify(keys) === JSON.stringify(['travel:CA:MLI:2:2026-11-28', 'trave
 const usCol = ch['travel:US:COL:4:2026-11-30'];
 ok(usCol?.kind === 'travel' && usCol.importance === 8 && JSON.stringify(usCol.entityIds) === '["country:COL"]' && usCol.sourceId === 'us-travel-advisories' && usCol.quality === 'official' && /destination\.col\.html$/.test(usCol.url), 'US raises Colombia to Level 4: importance 8, about the country, from its source', usCol);
 ok(/^United States raised its travel advice for Colombia: now “Level 4: Do Not Travel” \(was “Level 3: Reconsider Travel; Some areas: Level 4: Do Not Travel”\)$/.test(usCol?.title || '') && /levels are not comparable across governments/.test(usCol?.detail || ''), 'the title says who, which way, now and before, in the government’s words', usCol?.title);
-ok(ch['travel:US:DNK:1:2026-11-30']?.importance === 4 && /lowered/.test(ch['travel:US:DNK:1:2026-11-30'].title), 'US lowers Denmark to Level 1: importance 4');
+ok(ch['travel:US:DNK:1:2026-11-30']?.importance === 5 && /lowered/.test(ch['travel:US:DNK:1:2026-11-30'].title), 'US lowers Denmark to Level 1: importance 5, the lowest a travel change gets');
 ok(!keys.some((k) => k.includes(':MEX:')), 'Mexico re-dated at the same level: no change');
 ok(ch['travel:CA:MLI:2:2026-11-28']?.importance === 7 && /Canada lowered its travel advice for Mali: now “Avoid non-essential travel” \(was “Avoid all travel”\)/.test(ch['travel:CA:MLI:2:2026-11-28'].title), 'Canada lowers Mali to “Avoid non-essential travel”: importance 7', ch['travel:CA:MLI:2:2026-11-28']?.title);
 ok(ch['travel:CA:THA:1:2026-11-28']?.importance === 5 && /lowered/.test(ch['travel:CA:THA:1:2026-11-28'].title), 'Canada drops its regional advisories for Thailand: a lowering, importance 5');
 ok(ch['travel:UK:COL:avoid_all_but_essential_travel_to_parts+avoid_all_travel_to_parts:2026-11-29']?.importance === 6 && /raised/.test(ch['travel:UK:COL:avoid_all_but_essential_travel_to_parts+avoid_all_travel_to_parts:2026-11-29'].title), 'the UK adds “against all travel to parts”: raised, importance 6');
-ok(ch['travel:DE:COL:none:2026-11-29']?.importance === 4 && /Germany lowered/.test(ch['travel:DE:COL:none:2026-11-29'].title), 'Germany lifts its partial travel warning for Colombia: lowered, importance 4');
-// An alert rule on Colombia with the default minimum importance (5) hears the raises, not the lifted warning.
+ok(ch['travel:DE:COL:none:2026-11-29']?.importance === 5 && /Germany lowered/.test(ch['travel:DE:COL:none:2026-11-29'].title), 'Germany lifts its partial travel warning for Colombia: lowered, importance 5');
+ok(recent().every((c: any) => c.importance >= 5), 'no travel change is below importance 5', recent().map((c: any) => c.importance));
+// An alert rule on Colombia with the default minimum importance (5) hears every raise and every lowering for it, and nothing about Mali.
 const rule = { id: 'r-travel', userId: 'u1', name: 'Colombia', enabled: true, createdAt: '', updatedAt: '', config: { entities: ['country:COL'] } };
-ok(A.matches(rule, usCol) && A.matches(rule, ch['travel:UK:COL:avoid_all_but_essential_travel_to_parts+avoid_all_travel_to_parts:2026-11-29']) && !A.matches(rule, ch['travel:DE:COL:none:2026-11-29']) && !A.matches(rule, ch['travel:CA:MLI:2:2026-11-28']), 'a reader who follows Colombia is alerted to its raises (default importance 5 and up), not to Mali');
-ok(A.matches({ ...rule, id: 'r2', config: { entities: ['country:COL'], kinds: ['travel'], minImportance: 4 } }, ch['travel:DE:COL:none:2026-11-29']), 'a rule for travel advice changes at importance 4 hears the lowering too');
+ok(A.matches(rule, usCol) && A.matches(rule, ch['travel:UK:COL:avoid_all_but_essential_travel_to_parts+avoid_all_travel_to_parts:2026-11-29']) && A.matches(rule, ch['travel:DE:COL:none:2026-11-29']) && !A.matches(rule, ch['travel:CA:MLI:2:2026-11-28']), 'a reader who follows Colombia (default rule, importance 5 and up) is alerted when a government raises or lowers its advice, and not about Mali');
+ok(A.matches({ ...rule, id: 'r2', config: { entities: ['country:COL'], kinds: ['travel'], minImportance: 6 } }, ch['travel:UK:COL:avoid_all_but_essential_travel_to_parts+avoid_all_travel_to_parts:2026-11-29']) && !A.matches({ ...rule, id: 'r2', config: { entities: ['country:COL'], kinds: ['travel'], minImportance: 6 } }, ch['travel:DE:COL:none:2026-11-29']) && !A.matches({ ...rule, id: 'r3', config: { entities: ['country:COL'], kinds: ['news'] } }, usCol), 'a stricter rule (6 and up) hears only the stronger advice; a rule for other kinds hears none of it');
 const seen = T.observedChanges();
 ok(seen.length === 6 && seen.find((c: any) => c.key === 'travel:US:COL:4:2026-11-30')?.dir === 'raised' && seen.find((c: any) => c.gov === 'CA' && c.iso3 === 'MLI')?.dir === 'lowered', 'the history keeps what was seen, with the direction', seen.length);
 const layCh2 = await R.registeredLayer('travel:changes', {});
@@ -224,6 +236,17 @@ calls.length = 0;
 await T.refreshTravelAdvice();
 ok(recent().length === 6 && calls.length === 0, 'fresh copies are not fetched again, and nothing is recorded twice', { changes: recent().length, calls: calls.length });
 ok(Ch.emitNew('travel', [usCol]).recorded === 0, 'the same key is never recorded twice');
+
+console.log('Run 4: a country listed for the first time, and one no longer listed');
+// Synthetic edit of run 2's US list in its exact schema: Denmark's advisory gone, one for Greenland added.
+await settle();
+const usRun4 = FX('us-advisories-run2.json').filter((e: any) => !e.Link.endsWith('destination.dnk.html'));
+usRun4.push({ ...FX('us-advisories-run2.json').find((e: any) => e.Link.endsWith('destination.dnk.html')), Title: 'Greenland - Level 2: Exercise Increased Caution', Category: ['GL'],
+  Link: 'https://travel.state.gov/content/tsg_aem/us/en/home/international-travel/travel-advisories/destination.grl.html', id: 'https://travel.state.gov/content/tsg_aem/us/en/home/international-travel/travel-advisories/destination.grl.html' });
+Cache._test.forget(T.CACHE_KEYS.US); seed(T.CACHE_KEYS.US, T.lightUs(FX('us-advisories-run2.json')), sevenHoursAgo); served.set(T.US_URL, usRun4);
+const before4 = recent().length;
+await T.refreshTravelAdvice();
+ok(T.viewOf('GRL')?.advice.US?.words === 'Level 2: Exercise Increased Caution' && !T.viewOf('DNK')?.advice.US && T.viewOf('DNK')?.advice.CA && recent().length === before4 && T.observedChanges().length === 6, 'a country listed for the first time is a baseline, not a change; one no longer listed is dropped quietly (the other governments’ advice stays)', { changes: recent().length - before4 });
 
 // ───────────────────────── Staleness ─────────────────────────
 console.log('Staleness');
@@ -251,6 +274,12 @@ ok(!T.viewOf('MLI')?.advice.DE && !T.observedChanges().some((c: any) => c.gov ==
 const layOff = await R.registeredLayer('travel', {});
 ok(!layOff.sourceIds.includes('de-aa-travel-warnings') && !/Germany/.test(layOff.note), 'off: the layer neither uses nor names it');
 process.env.TRAVEL_ADVICE_GERMANY = '1';
+// Switched on again later: its last advice (run 2: Colombia's partial warning lifted) was forgotten while it was off, so the
+// first file read now (run 1's: the partial warning in place) is a new baseline, not a "raised" change made while nobody read it.
+served.set(T.DE_URL, FX('de-travelwarning.json')); Cache.retryFailedNow('advice-de');
+const before = recent().length;
+await T.refreshTravelAdvice();
+ok(T.govStatus().find((g: any) => g.id === 'DE')?.ok && T.viewOf('COL')?.advice.DE?.parts && recent().length === before && !T.observedChanges().some((c: any) => c.gov === 'DE' && c.iso3 === 'COL' && c.dir === 'raised'), 'switched on again: read afresh as a baseline, with no change reported for the time it was off', recent().length - before);
 
 // ───────────────────────── Registry, sources, function ─────────────────────────
 console.log('Function, sources and registry');
@@ -265,6 +294,9 @@ ok('error' in F.commandUrl(W, [{ id: 'company:apple', type: 'company', name: 'Ap
 const src = (id: string) => C.SOURCES.find((s: any) => s.id === id);
 ok(src('us-travel-advisories')?.license === 'Public domain (U.S. Government work)' && src('ca-travel-advice')?.license === 'Open Government Licence – Canada' && /Open Government Licence v3\.0/.test(src('uk-fcdo-travel-advice')?.license || '') && /confirms the terms/.test(src('de-aa-travel-warnings')?.license || ''), 'each government’s source is registered with its licence or terms');
 ok(Ch.CHANGE_KINDS.travel?.label === 'Travel advice changes' && Cache.providerName('advice-us')?.sourceId === 'us-travel-advisories' && Cache.providerName('advice-uk')?.label && Cache.providerName('advice-de')?.label, 'the change kind and the Data page names are registered');
+
+const ds = fs.readFileSync(path.resolve('DATA_SOURCES.md'), 'utf8');
+ok(ds.indexOf('\n## Travel advice\n') > 0 && ds.indexOf('\n## Travel advice\n') < ds.indexOf('\n## How the live updating works\n') && /\n## How the live updating works\n\n```/.test(ds), 'DATA_SOURCES.md: the travel advice section comes before “How the live updating works”, which keeps its diagram');
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll travel advice checks passed');
 process.exit(failures ? 1 : 0);

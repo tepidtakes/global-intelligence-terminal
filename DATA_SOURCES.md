@@ -280,7 +280,6 @@ Bank "latest available" map layers leave out countries whose latest figure is mo
 years old. Central-government debt (World Bank) and general-government debt (IMF) are labelled
 as such — they measure different things and are no longer both called "Govt debt".
 
-## How the live updating works
 ## Travel advice
 
 What the US State Department, Global Affairs Canada and the UK Foreign, Commonwealth & Development
@@ -290,7 +289,9 @@ advice is shown in its own words and on its own scale, with its own date: the la
 its advice for that country, which is often a small edit rather than a change of level. Where a
 government advises more strongly for some regions than for the whole country, the country is marked
 **parts of the country** (Canada's regional-advisory flag, without levels; the UK's alert statuses
-for parts; the levels the US states for some areas, read from the text of its advisory).
+for parts; the levels the US states for some areas, read from the text of its advisory: only a
+sentence that names its reason, "Do Not Travel to … due to …", or heads a list of places counts, and
+where the advisory only says "Some areas have increased risk" that sentence is quoted with no level).
 
 The levels are **never merged into one number**. The map and the WARN page show the *highest of the
 governments' advice* in four steps that group their wording (US Level 4, Canada's "Avoid all
@@ -303,8 +304,9 @@ every country's last update) and fetches a country's document only when its upda
 all of them once on the first run, then a handful a day. When a government's level for a country
 changes between two checks, the change enters the alerts feed (kind *Travel advice changes*;
 importance 8 against all travel, 7 reconsider or only essential travel, 6 against all travel to
-parts, 5 increased caution or regional advice, 4 otherwise). The first check is a silent baseline,
-so the terminal only knows of changes from the day it started watching.
+parts, 5 for anything lower, so an alert rule at the default threshold hears every raise and every
+lowering). The first check is a silent baseline, so the terminal only knows of changes from the day
+it started watching.
 
 Germany's Federal Foreign Office answers without a key, but its open-data terms ask each user to
 write to it (www.diplo.de/kontakt), say where the data is shown and confirm that they accept the
@@ -314,6 +316,7 @@ with a gloss, linked to its full advice. Gaps: a government does not advise on i
 US "French West Indies" page is not matched to a country (its islands have their own advisories);
 Canada's open data does not give its regional levels.
 
+## How the live updating works
 
 ```
   You open a page or map layer

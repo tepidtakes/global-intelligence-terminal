@@ -56,13 +56,13 @@ export function TravelPage() {
 
       <Card title="The governments and their levels">
         <table className="data stackOnPhone travelTable">
-          <thead><tr><th>Government</th><th>How it grades its advice</th><th className="r">Countries</th><th>Copy</th></tr></thead>
+          <thead><tr><th>Government</th><th>How it grades its advice</th><th className="r">Countries</th><th>Last read by the terminal</th></tr></thead>
           <tbody>{data.governments.map((g: any) => (
             <tr key={g.id}>
               <td data-label="Government"><strong><span aria-hidden>{g.flag}</span> {g.name}</strong><div className="tiny muted">{g.office}</div><div className="tiny"><a href={g.home} target="_blank" rel="noreferrer">Its travel advice ↗</a></div></td>
               <td data-label="How it grades its advice" className="small">{g.scale}</td>
               <td data-label="Countries" className="r num">{g.enabled ? (g.count ? g.count.toLocaleString() : '—') : 'off'}</td>
-              <td data-label="Copy" className="small">{g.enabled ? <GovFreshness g={g} /> : <span className="muted">{g.why}</span>}
+              <td data-label="Last read by the terminal" className="small">{g.enabled ? <GovFreshness g={g} /> : <span className="muted">{g.why}</span>}
                 {g.enabled && g.id === 'UK' && g.wanted != null && <div className="tiny muted">{g.wanted ? `Last check: ${g.read} of ${g.wanted} countries whose advice changed were read again${g.failed?.length ? `; ${g.failed.length} could not be read and keep their last copy` : ''}` : 'Last check: no country’s advice had changed, so none was read again'}</div>}
                 {g.enabled && g.unmatched?.length > 0 && <div className="tiny muted">Not matched to a country: {g.unmatched.join(', ')}</div>}</td>
             </tr>
@@ -86,7 +86,8 @@ export function TravelPage() {
           <div className="seg" role="group" aria-label="Show">{SHOW.map(([k, l]) => <button key={k} className={show === k ? 'on' : ''} aria-pressed={show === k} onClick={() => setShow(k)}>{l}{k !== 'any' && counts[k] ? ` (${counts[k]})` : ''}</button>)}</div>
           <div className="seg" role="group" aria-label="Sort">{SORTS.map(([k, l]) => <button key={k} className={sort === k ? 'on' : ''} aria-pressed={sort === k} onClick={() => setSort(k)}>{l}</button>)}</div>
         </div>
-        {!rows.length ? <Unavailable>No country matches.</Unavailable> : (
+        {!(data.countries || []).length ? <Unavailable>No government’s advice could be read yet. {govs.filter((g) => !g.fetchedAt).map((g) => `${g.name}: ${g.loading ? 'still loading' : g.error || 'not read'}.`).join(' ')}</Unavailable>
+          : !rows.length ? <Unavailable>No country matches.</Unavailable> : (
           <table className="data stackOnPhone travelTable">
             <thead><tr><th>Country</th><th>Highest (terminal’s step)</th>{govs.map((g) => <th key={g.id}>{g.name}</th>)}<th>Latest update</th></tr></thead>
             <tbody>{shown.map((c: any) => (
@@ -124,7 +125,7 @@ function GovCell({ g, c }: { g: any; c: any }) {
   return (
     <td data-label={g.name} className="tcell">
       <div className="w"><a href={a.url} target="_blank" rel="noreferrer" title={`${g.office}: full advice`} lang={de ? 'de' : undefined}>{de ? de[1] : a.words}</a>{de && <span className="tiny muted"> ({de[2]})</span>}</div>
-      {a.parts && <div className="tparts">◐ {clip(a.parts.words, 120)}</div>}
+      {a.parts && <div className="tparts"><span aria-hidden>◐</span> {clip(a.parts.words, 120)}</div>}
       <div className="tiny muted num">{fmtDate(a.updated)}</div>
     </td>
   );

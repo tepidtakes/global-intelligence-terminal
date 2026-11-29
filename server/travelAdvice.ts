@@ -134,10 +134,20 @@ const AREA_RE = /^(?:level\s*[1-4]\s*:?\s*)?(do not travel to|reconsider travel 
 const areaLevel = (line: string): Tier | undefined => { const m = AREA_RE.exec(line); if (!m) return undefined; const p = m[1].toLowerCase(); return p.startsWith('do not') ? 4 : p.startsWith('reconsider') ? 3 : 2; };
 /** The State Department's sentence for advisories with a higher level in some areas. */
 const SOME_AREAS = /\bsome areas have (?:an )?(?:increased|higher|specific)(?: crime)? risks?\b\.?/i;
+/** The State Department gives an area its level with a reason ("… due to crime", "for any reason") or as a
+ *  heading over the places ("Do Not Travel to:"). A sentence with neither is advice inside a section, not a
+ *  level for an area: Kuwait's landmine bullet "Do not travel to areas that are “off the beaten path.”" is not
+ *  a Level 4 for part of Kuwait. */
+const DESIGNATES = /\b(?:due to|because of|for any reason)\b/i;
 /** Lines that give a level for some areas. A heading ("Do Not Travel to:") takes the line after it. */
 function areaLinesOf(text: string) {
   const lines = text.split('\n'); const out: string[] = [];
-  lines.forEach((l, i) => { if (areaLevel(l)) out.push(clip(/:$/.test(l) && lines[i + 1] && !areaLevel(lines[i + 1]) ? `${l} ${lines[i + 1]}` : l, 220)); });
+  lines.forEach((l, i) => {
+    if (!areaLevel(l)) return;
+    const heading = /:$/.test(l) && !!lines[i + 1] && !areaLevel(lines[i + 1]);
+    const line = heading ? `${l} ${lines[i + 1]}` : l;
+    if (heading || DESIGNATES.test(line)) out.push(clip(line, 220));
+  });
   return out.slice(0, 12);
 }
 /** What the cache keeps of the US answer: the fields the terminal reads, and of each advisory's
@@ -159,7 +169,7 @@ export const usDate = (v: string) => isoUtc(v)?.slice(0, 10);
 export interface ParsedGov { advice: Map<string, Advice>; unmatched: string[]; unread: number }
 export function parseUs(list: UsLight[]): ParsedGov {
   const unmatched: string[] = []; let unread = 0;
-  type One = { iso3: string; bySlug: boolean; name: string; level: Tier; words: string; e: UsLight };
+  type One = { iso3: string; bySlug: boolean; slug?: string; name: string; level: Tier; words: string; e: UsLight };
   const ones: One[] = [];
   for (const e of list) {
     const m = US_TITLE.exec(e.title);
@@ -170,7 +180,7 @@ export function parseUs(list: UsLight[]): ParsedGov {
     const viaSlug = slug ? (US_SLUG[slug] || (byIso3.has(slug) ? slug : undefined)) : undefined;
     const iso3 = viaSlug || nameIso3(name);
     if (!iso3) { unmatched.push(name || e.title); continue; }
-    ones.push({ iso3, bySlug: !!viaSlug, name, level, words: `Level ${level}: ${m[3].trim()}`, e });
+    ones.push({ iso3, bySlug: !!viaSlug, slug: slug?.toLowerCase(), name, level, words: `Level ${level}: ${m[3].trim()}`, e });
   }
   const groups = new Map<string, One[]>();
   for (const o of ones) (groups.get(o.iso3) || groups.set(o.iso3, []).get(o.iso3)!).push(o);
@@ -180,7 +190,8 @@ export function parseUs(list: UsLight[]): ParsedGov {
     const g = g0.some((o) => o.bySlug) ? g0.filter((o) => o.bySlug) : g0;
     g.sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
     const base = g[0];
-    const a: Advice = { gov: 'US', code: g.length > 1 ? g.map((o) => `${o.name}:${o.level}`).sort().join('|') : String(base.level), words: base.words, tier: base.level,
+    // Several advisories: each one's address code and level (xgz:4|xwb:3), so a retitled advisory is not a change.
+    const a: Advice = { gov: 'US', code: g.length > 1 ? g.map((o) => `${o.slug || o.name}:${o.level}`).sort().join('|') : String(base.level), words: base.words, tier: base.level,
       updated: g.map((o) => usDate(o.e.updated)).filter(Boolean).sort().at(-1), reasons: base.e.lead || undefined, title: base.e.title, url: base.e.link, sourceId: GOVS.US.sourceId };
     if (g.length > 1) {
       // Several advisories for one country (Gaza and the West Bank): the lowest holds for all of it, the higher ones for their part.
@@ -214,7 +225,9 @@ export function lightCa(raw: any): { generated?: string; entries: CaLight[] } {
       published: isoUtc(v['date-published']?.asp) || isoUtc(v['date-published']?.date) || '', words: str(v.eng?.['advisory-text']), slug: str(v.eng?.['url-slug']),
       update: str(v.eng?.['recent-updates']), updateType: str(v['recent-updates-type']) });
   }
-  return { generated: str(raw?.metadata?.generated?.date) || undefined, entries };
+  // When Canada generated the file: its timestamp (seconds), not its date text, which has no time zone.
+  const gen = Number(raw?.metadata?.generated?.timestamp);
+  return { generated: Number.isFinite(gen) && gen > 0 ? isoUtc(gen * 1000) : undefined, entries };
 }
 /** Regional entries Canada lists on their own (the Azores, the Canary Islands): parts of a country. */
 const CA_AREA: Record<string, string> = { IC: 'ESP' };
@@ -258,7 +271,8 @@ export interface UkStored extends UkDoc { name: string; indexAt: string; fetched
 export function lightUkIndex(raw: any): UkIndexEntry[] {
   const kids = raw?.links?.children;
   if (!Array.isArray(kids)) throw new Error('GOV.UK travel advice index: no list of countries');
-  return kids.map((c: any) => ({ slug: str(c?.details?.country?.slug), name: str(c?.details?.country?.name || c?.title), updatedAt: isoUtc(c?.public_updated_at) || '', change: str(c?.details?.change_description), webUrl: str(c?.web_url) }))
+  // A page GOV.UK marks withdrawn is no longer the FCDO's current advice.
+  return kids.filter((c: any) => c && c.withdrawn !== true).map((c: any) => ({ slug: str(c?.details?.country?.slug), name: str(c?.details?.country?.name || c?.title), updatedAt: isoUtc(c?.public_updated_at) || '', change: str(c?.details?.change_description), webUrl: str(c?.web_url) }))
     .filter((c) => c.slug && /^[a-z0-9-]+$/.test(c.slug));
 }
 export function lightUkDoc(raw: any): UkDoc {
@@ -400,7 +414,7 @@ async function loadUk(): Promise<Load> {
 }
 
 // ───────────────────────── State, changes and history ─────────────────────────
-export interface GovRun { ok: boolean; at?: string; fetchedAt?: string; stale?: boolean; error?: string; count: number; unmatched: string[]; unread: number; missing?: string[]; read?: number; failed?: string[]; wanted?: number; generated?: string }
+export interface GovRun { ok: boolean; /** Not read yet, and a run is under way. */ loading?: boolean; at?: string; fetchedAt?: string; stale?: boolean; error?: string; count: number; unmatched: string[]; unread: number; missing?: string[]; read?: number; failed?: string[]; wanted?: number; generated?: string }
 export interface ObservedChange { key: string; gov: Gov; iso3: string; dir: 'raised' | 'lowered' | 'changed'; from: string; to: string; fromTier: Tier; toTier: Tier; at?: string; seenAt: string; importance: number }
 interface Snap { code: string; words: string; tier: Tier; partsTier?: Tier; partsWords?: string; parts?: boolean; updated?: string; updateNote?: string; url: string }
 const LAST = 'travel:last'; const HISTORY = 'travel:history'; const FIRST = 'travel:firstRun';
@@ -412,13 +426,14 @@ const snap = (a: Advice): Snap => ({ code: a.code, words: a.words, tier: a.tier,
 /** How strong advice is, to say whether a change raised or lowered it: the whole country first, then its parts. */
 const strength = (s: { tier: Tier; parts?: boolean; partsTier?: Tier }) => s.tier * 10 + (s.parts ? s.partsTier || 1 : 0);
 /** Importance in the change feed, by the new advice: 8 against all travel, 7 reconsider or only
- *  essential travel, 6 against all travel to parts, 5 increased caution or advice for parts, 4 otherwise. */
+ *  essential travel, 6 against all travel to parts, 5 anything lower. Never below 5, so an alert rule
+ *  at the default threshold (5) hears every raise and every lowering for the countries it follows,
+ *  a lowering to normal precautions included. */
 export function importanceOf(s: { tier: Tier; parts?: boolean | object; partsTier?: Tier }) {
   if (s.tier === 4) return 8;
   if (s.tier === 3) return 7;
   if (s.partsTier === 4) return 6;
-  if (s.tier === 2 || s.parts) return 5;
-  return 4;
+  return 5;
 }
 const summary = (s: { words: string; partsWords?: string }) => clip(s.partsWords && !/regional advisories/i.test(s.words) ? `${s.words}; ${s.partsWords}` : s.words, 240);
 const keyPart = (s: string) => s.toLowerCase().replace(/[^a-z0-9_+|:]+/g, '-').slice(0, 90);
@@ -475,7 +490,9 @@ export function refreshTravelAdvice(): Promise<void> {
     const ukP = loadUk();
     const [us, ca, de] = await Promise.all([loadUs(), loadCa(), loadDe()]);
     applyLoad('US', us, last, out); applyLoad('CA', ca, last, out);
-    if (germanyEnabled()) applyLoad('DE', de, last, out); else { current.DE = new Map(); delete runs.DE; }
+    // Germany off: its last advice is forgotten too, so switching it on again later starts from a fresh
+    // baseline instead of reporting, as new, every change it made while the terminal was not reading it.
+    if (germanyEnabled()) applyLoad('DE', de, last, out); else { current.DE = new Map(); delete runs.DE; delete last.DE; }
     // The UK takes a minute on a first run (one document per country): show the others meanwhile.
     if (first && !builtAt) { builtAt = new Date().toISOString(); publishRun('travel', true); }
     applyLoad('UK', await ukP, last, out);
@@ -537,7 +554,8 @@ export function govStatus(now = Date.now()) {
   return GOV_IDS.map((g) => {
     const r = runs[g]; const enabled = g !== 'DE' || germanyEnabled();
     const old = !!r?.fetchedAt && now - Date.parse(r.fetchedAt) > STALE_AFTER_MS;
-    return { id: g, ...GOVS[g], plain: PLAIN[g], enabled, ...(r || { ok: false, count: 0, unmatched: [], unread: 0 }), stale: !!r && (!!r.stale || old || (!r.ok && !!r.fetchedAt)),
+    // Not read yet while a run is under way (the UK's first read takes about a minute): loading, not failed.
+    return { id: g, ...GOVS[g], plain: PLAIN[g], enabled, ...(r || ({ ok: false, count: 0, unmatched: [], unread: 0, loading: enabled && !!running } as GovRun)), stale: !!r && (!!r.stale || old || (!r.ok && !!r.fetchedAt)),
       ...(enabled ? {} : { why: 'Off. The Federal Foreign Office’s terms ask each user to write to it (www.diplo.de/kontakt), say where the data is shown, and confirm that they accept its terms. Once you have, set TRAVEL_ADVICE_GERMANY=1 and restart.' }) };
   });
 }
