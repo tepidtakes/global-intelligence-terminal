@@ -114,19 +114,6 @@ async function wikidataLeaders() {
   });
 }
 
-/** The likeliest current holder(s): latest start date wins; preferred rank breaks ties.
- *  Other candidates without an end date are returned so the UI can say "verify". */
-function current(rows: Holder[]) {
-  const by = new Map<string, Holder[]>();
-  for (const r of rows) { const l = by.get(r.key) || by.set(r.key, []).get(r.key)!; if (!l.some((x) => x.qid === r.qid)) l.push(r); }
-  const out = new Map<string, { best: Holder; others: Holder[] }>();
-  for (const [k, l] of by) {
-    const sorted = [...l].sort((a, b) => (b.start || '').localeCompare(a.start || '') || Number(b.preferred) - Number(a.preferred));
-    out.set(k, { best: sorted[0], others: sorted.slice(1) });
-  }
-  return out;
-}
-
 export async function loadLeaders(): Promise<LoadResult> {
   const r = await wikidataLeaders();
   retrieved = r.fetchedAt;
@@ -165,7 +152,7 @@ export async function loadLeaders(): Promise<LoadResult> {
     const curated = relsOfType(placeId, type, 'in').filter((x) => !x.origin && !x.validTo && isCurated(x));
     const w = h.best;
     const sameAs = (pid: string) => { const p = getEntity(pid); if (!p) return false; const names = new Set([p.name, ...(p.aliases || [])].map(normName)); return [w.name, ...(d.aliases[w.qid] || [])].some((n) => names.has(normName(n))); };
-    if (h.others.length) (notes[placeId] ||= []).push(`Wikidata lists more than one current ${lcRole(role)} without an end date: ${[w, ...h.others].map((x) => `${x.name}${x.start ? ` (since ${x.start})` : ''}`).join('; ')}. Showing the one Wikidata ranks first, or else the most recent — verify.`);
+    if (h.others.length) (notes[placeId] ||= []).push(`Wikidata lists more than one current ${type === 'leads' ? lcRole(role) : type === 'head_of_state' ? 'head of state' : 'head of government'} without an end date: ${[w, ...h.others].map((x) => `${x.name}${x.start ? ` (since ${x.start})` : ''}`).join('; ')}. Showing the one Wikidata ranks first, or else the most recent — verify.`);
     if (curated.some((c) => sameAs(c.from))) { matched++; for (const c of curated) if (sameAs(c.from)) { const p = getEntity(c.from)!; p.attrs = { ...(p.attrs || {}), wikidata: w.qid }; } return; }
     if (curated.length && (!w.start || w.start <= VERIFIED_THROUGH)) {
       (notes[placeId] ||= []).push(`Wikidata lists ${w.name}${w.start ? ` (since ${w.start})` : ''} as ${role}; the curated record (June 2026) lists ${curated.map((c) => getEntity(c.from)?.name).join(', ')}. Verify with an official source.`);
@@ -194,7 +181,7 @@ export async function loadLeaders(): Promise<LoadResult> {
 
   // Who is in office now (server/leaders.ts): terms not ended and already begun, leftovers without
   // dates set aside, the statement Wikidata ranks first unless a later one began after it.
-  const hos = pickHolders(openTerms(d, 'hos')), hog = pickHolders(openTerms(d, 'hog')), gov = current(d.governors);
+  const hos = pickHolders(openTerms(d, 'hos')), hog = pickHolders(openTerms(d, 'hog')), gov = pickHolders(d.governors);
   for (const [iso, h] of hos) reconcile(`country:${iso}`, 'head_of_state', h, titleOf(d, h.best, iso, 'hos'), () => true);
   for (const [iso, h] of hog) reconcile(`country:${iso}`, 'head_of_government', h, titleOf(d, h.best, iso, 'hog'), () => true);
   for (const [code, h] of gov) {

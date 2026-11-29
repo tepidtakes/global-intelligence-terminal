@@ -189,6 +189,8 @@ ok(rus.some((r: any) => r.validFrom === '2000-05-07' && r.validTo === '2008-05-0
 const lie = G.relsOfType('country:LIE', 'head_of_government', 'in');
 ok(!lie.some((r: any) => r.validTo === undefined && r.origin && G.getEntity(r.from)?.name === 'Alexander Frick'), 'a term ended on an unrecorded date is not linked as current');
 ok(!G.relsOfType('country:ZMB', 'head_of_government', 'in').some((r: any) => !r.validTo && G.getEntity(r.from)?.name === 'Edgar Lungu'), 'Zambia: the leftover statement gives Edgar Lungu no current link');
+const turNotes = (G.getEntity('country:TUR').attrs.leaderNotes || []).join(' ');
+ok(/more than one current head of government without an end date: Recep Tayyip Erdoğan/.test(turNotes) && !/current President of Turkey/.test(turNotes), 'the “verify” note names the office, not the shown holder’s title (Turkey’s other open statements are former prime ministers)', turNotes.slice(0, 160));
 const hollandeP = G.relationshipsFor(hollande.from).filter((r: any) => r.direction === 'out' && r.rel.type === 'head_of_state');
 ok(hollandeP.length === 1 && hollandeP[0].other.id === 'country:FRA' && hollandeP[0].rel.validTo, 'a former president’s profile lists the office with its dates');
 ok(!G.connectionPath('country:GBR', 'country:BRB').some((p: any[]) => p.some((s: any) => s.other.name === 'Elizabeth II')) && G.connectionPath('person:wd-q9682', 'country:BRB')[0]?.[0]?.rel.validTo === '2021-11-30', 'the relationship explorer does not connect two countries through a former leader (the United Kingdom and Barbados through Elizabeth II), but still finds the former leader’s own office', G.connectionPath('country:GBR', 'country:BRB').map((p: any[]) => p.map((s: any) => s.other.name).join(' → ')));

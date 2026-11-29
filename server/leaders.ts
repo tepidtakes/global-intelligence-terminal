@@ -202,10 +202,10 @@ export function openTerms(d: Pick<LeaderData, 'hos' | 'hog' | 'offices' | 'title
 /** The holder of each country's office, and any other open statements ("verify"). Wikidata marks
  *  the current holder with preferred rank: that statement wins unless a normal one began later (the
  *  rank was left on the predecessor). Without one, the latest start wins. */
-export function pickHolders(terms: Term[]) {
-  const by = new Map<string, Term[]>();
+export function pickHolders<T extends Pick<Term, 'key' | 'qid' | 'start' | 'preferred'>>(terms: T[]) {
+  const by = new Map<string, T[]>();
   for (const t of terms) (by.get(t.key) || by.set(t.key, []).get(t.key)!).push(t);
-  const out = new Map<string, { best: Term; others: Term[] }>();
+  const out = new Map<string, { best: T; others: T[] }>();
   for (const [k, all] of by) {
     const sorted = [...all].sort((a, b) => (b.start || '').localeCompare(a.start || '') || Number(b.preferred) - Number(a.preferred));
     const pref = sorted.find((t) => t.preferred);
