@@ -294,8 +294,9 @@ shared. The IMF publishes each month about three months after it ends (in late N
 the newest month was August 2026), and a few countries trail by a few months more: they are
 shown with their own latest month and marked as not yet published, never filled in. A month
 the IMF has not published is a gap in the bars, not a zero; a zero is a month with no unrest
-reported. The IMF notes that some of its sources mislabel China and Hong Kong, and that note is
-shown beside both.
+reported. An answer with fewer than 100 countries is not taken for the index: the last good copy
+stays, marked as such. The IMF notes that some of its sources mislabel China and Hong Kong, and
+that note is shown beside both.
 
 **Major unrest.** The IMF's own *events* series flags a month when three things hold (Barrett
 et al., section 3.3): the index is higher than in the month before and the month after; it is

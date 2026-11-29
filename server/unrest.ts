@@ -35,9 +35,17 @@ export interface CoupPayload extends P.CoupParse {
   /** The authors' dated note on the page about the latest update. */ pageNote?: P.PageNote;
 }
 
+/** An IMF answer with fewer countries than this is not the whole index (it covers about 133): the
+ *  last good copy stays, so the map does not go blank after a bad answer. The checks lower it for
+ *  their ten-country copy. */
+export const RSUI_LIMITS = { minCountries: 100 };
 /** The IMF index, cached a day. `grace: 0` waits for a fresh copy once the day is up (the refresh loop). */
-export const rsuiData = (opts: { grace?: number } = {}) =>
-  cached<P.RsuiData>(RSUI_KEY, DAY, async () => P.parseRsuiXml(await fetchText(RSUI_URL, {}, 60_000)), opts);
+export const rsuiData = (opts: { grace?: number } = {}) => cached<P.RsuiData>(RSUI_KEY, DAY, async () => {
+  const d = P.parseRsuiXml(await fetchText(RSUI_URL, {}, 60_000));
+  const n = Object.keys(d.countries).length;
+  if (n < RSUI_LIMITS.minCountries) throw new Error(`The IMF answer held ${n} countr${n === 1 ? 'y' : 'ies'}: too few to be the whole index (about 133), so it is not used`);
+  return d;
+}, opts);
 
 /** The coup list, cached a week: the dataset page first (for the newest CSV), then that CSV. */
 export const coupData = (opts: { grace?: number } = {}) => cached<CoupPayload>(COUP_KEY, 7 * DAY, async () => {

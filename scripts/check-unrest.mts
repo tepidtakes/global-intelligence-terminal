@@ -59,6 +59,10 @@ Net.setHostPolicy('jonathanmpowell.com', { minGapMs: 0 }); // the polite gap is 
 // is a trimmed copy of 66 rows, so the floor is lowered for these checks (and tested below).
 ok(U.COUP_LIMITS.minRows === 100, 'a coup file of fewer than 100 rows is refused by default');
 U.COUP_LIMITS.minRows = 50;
+// Likewise the IMF index: about 133 countries, and an answer with fewer than 100 is refused. The
+// fixture keeps ten, so the floor is lowered here (and tested below).
+ok(U.RSUI_LIMITS.minCountries === 100, 'an IMF answer with fewer than 100 countries is refused by default');
+U.RSUI_LIMITS.minCountries = 5;
 
 const NOW = Date.parse('2026-11-28T12:00:00Z');
 const XML = fx('rsui-last36.xml');
@@ -243,6 +247,17 @@ const rsuiOld = new Date(Date.now() - 3 * 86400_000).toISOString();
 seed(U.RSUI_KEY, d, rsuiOld);
 const r2 = await U.rsuiData();
 ok(r2.stale === true && r2.fetchedAt === rsuiOld, 'three days old (a day’s life, a day’s grace) and the IMF not answering: served as stale, with its own time', { stale: r2.stale, at: r2.fetchedAt });
+// Fetched through the gate: the saved answer reads as ten countries; an answer with three is refused.
+Cache._test.forget(U.RSUI_KEY); unseed(U.RSUI_KEY); Cache.retryFailedNow('imf-rsui'); Net.resetHosts(); Net.setHostPolicy('jonathanmpowell.com', { minGapMs: 0 });
+served.set(U.RSUI_URL, () => XML);
+const r3 = await U.rsuiData();
+ok(r3.stale === false && Object.keys(r3.data.countries).length === 10 && r3.data.latest === '2026-08', 'the IMF answer is fetched and read', Object.keys(r3.data.countries).length);
+Cache._test.forget(U.RSUI_KEY); unseed(U.RSUI_KEY); Cache.retryFailedNow('imf-rsui'); seed(U.RSUI_KEY, d, rsuiOld);
+const three = XML.replace(/<Series COUNTRY="(?:BDI|BGD|CHN|FRA|HKG|MDG|NER)"[\s\S]*?<\/Series>/g, '');
+served.set(U.RSUI_URL, () => three);
+const r4 = await U.rsuiData({ grace: 0 });
+ok(Object.keys(P.parseRsuiXml(three).countries).length === 3 && r4.stale === true && r4.fetchedAt === rsuiOld && Object.keys(r4.data.countries).length === 10 && /held 3 countries: too few/.test(Cache.providerHealth().find((h: any) => h.provider === 'imf-rsui')?.lastError || ''), 'an answer with only three countries is not used: the last good copy stays, marked stale, and the reason is recorded', { stale: r4.stale, n: Object.keys(r4.data.countries).length, err: Cache.providerHealth().find((h: any) => h.provider === 'imf-rsui')?.lastError });
+served.delete(U.RSUI_URL);
 Cache._test.forget(U.RSUI_KEY); Cache.retryFailedNow('imf-rsui'); seed(U.RSUI_KEY, d, rsuiAt);
 
 console.log('The map layers through the registry');
