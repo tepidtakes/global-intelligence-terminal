@@ -29,6 +29,8 @@ Missing values are shown as "—" or "no data", never as 0.
 | 10-year government bond yields | Daily: US Treasury, Bank of Canada, Japan MOF, Bank of England (par yields). Monthly: ECB convergence yields (all EU members), OECD via FRED (others) | 6–24 h | Free with attribution / OECD terms |
 | Daily yield curves | US Treasury · European Central Bank · Bank of England · Japan Ministry of Finance · Bank of Canada | 6 h | Public / free with attribution |
 | Earthquakes on the map (magnitude 4.5+, past 7 days) | U.S. Geological Survey real-time GeoJSON feed. The feed changes every minute; recent magnitudes and locations are automatic solutions and are revised, and each dot says whether a seismologist has reviewed it. The impact alert is USGS PAGER's estimate of losses; the "ocean event" flag only says the quake was large and at sea, not that a tsunami happened. | 10 min | Public domain |
+| Ships through the 28 sea chokepoints, by vessel type; port calls and cargo at each country's ports; the chokepoint points and the port-calls layer on the map | IMF PortWatch (with Kpler and the UN Global Platform), read from its public ArcGIS layers. Ships are counted from their AIS signals; PortWatch updates the counts weekly (Tuesdays), 2–8 days behind, and revises earlier days. 7-day averages, changes on a year earlier, the 2025 average and port totals are the terminal's own calculations — [details below](#shipping-lanes-and-ports) | 12 h | IMF terms of use; cite "Sources: Kpler; UN Global Platform; IMF PortWatch (portwatch.imf.org)"; questions about commercial redistribution go to the IMF |
+| Disruptions at ports and chokepoints (the shipping page, profiles, alerts) | IMF PortWatch disruption register (with GDACS): events, alert levels and dates as the register gives them. It is edited when PortWatch sees fit, so it can lag behind GDACS; the page says when it was last edited | 12 h | IMF terms of use; cite "Sources: GDACS; IMF PortWatch" |
 | Fed projections (FOMC medians) | Federal Reserve, via FRED | 24 h | Public domain |
 | Company financials (US filers) | SEC EDGAR | 24 h | Public domain |
 | Share prices, FX, commodity futures, fed funds futures | Yahoo Finance (unofficial endpoints) | 5–15 min | **Personal use only** — see below |
@@ -275,6 +277,49 @@ rates last reported more than 120 days ago are marked **stale** and left off the
 Bank "latest available" map layers leave out countries whose latest figure is more than six
 years old. Central-government debt (World Bank) and general-government debt (IMF) are labelled
 as such — they measure different things and are no longer both called "Govt debt".
+
+## Shipping lanes and ports
+
+IMF PortWatch counts ships from their AIS transponder signals as they pass the 28 sea
+chokepoints it tracks and as they call at about 2,000 ports. The terminal reads five of its
+public ArcGIS layers by name (daily chokepoint transits, the chokepoint list, daily port
+activity, the port list, the disruption register) when a page asks, keeps each answer 12 hours,
+and stores nothing from PortWatch in its code. A layer that disappears or refuses a query is a
+failure on the Data page, never a quiet switch to another layer.
+
+- **Ships a day** is the average of PortWatch's daily counts over the 7 days to the latest date
+  it has published. **A year earlier** is the same calendar days one year before; the change is
+  in percent. The **2025 daily average** is the longer baseline. A window with a day missing has
+  no average, and a missing year-earlier window shows "no comparison", never a change from zero.
+  The one-year chart is the 7-day moving average by vessel type (tankers, container ships, dry
+  bulk, general cargo, ro-ro). All of these are the terminal's own calculations from
+  PortWatch's counts, and recent days can change when PortWatch revises them. A ship with its
+  AIS transponder switched off is not counted.
+- **Map colours**: down by half or more, down 15–50%, within 15%, up 15% or more, or no
+  comparison, judged on the change as it is written (−14.8% is written −15% and coloured as a
+  fall of 15% or more). Falls are warm colours and rises cool ones, and each label says the
+  change in words. Where fewer than 5 ships a day passed a year earlier, a few ships either way
+  swing the percentage, and the dot and the table say so.
+- **Disruption context** comes only from PortWatch's register, in its own words: event name,
+  type, alert level, dates, the countries it gives and the ports it affects (named from
+  PortWatch's port list, or counted if that list is unavailable). The terminal does not explain
+  a fall itself.
+- **Alerts**: a shipping alert is recorded when a chokepoint's average over a week (Monday to
+  Sunday) falls 30% or more below the same days a year earlier for the first time after four
+  weeks that were not, and once more if that fall deepens to half or more, at chokepoints that
+  had at least 5 ships a day a year earlier. PortWatch's chokepoint list names no countries, so
+  these alerts are not attached to a country (the chokepoint is named in the title) and alert
+  rules, which follow countries, places and other entities, do not pick them up: the shipping
+  page lists them.
+- **Ports**: a country's ports are ranked by PortWatch's shares of its seaborne imports and
+  exports (the average of the two); the layer does not state the period the shares cover.
+  Port calls and cargo tonnes (PortWatch's estimates) are summed over the last 28 days and the
+  same days a year earlier; a port missing a day in either window is left out of the totals,
+  and the card says how many were. Landlocked countries, and countries with no ports in
+  PortWatch's list, say so.
+- **Port calls on the map** compare the last 28 days with the same days a year earlier for
+  each country. Countries with fewer than 30 calls a year earlier, or without every day for the
+  same ports in both periods, are left blank with the reason.
 
 ## How the live updating works
 

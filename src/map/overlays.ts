@@ -19,6 +19,8 @@ export interface OverlayDef {
 export const OVERLAYS: OverlayDef[] = [
   { id: 'quakes', label: 'Earthquakes (past 7 days)', hint: 'Magnitude 4.5 and above, from the USGS real-time feed. Dot size and colour follow magnitude.', keywords: 'earthquake earthquakes quake seismic tremor usgs hazard hazards disaster',
     colors: { m7: ['#7f1d1d', '#fca5a5'], m6: ['#c2410c', '#fb923c'], m5: ['#d97706', '#fbbf24'], m45: ['#ca8a04', '#fde68a'] } },
+  { id: 'chokepoints', label: 'Shipping chokepoints (ships a day)', hint: 'The 28 sea passages IMF PortWatch tracks: ships a day over the last 7 days against the same days a year earlier. Red and orange = fewer ships, grey = little change, blue = more; dot size = ships a day.', keywords: 'shipping ships lanes chokepoint chokepoints strait straits canal suez panama hormuz malacca bosporus gibraltar maritime vessels transits portwatch',
+    colors: { down50: ['#a8201a', '#cf3a36'], down15: ['#e8743b', '#d58a1f'], flat: ['#8c8b85', '#8f8e88'], up15: ['#1d63c4', '#4a95ec'], nocmp: ['#d6d5ce', '#3f3f3c'] }, page: { path: '/shipping', label: 'All chokepoints' } },
 ];
 
 export const overlayDef = (id: string) => OVERLAYS.find((o) => o.id === id);

@@ -48,6 +48,7 @@ export const providerName = (prefix: string) => providerNames.get(prefix);
 const GRACE: Record<string, number> = {
   wb: 2, comtrade: 1, treasury: 1, yahoo: 2, spark: 2, sec: 2, gnews: 1, gdelt: 1, bis: 1, fred: 1, oecd: 1, ecb: 1,
   curve: 1, imf: 1, consensus: 1, pm: 1, 'wp:positions': 1, usgs: 1,
+  portwatch: 1,
 };
 const graceFor = (key: string) => GRACE[key.split(':').slice(0, 2).join(':')] ?? GRACE[key.split(':')[0]] ?? 0;
 

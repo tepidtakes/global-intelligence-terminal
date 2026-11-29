@@ -22,6 +22,7 @@ import { ENTITY_TYPE_LABEL } from '../../shared/types';
 import type { Entity, RelView, Source, Fact } from '../../shared/types';
 import { SECTION_ONLY } from '../../shared/functions';
 import { IS_PANE } from '../pane';
+import { PortsSection } from './profile/PortsSection';
 
 // Organisations that run sanctions lists (their profiles list the regimes they impose), and
 // commodities with country stock data (JODI oil, USDA grain): kept with the function registry, so a
@@ -123,6 +124,7 @@ export function ProfilePage() {
         {(t === 'country' || e.id === 'igo:eu') && <BudgetSection id={e.id} name={e.name} isEU={e.id === 'igo:eu'} />}
         {(t === 'country' || e.id === 'igo:eu') && <ReservesSection id={e.id} name={e.name} isEU={e.id === 'igo:eu'} />}
         {t === 'country' && e.iso3 && <TradeSection iso3={e.iso3} rels={rels} />}
+        {t === 'country' && e.iso3 && <PortsSection iso3={e.iso3} name={e.name} landlocked={e.attrs?.landlocked === true} />}
         {(t === 'country' || SANCTIONING_IGOS.has(e.id)) && <SanctionsTariffsSection id={e.id} name={e.name} type={t} />}
         {(t === 'country' || t === 'state' || t === 'city' || t === 'region') && <CompaniesSection companies={data.companies || []} operating={operating} />}
         {(t === 'state' || t === 'country' || t === 'region') && <ChildrenCard e={e} children={data.children} counts={data.childCounts} />}
