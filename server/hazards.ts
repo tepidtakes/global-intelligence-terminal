@@ -183,8 +183,8 @@ async function searchGreenNow() {
 // each round asks only for blocks that are missing or due, one at a time, newest first, stopping at
 // the first that fails. Blocks of the last week or so are searched again daily, older ones weekly.
 const BLOCK_DAYS = 10;
-/** The 90-day window always spans exactly this many blocks, one per slot. */
-const BLOCK_SLOTS = P.COUNTRY_DAYS / BLOCK_DAYS + 1;
+/** The 90-day window spans at most this many blocks (exactly ten for 90 days), one per slot. */
+const BLOCK_SLOTS = Math.ceil(P.COUNTRY_DAYS / BLOCK_DAYS) + 1;
 export interface GreenBlock { key: string; from: string; to: string; ttlSec: number }
 /** The blocks of the 90-day window, newest first. Block b (days 10b to 10b + 9 since 1 Jan 1970) is
  *  cached under slot b mod 10: the block that enters the window takes the slot of the one that
