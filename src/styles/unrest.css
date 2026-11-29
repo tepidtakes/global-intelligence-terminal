@@ -1,0 +1,71 @@
+/* Unrest and coups (page /unrest, profile section "unrest").
+   The bars use two steps of the crimson ramp the "Reported unrest (IMF)" map layer uses; flagged
+   months also carry a ▲, and the coup outcome badges carry a word and a mark (● successful,
+   ○ failed), so colour is never alone. Class names start with "ur" because the app styles a bare
+   `.bar` (bar lists), and CSS height would override an SVG bar's own height. */
+:root {
+  --unrest-bar: #d95b7f;
+  --unrest-flag: #830f3d;
+  --coup-ok: #0b517f;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    --unrest-bar: #c04d6e;
+    --unrest-flag: #ffacbe;
+    --coup-ok: #8cbde8;
+  }
+}
+:root[data-theme="dark"] {
+  --unrest-bar: #c04d6e;
+  --unrest-flag: #ffacbe;
+  --coup-ok: #8cbde8;
+}
+
+.unrestGrid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.unrestGrid > section { min-width: 0; }
+.unrestGrid h3 { margin-bottom: 2px; }
+@media (max-width: 900px) { .unrestGrid { grid-template-columns: minmax(0, 1fr); } }
+
+.unrestChart { position: relative; margin-top: 4px; min-width: 0; }
+.unrestChart svg { display: block; overflow: visible; max-width: 100%; }
+.urBar { fill: var(--unrest-bar); }
+.urFlag { fill: var(--unrest-flag); }
+.urAxis { stroke: var(--axis, var(--border-strong)); stroke-width: 1; }
+.urUsual { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
+.miniBars .urUsual { stroke: var(--border-strong); stroke-dasharray: 2 2; }
+.urTick { font-size: 11px; fill: var(--muted); }
+.urFlagMark { font-size: 10px; fill: var(--text); }
+.urGap { font-size: 10px; fill: var(--muted); }
+.miniBars { display: block; }
+
+.unrestKey { gap: 4px 12px; margin-top: 4px; }
+.unrestKey .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; }
+.unrestKey .sw.urBar { background: var(--unrest-bar); }
+.unrestKey .sw.urFlag { background: var(--unrest-flag); }
+.unrestKey .swLine { display: inline-block; width: 16px; border-top: 1px dashed var(--muted); vertical-align: 3px; margin-right: 4px; }
+
+.unrestMonths { margin-top: 6px; }
+.unrestMonths summary { cursor: pointer; color: var(--accent); width: fit-content; }
+.unrestMonths table.data { margin-top: 4px; }
+.unrestAbout { margin: 8px 0 4px; max-width: 78ch; line-height: 1.5; }
+.unrestFoot { gap: 3px; margin-top: 6px; }
+.unrestFoot > span { line-height: 1.45; }
+
+.badge.coupOut { font-weight: 600; white-space: nowrap; }
+.badge.coupOut.ok { background: color-mix(in srgb, var(--coup-ok) 14%, var(--surface)); border-color: var(--coup-ok); color: var(--text); }
+.badge.coupOut.fail { background: transparent; border: 1px dashed var(--border-strong); color: var(--text-2); }
+
+/* The page */
+.unrestPage .intro { max-width: 900px; margin: 0 0 14px; }
+.unrestPage .filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.unrestPage .filters input[type="search"] { min-width: 0; flex: 0 1 220px; }
+.unrestPage .filters .tiny { flex: 1 1 260px; }
+.unrestPage td.spark, .unrestPage th.spark { width: 104px; }
+.unrestPage .counts { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center; margin: 0 0 8px; }
+.unrestPage td.tab, .unrestGrid td.tab { white-space: nowrap; }
+.unrestPage .narrowOnly { display: none; }
+@media (max-width: 760px) {
+  .unrestPage .wideOnly { display: none; }
+  .unrestPage .narrowOnly { display: block; }
+  .unrestPage td.spark, .unrestPage th.spark { width: 76px; }
+}

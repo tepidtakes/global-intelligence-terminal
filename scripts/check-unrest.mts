@@ -1,0 +1,348 @@
+// Offline checks for unrest and coups: the IMF Reported Social Unrest Index reader (SDMX XML), the
+// flagged months and the 24-month window, the map layers' rules, the Powell & Thyne coup list reader
+// (CSV), the newest-version link finder and the authors' note on a saved copy of the dataset page,
+// the fetch path through the network gate and the cache (with staleness), the change feed (one
+// change per new attempt, none on reload, a recode says so, an old attempt added later is not
+// announced), a refresh round, the routes, the sources and the COUP function's examples.
+// Run: npm run check:unrest
+//
+// Fixtures in scripts/fixtures/unrest/ are trimmed from real answers retrieved on 28 November 2026:
+// the IMF SDMX answer (ten countries; one month removed to test a gap; the file says so), the coup
+// CSV pt_20260829.csv (66 of its 497 rows, unchanged: all 25 since 2016, and older rows chosen for
+// former states, the oldest attempt and a long history such as Niger's; stored with Unix line ends,
+// which the check turns back into the file's Windows ones) and the dataset page (main
+// content only; the file says so). Variants that do not exist in the real data (a malformed row, a
+// recoded outcome, a newer version offered only as a spreadsheet, a cut-off file) are built in this
+// file and say so.
+import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
+import crypto from 'node:crypto';
+import http from 'node:http';
+
+process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-unrest-check-'));
+const fx = (f: string) => fs.readFileSync(path.resolve('scripts/fixtures/unrest', f), 'utf8');
+// Nothing here may reach the network. Pages served from fixtures are listed in `served`; anything
+// else fails loudly.
+const served = new Map<string, () => string>();
+globalThis.fetch = (async (u: any) => {
+  const url = String(u?.url || u);
+  const body = served.get(url);
+  if (!body) throw new Error(`network call in an offline check: ${url}`);
+  return new Response(body(), { status: 200, headers: { 'content-type': url.endsWith('.csv') ? 'text/csv' : 'text/html' } });
+}) as any;
+const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
+const cacheFile = (key: string) => path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update(key).digest('hex') + '.json');
+const seed = (key: string, payload: unknown, at = new Date(Date.now() - 60_000).toISOString()) => {
+  fs.mkdirSync(path.dirname(cacheFile(key)), { recursive: true });
+  fs.writeFileSync(cacheFile(key), JSON.stringify({ fetchedAt: at, payload }));
+};
+const unseed = (key: string) => { try { fs.unlinkSync(cacheFile(key)); } catch { /* not there */ } };
+let failures = 0;
+const ok = (cond: unknown, label: string, detail?: unknown) => { console.log(`${cond ? '  ✓' : '  ✗'} ${label}${!cond && detail !== undefined ? ` — got ${JSON.stringify(detail)}` : ''}`); if (!cond) failures++; };
+const throws = (fn: () => unknown, re?: RegExp) => { try { fn(); return false; } catch (e: any) { return !re || re.test(String(e?.message)); } };
+
+const P = await imp('server/unrestParse.ts');
+const U = await imp('server/unrest.ts');
+const Cow = await imp('server/data/cowCodes.ts');
+const R = await imp('server/mapRegistry.ts');
+const Ch = await imp('server/changes.ts');
+const Cache = await imp('server/cache.ts');
+const Net = await imp('server/net.ts');
+const G = await imp('server/graph.ts');
+const C = await imp('server/data/curated.ts');
+const L = await imp('src/map/layers.ts');
+const F = await imp('shared/functions.ts');
+Net.setHostPolicy('jonathanmpowell.com', { minGapMs: 0 }); // the polite gap is for the real site
+// The real file has 497 rows and anything under 100 is refused as not the whole list; the fixture
+// is a trimmed copy of 66 rows, so the floor is lowered for these checks (and tested below).
+ok(U.COUP_LIMITS.minRows === 100, 'a coup file of fewer than 100 rows is refused by default');
+U.COUP_LIMITS.minRows = 50;
+
+const NOW = Date.parse('2026-11-28T12:00:00Z');
+const XML = fx('rsui-last36.xml');
+// The real file has Windows line ends. Git stores text fixtures with Unix line ends
+// (.gitattributes), so the file's own line ends are put back here; the Unix form is read below too.
+const CSV = fx('pt-20260829-trimmed.csv').replace(/\r?\n/g, '\r\n');
+const PAGE = fx('coups-page.html');
+const CSV_URL = 'https://jonathanmpowell.com/wp-content/uploads/2026/08/pt_20260829.csv';
+
+// ───────────────────────── The IMF index ─────────────────────────
+console.log('IMF Reported Social Unrest Index (SDMX)');
+const d = P.parseRsuiXml(XML);
+ok(Object.keys(d.countries).sort().join() === 'BDI,BGD,CHN,FRA,HKG,MDG,NER,PSE,UNK,ZMB', 'ten countries, the IMF’s KOS and WBG read as the terminal’s UNK (Kosovo) and PSE (Palestine)', Object.keys(d.countries).sort());
+ok(d.countries.UNK.code === 'KOS' && d.countries.PSE.code === 'WBG', 'each keeps the IMF’s own code');
+ok(d.latest === '2026-08' && d.skipped.series.length === 0 && d.skipped.obs === 0, 'the newest month is August 2026; nothing skipped in a clean answer', { latest: d.latest, skipped: d.skipped });
+ok(/International Monetary Fund/.test(d.meta.license || '') && /Barrett/.test(d.meta.citation || '') && /China and Hong Kong/.test(d.meta.description || ''), 'the licence, the suggested citation and the China / Hong Kong note are read from the answer', d.meta);
+ok(d.countries.MDG.index['2025-10'] > 12000 && d.countries.MDG.events['2025-10'] === 1, 'Madagascar, October 2025: index above 12,000 and a flagged month', [d.countries.MDG.index['2025-10'], d.countries.MDG.events['2025-10']]);
+ok(d.countries.BDI.index['2026-05'] === 0 && !('2026-06' in d.countries.BDI.index), 'a zero is a value (no unrest reported), a month not published is absent', d.countries.BDI.index['2026-05']);
+const ner = P.countryUnrest(d, 'NER', 24);
+ok(ner.months.length === 24 && ner.months[0].month === '2024-09' && ner.months[23].month === '2026-08', 'the window is the 24 months to the newest month', [ner.months[0].month, ner.months[23].month]);
+ok(ner.months.find((p: any) => p.month === '2026-03').value === null && ner.missing.join() === '2026-03', 'a month the IMF did not publish is null and listed as missing, never 0', ner.missing);
+ok(ner.months.find((p: any) => p.month === '2026-03').events === 0, 'the flag for that month is still read (the event series has it)');
+const bdi = P.countryUnrest(d, 'BDI', 24);
+ok(bdi.latest.month === '2026-05' && bdi.behind === 3 && bdi.missing.join() === '2026-06,2026-07,2026-08', 'a country the IMF has not updated: its own latest month, three months behind, the gap listed', { latest: bdi.latest, behind: bdi.behind, missing: bdi.missing });
+ok(P.countryUnrest(d, 'USA') === undefined, 'a country outside the fixture has no figures (not zeros)');
+ok(P.monthOf('2026-M08') === '2026-08' && P.monthOf('2026M08') === '2026-08' && P.monthOf('2026-08') === '2026-08' && P.monthOf('2026-M13') === undefined && P.monthOf('2026-Q3') === undefined && P.monthOf('') === undefined, 'month formats: 2026-M08, 2026M08 and 2026-08; not month 13 or a quarter');
+ok(P.addMonths('2026-01', -1) === '2025-12' && P.addMonths('2025-12', 1) === '2026-01' && P.monthsBetween('2026-08', '2026-11') === 3 && P.monthsEnding('2026-02', 3).join() === '2025-12,2026-01,2026-02', 'month arithmetic across a year end');
+// Malformed answers, built here: they do not occur in the real data.
+const bad = `<?xml version="1.0"?><m:StructureSpecificData xmlns:m="x"><m:DataSet LICENSE="a &gt; b &amp; c">
+  <Series COUNTRY="AAA" INDICATOR="HEADLINE" FREQ="M"><Obs TIME_PERIOD="2026-M01" OBS_VALUE="NaN"/><Obs TIME_PERIOD="2026-M02"/><Obs TIME_PERIOD="2026-M03" OBS_VALUE=""/><Obs TIME_PERIOD="2026-Q3" OBS_VALUE="5"/><Obs TIME_PERIOD="2026-M04" OBS_VALUE="-3"/><Obs TIME_PERIOD="2026-M05" OBS_VALUE="42.5"/></Series>
+  <Series COUNTRY="AAA" INDICATOR="B_INDEX" FREQ="M"><Obs TIME_PERIOD="2026-M05" OBS_VALUE="1"/></Series>
+  <Series COUNTRY="AAA" INDICATOR="HEADLINE" FREQ="Q"><Obs TIME_PERIOD="2026-Q2" OBS_VALUE="1"/></Series>
+  <Series COUNTRY="BBB" INDICATOR="EVENT" FREQ="M"/>
+  <Series COUNTRY="toolong" INDICATOR="HEADLINE" FREQ="M"><Obs TIME_PERIOD="2026-M05" OBS_VALUE="1"/></Series>
+</m:DataSet></m:StructureSpecificData>`;
+const b = P.parseRsuiXml(bad);
+ok(Object.keys(b.countries).join() === 'AAA' && Object.keys(b.countries.AAA.index).join() === '2026-05' && b.countries.AAA.index['2026-05'] === 42.5, 'NaN, a missing or empty value, a quarter and a negative value are left out; the good value stays', b.countries);
+ok(b.skipped.obs === 5 && b.skipped.series.length === 3, 'they are counted: five observations, and three series (unknown indicator, quarterly, bad country code)', b.skipped);
+ok(b.meta.license === 'a > b & c', 'entities in attributes are decoded');
+ok(throws(() => P.parseRsuiXml('<mes:Error><mes:ErrorMessage code="100"><com:Text>No results found</com:Text></mes:ErrorMessage></mes:Error>'), /answered with an error: No results found/), 'an SDMX error message is reported in its own words');
+ok(throws(() => P.parseRsuiXml('<html>maintenance</html>'), /no unrest series/) && throws(() => P.parseRsuiXml(''), /no unrest series/), 'an answer with no series is an error, not an empty world');
+
+console.log('Flagged months and the ranking');
+const mdg = P.countryUnrest(d, 'MDG', 24);
+ok(mdg.flagged.map((f: any) => f.month).join() === '2025-10' && mdg.peak.month === '2025-10' && Math.round(mdg.peak.value) === 12170, 'Madagascar: October 2025 flagged, and the peak of the 12 months', { flagged: mdg.flagged, peak: mdg.peak });
+const zmb = P.countryUnrest(d, 'ZMB', 24);
+ok(zmb.flagged.map((f: any) => f.month).join() === '2026-08' && zmb.latest.events === 1, 'Zambia: flagged in the newest month');
+const bgd = P.countryUnrest(d, 'BGD', 24);
+ok(bgd.flagged.map((f: any) => f.month).join() === '2025-12' && d.countries.BGD.events['2025-01'] === 1 && d.countries.BGD.events['2024-08'] === 1, 'Bangladesh: only December 2025 counts; its flags of August 2024 and January 2025 are older than 12 months', bgd.flagged);
+ok(ner.flagged.length === 0 && d.countries.NER.events['2024-04'] === 1, 'Niger: its flag of April 2024 is outside the 12 months');
+const fl = P.flaggedMonths(d);
+ok(fl.map((f: any) => `${f.iso3}:${f.month}`).join() === 'ZMB:2026-08,BGD:2025-12,MDG:2025-10', 'flagged months across countries, newest first', fl.map((f: any) => `${f.iso3}:${f.month}`));
+const rank = P.rankUnrest(d, 24);
+ok(rank[0].iso3 === 'ZMB' && rank.at(-1).iso3 === 'BDI' && rank.every((c: any, i: number) => i === 0 || c.behind > 0 || rank[i - 1].latest.value >= c.latest.value), 'ranked by the latest month; a country behind goes last', rank.map((c: any) => `${c.iso3}:${Math.round(c.latest.value)}${c.behind ? '(behind)' : ''}`));
+ok(P.fmtIndex(12170.0037) === '12,170' && P.fmtIndex(9.94) === '9.9' && P.fmtIndex(0) === '0', 'index shown as whole numbers, one decimal below 10');
+
+console.log('Map layer: reported unrest');
+ok(P.unrestBand(450, false) === 'x4' && P.unrestBand(400, false) === 'x4' && P.unrestBand(399.9, false) === 'x2' && P.unrestBand(200, false) === 'x2' && P.unrestBand(199, false) === 'x1' && P.unrestBand(100, false) === 'x1' && P.unrestBand(99.9, false) === 'low' && P.unrestBand(0, false) === 'low' && P.unrestBand(5, true) === 'flagged', 'bands: 4×, 2–4×, 1–2× the usual level, below; a flagged month above all');
+const peakL = P.unrestLayer(d, 'peak');
+ok(peakL.kind === 'ordinal' && peakL.values.MDG === 'flagged' && peakL.values.ZMB === 'flagged' && peakL.values.BGD === 'flagged' && peakL.values.NER !== 'flagged', 'peak view: countries with a flagged month in the 12 are in the top band', peakL.values);
+ok(/^Reported unrest \(IMF\), highest month from Sep 2025 to Aug 2026$/.test(peakL.label) && /highest month of the 12 to Aug 2026/.test(peakL.note) && /bands are the terminal’s/.test(peakL.note), 'the label and the note say it is the highest month of the 12, and whose bands they are', [peakL.label, peakL.note]);
+ok(/Highest month: Oct 2025, index 12,170/.test(peakL.detail.MDG) && /major unrest flagged: Oct 2025/.test(peakL.detail.MDG), 'the detail gives the month and the index', peakL.detail.MDG);
+ok(/not published for Jun 2026 to Aug 2026/.test(peakL.detail.BDI) && peakL.values.BDI === 'low', 'a country with a gap: the peak of the months published, and the gap said', peakL.detail.BDI);
+const lastL = P.unrestLayer(d, 'latest');
+ok(lastL.label === 'Reported unrest (IMF), Aug 2026' && lastL.values.ZMB === 'flagged' && lastL.values.BDI === undefined && /Latest month published: May 2026/.test(lastL.detail.BDI) && /1 country has no figure yet for Aug 2026/.test(lastL.note), 'latest-month view: a country not updated is left blank and says why', { label: lastL.label, bdi: lastL.detail.BDI, note: lastL.note });
+const zeroDetails = Object.entries(lastL.detail).filter(([, t]: any) => /^Index 0 in/.test(t));
+ok(zeroDetails.map(([iso]) => iso).sort().join() === 'NER,UNK' && zeroDetails.every(([, t]: any) => /\(no unrest reported\)/.test(t)) && lastL.values.NER === 'low', 'a zero is a value, shown as “no unrest reported” (Niger and Kosovo in August 2026), in the lowest band', zeroDetails);
+
+// ───────────────────────── The coup list ─────────────────────────
+console.log('Powell & Thyne coup list (CSV)');
+const c = P.parseCoupCsv(CSV, { thisYear: 2026 });
+ok(c.rows.length === 66 && c.skipped.length === 0 && c.version === 'V2026.08.29', '66 rows read, none skipped, version V2026.08.29 (Windows line ends handled)', { rows: c.rows.length, skipped: c.skipped, version: c.version });
+ok(JSON.stringify(P.parseCoupCsv(CSV.replace(/\r\n/g, '\n'), { thisYear: 2026 }).rows) === JSON.stringify(c.rows), 'the same file with Unix line ends reads the same');
+const gab = c.rows.find((r: any) => r.ccode === 481 && r.date === '2023-08-30');
+ok(gab?.outcome === 'successful' && gab.iso3 === 'GAB' && gab.precision === 'day', 'a successful coup: Gabon, 30 August 2023', gab);
+const nerAttempt = c.rows.find((r: any) => r.ccode === 436 && r.date === '2026-08-29');
+ok(nerAttempt?.outcome === 'failed' && nerAttempt.iso3 === 'NER' && nerAttempt.country === 'Niger', 'a failed attempt: Niger, 29 August 2026 (the newest row)', nerAttempt);
+const haiti = c.rows.find((r: any) => r.ccode === 41);
+ok(haiti?.date === '1950-05-10' && haiti.outcome === 'successful' && haiti.iso3 === 'HTI', 'an old one: Haiti, 10 May 1950', haiti);
+const rvn = c.rows.find((r: any) => r.ccode === 817); const yar = c.rows.find((r: any) => r.ccode === 678); const ypr = c.rows.find((r: any) => r.ccode === 680);
+ok(rvn?.iso3 === 'VNM' && /South Vietnam/.test(rvn.was) && rvn.country === 'Republic of Vietnam' && yar?.iso3 === 'YEM' && /North Yemen/.test(yar.was) && ypr?.iso3 === 'YEM' && /South Yemen/.test(ypr.was), 'states that no longer exist go to their successor and say which state they were', [rvn, yar, ypr].map((r: any) => r && `${r.country} → ${r.iso3} (${r.was})`));
+ok(c.rows.find((r: any) => r.ccode === 365)?.iso3 === 'RUS', 'COW 365 (the August 1991 attempt) is Russia');
+const cnt = P.coupCounts(c.rows);
+ok(cnt.successful + cnt.failed === 66 && cnt.successful === c.rows.filter((r: any) => r.outcome === 'successful').length, 'successful and failed are counted apart', cnt);
+// A malformed file, built from the real one: rows that cannot be read are skipped and reported.
+const broken = '﻿' + CSV
+  + 'Nowhere,abc,,,2026,5,1,1,V2026.08.29\r\n'          // country code not a number
+  + 'Mali,432,,,2026,13,1,1,V2026.08.29\r\n'            // month 13
+  + 'Mali,432,,,2026,2,30,1,V2026.08.29\r\n'            // 30 February
+  + 'Mali,432,,,2026,5,1,3,V2026.08.29\r\n'             // outcome 3
+  + 'Mali,432,,,1899,5,1,1,V2026.08.29\r\n'             // before the list starts
+  + 'Niger,436,,,2026,8,29,1,V2026.08.29\r\n'           // the same attempt twice
+  + 'Chad,483\r\n'                                       // cut short
+  + '\r\n'                                               // blank line
+  + '"Congo, Republic of the",999,,,2026,3,4,1,V2026.08.29\r\n' // quoted comma, unknown code: placed by name
+  + 'Mali,432,,,2026,6,0,1,V2026.08.29\r\n';            // day not recorded
+const cb = P.parseCoupCsv(broken, { thisYear: 2026, nameToIso3: (n: string) => (/^congo/i.test(n) ? 'COG' : undefined) });
+ok(cb.rows.length === 68 && cb.skipped.length === 7, 'seven unreadable rows skipped, the good ones kept, a byte-order mark ignored', { rows: cb.rows.length, skipped: cb.skipped.map((s: any) => s.reason) });
+ok(cb.skipped.some((s: any) => /not a number/.test(s.reason)) && cb.skipped.some((s: any) => /not 1–12/.test(s.reason)) && cb.skipped.some((s: any) => /is not a date/.test(s.reason)) && cb.skipped.some((s: any) => /neither 1/.test(s.reason)) && cb.skipped.some((s: any) => /twice/.test(s.reason)) && cb.skipped.every((s: any) => s.line > 1 && s.text), 'each skipped row says why and where', cb.skipped);
+const congo = cb.rows.find((r: any) => r.ccode === 999);
+ok(congo?.country === 'Congo, Republic of the' && congo.iso3 === 'COG', 'a quoted name with a comma; a code the table lacks is placed by the country’s name', congo);
+const noDay = cb.rows.find((r: any) => r.ccode === 432 && r.date === '2026-06');
+ok(noDay?.precision === 'month', 'a day of 0 is “day not recorded”: the date keeps its month only', noDay);
+ok(throws(() => P.parseCoupCsv('country,ccode,year,month,day,outcome\r\nMali,432,2020,8,18,2'), /no coup column/), 'a file whose columns changed is refused with the missing column named');
+const reordered = 'version,coup,day,month,year,ccode,country\nV1,2,18,8,2020,432,Mali\n';
+ok(P.parseCoupCsv(reordered).rows[0]?.date === '2020-08-18', 'columns are found by name, in any order');
+
+console.log('The dataset page: the newest version');
+const files = P.findCoupFiles(PAGE, U.COUP_PAGE);
+ok(files.csv?.url === CSV_URL && files.csv.date === '2026-08-29' && files.csv.file === 'pt_20260829.csv', 'the newest CSV on the saved page: pt_20260829.csv, 29 August 2026', files.csv);
+ok(files.newest?.url === CSV_URL && files.links.length === 2 && files.links.some((l: any) => l.file === 'pt_20260708-1.xlsx' && l.date === '2026-07-08'), 'the archived spreadsheet of 8 July 2026 is seen but is older', files.links.map((l: any) => l.file));
+ok(!files.links.some((l: any) => /leaderlist|electionlist|Codebook/i.test(l.url)), 'the author’s other datasets and the codebook on another site do not count');
+const newerPage = PAGE.replace('</main>', '<a href="/wp-content/uploads/2026/11/pt_20261120.xlsx">November 20, 2026 (current)</a><a href="https://elsewhere.example/pt_20270101.csv">a copy elsewhere</a></main>');
+const nf = P.findCoupFiles(newerPage, U.COUP_PAGE);
+ok(nf.newest?.file === 'pt_20261120.xlsx' && nf.newest.url === 'https://jonathanmpowell.com/wp-content/uploads/2026/11/pt_20261120.xlsx' && nf.csv?.file === 'pt_20260829.csv', 'a relative link resolves to the page’s site; a newer version offered only as a spreadsheet is newest, the CSV stays the August one; a CSV on another site is ignored', { newest: nf.newest, csv: nf.csv?.file });
+ok(P.findCoupFiles('<p>No links</p>', U.COUP_PAGE).csv === undefined, 'a page with no coup file gives none');
+const note = P.findCoupNote(PAGE);
+ok(note?.date === '2026-08-29' && /^Data have been tentatively updated to reflect a coup attempt in Niger on August 29, 2026\./.test(note.text) && /archived below\.$/.test(note.text), 'the authors’ dated note on the page (8.29.2026, month first) is read: the Niger row is tentative', note);
+// Variants built here: a note with a date that cannot be, a page without a note, a long note.
+ok(P.findCoupNote('<p>Note (13.40.2026): Data updated.</p>') === undefined && P.findCoupNote('<p>The data are updated regularly.</p>') === undefined && P.findCoupNote('') === undefined, 'an impossible date or no note gives no note');
+const longNote = P.findCoupNote(`<p><strong>Note (1.5.2027):</strong> ${'The data were revised. '.repeat(30)}</p>`);
+ok(longNote?.date === '2027-01-05' && longNote.text.length <= 400 && longNote.text.endsWith('revised.'), 'a long note is cut after its last whole sentence within 400 characters; markup inside is ignored', longNote);
+
+// ───────────────────────── Fetching through the gate and the cache ─────────────────────────
+console.log('Fetching, cache and staleness');
+served.set(U.COUP_PAGE, () => PAGE); served.set(CSV_URL, () => CSV);
+const live = await U.coupData();
+ok(live.stale === false && live.data.file.file === 'pt_20260829.csv' && live.data.rows.length === 66 && !live.data.newerNotRead && Date.now() - Date.parse(live.fetchedAt) < 60_000, 'the page is read, its newest CSV fetched and parsed; the retrieval time is kept', { file: live.data.file.file, rows: live.data.rows.length, at: live.fetchedAt });
+const resetCoups = () => { Cache._test.forget(U.COUP_KEY); unseed(U.COUP_KEY); Cache.retryFailedNow('coups'); Net.resetHosts(); Net.setHostPolicy('jonathanmpowell.com', { minGapMs: 0 }); };
+resetCoups();
+served.set(U.COUP_PAGE, () => newerPage.replace('https://elsewhere.example/pt_20270101.csv', '#'));
+const newer = await U.coupData();
+ok(newer.data.newerNotRead?.file === 'pt_20261120.xlsx' && newer.data.file.file === 'pt_20260829.csv', 'a newer spreadsheet-only version is reported, and the CSV used is named', { used: newer.data.file.file, newer: newer.data.newerNotRead });
+resetCoups();
+const oldAt = new Date(Date.now() - 9 * 86400_000).toISOString();
+seed(U.COUP_KEY, live.data, oldAt);
+served.set(U.COUP_PAGE, () => '<html><body><p>The data are being revised.</p></body></html>');
+// A page asking for the list gets a nine-day-old copy at once (a week's life, a week's grace) while a
+// fresh one is fetched behind it; the refresh loop (grace 0) waits for that fetch, which fails here.
+const quick = await U.coupData();
+ok(quick.stale === false && quick.fetchedAt === oldAt, 'a page gets the nine-day-old copy at once, with its own retrieval time, while it is refreshed', { stale: quick.stale, at: quick.fetchedAt });
+const soft = await U.coupData({ grace: 0 });
+ok(soft.stale === true && soft.fetchedAt === oldAt && soft.data.rows.length === 66, 'the page lists no CSV: the last good copy is served, marked stale, with its own retrieval time', { stale: soft.stale, at: soft.fetchedAt });
+ok(/lists no CSV file/.test(Cache.providerHealth().find((h: any) => h.provider === 'coups')?.lastError || ''), 'and the reason is on the Data page’s provider health', Cache.providerHealth().find((h: any) => h.provider === 'coups'));
+resetCoups(); seed(U.COUP_KEY, live.data, oldAt);
+served.set(U.COUP_PAGE, () => PAGE); served.set(CSV_URL, () => '<!doctype html><title>Not found</title>');
+const cut = await U.coupData({ grace: 0 });
+ok(cut.stale === true && cut.data.rows.length === 66 && /changed shape: no country, ccode, year, month, day, coup column/.test(Cache.providerHealth().find((h: any) => h.provider === 'coups')?.lastError || ''), 'a “CSV” that is an error page is not used: the last good copy stays, and the reason is recorded', cut.stale);
+resetCoups(); seed(U.COUP_KEY, live.data, oldAt);
+served.set(CSV_URL, () => CSV.split('\r\n').slice(0, 11).join('\r\n'));
+const short = await U.coupData({ grace: 0 });
+ok(short.stale === true && short.data.rows.length === 66 && /read as 10 rows: too few to be the whole list/.test(Cache.providerHealth().find((h: any) => h.provider === 'coups')?.lastError || ''), 'a cut-off file (10 rows) is not taken for the list: the last good copy stays', Cache.providerHealth().find((h: any) => h.provider === 'coups')?.lastError);
+resetCoups(); served.set(CSV_URL, () => '<!doctype html><title>Not found</title>');
+ok(await U.coupData().then(() => false, (e: any) => /The coup list has changed shape/.test(e.message)), 'with no copy at all, the error is plain');
+// Back to the real file, retrieved a minute ago, for the rest of the checks.
+resetCoups(); served.set(CSV_URL, () => CSV);
+seed(U.COUP_KEY, live.data);
+const rsuiAt = new Date(Date.now() - 60_000).toISOString();
+seed(U.RSUI_KEY, d, rsuiAt);
+const r1 = await U.rsuiData();
+ok(r1.stale === false && r1.fetchedAt === rsuiAt && r1.data.latest === '2026-08', 'the IMF copy of a minute ago is current, with its retrieval time', { stale: r1.stale, at: r1.fetchedAt });
+Cache._test.forget(U.RSUI_KEY);
+const rsuiOld = new Date(Date.now() - 3 * 86400_000).toISOString();
+seed(U.RSUI_KEY, d, rsuiOld);
+const r2 = await U.rsuiData();
+ok(r2.stale === true && r2.fetchedAt === rsuiOld, 'three days old (a day’s life, a day’s grace) and the IMF not answering: served as stale, with its own time', { stale: r2.stale, at: r2.fetchedAt });
+Cache._test.forget(U.RSUI_KEY); Cache.retryFailedNow('imf-rsui'); seed(U.RSUI_KEY, d, rsuiAt);
+
+console.log('The map layers through the registry');
+const lay = await R.registeredLayer('unrest', {});
+ok(lay?.kind === 'ordinal' && lay.sourceIds.join() === 'imf-rsui' && lay.fetchedAt === rsuiAt && lay.stale === false && lay.lastUpdated === '2026-08', 'unrest: sources, retrieval time, staleness and the month', { sourceIds: lay?.sourceIds, fetchedAt: lay?.fetchedAt, stale: lay?.stale });
+ok(/ Retrieved \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2} UTC\.$/.test(lay.note), 'the legend note ends with the retrieval time in words (the map legend shows the note)', lay.note);
+ok(Object.keys(lay.values).every((iso: string) => G.byIso3.has(iso)) && lay.values.PSE && lay.values.UNK, 'only countries the terminal has, Palestine and Kosovo included', Object.keys(lay.values));
+const layLatest = await R.registeredLayer('unrest:latest', {});
+ok(layLatest?.label === 'Reported unrest (IMF), Aug 2026' && layLatest.values.BDI === undefined, 'unrest:latest is the latest-month view');
+ok(await R.registeredLayer('unrest:nonsense', {}).then(() => false, (e: any) => /No unrest layer is called/.test(e.message)), 'an unknown variant is refused in words');
+const coupL = await R.registeredLayer('coups', {});
+ok(coupL?.label === 'Coup attempts since 2000, by outcome' && coupL.sourceIds.join() === 'powell-thyne-coups' && /Version V2026\.08\.29 \(pt_20260829\.csv\)/.test(coupL.note), 'coups: since 2000 by default, with the version and file in the note', { label: coupL?.label, note: coupL?.note });
+ok(coupL.values.FRA === 'none' && coupL.detail.FRA === 'No coup attempt recorded since 2000' && coupL.values.PSE === undefined && coupL.categories.find((x: any) => x.key === 'none')?.label === 'No attempt since 2000', 'a state the list covers with no attempt is “none” (a known zero), not blank; Palestine, which the list does not cover, stays blank', { FRA: coupL.values.FRA, PSE: coupL.values.PSE });
+ok(Object.values(coupL.values).filter((v) => v !== 'none').length === new Set(c.rows.filter((r: any) => r.date >= '2000').map((r: any) => r.iso3)).size, 'every country with an attempt since 2000 is coloured by outcome');
+ok(coupL.values.NER === 'both' && coupL.values.TUR === 'failed' && coupL.values.ZWE === 'successful' && coupL.values.BEN === 'failed', 'by outcome: Niger both, Turkey failed only, Zimbabwe successful only, Benin failed only', { NER: coupL.values.NER, TUR: coupL.values.TUR, ZWE: coupL.values.ZWE, BEN: coupL.values.BEN });
+ok(/^2 successful \(26 Jul 2023, 18 Feb 2010\) · 2 failed \(29 Aug 2026, 31 Mar 2021\)$/.test(coupL.detail.NER), 'the detail lists successful and failed apart, with dates', coupL.detail.NER);
+const c2020 = await R.registeredLayer('coups:2020', {});
+ok(c2020.label === 'Coup attempts since 2020, by outcome' && c2020.values.TUR === 'none' && c2020.values.NER === 'both' && /since 2020/.test(c2020.note), 'coups:2020 counts from 2020 (Turkey’s 2016 attempt is before it: no attempt since 2020)', { TUR: c2020.values.TUR, NER: c2020.values.NER });
+const c1950 = await R.registeredLayer('coups:1950', {});
+ok(c1950.values.VNM === 'both' && /South Vietnam/.test(c1950.detail.VNM), 'since 1950: the Republic of Vietnam’s coups are on Vietnam, and say so', c1950.detail.VNM);
+ok(await R.registeredLayer('coups:1800', {}).then(() => false, (e: any) => /No coup layer/.test(e.message)), 'a year before 1950 is refused');
+const ldef = L.layerDefFor('unrest'); const cdef = L.layerDefFor('coups:2020');
+ok(ldef?.group === 'security' && ldef.label === 'Reported unrest (IMF)' && P.UNREST_BANDS.every((x: any) => Array.isArray(ldef.color.colors[x.key])), 'the client has the unrest layer in Conflict & security, with light and dark colours for every band');
+ok(cdef?.id === 'coups' && P.COUP_CATEGORIES.every((x: any) => Array.isArray(cdef.color.colors[x.key])) && cdef.variants.map((v: any) => v.id).join() === 'coups,coups:2020,coups:1950', 'and the coup layer, with since 2000 / 2020 / 1950', cdef?.variants);
+ok(L.defaultFill(ldef) === 'unrest' && L.defaultFill(cdef) === 'coups', 'picking a layer opens its default: the 12-month peak, coups since 2000');
+
+// ───────────────────────── The change feed ─────────────────────────
+console.log('Alerts: a coup attempt added to the list');
+ok(Ch.CHANGE_KINDS.coup?.label === 'Coup attempts', 'the change kind “coup” is registered, so alert rules can name it');
+const AUG = Date.parse('2026-09-01T12:00:00Z'); // the week the August version came out
+const without = (rows: any[], ...keys: string[]) => rows.filter((r) => !keys.includes(`${r.ccode}:${r.date}`));
+// The list before the August version: the same rows less Niger's attempt of 29 August (which the
+// authors' note says the August version added) and, for this check, Guinea-Bissau's of November 2025
+// and Comoros's of April 1999.
+const before = { rows: without(c.rows, '436:2026-08-29', '404:2025-11-26', '581:1999-04-30'), version: 'V2026.07.08' };
+const e0 = U.emitCoupChanges(before, AUG);
+ok(e0.baseline === true && e0.recorded === 0, 'first run: a silent baseline, so starting the terminal announces nothing old', e0);
+const e1 = U.emitCoupChanges({ rows: c.rows, version: c.version }, AUG);
+const got = Ch.recentChanges({ kinds: ['coup'] });
+ok(e1.recorded === 2 && got.length === 2, 'two attempts new in this version, two changes (the old Comoros row is listed, not announced)', got.map((x: any) => x.key));
+const nc = got.find((x: any) => x.key === 'coup:436:2026-08-29:failed');
+ok(nc && nc.importance === 7 && nc.title === 'Niger: failed coup attempt on 29 Aug 2026' && nc.entityIds.join() === 'country:NER' && nc.sourceId === 'powell-thyne-coups' && nc.url === U.COUP_PAGE && nc.at === '2026-08-29' && /version V2026\.08\.29/.test(nc.detail), 'a failed attempt: importance 7, the country, the date, the source and version', nc);
+const gc = got.find((x: any) => x.key === 'coup:404:2025-11-26:successful');
+ok(gc && gc.importance === 9 && gc.title === 'Guinea-Bissau: successful coup on 26 Nov 2025' && gc.entityIds.join() === 'country:GNB', 'a successful coup: importance 9', gc);
+ok(!got.some((x: any) => x.key.startsWith('coup:581:')), 'an attempt dated more than a year before it appears is not announced');
+const e2 = U.emitCoupChanges({ rows: c.rows, version: c.version }, AUG);
+ok(e2.recorded === 0 && Ch.recentChanges({ kinds: ['coup'] }).length === 2, 'loading the same version again announces nothing', e2);
+// A recode, built here: the authors said the outcome of the Niger attempt would be updated.
+const recoded = c.rows.map((r: any) => (r.ccode === 436 && r.date === '2026-08-29' ? { ...r, outcome: 'successful' } : r));
+const e3 = U.emitCoupChanges({ rows: recoded, version: 'V2026.09.05' }, AUG + 4 * 86400_000);
+const rc = Ch.recentChanges({ kinds: ['coup'] }).find((x: any) => x.key === 'coup:436:2026-08-29:successful');
+ok(e3.recorded === 1 && rc?.importance === 9 && rc.title === 'Niger: the coup attempt of 29 Aug 2026 is now coded as successful (it was failed)', 'a recoded outcome is a change of its own, and says what it was', rc);
+ok(Ch.recentChanges({ kinds: ['coup'] }).filter((x: any) => x.grp === 'coup:436:2026-08-29').length === 1, 'views show one entry per attempt (the newest coding)');
+ok(Ch.changesFor(['country:NER']).some((x: any) => x.kind === 'coup'), 'the change reaches whoever follows Niger');
+const late = P.coupChanges([{ country: 'Mali', ccode: 432, iso3: 'MLI', date: '2020-08-18', precision: 'day', outcome: 'successful', version: 'V1' }], { now: NOW, pageUrl: U.COUP_PAGE, sourceId: 'powell-thyne-coups' });
+ok(late.length === 0, 'coupChanges: an attempt from 2020 found in 2026 is not news');
+// One round of the refresh loop on the copies already held: nothing new, both sources reported.
+const cyc = await U.unrestCycle(AUG + 5 * 86400_000);
+ok(cyc.recorded === 0 && /IMF index: 10 countries to 2026-08/.test(cyc.detail) && /coup list V2026\.08\.29: 66 attempts/.test(cyc.detail), 'a refresh round on unchanged data records nothing and says what it read', cyc);
+ok(Object.keys(U.unrestStatus()).sort().join() === 'at,detail' && U.unrestStatus().detail === cyc.detail, 'the loop’s status: when it ran and what it found');
+
+// ───────────────────────── What the screens get ─────────────────────────
+console.log('The page and the profile section');
+const page = await U.unrestPage(NOW);
+ok(page.rsui.ok && page.rsui.latestMonth === '2026-08' && page.rsui.lagMonths === 3 && page.rsui.countryCount === 10 && page.rsui.sourceId === 'imf-rsui' && page.rsui.fetchedAt === rsuiAt && page.rsui.stale === false, 'index: the newest month, three months behind, the source and retrieval time', { latest: page.rsui.latestMonth, lag: page.rsui.lagMonths, at: page.rsui.fetchedAt });
+ok(page.rsui.countries[0].iso3 === 'ZMB' && page.rsui.countries[0].spark.length === 24 && page.rsui.countries[0].flagged.join() === '2026-08' && page.rsui.months.length === 24, 'every country with 24 months for the bars and its flagged months');
+ok(page.rsui.countries.find((x: any) => x.iso3 === 'NER').spark[18] === null, 'a month not published is null in the bars too');
+ok(/mislabel China and Hong Kong/.test(page.rsui.countries.find((x: any) => x.iso3 === 'CHN').note) && !page.rsui.countries.find((x: any) => x.iso3 === 'FRA').note, 'the IMF’s China / Hong Kong note is on those two rows only');
+ok(page.rsui.flagged.length === 3 && page.rsui.window.from === '2025-09' && page.rsui.window.to === '2026-08', 'the flagged months of the 12, Sep 2025 to Aug 2026');
+const tenYears = c.rows.filter((r: any) => r.date >= '2016-11-28');
+ok(tenYears.length === 24 && page.coups.ok && page.coups.since === '2016-11-28' && page.coups.rows.length === 24 && page.coups.rows[0].date === '2026-08-29' && page.coups.rows.every((r: any, i: number, a: any[]) => !i || a[i - 1].date >= r.date), 'coups: the 24 attempts since 28 Nov 2016 (Turkey’s of July 2016 is just before), newest first', { since: page.coups.since, n: page.coups.rows.length });
+ok(page.coups.counts.successful === 15 && page.coups.counts.failed === 9 && page.coups.rows.every((r: any) => r.version === 'V2026.08.29' && (r.outcome === 'successful' || r.outcome === 'failed')), 'each with its outcome and the version it comes from: 15 successful, 9 failed, never added together', page.coups.counts);
+ok(page.coups.version === 'V2026.08.29' && page.coups.file === 'pt_20260829.csv' && page.coups.fileUrl === CSV_URL && page.coups.sourceId === 'powell-thyne-coups' && page.coups.totals.from === 1950, 'the version, the file and where it was read');
+ok(page.coups.pageNote?.date === '2026-08-29' && /tentatively/.test(page.coups.pageNote.text) && page.status?.detail, 'the page carries the authors’ note and the refresh loop’s status', { note: page.coups.pageNote, status: page.status });
+const prof = await U.unrestFor('NER', NOW);
+ok(prof.rsui.covered && prof.rsui.months.length === 24 && prof.rsui.missing.join() === '2026-03' && prof.rsui.flagged.length === 0 && prof.rsui.imfCode === 'NER', 'Niger’s profile: 24 months, the gap named', prof.rsui.missing);
+ok(prof.coups.covered && prof.coups.rows.length === 9 && prof.coups.rows[0].date === '2026-08-29' && prof.coups.rows.at(-1).date === '1974-04-15' && prof.coups.counts.successful === 5 && prof.coups.counts.failed === 4, 'and every attempt since 1950, newest first: five successful (1974 to 2023), four failed (1976 to 2026)', prof.coups.counts);
+const pse = await U.unrestFor('PSE', NOW);
+ok(pse.rsui.covered && pse.rsui.imfCode === 'WBG' && pse.coups.covered === false, 'Palestine: the IMF’s West Bank and Gaza series; not a state the coup list covers');
+const pri = await U.unrestFor('PRI', NOW);
+ok(pri.rsui.ok && pri.rsui.covered === false && pri.rsui.countryCount === 10 && pri.coups.covered === false, 'a territory: not covered by either, said as such (not as zero)');
+const fra = await U.unrestFor('FRA', NOW);
+ok(fra.coups.covered === true && fra.coups.rows.length === 0, 'a covered state with no attempt in the list: an empty list, which the section words as “none recorded”');
+
+// The routes, mounted on a bare router as the server does.
+const express = (await import('express')).default;
+const app = express(); const api = express.Router(); app.use('/api', api);
+U.registerUnrestRoutes(api, { start: false });
+const srv = http.createServer(app); await new Promise<void>((r) => srv.listen(0, '127.0.0.1', () => r()));
+const port = (srv.address() as any).port;
+const get = (p: string) => new Promise<{ status: number; body: any }>((resolve, reject) => http.get({ host: '127.0.0.1', port, path: p }, (res) => { let s = ''; res.on('data', (x) => (s += x)); res.on('end', () => resolve({ status: res.statusCode!, body: JSON.parse(s) })); }).on('error', reject));
+const g1 = await get('/api/unrest'); const g2 = await get('/api/unrest/country/ner'); const g3 = await get('/api/unrest/country/XX1'); const g4 = await get('/api/unrest/country/QQQ');
+srv.close();
+ok(g1.status === 200 && g1.body.rsui.ok && g1.body.coups.ok, 'GET /api/unrest answers with both halves');
+ok(g2.status === 200 && g2.body.iso3 === 'NER' && g2.body.name === 'Niger' && g2.body.coups.rows.length === 9, 'GET /api/unrest/country/ner (any case)', g2.status);
+ok(g3.status === 400 && /three-letter/.test(g3.body.error) && g4.status === 404 && /No country has the code QQQ/.test(g4.body.error), 'a malformed or unknown code is answered in words (400, 404)', [g3, g4]);
+
+// ───────────────────────── Sources, codes and the function ─────────────────────────
+console.log('Sources, country codes and the COUP function');
+const srcI = C.SOURCES.find((s: any) => s.id === 'imf-rsui'); const srcP = C.SOURCES.find((s: any) => s.id === 'powell-thyne-coups');
+ok(srcI && /attribution/.test(srcI.license) && /copyright@imf\.org/.test(srcI.license) && /Barrett/.test(srcI.license), 'the IMF source: its terms (attribution, ask before commercial reuse) and the citation', srcI?.license);
+ok(srcP && /no licence stated/.test(srcP.license) && /Powell & Thyne \(2011\)/.test(srcP.license) && /journals\.sagepub\.com/.test(srcP.url), 'the coup list: no licence stated, the citation, and the journal page the authors ask links to use', srcP);
+const missingIso = [...Cow.COW_STATES.values()].map((s: any) => s.iso3).filter((iso: string) => !G.byIso3.has(iso));
+ok(!missingIso.length, 'every Correlates of War state maps to a country the terminal has', missingIso);
+ok(Cow.cowToIso3(347)?.iso3 === 'UNK' && Cow.cowToIso3(817)?.was && Cow.cowToIso3(436)?.iso3 === 'NER' && Cow.cowToIso3(1) === undefined, 'Kosovo is UNK; former states are marked; unknown codes give nothing');
+const fn = F.fnByCode('COUP');
+ok(fn && fn.group === 'World' && fn.page === '/unrest' && fn.entity.hash === 'unrest' && fn.need === 'optional' && fn.on.join() === 'country' && fn.examples.join() === 'COUP,NER COUP' && fn.related.join() === 'WAR,GOV,ELEC,NEWS', 'COUP is registered as the brief says', fn);
+ok(!G.byIso3.has('COUP') && F.FUNCTIONS.filter((f: any) => f.code === 'COUP' || f.aliases?.includes('COUP')).length === 1, 'the code is not a country code and is used once');
+const loc = (u: string) => { const x = new URL(u, 'http://x'); return { pathname: x.pathname, search: x.search, hash: x.hash }; };
+const alone = F.commandUrl(fn, []);
+ok(alone.url === '/unrest' && F.fnAt(loc(alone.url))?.fn.code === 'COUP', 'COUP alone → /unrest, which reads back as COUP', alone);
+const p = F.parseCommand('NER COUP');
+const nerE = { id: 'country:NER', type: 'country', name: 'Niger', iso3: 'NER' };
+const withNer = F.commandUrl(fn, [nerE]);
+ok(p.fn?.code === 'COUP' && p.head === 'NER' && withNer.url === '/entity/country%3ANER#unrest' && F.fnAt(loc(withNer.url))?.fn.code === 'COUP' && F.fnAt(loc(withNer.url))?.entityId === 'country:NER', 'NER COUP → Niger’s profile at the unrest section, and back', { p: [p.fn?.code, p.head], url: withNer.url });
+const Cmd = await imp('server/command.ts');
+ok(Cmd.resolveCommandEntities('NER', 2).entities[0]?.id === 'country:NER', 'NER resolves to Niger in the offline web');
+ok(/does not apply/.test(F.commandUrl(fn, [{ id: 'company:apple', type: 'company', name: 'Apple Inc.' }]).error || ''), 'COUP on a company says it works on countries');
+
+console.log(failures ? `\n${failures} check(s) failed` : '\nAll unrest and coup checks passed');
+process.exit(failures ? 1 : 0);

@@ -60,6 +60,8 @@ export const SOURCES: Source[] = [
   { id: 'eia-states', name: 'State Energy Profiles', publisher: 'U.S. Energy Information Administration', url: 'https://www.eia.gov/state' },
   { id: 'usgs', name: 'Mineral Commodity Summaries 2025', publisher: 'U.S. Geological Survey', url: 'https://www.usgs.gov/centers/national-minerals-information-center' },
   { id: 'usgs-earthquakes', name: 'Real-time earthquake feeds (magnitude 4.5+, past 7 days)', publisher: 'U.S. Geological Survey, Earthquake Hazards Program', url: 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/geojson.php', license: 'Public domain (U.S. Government work)' },
+  { id: 'imf-rsui', name: 'Reported Social Unrest Index (RSUI)', publisher: 'International Monetary Fund', url: 'https://data.imf.org/en/datasets/IMF.WHD:RSUI', license: 'IMF terms for statistical data: free reuse with attribution, figures unaltered; ask copyright@imf.org about commercial reuse. Cite Barrett et al. (2022)' },
+  { id: 'powell-thyne-coups', name: 'Global Instances of Coups, 1950 to the present', publisher: 'Jonathan M. Powell and Clayton L. Thyne', url: 'https://journals.sagepub.com/doi/abs/10.1177/0022343310397436', license: 'Free download, no licence stated; cite Powell & Thyne (2011), Journal of Peace Research 48(2): 249–259' },
   { id: 'usda-fas', name: 'Production, Supply and Distribution database', publisher: 'USDA Foreign Agricultural Service', url: 'https://apps.fas.usda.gov/psdonline' },
   { id: 'icco', name: 'Quarterly Bulletin of Cocoa Statistics', publisher: 'International Cocoa Organization', url: 'https://www.icco.org' },
   { id: 'wna', name: 'World Uranium Mining Production', publisher: 'World Nuclear Association', url: 'https://world-nuclear.org' },
