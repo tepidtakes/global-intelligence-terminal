@@ -27,6 +27,9 @@ export function timesUsual(v: number) {
   if (x < 1.5) return 'about its usual level';
   return `about ${x >= 10 ? Math.round(x) : Math.round(x * 2) / 2} times its usual level`;
 }
+/** A flagged month, marked provisional when it is the country's newest month (the IMF's peak test
+ *  needs the month after it, which is not published yet). */
+export const flagLabel = (m: string, newest?: string) => `${monthLabel(m)}${m === newest ? ' (provisional)' : ''}`;
 /** Two spellings of one country ("São Tomé and Príncipe", "Sao Tome and Principe") count as the same name. */
 export const sameName = (a?: string, b?: string) => {
   const k = (s?: string) => (s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z]/g, '');
@@ -169,7 +172,7 @@ export function MonthBars({ months, name }: { months: MonthPoint[]; name: string
         <div className="tooltip" style={{ left: x(hover!) + bw / 2, top: 0, transform: hover! > n * 0.6 ? 'translateX(calc(-100% - 8px))' : 'translateX(8px)' }}>
           <div className="t">{monthLabel(h.month, true)}</div>
           <div className="small">{h.value == null ? 'Not published by the IMF' : <>Index <strong>{fmtIndex(h.value)}</strong> · {timesUsual(h.value)}</>}</div>
-          {(h.events ?? 0) > 0 && <div className="small"><span aria-hidden>▲</span> Major unrest flagged</div>}
+          {(h.events ?? 0) > 0 && <div className="small"><span aria-hidden>▲</span> Major unrest flagged{h.month === last?.month ? ' (provisional)' : ''}</div>}
         </div>
       )}
       <div className="row wrap tiny muted unrestKey">
@@ -234,7 +237,7 @@ export function UnrestSection({ iso3, name }: { iso3: string; name: string }) {
                 <p className="small" style={{ margin: '4px 0 6px' }}>
                   {rs.latest ? <>Latest: <strong>{fmtIndex(rs.latest.value)}</strong> in {monthLabel(rs.latest.month, true)} ({timesUsual(rs.latest.value)}){rs.behind > 0 && <span className="issue warning"> · not yet published for {monthLabel(rs.latestMonth, true)}</span>}.</> : 'No month published.'}
                   {rs.peak && <> Highest of the last 12 months: <strong>{fmtIndex(rs.peak.value)}</strong> in {monthLabel(rs.peak.month)}.</>}
-                  {' '}{rs.flagged.length ? <><span aria-hidden>▲ </span>Major unrest flagged in {rs.flagged.map((f: any) => monthLabel(f.month)).join(', ')}.</> : 'No month flagged as major unrest in the last 12.'}
+                  {' '}{rs.flagged.length ? <><span aria-hidden>▲ </span>Major unrest flagged in {rs.flagged.map((f: any) => `${monthLabel(f.month)}${f.provisional ? ' (provisional)' : ''}`).join(', ')}.</> : 'No month flagged as major unrest in the last 12.'}
                 </p>
                 <MonthBars months={rs.months} name={name} />
                 {rs.note && <div className="tiny issue warning" style={{ marginTop: 4 }}><span aria-hidden>⚠ </span>{rs.note}</div>}

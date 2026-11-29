@@ -304,7 +304,8 @@ country's mean (over all months, or over a rolling 20 years); and the month's un
 come to more than a tenth of the country's average monthly coverage over the year before (the
 paper's "B" index above 0.1). The newest month has no month after it yet, so its flag can
 change when the next month is published (in the August 2026 data only Zambia's newest month is
-flagged). The terminal shows those flags as they are (▲), does not recompute them (the API does
+flagged); such a flag is marked "provisional" wherever it is shown. The terminal shows those
+flags as they are (▲), does not recompute them (the API does
 not publish the B index), and lists the flagged months of the last 12 on `/unrest`. The map's
 bands (four or more times the usual level, two to four, one to two, below) are the terminal's
 own reading of the index and are labelled as such; the default view is each country's highest
@@ -333,9 +334,11 @@ copy stays, marked as such, and the reason is on the Data page.
 **Alerts.** When the list gains an attempt dated in the last 12 months, it becomes an alert of
 kind *Coup attempts* for that country: importance 9 for a successful coup, 7 for a failed
 attempt, with the version it came from. An attempt whose outcome is recoded (the authors said
-they would update the Niger outcome) is a new alert that says what it was before. The first
-load is a silent baseline, and a revision that adds or re-dates old attempts is listed, not
-announced.
+they would update the Niger outcome) is a new alert that says what it was before. An attempt
+that a new version only moves by a few days (within a week, or within the month when a day is
+missing) is a correction, announced with importance 3 as "now dated …", not as a second coup.
+The first load is a silent baseline, and a revision that adds or re-dates old attempts is
+listed, not announced.
 
 ## How the live updating works
 

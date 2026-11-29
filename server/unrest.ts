@@ -104,7 +104,7 @@ export async function unrestPage(now = Date.now(), years = 10) {
           peak: c.peak && { month: c.peak.month, value: r1(c.peak.value) }, flagged: c.flagged.map((f) => f.month),
           spark: c.months.map((p) => r1(p.value)), note: c.iso3 === 'CHN' || c.iso3 === 'HKG' ? MISLABEL : undefined,
         })),
-        flagged: P.flaggedMonths(d).map((f) => ({ ...place(f.iso3), month: f.month, value: r1(f.value), events: f.events })),
+        flagged: P.flaggedMonths(d).map((f) => ({ ...place(f.iso3), month: f.month, value: r1(f.value), events: f.events, provisional: f.provisional })),
       };
     }).catch((e) => ({ ok: false as const, reason: plain('The IMF’s unrest index', e) })),
     coupData().then((r) => {
@@ -134,7 +134,7 @@ export async function unrestFor(iso3: string, now = Date.now()) {
         ok: true as const, covered: true as const, ...rsuiMeta(r, now), imfCode: c.code,
         months: c.months.map((p) => ({ month: p.month, value: r1(p.value), events: p.events })),
         latest: c.latest && { month: c.latest.month, value: r1(c.latest.value), events: c.latest.events }, behind: c.behind,
-        peak: c.peak && { month: c.peak.month, value: r1(c.peak.value) }, flagged: c.flagged.map((f) => ({ month: f.month, value: r1(f.value), events: f.events })),
+        peak: c.peak && { month: c.peak.month, value: r1(c.peak.value) }, flagged: c.flagged.map((f) => ({ month: f.month, value: r1(f.value), events: f.events, provisional: f.provisional })),
         missing: c.missing, note: iso3 === 'CHN' || iso3 === 'HKG' ? MISLABEL : undefined,
       };
     }).catch((e) => ({ ok: false as const, reason: plain('The IMF’s unrest index', e) })),

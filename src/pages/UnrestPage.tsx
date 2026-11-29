@@ -7,7 +7,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useApi } from '../api';
 import { useApp } from '../state';
 import { Card, Loading, SourceRef, Unavailable } from '../components/common';
-import { CoupAbout, FormerNote, MiniBars, OutcomeBadge, Retrieved, UnrestAbout, coupCountText, dateLabel, fmtIndex, monthLabel, sameName, timesUsual } from './profile/UnrestSection';
+import { CoupAbout, FormerNote, MiniBars, OutcomeBadge, Retrieved, UnrestAbout, coupCountText, dateLabel, flagLabel, fmtIndex, monthLabel, sameName, timesUsual } from './profile/UnrestSection';
 import '../styles/unrest.css';
 
 const TOP = 30;
@@ -16,7 +16,7 @@ function Place({ c }: { c: { id?: string; name: string; flag?: string } }) {
   const inner = <>{c.flag && <span aria-hidden>{c.flag} </span>}{c.name}</>;
   return c.id ? <Link to={profileLink(c.id)}><strong>{inner}</strong></Link> : <strong>{inner}</strong>;
 }
-const flaggedText = (months: string[]) => (months.length ? <><span aria-hidden>▲ </span>{months.map((m) => monthLabel(m)).join(', ')}</> : <span className="muted">none</span>);
+const flaggedText = (months: string[], newest?: string) => (months.length ? <><span aria-hidden>▲ </span>{months.map((m) => flagLabel(m, newest)).join(', ')}</> : <span className="muted">none</span>);
 
 export function UnrestPage() {
   const { data, loading, error } = useApi<any>('/unrest', 3600_000);
@@ -77,12 +77,12 @@ export function UnrestPage() {
                     <td>
                       <Place c={c} />{c.note && <span className="tiny issue warning" title={c.note}> <span aria-hidden>⚠</span><span className="srOnly"> see the note under the table</span></span>}
                       {c.behind > 0 && <div className="tiny issue warning">not yet published for {monthLabel(rs.latestMonth)}</div>}
-                      {c.flagged.length > 0 && <div className="tiny narrowOnly" data-export="skip">{flaggedText(c.flagged)}</div>}
+                      {c.flagged.length > 0 && <div className="tiny narrowOnly" data-export="skip">{flaggedText(c.flagged, c.latest?.month)}</div>}
                     </td>
                     <td className="r num">{fmtIndex(c.latest?.value)}<div className="tiny muted">{monthLabel(c.latest?.month)}{c.latest?.value === 0 ? ' · none reported' : ''}</div></td>
                     <td className="r num wideOnly">{c.peak ? <>{fmtIndex(c.peak.value)}<div className="tiny muted">{monthLabel(c.peak.month)}</div></> : <span className="muted">—</span>}</td>
                     <td className="spark" data-export="skip"><MiniBars values={c.spark} flagged={flaggedIdx} /></td>
-                    <td className="small wideOnly">{flaggedText(c.flagged)}</td>
+                    <td className="small wideOnly">{flaggedText(c.flagged, c.latest?.month)}</td>
                   </tr>
                 );
               })}</tbody>
@@ -107,7 +107,7 @@ export function UnrestPage() {
               <thead><tr><th>Month</th><th>Country</th><th className="r">Index that month</th><th className="wideOnly">Compared with usual</th></tr></thead>
               <tbody>{rs.flagged.map((f: any) => (
                 <tr key={`${f.iso3}-${f.month}`}>
-                  <td className="tab"><span aria-hidden>▲ </span>{monthLabel(f.month)}</td>
+                  <td className="tab"><span aria-hidden>▲ </span>{monthLabel(f.month)}{f.provisional && <div className="tiny muted">provisional</div>}</td>
                   <td><Place c={f} />{f.events > 1 && <span className="tiny muted"> · {f.events} events</span>}</td>
                   <td className="r num">{f.value == null ? <span className="muted">not published</span> : fmtIndex(f.value)}</td>
                   <td className="small wideOnly">{f.value == null ? <span className="muted">index not published</span> : timesUsual(f.value)}</td>

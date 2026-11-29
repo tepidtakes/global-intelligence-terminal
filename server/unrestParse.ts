@@ -118,8 +118,9 @@ export interface CountryUnrest {
   behind: number;
   /** The highest index in the 12 months ending with the dataset's newest month. */
   peak?: { month: string; value: number };
-  /** Months in those 12 that the IMF codes as major unrest. */
-  flagged: { month: string; value: number | null; events: number }[];
+  /** Months in those 12 that the IMF codes as major unrest. `provisional`: the country's own newest
+   *  month, whose peak test still lacks the month after it, so the flag can change. */
+  flagged: { month: string; value: number | null; events: number; provisional: boolean }[];
   /** The `n` months ending with the dataset's newest month, oldest first. */
   months: MonthPoint[];
   /** Months of the window with no index value. */
@@ -141,7 +142,7 @@ export function countryUnrest(data: RsuiData, iso3: string, n = 24): CountryUnre
     latest: ownLast ? { month: ownLast, value: c.index[ownLast], events: c.events[ownLast] ?? null } : undefined,
     behind: ownLast ? monthsBetween(ownLast, data.latest) : 0,
     peak,
-    flagged: last12.filter((p) => (p.events ?? 0) > 0).map((p) => ({ month: p.month, value: p.value, events: p.events! })),
+    flagged: last12.filter((p) => (p.events ?? 0) > 0).map((p) => ({ month: p.month, value: p.value, events: p.events!, provisional: p.month === ownLast })),
     months: months.slice(-n),
     missing: months.slice(-n).filter((p) => p.value == null).map((p) => p.month),
   };
@@ -184,13 +185,13 @@ export function unrestLayer(data: RsuiData, variant: 'peak' | 'latest') {
   let behind = 0;
   for (const iso of Object.keys(data.countries)) {
     const c = countryUnrest(data, iso, 12); if (!c?.latest) continue;
-    const flaggedTxt = c.flagged.length ? ` · major unrest flagged: ${c.flagged.map((f) => monthLabel(f.month)).join(', ')}` : '';
+    const flaggedTxt = c.flagged.length ? ` · major unrest flagged: ${c.flagged.map((f) => `${monthLabel(f.month)}${f.provisional ? ' (provisional)' : ''}`).join(', ')}` : '';
     const gap = c.missing.length ? ` · not published for ${c.missing.length === 1 ? monthLabel(c.missing[0]) : `${monthLabel(c.missing[0])} to ${monthLabel(c.missing.at(-1)!)}`}` : '';
     if (variant === 'latest') {
       if (c.behind) { behind++; detail[iso] = `Latest month published: ${monthLabel(c.latest.month)}, index ${fmtIndex(c.latest.value)}; ${monthLabel(last)} not yet published`; continue; }
       const flagged = (c.latest.events ?? 0) > 0;
       values[iso] = unrestBand(c.latest.value, flagged);
-      detail[iso] = `Index ${fmtIndex(c.latest.value)} in ${monthLabel(c.latest.month)}${c.latest.value === 0 ? ' (no unrest reported)' : ''}${flagged ? ' · major unrest flagged that month' : ''}`;
+      detail[iso] = `Index ${fmtIndex(c.latest.value)} in ${monthLabel(c.latest.month)}${c.latest.value === 0 ? ' (no unrest reported)' : ''}${flagged ? ' · major unrest flagged that month (provisional until the next month is published)' : ''}`;
     } else {
       if (!c.peak) { detail[iso] = `No figure for the 12 months to ${monthLabel(last)}; latest published: ${monthLabel(c.latest.month)}`; continue; }
       values[iso] = unrestBand(c.peak.value, c.flagged.length > 0);

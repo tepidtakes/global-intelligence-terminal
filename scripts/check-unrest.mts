@@ -106,6 +106,7 @@ const mdg = P.countryUnrest(d, 'MDG', 24);
 ok(mdg.flagged.map((f: any) => f.month).join() === '2025-10' && mdg.peak.month === '2025-10' && Math.round(mdg.peak.value) === 12170, 'Madagascar: October 2025 flagged, and the peak of the 12 months', { flagged: mdg.flagged, peak: mdg.peak });
 const zmb = P.countryUnrest(d, 'ZMB', 24);
 ok(zmb.flagged.map((f: any) => f.month).join() === '2026-08' && zmb.latest.events === 1, 'Zambia: flagged in the newest month');
+ok(zmb.flagged[0].provisional === true && mdg.flagged[0].provisional === false, 'a flag in the country’s own newest month is provisional (the IMF’s peak test needs the month after); an older one is not', [zmb.flagged[0], mdg.flagged[0]]);
 const bgd = P.countryUnrest(d, 'BGD', 24);
 ok(bgd.flagged.map((f: any) => f.month).join() === '2025-12' && d.countries.BGD.events['2025-01'] === 1 && d.countries.BGD.events['2024-08'] === 1, 'Bangladesh: only December 2025 counts; its flags of August 2024 and January 2025 are older than 12 months', bgd.flagged);
 ok(ner.flagged.length === 0 && d.countries.NER.events['2024-04'] === 1, 'Niger: its flag of April 2024 is outside the 12 months');
@@ -127,7 +128,8 @@ ok(P.unrestBand(450, false) === 'x4' && P.unrestBand(400, false) === 'x4' && P.u
 const peakL = P.unrestLayer(d, 'peak');
 ok(peakL.kind === 'ordinal' && peakL.values.MDG === 'flagged' && peakL.values.ZMB === 'flagged' && peakL.values.BGD === 'flagged' && peakL.values.NER !== 'flagged', 'peak view: countries with a flagged month in the 12 are in the top band', peakL.values);
 ok(/^Reported unrest \(IMF\), highest month from Sep 2025 to Aug 2026$/.test(peakL.label) && /highest month of the 12 to Aug 2026/.test(peakL.note) && /bands are the terminal’s/.test(peakL.note) && /newest month’s flag can change/.test(peakL.note), 'the label and the note say it is the highest month of the 12, whose bands they are, and that the newest flag is provisional', [peakL.label, peakL.note]);
-ok(/Highest month: Oct 2025, index 12,170/.test(peakL.detail.MDG) && /major unrest flagged: Oct 2025/.test(peakL.detail.MDG), 'the detail gives the month and the index', peakL.detail.MDG);
+ok(/Highest month: Oct 2025, index 12,170/.test(peakL.detail.MDG) && /major unrest flagged: Oct 2025$/.test(peakL.detail.MDG), 'the detail gives the month and the index', peakL.detail.MDG);
+ok(/major unrest flagged: Aug 2026 \(provisional\)/.test(peakL.detail.ZMB), 'Zambia’s August flag is marked provisional on the map', peakL.detail.ZMB);
 ok(/not published for Jun 2026 to Aug 2026/.test(peakL.detail.BDI) && peakL.values.BDI === 'low', 'a country with a gap: the peak of the months published, and the gap said', peakL.detail.BDI);
 const lastL = P.unrestLayer(d, 'latest');
 ok(lastL.label === 'Reported unrest (IMF), Aug 2026' && lastL.values.ZMB === 'flagged' && lastL.values.BDI === undefined && /Latest month published: May 2026/.test(lastL.detail.BDI) && /1 country has no figure yet for Aug 2026/.test(lastL.note), 'latest-month view: a country not updated is left blank and says why', { label: lastL.label, bdi: lastL.detail.BDI, note: lastL.note });
@@ -328,6 +330,7 @@ ok(page.rsui.countries[0].iso3 === 'ZMB' && page.rsui.countries[0].spark.length 
 ok(page.rsui.countries.find((x: any) => x.iso3 === 'NER').spark[18] === null, 'a month not published is null in the bars too');
 ok(/mislabel China and Hong Kong/.test(page.rsui.countries.find((x: any) => x.iso3 === 'CHN').note) && !page.rsui.countries.find((x: any) => x.iso3 === 'FRA').note, 'the IMF’s China / Hong Kong note is on those two rows only');
 ok(page.rsui.flagged.length === 3 && page.rsui.window.from === '2025-09' && page.rsui.window.to === '2026-08', 'the flagged months of the 12, Sep 2025 to Aug 2026');
+ok(page.rsui.flagged.filter((f: any) => f.provisional).map((f: any) => `${f.iso3}:${f.month}`).join() === 'ZMB:2026-08', 'only Zambia’s August 2026 flag is provisional on the page', page.rsui.flagged);
 const tenYears = c.rows.filter((r: any) => r.date >= '2016-11-28');
 ok(tenYears.length === 24 && page.coups.ok && page.coups.since === '2016-11-28' && page.coups.rows.length === 24 && page.coups.rows[0].date === '2026-08-29' && page.coups.rows.every((r: any, i: number, a: any[]) => !i || a[i - 1].date >= r.date), 'coups: the 24 attempts since 28 Nov 2016 (Turkey’s of July 2016 is just before), newest first', { since: page.coups.since, n: page.coups.rows.length });
 ok(page.coups.counts.successful === 15 && page.coups.counts.failed === 9 && page.coups.rows.every((r: any) => r.version === 'V2026.08.29' && (r.outcome === 'successful' || r.outcome === 'failed')), 'each with its outcome and the version it comes from: 15 successful, 9 failed, never added together', page.coups.counts);
