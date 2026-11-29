@@ -299,6 +299,10 @@ ok(L.findDepartures(stA, stA, ended(day(-5)), today).length === 0 && L.findDepar
 ok(L.findDepartures(stA, state('Q1', 'One', day(-5)), ended(day(-5)), today).length === 0, 'a holder whose old term ended and a new one began has not left');
 ok(L.findDepartures(stA, stB, ended('2023-06-30'), today).length === 0 && L.findDepartures(stA, state('Q2', 'Two', '2023-06-30'), { hos: [], hog: [] }, today).length === 0, 'the holder shown, dated or replaced years ago in a clean-up: not news, no departure');
 ok(L.findDepartures(stA, stB, ended(undefined, { endUnknown: true }), today)[0]?.endUnknown === true, 'the holder shown, now ended on a date Wikidata does not give: a departure, said so');
+const both = (qid: string, name: string, start: string) => L.holderState({ hos: new Map([['ZZC', { best: { qid, name, start }, others: [] }]]), hog: new Map([['ZZC', { best: { qid, name, start }, others: [] }]]) });
+const bothEnded = { hos: ended(day(-2)).hos, hog: [{ ...ended(day(-2)).hos[0], statement: 's2' }] };
+const pres = L.findDepartures(both('Q1', 'One', '2020-01-01'), both('Q2', 'Two', day(-2)), bothEnded, today);
+ok(pres.length === 1 && pres[0].office === 'hos', 'a president who leaves both offices at once is one departure, not two alerts with the same words (written here)', pres.map((x: any) => x.key));
 
 // ───────────────────────── Terms ending within 12 months ─────────────────────────
 console.log('Terms ending, or up for election, within 12 months');

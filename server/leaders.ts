@@ -337,7 +337,9 @@ export function findDepartures(prev: HolderState, next: HolderState, terms: Pick
       } else if (p.best && succ && (!succ.start || recent(succ.start))) out.push({ key, iso, office, holder: p, how: 'replaced', successor: succ, ...(title ? { title } : {}) });
     }
   }
-  return out;
+  // A president recorded as head of state and of government who leaves both at once is one
+  // departure, not two alerts with the same words.
+  return out.filter((x) => !(x.office === 'hog' && out.some((y) => y.office === 'hos' && y.iso === x.iso && y.holder.qid === x.holder.qid)));
 }
 
 const STATE_KEY = 'leaders:open-holders';
