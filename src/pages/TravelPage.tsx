@@ -7,15 +7,13 @@ import { Link } from 'react-router-dom';
 import { useApi } from '../api';
 import { Card, Loading, SourceRef, Unavailable, useDebounced } from '../components/common';
 import { fmtDate } from '../format';
-import { StepBadge, GovFreshness, ChangeLine, useStepColor, OWN, clip, type Gov } from './profile/TravelSection';
+import { StepBadge, GovFreshness, ChangeLine, useStepColor, OWN, clip, listOf, type Gov } from './profile/TravelSection';
 import '../styles/travel.css';
 
 const SHOW: [string, string][] = [['any', 'All'], ['all', 'Against all travel'], ['essential', 'Reconsider / essential only'], ['caution', 'Increased caution'], ['parts', 'Advice for parts'], ['normal', 'Normal precautions']];
 const SORTS: [string, string][] = [['level', 'Strongest first'], ['date', 'Latest update'], ['name', 'A–Z']];
 const PAGE = 80;
 const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
-/** "a, b and c" */
-const listOf = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs.join(''));
 
 export function TravelPage() {
   const { data, error, loading } = useApi<any>('/travel', 600_000);
@@ -107,7 +105,8 @@ export function TravelPage() {
 
       <Card title="Changes the terminal has seen (90 days)">
         {data.changes?.length ? <div className="stack" style={{ gap: 8 }}>{data.changes.slice(0, 60).map((c: any) => <ChangeLine key={c.key} c={c} withCountry />)}</div>
-          : <div className="small muted">No government has raised or lowered its advice for a country since the terminal started watching{data.firstSeenAt ? ` on ${fmtDate(data.firstSeenAt)}` : ''}. It compares each government’s advice every six hours; a change becomes an alert for anyone who follows that country.</div>}
+          : <div className="small muted">{data.firstSeenAt ? `No government has raised or lowered its advice for a country since the terminal started watching on ${fmtDate(data.firstSeenAt)}. It compares each government’s advice every six hours; a change becomes an alert for anyone who follows that country.`
+            : 'No changes yet: the terminal has not read any government’s advice so far. Once it has, it compares each government’s advice every six hours, and a change becomes an alert for anyone who follows that country.'}</div>}
       </Card>
 
       <div className="tiny muted tfresh">{govs.map((g) => <GovFreshness key={g.id} g={g} />)}</div>
@@ -119,7 +118,8 @@ export function TravelPage() {
 
 function GovCell({ g, c }: { g: any; c: any }) {
   const a = c.advice[g.id];
-  if (!a) return <td data-label={g.name} className="tnot small">{OWN[g.id as Gov] === c.iso3 ? 'own country' : 'not listed'}</td>;
+  // A government whose list was not read (still loading, or not answering) has not said "nothing": say which.
+  if (!a) return <td data-label={g.name} className="tnot small">{OWN[g.id as Gov] === c.iso3 ? 'own country' : !g.fetchedAt ? (g.loading ? 'still loading' : 'not read') : 'not listed'}</td>;
   // Germany's flag in German, then its short English gloss: "Reisewarnung (travel warning)".
   const de = g.id === 'DE' ? /^(\S*warnung) \(([^:)]+)/i.exec(a.words) : null;
   return (

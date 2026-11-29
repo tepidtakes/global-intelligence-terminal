@@ -301,7 +301,9 @@ and how much consular help it can give, and is not an objective measure of risk.
 
 The UK publishes one document per country; the terminal reads GOV.UK's index (one request, with
 every country's last update) and fetches a country's document only when its update time changed —
-all of them once on the first run, then a handful a day. When a government's level for a country
+all of them once on the first run, then a handful a day. A government that does not answer is tried
+again after 15 and 45 minutes; until it answers, its last copy is shown marked stale, or, if there is
+none, the page, the profiles and the map say it has not been read rather than that it lists nothing. When a government's level for a country
 changes between two checks, the change enters the alerts feed (kind *Travel advice changes*;
 importance 8 against all travel, 7 reconsider or only essential travel, 6 against all travel to
 parts, 5 for anything lower, so an alert rule at the default threshold hears every raise and every

@@ -281,6 +281,30 @@ const before = recent().length;
 await T.refreshTravelAdvice();
 ok(T.govStatus().find((g: any) => g.id === 'DE')?.ok && T.viewOf('COL')?.advice.DE?.parts && recent().length === before && !T.observedChanges().some((c: any) => c.gov === 'DE' && c.iso3 === 'COL' && c.dir === 'raised'), 'switched on again: read afresh as a baseline, with no change reported for the time it was off', recent().length - before);
 
+// ───────────────────────── Governments not read ─────────────────────────
+console.log('Governments not read: missing is shown as missing');
+// A fresh start where Canada and Germany do not answer and have no copy: the US (fresh copy) and the UK (documents kept) are read.
+await settle();
+T._test.reset();
+for (const g of ['CA', 'DE'] as const) { Cache._test.forget(T.CACHE_KEYS[g]); fs.rmSync(cacheFile(T.CACHE_KEYS[g]), { force: true }); }
+served.delete(T.CA_URL); served.delete(T.DE_URL); Cache.retryFailedNow('advice-');
+Cache._test.forget(T.CACHE_KEYS.US); seed(T.CACHE_KEYS.US, T.lightUs(FX('us-advisories-run2.json')));
+await T.refreshTravelAdvice();
+const part = await R.registeredLayer('travel', {});
+const stP = Object.fromEntries(T.govStatus().map((g: any) => [g.id, g]));
+ok(stP.US.ok && stP.UK.ok && !stP.CA.fetchedAt && /offline check/.test(stP.CA.error) && !stP.DE.fetchedAt, 'Canada and Germany unreachable on a fresh start: not read, each with its reason', { CA: stP.CA.error, DE: stP.DE.error });
+ok(part.sourceIds.join() === 'us-travel-advisories,uk-fcdo-travel-advice' && /Not read yet, so not counted: the advice of Global Affairs Canada and Germany’s Federal Foreign Office\./.test(part.note) && part.values.MLI === 'all', 'the map counts and cites only the governments read, and names the others', { sources: part.sourceIds, note: part.note });
+ok(T.viewOf('MLI') && !T.viewOf('MLI').advice.CA && T.viewOf('MLI').advice.US, 'a country’s view holds only what was read');
+T._test.reset(); T._test.markBuilt();
+ok(await R.registeredLayer('travel', {}).then(() => false, (e: any) => /^No government’s travel advice has been read yet \(US: no answer; Canada: no answer; UK: no answer; Germany: no answer\)\.$/.test(e.message)), 'nothing read at all: the layer says so in a plain sentence, instead of an empty map');
+ok((await call('/travel')).body.countries.length === 0 && (await call('/travel/place/country:MLI')).body.view === null, 'the list is empty and a country has no view: the page and profile say which governments were not read');
+// After a run in which a government could not be read afresh, the next try is in 15, then 45 minutes, not six hours.
+{ const fine = { enabled: true, ok: true, stale: false, failed: [] as string[] };
+  const down = [fine, { ...fine, ok: false }], old = [fine, { ...fine, stale: true }], doc = [fine, { ...fine, failed: ['mali'] }], off = [fine, { ...fine, enabled: false, ok: false }];
+  ok(T.retryDelayMs([fine, fine], 0) === undefined && T.retryDelayMs(down, 0) === 15 * 60_000 && T.retryDelayMs(down, 1) === 45 * 60_000 && T.retryDelayMs(down, 2) === undefined
+    && T.retryDelayMs(old, 0) === 15 * 60_000 && T.retryDelayMs(doc, 0) === 15 * 60_000 && T.retryDelayMs(off, 0) === undefined,
+  'a government not answering, served stale or with a UK document unread is tried again after 15 then 45 minutes; all read, or only a switched-off one down: the six-hourly run'); }
+
 // ───────────────────────── Registry, sources, function ─────────────────────────
 console.log('Function, sources and registry');
 const W = F.fnByCode('WARN');

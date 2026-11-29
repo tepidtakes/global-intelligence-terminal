@@ -13,6 +13,8 @@ import '../../styles/travel.css';
 export type Gov = 'US' | 'CA' | 'UK' | 'DE';
 /** Governments do not advise on travel to their own country. */
 export const OWN: Record<Gov, string> = { US: 'USA', CA: 'CAN', UK: 'GBR', DE: 'DEU' };
+/** "a, b and c" */
+export const listOf = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}` : xs.join(''));
 export const clip = (s: string | undefined, n = 160) => (!s ? '' : s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
 /** The colour of a step in the current theme: the same as the "Travel advice" map layer. */
@@ -76,7 +78,7 @@ function Body({ d, name, color }: { d: any; name: string; color: (k: string) => 
           <div className="tiny muted">The steps are the terminal’s grouping of each government’s wording, not a common scale.</div>
         </div>
       ) : <div className="small" style={{ marginBottom: 8 }}>{unread.length
-        ? `No advice for ${name} can be shown yet: ${unread.map((g: any) => g.name).join(' and ')} ${unread.length > 1 ? 'have' : 'has'} not been read${unread.length < govs.length ? ', and the others list none' : ''}.`
+        ? `No advice for ${name} can be shown yet: the terminal has not read the ${listOf(unread.map((g: any) => g.short))} ${unread.length > 1 ? 'lists' : 'list'} (see below)${unread.length < govs.length ? ', and the others list none' : ''}.`
         : `None of the governments the terminal reads lists travel advice for ${name}.`}</div>}
       <table className="data stackOnPhone travelTable">
         <thead><tr><th>Government</th><th>Advice, in its own words</th><th>Parts of the country</th><th>Last updated</th></tr></thead>

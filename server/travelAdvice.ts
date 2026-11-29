@@ -583,11 +583,16 @@ export async function travelLayer(layer: string) {
   if (!builtAt) throw new Error(LOADING);
   const mode = layer === 'travel' ? 'whole' : layer === 'travel:parts' ? 'parts' : layer === 'travel:changes' ? 'changes' : null;
   if (!mode) throw new Error(`No travel advice layer is called “${layer}”: use travel, travel:parts or travel:changes`);
-  const st = govStatus().filter((g) => g.enabled);
+  // Only governments the terminal has read are counted and cited; any it has not read yet (still loading, or not
+  // answering) are named in the note, and with none read the layer says so instead of showing an empty map.
+  const on = govStatus().filter((g) => g.enabled);
+  const st = on.filter((g) => g.fetchedAt); const unread = on.filter((g) => !g.fetchedAt);
+  if (!st.length) throw new Error(`No government’s travel advice has been read yet (${unread.map((g) => `${g.short}: ${g.loading ? 'still loading' : clip(g.error || 'no answer', 90)}`).join('; ')}).`);
   const sourceIds = st.map((g) => g.sourceId);
   const fetched = st.map((g) => g.fetchedAt).filter(Boolean).sort() as string[];
   const stale = st.some((g) => g.stale);
   const names = govNames(st.map((g) => g.id));
+  const notRead = unread.length ? ` Not read yet, so not counted: the advice of ${govNames(unread.map((g) => g.id))}.` : '';
   const values: Record<string, string> = {}; const detail: Record<string, string> = {};
   if (mode === 'changes') {
     const first = kvGet<string | null>(FIRST, null);
@@ -599,7 +604,7 @@ export async function travelLayer(layer: string) {
     }
     return { kind: 'categorical', label: 'Travel advice raised or lowered in the last 30 days (seen by the terminal)', categories: [{ key: 'raised', label: '▲ Raised by at least one government' }, { key: 'lowered', label: '▼ Lowered (none raised)' }],
       values, detail, sourceIds, fetchedAt: fetched[0], stale,
-      note: `Changes the terminal saw between its six-hourly checks of ${names}${first ? `, watching since ${fmtDay(first)}` : ''}. The date shown is the government’s own. ${recent.length ? '' : 'No change seen in the last 30 days. '}A government lowering its advice is not a statement that a place is safe.` };
+      note: `Changes the terminal saw between its six-hourly checks of ${names}${first ? `, watching since ${fmtDay(first)}` : ''}. The date shown is the government’s own. ${recent.length ? '' : 'No change seen in the last 30 days. '}A government lowering its advice is not a statement that a place is safe.${notRead}` };
   }
   for (const v of allViews()) {
     const h = mode === 'parts' ? v.highestAny : v.highest; if (!h) continue;
@@ -609,7 +614,7 @@ export async function travelLayer(layer: string) {
   return {
     kind: 'ordinal', label: mode === 'parts' ? 'Travel advice — highest of the governments’ advice for any part of the country' : 'Travel advice — highest of the governments’ advice for the whole country',
     categories: TIERS.map((t) => ({ key: t.key, label: t.label })), values, detail, sourceIds, fetchedAt: fetched[0], stale,
-    note: `The strongest step that any of ${names} gives each country${mode === 'parts' ? ', counting advice for parts of it' : ''}. The steps are the terminal’s own grouping of their wording (WARN shows how): levels are not comparable across governments and reflect each one’s interests and consular capacity, not an objective measure of risk. Hover a country for each government’s words.`,
+    note: `The strongest step that any of ${names} gives each country${mode === 'parts' ? ', counting advice for parts of it' : ''}. The steps are the terminal’s own grouping of their wording (WARN shows how): levels are not comparable across governments and reflect each one’s interests and consular capacity, not an objective measure of risk. Hover a country for each government’s words.${notRead}`,
   };
 }
 
@@ -629,12 +634,29 @@ export function travelRoutes(api: Router) {
 }
 /** What server/index.ts calls: the routes, and the refresh a few seconds after start and every six hours. */
 export function registerTravelRoutes(api: Router) { travelRoutes(api); startTravelAdvice(); }
+/** Early retries, in minutes after a run, while a government could not be read afresh. */
+const RETRY_MIN = [15, 45];
+/** When to try again after a run: undefined when every government switched on was read afresh (a UK document
+ *  that failed counts as not), or when the early retries are used up; the six-hourly run follows anyway. */
+export function retryDelayMs(govs: { enabled: boolean; ok: boolean; stale: boolean; failed?: string[] }[], retriesUsed: number) {
+  const short = govs.some((g) => g.enabled && (!g.ok || g.stale || (g.failed?.length ?? 0) > 0));
+  return short && retriesUsed < RETRY_MIN.length ? RETRY_MIN[retriesUsed] * 60_000 : undefined;
+}
 let started = false;
 export function startTravelAdvice() {
   if (started) return; started = true;
-  const run = () => { void refreshTravelAdvice().catch((e) => console.warn('[travel]', e?.message || e)); };
-  setTimeout(run, 5000).unref();
-  setInterval(run, REFRESH_MS).unref();
+  // A government that did not answer (a network down at start-up, a provider's bad few minutes) is tried
+  // again after 15 and 45 minutes instead of only at the next six-hourly run.
+  let retries = 0; let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  const run = (regular: boolean) => {
+    if (regular) { retries = 0; clearTimeout(retryTimer); }
+    void refreshTravelAdvice().then(() => {
+      const wait = retryDelayMs(govStatus(), retries);
+      if (wait !== undefined) { retries++; clearTimeout(retryTimer); retryTimer = setTimeout(() => run(false), wait); retryTimer.unref(); }
+    }, (e) => console.warn('[travel]', e?.message || e));
+  };
+  setTimeout(() => run(true), 5000).unref();
+  setInterval(() => run(true), REFRESH_MS).unref();
 }
 
 registerChangeKind('travel', 'Travel advice changes', '🧳');
@@ -647,5 +669,7 @@ nameProvider('advice-de', 'German Federal Foreign Office travel warnings', GOVS.
 export const _test = {
   setMinEntries: (n: number) => { MIN_ENTRIES = n; },
   reset: () => { for (const g of GOV_IDS) current[g] = new Map(); for (const g of GOV_IDS) delete runs[g]; builtAt = null; iso2Index = null; },
+  /** As if a run had finished without reading anything (every government failing on a first start). */
+  markBuilt: () => { builtAt = new Date().toISOString(); },
   runs: () => runs,
 };
