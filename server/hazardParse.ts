@@ -356,11 +356,16 @@ export function fmtDay(iso: string, withYear = true) {
   const d = new Date(iso);
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}${withYear ? ` ${d.getUTCFullYear()}` : ''}`;
 }
-/** "28 Nov 2026, 02:55 UTC" for an instant; "1 Nov – 3 Nov 2026" for a span; droughts say since when. */
+/** Droughts, floods and forest fires are dated by the day: GDACS's times for them (00:00 or 01:00)
+ *  are not times anything happened. */
+export const byDay = (e: HazardEvent) => e.type === 'DR' || e.type === 'FL' || e.type === 'WF';
+/** "28 Nov 2026, 02:55 UTC" for an instant; "1 Nov – 3 Nov 2026" for a span; "25 Nov 2026" for one
+ *  day of a hazard dated by the day; droughts say since when. */
 export function dateText(e: HazardEvent, now: number) {
   const a = new Date(e.from), b = new Date(e.to);
-  if (e.type === 'EQ' || e.from === e.to) return `${fmtDay(e.from)}, ${String(a.getUTCHours()).padStart(2, '0')}:${String(a.getUTCMinutes()).padStart(2, '0')} UTC`;
+  if (e.type === 'EQ' || (e.from === e.to && !byDay(e))) return `${fmtDay(e.from)}, ${String(a.getUTCHours()).padStart(2, '0')}:${String(a.getUTCMinutes()).padStart(2, '0')} UTC`;
   if (e.type === 'DR' && isOngoing(e, now)) return `since ${fmtDay(e.from)}, last assessed ${fmtDay(e.to)}`;
+  if (e.from.slice(0, 10) === e.to.slice(0, 10)) return fmtDay(e.from);
   return a.getUTCFullYear() === b.getUTCFullYear() ? `${fmtDay(e.from, false)} – ${fmtDay(e.to)}` : `${fmtDay(e.from)} – ${fmtDay(e.to)}`;
 }
 /** "Tropical cyclone MURASU-26", "Earthquake M 7.0", "Drought: Europe-2026", "Eruption of Kanlaon". */
@@ -384,9 +389,11 @@ export function fmtPeople(n: number) {
   if (n >= 1e3) return `${(n / 1e3).toFixed(1).replace(/\.0$/, '')} thousand`;
   return String(n);
 }
-export function exposureText(x?: Exposure) {
+/** GDACS gives one figure for the whole event: with `countries` above one, the words say it is all
+ *  of them together, so it is not read as one country's figure. */
+export function exposureText(x?: Exposure, countries = 1) {
   if (!x) return undefined;
-  return `${fmtPeople(x.people)} ${x.measure}${x.wider ? `; ${fmtPeople(x.wider.people)} ${x.wider.measure}` : ''}`;
+  return `${fmtPeople(x.people)} ${x.measure}${x.wider ? `; ${fmtPeople(x.wider.people)} ${x.wider.measure}` : ''}${countries > 1 ? ` (all ${countries} countries together)` : ''}`;
 }
 /** How the alert evolved, from GDACS's own fields: the event's level is the highest it has had, and
  *  `episodeLevel` the latest update's. Empty when there is nothing to add to the level itself (one
@@ -406,9 +413,9 @@ export function evolutionText(e: HazardEvent) {
 export const tidySeverity = (s: string) => s
   .replace(/\b(\d{4,})\s*km2\b/g, (_m, n) => `${Number(n).toLocaleString('en-US')} km²`)
   .replace(/\b(\d{4,})\s*ha\b/g, (_m, n) => `${Number(n).toLocaleString('en-US')} ha`);
-/** Droughts, floods and forest fires are dated by the day (GDACS's times for them are 00:00 or
- *  01:00): their latest date as a bare date, so it is not shown with a time it does not have. */
-export const latestDate = (e: HazardEvent) => (e.type === 'DR' || e.type === 'FL' || e.type === 'WF' ? e.to.slice(0, 10) : e.to);
+/** The latest date; a bare date for hazards dated by the day, so it is not shown with a time it
+ *  does not have. */
+export const latestDate = (e: HazardEvent) => (byDay(e) ? e.to.slice(0, 10) : e.to);
 /** The map dot's label: "Red · Tropical cyclone MURASU-26 · India". */
 export const pointLabel = (e: HazardEvent) => `${e.level} · ${displayTitle(e)} · ${placeText(e)}`;
 
@@ -437,14 +444,20 @@ export interface MappingActivation {
   countries: string[]; countryNames: string[];
   activated: string; lastUpdate?: string; closed: boolean; phase?: string;
   lon?: number; lat?: number; url: string;
+  /** The credit the service's citation guidelines ask for one activation:
+   *  "Copernicus Emergency Management Service (© 2026 European Union), EMSR934". */
+  citation: string;
 }
-/** Activations from mapping.emergency.copernicus.eu/activations/api/activations/. */
+/** Rapid-mapping activations from mapping.emergency.copernicus.eu/activations/api/activations/:
+ *  EMSR codes, maps of the damage made in the days after a disaster. Risk-and-recovery activations
+ *  (EMSN codes: preparedness studies and recovery assessments, months later) are not damage mapping
+ *  of an emergency, so they are left out. */
 export function parseActivations(json: any, resolve?: NameResolver): MappingActivation[] {
   const rows: any[] = Array.isArray(json?.results) ? json.results : Array.isArray(json) ? json : [];
   const out: MappingActivation[] = [];
   for (const r of rows) {
     const code = clean(r?.code).toUpperCase();
-    if (!/^EMS[RN]\d{2,5}$/.test(code)) continue;
+    if (!/^EMSR\d{2,5}$/.test(code)) continue;
     const activated = gdacsDate(clean(r.activationTime).replace(/\.\d+$/, '')) || gdacsDate(r.activationTime);
     if (!activated) continue;
     const names: string[] = (Array.isArray(r.countries) ? r.countries : []).map((c: any) => clean(c?.short_name)).filter(Boolean);
@@ -456,13 +469,18 @@ export function parseActivations(json: any, resolve?: NameResolver): MappingActi
       activated, lastUpdate: gdacsDate(clean(r.lastUpdate).replace(/\.\d+$/, '')), closed: r.closed === true, phase: clean(r.drmPhase) || undefined,
       ...(validPos(lon, lat) ? { lon, lat } : {}),
       url: `https://mapping.emergency.copernicus.eu/activations/${code}/`,
+      citation: `Copernicus Emergency Management Service (© ${new Date(activated).getUTCFullYear()} European Union), ${code}`,
     });
   }
   return out.sort((a, b) => t(b.activated) - t(a.activated));
 }
-const CATEGORY_TYPE: Record<string, HazardType> = { flood: 'FL', fire: 'WF', wildfire: 'WF', storm: 'TC', earthquake: 'EQ', volcano: 'VO', volcanic: 'VO', drought: 'DR' };
-/** Satellite mapping that belongs to a GDACS event: the same kind of hazard, a country in common,
- *  activated from two days before the event started to fourteen days after its last update. */
+/** The service's category slugs as its API writes them (seen on 29 Nov 2026: earthquake, flood, fire,
+ *  storm, volcan, mass, other) and the GDACS hazard each matches. Mass movements (landslides) and the
+ *  rest have no GDACS counterpart. */
+const CATEGORY_TYPE: Record<string, HazardType> = { flood: 'FL', fire: 'WF', wildfire: 'WF', storm: 'TC', earthquake: 'EQ', volcan: 'VO', volcano: 'VO', volcanic: 'VO', drought: 'DR' };
+/** Satellite mapping that may belong to a GDACS event: the same kind of hazard, a country in common,
+ *  activated from two days before the event started to fourteen days after its last update. A rule
+ *  of thumb (Copernicus does not name GDACS events), so pages say "at the time", not "of this event". */
 export function mappingFor(e: HazardEvent, acts: MappingActivation[]) {
   return acts.filter((a) => CATEGORY_TYPE[a.category] === e.type && a.countries.some((c) => e.countries.includes(c))
     && t(a.activated) >= t(e.from) - 2 * DAY && t(a.activated) <= t(e.to) + 14 * DAY);

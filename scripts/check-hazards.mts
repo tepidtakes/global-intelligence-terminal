@@ -43,6 +43,15 @@ const Net = await imp('server/net.ts');
 
 const NOW = Date.parse('2026-11-28T06:00:00Z');
 const at = (id: string, list: any[]) => list.find((e: any) => e.id === id);
+/** The 90-day list of Green alerts is kept in ten-day blocks: the fixture goes into the newest block,
+ *  the others are empty, and each is recorded as loaded (as the loader records a block that lands:
+ *  which block its slot holds, and when). */
+const seedBlocks = (when = new Date(Date.now() - 60_000).toISOString()) => {
+  const meta: Record<string, { from: string; at: string }> = {};
+  H.greenBlocks(NOW).forEach((b: any, i: number) => { Cache._test.forget(b.key); seed(b.key, i === 0 ? { ...fxJson('api-green-90d.json'), from: b.from, to: b.to } : { from: b.from, to: b.to, pages: 1, complete: true, features: [] }, when); meta[b.key] = { from: b.from, at: when }; });
+  Ch.kvSet(H._test.blocksKv, meta);
+};
+const clearBlocks = () => { for (const b of H.greenBlocks(NOW)) { Cache._test.forget(b.key); unseed(b.key); } Ch.kvSet(H._test.blocksKv, {}); };
 
 // ───────────────────────── Parsing: the event API ─────────────────────────
 console.log('GDACS event API');
@@ -65,6 +74,20 @@ const flood = at('FL1104121', or.events);
 ok(flood.severity === undefined, 'a flood’s "Magnitude 0" severity says nothing and is dropped', flood.severity);
 ok(P.parseApiEvents(null).events.length === 0 && P.parseApiEvents({ features: 'x' }).events.length === 0 && P.parseApiFeature({ properties: { eventtype: 'EQ', eventid: 1.5, alertlevel: 'Red', fromdate: '2026-11-01T00:00:00' } }) === undefined, 'a malformed answer gives no events rather than an error; a fractional id is not an id');
 ok(P.gdacsDate('2026-11-28T02:55:35') === '2026-11-28T02:55:35.000Z' && P.gdacsDate('Sat, 28 Nov 2026 02:55:35 GMT') === '2026-11-28T02:55:35.000Z' && P.gdacsDate('soon') === undefined && P.gdacsDate('1066-10-14T09:00:00') === undefined, 'both GDACS date forms; text and implausible years are not dates');
+ok(P.gdacsDate('2026-11-26T10:26:03.81') === '2026-11-26T10:26:03.810Z', 'a modification time with two decimals of a second (as GDACS wrote Krakatau’s on 28 Nov 2026)', P.gdacsDate('2026-11-26T10:26:03.81'));
+// The API's times have no zone and are UTC. On a machine set to UTC that cannot be told from local
+// time, so the parser is tried with the clock set to India (UTC+5:30) as well.
+{
+  const tz = process.env.TZ; process.env.TZ = 'Asia/Kolkata';
+  const inIndia = [P.gdacsDate('2026-11-28T02:55:35'), P.parseApiFeature({ properties: { eventtype: 'EQ', eventid: 1, alertlevel: 'Green', fromdate: '2026-11-28T02:55:35', todate: '2026-11-28T02:55:35' } })?.from];
+  if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
+  ok(inIndia.every((x) => x === '2026-11-28T02:55:35.000Z'), 'on a machine whose clock is not set to UTC, GDACS’s times are still read as UTC', inIndia);
+}
+// Two shapes seen in the live answer of 28 Nov 2026: POLO-26 had an empty iso3 and its country only in
+// affectedcountries; SIMON-26 had no affectedcountries, its country only in iso3 and "country".
+const polo = P.parseApiFeature({ geometry: { type: 'Point', coordinates: [-104.4, 18.1] }, properties: { eventtype: 'TC', eventid: 1001325, episodeid: 38, eventname: 'POLO-26', name: 'Tropical Cyclone POLO-26', alertlevel: 'Red', alertscore: 3, episodealertlevel: 'Green', iscurrent: 'false', country: 'Mexico', iso3: '', affectedcountries: [{ iso2: 'MX', iso3: 'MEX', countryname: 'Mexico' }], fromdate: '2026-09-21T03:00:00', todate: '2026-09-30T03:00:00', datemodified: '2026-10-01T05:00:43', url: { report: 'https://www.gdacs.org/report.aspx?eventid=1001325&episodeid=38&eventtype=TC' } } });
+const simon = P.parseApiFeature({ geometry: { type: 'Point', coordinates: [-106.7, 17.9] }, properties: { eventtype: 'TC', eventid: 1001335, episodeid: 38, eventname: 'SIMON-26', alertlevel: 'Orange', episodealertlevel: 'Green', iscurrent: 'false', country: 'México', iso3: 'MEX', affectedcountries: [], fromdate: '2026-10-07T15:00:00', todate: '2026-10-16T21:00:00', datemodified: '2026-10-17T17:37:52' } });
+ok(polo?.countries.join() === 'MEX' && polo.countryNames.join() === 'Mexico' && simon?.countries.join() === 'MEX' && simon.countryNames.join() === 'México', 'a country given only in affectedcountries, or only in iso3, is read either way', [polo?.countries, simon?.countries, simon?.countryNames]);
 const trimmed = P.trimFeature(orRaw.features[0]);
 ok(P.parseApiFeature(trimmed)?.id === P.parseApiFeature(orRaw.features[0])?.id && !('htmldescription' in trimmed.properties), 'the cached copy keeps every field the parser reads and drops the rest');
 
@@ -131,6 +154,10 @@ ok(list.filter((e: any) => P.groupOf(e, NOW) === 'recent').map((e: any) => e.lev
 ok(P.pointLabel(murasu) === 'Red · Tropical cyclone MURASU-26 · India' && P.pointLabel(europe) === 'Orange · Drought: Europe-2026 · Albania, Austria and 24 more', 'labels read “level · what · where”', [P.pointLabel(murasu), P.pointLabel(europe)]);
 ok(P.displayTitle(at('EQ1573141', merged)) === 'Earthquake M 7.0' && P.displayTitle(at('VO1000152', merged)) === 'Eruption of Kanlaon' && P.displayTitle(flood) === 'Flood', 'titles by type');
 ok(P.dateText(murasu, NOW) === '1 Nov – 3 Nov 2026' && P.dateText(at('EQ1573141', merged), NOW) === '22 Oct 2026, 14:33 UTC' && P.dateText(europe, NOW) === 'since 21 Dec 2025, last assessed 25 Nov 2026', 'dates in UTC: a span, an instant, an ongoing drought', [P.dateText(murasu, NOW), P.dateText(at('EQ1573141', merged), NOW), P.dateText(europe, NOW)]);
+const oneDayFlood = { ...flood, from: '2026-11-25T01:00:00.000Z', to: '2026-11-25T01:00:00.000Z' };
+ok(P.dateText(oneDayFlood, NOW) === '25 Nov 2026' && P.latestDate(oneDayFlood) === '2026-11-25' && P.dateText(at('VO1000152', merged), NOW) === '10 Oct 2026, 05:58 UTC', 'a one-day flood is dated by the day, without GDACS’s 01:00 that is no time; an eruption keeps its time', [P.dateText(oneDayFlood, NOW), P.dateText(at('VO1000152', merged), NOW)]);
+const champi5 = at('TC1001338', merged);
+ok(champi5.countries.length === 5 && P.exposureText(champi5.exposure, champi5.countries.length).endsWith('(all 5 countries together)') && !P.exposureText(murasu.exposure ?? at('TC1001346', merged).exposure, 1).includes('together'), 'a storm over five countries: its people-exposed figure says it is all of them together, not one country’s', P.exposureText(champi5.exposure, champi5.countries.length));
 
 console.log('Country layer');
 const lay = P.highestByCountry(merged, NOW, 30);
@@ -168,7 +195,7 @@ ok(/^Disaster alert raised to Red \(was Orange\): Drought: Europe-2026 — Alban
 ok(H.toChange(first.changes.find((c: any) => c.key === 'hazard:DR1018332:Orange'), NOW).importance === 6, 'an Orange alert matters 6');
 // Through the module: the first run records a silent baseline, later runs only what is new.
 H._test.setNow(NOW);
-seed(H.GDACS_KEYS.orangeRed, orRaw); seed(H.GDACS_KEYS.greenRecent, fxJson('api-green-recent.json')); seed(H.GDACS_KEYS.green90, fxJson('api-green-90d.json'));
+seed(H.GDACS_KEYS.orangeRed, orRaw); seed(H.GDACS_KEYS.greenNow, fxJson('api-green-recent.json')); seedBlocks();
 seed(H.GDACS_KEYS.rssEq, fx('rss-eq-3m.xml')); seed(H.GDACS_KEYS.rssTc, fx('rss-tc-3m.xml')); seed(H.GDACS_KEYS.cems, fxJson('cems-activations.json'));
 const s1 = await H._test.refresh();
 const feedNote = (st: any, id: string) => st.feeds.find((f: any) => f.id === id)?.note;
@@ -261,16 +288,28 @@ ok(jp.status === 200 && jp.body.days === 90 && jp.body.events.some((e: any) => e
 ok(jp.body.counts.Red === 1 && jp.body.complete === true && /except Green forest-fire notices/.test(jp.body.coverage), 'counts and what the window covers', [jp.body.counts, jp.body.coverage]);
 const pan = await getJson('/api/hazards/country/pan');
 ok(pan.status === 200 && pan.body.events.find((e: any) => e.id === 'EQ1570339')?.mapping?.[0]?.code === 'EMSR934' && pan.body.mapping.some((a: any) => a.code === 'EMSR934'), 'Panama: the earthquake links to the satellite mapping activated for it', pan.body.events?.map((e: any) => [e.id, e.mapping]));
+ok(pan.body.events.find((e: any) => e.id === 'EQ1570339')?.mapping?.[0]?.citation === 'Copernicus Emergency Management Service (© 2026 European Union), EMSR934' && pan.body.mapping.find((a: any) => a.code === 'EMSR934')?.citation === pan.body.events.find((e: any) => e.id === 'EQ1570339')?.mapping?.[0]?.citation, '…with the credit for that activation, on the event and in the country’s list');
 const isl = await getJson('/api/hazards/country/ISL');
 ok(isl.status === 200 && isl.body.events.length === 0 && isl.body.complete === true, 'Iceland: no alerts in 90 days, and the record is complete (so the page can say exactly that)');
 ok((await getJson('/api/hazards/country/JAPAN')).status === 400, 'a code that is not three letters is refused');
+const zzz = await getJson('/api/hazards/country/ZZZ');
+ok(zzz.status === 404 && /No country or territory has the code ZZZ/.test(zzz.body.error), 'a three-letter code that is no country is refused, not answered with “no alerts”', zzz);
+ok(isl.body.parts?.orangeRed === true && isl.body.parts.greenNow === true && isl.body.parts.green90 === true && all.body.parts?.orangeRed === true, 'both routes say which lists are complete (the profile words its “none” from them)', isl.body.parts);
+const exCh = all.body.events.find((e: any) => e.id === 'DR1018332');
+ok(ev.exposureText && !/together/.test(ev.exposureText) && exCh && exCh.countries.length === 26, 'a one-country event’s exposure reads plainly', ev.exposureText);
 
 console.log('Copernicus EMS');
 const acts = P.parseActivations(fxJson('cems-activations.json'), H.resolveCountry);
-ok(acts.length === 5 && acts[0].code === 'EMSR937' && acts.every((a: any) => /^EMS[RN]\d+$/.test(a.code)), 'activations read, newest first; a bad code and a bad date are skipped', acts.map((a: any) => a.code));
+ok(acts.length === 6 && acts[0].code === 'EMSR937' && acts.every((a: any) => /^EMSR\d+$/.test(a.code)), 'rapid-mapping activations read, newest first; a bad code and a bad date are skipped', acts.map((a: any) => a.code));
+ok(!acts.some((a: any) => a.code === 'EMSN241'), 'a risk-and-recovery activation (EMSN241, a recovery study of a Norwegian wildfire) is not damage mapping of an emergency: left out');
 const e934 = at('EMSR934', acts.map((a: any) => ({ ...a, id: a.code })));
 ok(e934.countries.join() === 'PAN' && e934.category === 'earthquake' && e934.activated === '2026-10-09T23:19:00.000Z' && e934.url === 'https://mapping.emergency.copernicus.eu/activations/EMSR934/' && Math.abs(e934.lon + 80.67) < 0.01, 'country, kind, time, link and position', e934);
+ok(e934.citation === 'Copernicus Emergency Management Service (© 2026 European Union), EMSR934', 'each activation carries the credit the citation guidelines ask for one activation', e934.citation);
 ok(P.mappingFor(at('EQ1570339', merged), acts).map((a: any) => a.code).join() === 'EMSR934' && P.mappingFor(murasu, acts).length === 0, 'matched to the GDACS event of the same kind, country and dates only');
+// The API writes the volcano category "volcan" (seen on 29 Nov 2026). An eruption of Fuego in GDACS's
+// shape (synthetic: the fixture has no Guatemalan eruption) is matched to the real EMSR912.
+const fuego = { ...at('VO1000152', merged), id: 'VO1000999', eventId: 1000999, eventName: 'Fuego', countries: ['GTM'], countryNames: ['Guatemala'], from: '2026-08-03T07:00:00.000Z', to: '2026-08-03T07:00:00.000Z' };
+ok(acts.find((a: any) => a.code === 'EMSR912')?.category === 'volcan' && P.mappingFor(fuego, acts).map((a: any) => a.code).join() === 'EMSR912', 'a volcano activation (category “volcan”, as the API writes it) is matched to an eruption in the same country at the time', P.mappingFor(fuego, acts).map((a: any) => a.code));
 ok(/^Copernicus Emergency Management Service On-Demand Mapping \(© European Union, 2012–\d{4}\)$/.test(H.MAPPING_CREDIT), 'credited as the provider’s citation guidelines ask', H.MAPPING_CREDIT);
 
 console.log('Provenance, staleness and the fallback');
@@ -283,7 +322,7 @@ const stale = await H._test.refresh();
 ok(stale.stale === true && stale.mode === 'api' && stale.events.some((e: any) => e.id === 'TC1001346'), 'an old copy that could not be refreshed is used and marked stale', { stale: stale.stale, mode: stale.mode });
 ok(stale.feeds.some((f: any) => f.id === 'rss-current' && f.ok), 'while the event search is old, the RSS list of current events is read as well');
 // No copy of the API's lists at all: the RSS feeds stand in, and say so.
-H._test.reset(); for (const k of [H.GDACS_KEYS.orangeRed, H.GDACS_KEYS.greenRecent, H.GDACS_KEYS.green90]) { Cache._test.forget(k); unseed(k); }
+H._test.reset(); for (const k of [H.GDACS_KEYS.orangeRed, H.GDACS_KEYS.greenNow]) { Cache._test.forget(k); unseed(k); } clearBlocks();
 Cache.retryFailedNow('gdacs');
 const fb = await H._test.refresh();
 ok(fb.mode === 'rss' && fb.complete === false && fb.events.some((e: any) => e.id === 'DR1018332') && fb.events.some((e: any) => e.id === 'TC1001346'), 'without the event search, the list comes from the RSS feeds', { mode: fb.mode, n: fb.events.length });
@@ -291,21 +330,137 @@ const fbLayer: any = await H.hazardLayer();
 ok(!Object.values(fbLayer.values).includes('none') && !fbLayer.categories.some((c: any) => c.key === 'none') && /did not answer/.test(fbLayer.note), 'with a partial record no country is called “none” (nor does the legend offer it), and the note says why', fbLayer.note);
 const fbJp = await getJson('/api/hazards/country/ISL');
 ok(fbJp.body.complete === false && /may be missing/.test(fbJp.body.coverage), 'the country route says its list may be incomplete', fbJp.body.coverage);
+// GDACS's rss.xml lists only the larger Green earthquakes (5 of the 46 current ones on 29 Nov 2026).
+const fbList = await getJson('/api/hazards');
+const fbOverlay = await H.disastersOverlay();
+ok(/except most Green earthquakes/.test(fbList.body.coverage) && /ended in the past 30 days may be missing/.test(fbList.body.coverage) && /90 days may be missing/.test(fbJp.body.coverage) && /leave out most Green earthquakes/.test(fbOverlay.note),
+  'from the RSS feeds alone, the page, the profile and the map say what the feeds leave out: most Green earthquakes, and alerts that ended', [fbList.body.coverage, fbOverlay.note]);
 // The 90-day list of Green alerts has not loaded: Orange and Red are complete, Green only for three days.
-H._test.reset(); seed(H.GDACS_KEYS.orangeRed, orRaw); seed(H.GDACS_KEYS.greenRecent, fxJson('api-green-recent.json'));
-for (const k of [H.GDACS_KEYS.orangeRed, H.GDACS_KEYS.greenRecent]) Cache._test.forget(k);
+H._test.reset(); seed(H.GDACS_KEYS.orangeRed, orRaw); seed(H.GDACS_KEYS.greenNow, fxJson('api-green-recent.json'));
+for (const k of [H.GDACS_KEYS.orangeRed, H.GDACS_KEYS.greenNow]) Cache._test.forget(k);
 Cache.retryFailedNow('gdacs');
 const part = await H._test.refresh();
 const isl2 = await getJson('/api/hazards/country/ISL');
-ok(part.mode === 'api' && part.complete === false && part.parts.green90 === false && part.parts.orangeRed && isl2.body.complete === false && /complete for the past 3 days only/.test(isl2.body.coverage), 'without the 90-day Green list, the country route says Green alerts are complete for three days only', isl2.body.coverage);
+ok(part.mode === 'api' && part.complete === false && part.parts.green90 === false && part.parts.orangeRed && part.parts.greenNow && isl2.body.complete === false && isl2.body.parts?.orangeRed === true && /Green alerts going on now are complete; Green alerts that ended earlier may be missing \(0 of 10 ten-day blocks/.test(isl2.body.coverage), 'without the 90-day Green list, the country route says only the Green alerts going on now are complete, and how many blocks have loaded', isl2.body.coverage);
+const list2 = await getJson('/api/hazards');
+ok(list2.body.complete === true && /^Every Red and Orange alert going on or ended in the past 30 days and every Green alert going on now/.test(list2.body.coverage), 'the page’s list (Red and Orange of 30 days, Green going on now) is complete without the 90-day Green list, and says so', list2.body.coverage);
 ok(!Object.values(((await H.hazardLayer()) as any).values).includes('none'), '…and the layer calls no country “none”');
+
+console.log('An outage of the event search erases nothing');
+// An Orange alert (synthetic: a copy of the real Chinese earthquake, placed in Peru) seen while the
+// search answers; then the search stops answering and the RSS feeds, which do not have it, stand in;
+// then the search comes back with the alert raised to Red.
+const KEYS = H.GDACS_KEYS;
+const rawU = JSON.parse(JSON.stringify(orRaw));
+const fU = JSON.parse(JSON.stringify(rawU.features.find((f: any) => f.properties?.eventid === 1573141)));
+Object.assign(fU.properties, { eventid: 1580003, episodeid: 1750003, fromdate: '2026-11-27T10:00:00', todate: '2026-11-27T10:00:00', datemodified: '2026-11-27T11:00:00', iscurrent: 'true', country: 'Peru', iso3: 'PER', affectedcountries: [{ iso2: 'PE', iso3: 'PER', countryname: 'Peru' }] });
+rawU.features.push(fU);
+const apiRound = async (raw: any) => { H._test.reset(); for (const [k, v] of [[KEYS.orangeRed, raw], [KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { Cache._test.forget(k); seed(k, v); } seedBlocks(); return H._test.refresh(); };
+const histOf = (id: string) => (Ch.kvGet('hazards:history', {}) as any)[id] || [];
+H.afterRefresh(await apiRound(rawU));
+ok(Ch.kvGet('hazards:peaks', {}).EQ1580003 === 'Orange' && histOf('EQ1580003').length === 1, 'an Orange alert is recorded: its highest level and the level seen', [Ch.kvGet('hazards:peaks', {}).EQ1580003, histOf('EQ1580003')]);
+// Entries of alerts no longer listed: one held for 90 days whose level changed while watched, one
+// held whose level never changed, one no longer held at all.
+Ch.kvSet('hazards:history', { ...Ch.kvGet('hazards:history', {}), TC1001338: [{ at: '2026-10-15T00:00:00.000Z', level: 'Orange' }, { at: '2026-10-16T00:00:00.000Z', level: 'Red' }], EQ1573141: [{ at: '2026-10-22T15:00:00.000Z', level: 'Orange' }], EQ1500001: [{ at: '2026-06-01T00:00:00.000Z', level: 'Green' }] });
+H._test.reset(); for (const k of [KEYS.orangeRed, KEYS.greenNow]) { Cache._test.forget(k); unseed(k); } clearBlocks(); Cache.retryFailedNow('gdacs');
+const outage = await H._test.refresh();
+H.afterRefresh(outage);
+ok(outage.mode === 'rss' && !outage.events.some((e: any) => e.id === 'EQ1580003') && Ch.kvGet('hazards:peaks', {}).EQ1580003 === 'Orange' && histOf('EQ1580003').length === 1 && histOf('EQ1500001').length === 1,
+  'while the list comes from the RSS feeds, which lack the alert, its level and history are kept (nothing is pruned from a partial list)', { mode: outage.mode, peak: Ch.kvGet('hazards:peaks', {}).EQ1580003 });
+Object.assign(fU.properties, { alertlevel: 'Red', episodealertlevel: 'Red', datemodified: '2026-11-28T05:00:00' });
+H.afterRefresh(await apiRound(rawU));
+const back3 = Ch.recentChanges({ kinds: ['hazard'] }).find((c: any) => c.key === 'hazard:EQ1580003:Red');
+ok(back3 && /^Disaster alert raised to Red \(was Orange\)/.test(back3.title) && histOf('EQ1580003').map((x: any) => x.level).join() === 'Orange,Red', 'back from the outage, the rise reads “raised to Red (was Orange)” and the history seen here runs Orange → Red', [back3?.title, histOf('EQ1580003')]);
+ok(histOf('TC1001338').length === 2 && histOf('EQ1573141').length === 0 && histOf('EQ1500001').length === 0, 'with the list complete again, an alert no longer listed keeps its history only while held and if its level changed; the rest is dropped', Object.keys(Ch.kvGet('hazards:history', {})).length);
+
+console.log('Every 15-minute round fetches the lists again');
+// A copy taken during the last round, 15 minutes ago less the few seconds its search took, has expired
+// by this round. (With a lifetime of exactly 15 minutes it was kept, and the lists were fetched only
+// every other round.) The copy is shown while the fresh one loads.
+const offlineFetch = globalThis.fetch;
+const lastRound = new Date(Date.now() - (15 * 60 - 5) * 1000).toISOString();
+H._test.reset(); Net.resetHosts(); seedBlocks(); Cache.retryFailedNow('gdacs');
+for (const [k, v] of [[KEYS.orangeRed, orRaw], [KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { Cache._test.forget(k); seed(k, v, lastRound); }
+const asked4: string[] = [];
+globalThis.fetch = (async (u: any) => { const url = String(u); asked4.push(url); if (url.startsWith('https://www.gdacs.org/gdacsapi/')) return new Response(null, { status: 204 }); throw new Error(`network call in an offline check: ${url}`); }) as any;
+const round = await H._test.refresh();
+// Three requests: Orange and Red; then Green going on now, in two (earthquakes, cyclones, floods and
+// volcanoes; droughts). Wait for all three, so none is left on the way into the next check.
+const searched = () => ['eventlist=EQ;TC;FL;VO;DR;WF&alertlevel=Orange;Red', 'eventlist=EQ;TC;FL;VO&alertlevel=Green', 'eventlist=DR&alertlevel=Green'].every((q) => asked4.some((u) => u.includes(q)));
+for (const until = Date.now() + 8000; !searched() && Date.now() < until;) await new Promise((r) => setTimeout(r, 25));
+await new Promise((r) => setTimeout(r, 200));
+ok(searched() && round.fetchedAt === lastRound && round.stale === false, 'a copy from the last round is shown, and the searches are asked again', { asked: asked4, fetchedAt: round.fetchedAt });
+globalThis.fetch = offlineFetch; Net.resetHosts();
+
+console.log('Copernicus activations of 90 days, page by page');
+// Synthetic pages in the API's exact shape (copies of the real EMSR936 with new codes and dates): 50
+// activations of the last 50 days, then 50 reaching back past 90 days; no third page is asked for.
+const actShape = fxJson('cems-activations.json').results.find((r: any) => r.code === 'EMSR936');
+const act = (n: number, daysAgo: number) => ({ ...actShape, code: `EMSR${n}`, activationTime: new Date(NOW - daysAgo * 86400_000).toISOString().slice(0, 19) });
+const pageOf = (offset: number) => ({ count: 1071, next: `http://mapping.emergency.copernicus.eu/activations/api/activations/?limit=50&offset=${offset + 50}`, previous: null, results: Array.from({ length: 50 }, (_, i) => (offset === 0 ? act(700 - i, 1 + i) : act(650 - i, 60 + 2 * i))) });
+const asked5: string[] = [];
+globalThis.fetch = (async (u: any) => { const url = String(u); asked5.push(url); if (url.startsWith('https://mapping.emergency.copernicus.eu/')) return new Response(JSON.stringify(pageOf(Number(new URL(url).searchParams.get('offset')))), { status: 200 }); throw new Error(`network call in an offline check: ${url}`); }) as any;
+H._test.reset(); for (const [k, v] of [[KEYS.orangeRed, orRaw], [KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { Cache._test.forget(k); seed(k, v); }
+Cache._test.forget(KEYS.cems); unseed(KEYS.cems);
+const withActs = await H._test.refresh();
+ok(asked5.length === 2 && /offset=0$/.test(asked5[0]) && /offset=50$/.test(asked5[1]), 'a second page is asked for when the first does not reach back 90 days, and no third once one does', asked5);
+ok(withActs.mapping.length === 66 && withActs.feeds.find((f: any) => f.id === 'cems')?.count === 66, 'the activations of the past 90 days from both pages (50 + 16)', withActs.mapping.length);
+globalThis.fetch = offlineFetch; Net.resetHosts();
+Cache._test.forget(KEYS.cems); seed(KEYS.cems, fxJson('cems-activations.json'));
+
+console.log('A search that lands while a build is under way');
+// The copy of the searches is from the last round: a build shows it and asks again. The answers land
+// at once, while the build still waits on a slow feed (the activation list, held back here). The
+// round that follows a landing waits for that build to end and builds again with the fresh answer,
+// rather than joining it (which would leave the fresh answer unused until the next round).
+H._test.reset(); Net.resetHosts(); Cache.retryFailedNow('');
+const prevRound = new Date(Date.now() - (15 * 60 - 5) * 1000).toISOString();
+for (const [k, v] of [[KEYS.orangeRed, orRaw], [KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { Cache._test.forget(k); seed(k, v, prevRound); }
+Cache._test.forget(KEYS.cems); unseed(KEYS.cems);
+let releaseCems: () => void = () => {};
+const cemsHeld = new Promise<void>((r) => { releaseCems = r; });
+globalThis.fetch = (async (u: any) => {
+  const url = String(u);
+  if (url.startsWith('https://mapping.emergency.copernicus.eu/')) { await cemsHeld; return new Response(fx('cems-activations.json'), { status: 200 }); }
+  if (url.startsWith('https://www.gdacs.org/gdacsapi/')) return /Orange/.test(new URL(url).searchParams.get('alertlevel') || '') ? new Response(JSON.stringify(orRaw), { status: 200 }) : new Response(null, { status: 204 });
+  throw new Error(`network call in an offline check: ${url}`);
+}) as any;
+H._test.setStarted(true);
+const slowBuild = H._test.refresh();
+await new Promise((r) => setTimeout(r, 2500)); // the searches land; the round that follows is due
+releaseCems();
+const slowState = await slowBuild;
+for (const until = Date.now() + 8000; (H._test.state()?.fetchedAt ?? prevRound) === prevRound && Date.now() < until;) await new Promise((r) => setTimeout(r, 50));
+await new Promise((r) => setTimeout(r, 300));
+H._test.setStarted(false);
+ok(slowState.fetchedAt === prevRound && H._test.state()?.fetchedAt !== prevRound && Date.parse(H._test.state()?.fetchedAt || '') > Date.parse(prevRound),
+  'the build under way shows the last round’s copy; the round after the landing builds again with the fresh answer', { slow: slowState.fetchedAt, after: H._test.state()?.fetchedAt });
+globalThis.fetch = offlineFetch; Net.resetHosts();
+Cache._test.forget(KEYS.cems); seed(KEYS.cems, fxJson('cems-activations.json'));
 server.close();
+
+console.log('The routes answer readers who are not signed in');
+// On this branch's base, the private routes' sign-in check answers 401 to every address that reaches
+// it: the hazard routes must be registered before it, as server/index.ts does.
+const indexSrc = fs.readFileSync(path.resolve('server/index.ts'), 'utf8');
+ok(indexSrc.indexOf('registerHazardRoutes(api);') > 0 && indexSrc.indexOf('registerHazardRoutes(api);') < indexSrc.indexOf('api.use(priv);'), 'server/index.ts registers the hazard routes before the private ones');
+{
+  const { priv } = await imp('server/private.ts');
+  const appP = express(); const apiP = express.Router();
+  H.registerHazardRoutes(apiP, { start: false }); apiP.use(priv); appP.use('/api', apiP);
+  const srvP = http.createServer(appP); await new Promise<void>((r) => srvP.listen(0, '127.0.0.1', () => r()));
+  const statusOf = (p: string) => new Promise<number>((resolve, reject) => { http.get({ host: '127.0.0.1', port: (srvP.address() as any).port, path: p }, (res) => { res.resume(); resolve(res.statusCode || 0); }).on('error', reject); });
+  const codes = [await statusOf('/api/hazards'), await statusOf('/api/hazards/country/JPN'), await statusOf('/api/notes')];
+  ok(codes[0] === 200 && codes[1] === 200 && codes[2] === 401, 'mounted that way, signed out: both hazard routes answer, a private route still asks to sign in', codes);
+  srvP.close();
+}
 
 console.log('A cold start while the event search hangs');
 // GDACS's event search can take a minute or more (on 28 Nov 2026 it answered "Timeout expired… max
 // pool size was reached" after 60 s). The feeds must not wait behind it, and the first list must not either.
 H._test.reset(); Net.resetHosts();
 for (const k of Object.values(H.GDACS_KEYS) as string[]) { Cache._test.forget(k); unseed(k); }
+clearBlocks();
 Cache.retryFailedNow('');
 const asked: string[] = []; const hanging: { url: string; resolve: (r: Response) => void; reject: (e: unknown) => void }[] = [];
 const FEEDS: Record<string, string> = { 'rss.xml': 'rss-current.xml', 'rss_eq_3M.xml': 'rss-eq-3m.xml', 'rss_tc_3m.xml': 'rss-tc-3m.xml' };
@@ -323,29 +478,146 @@ const keepAlive = setInterval(() => {}, 1000); // the module's timers do not hol
 const t0 = Date.now();
 const cold = await H._test.refresh({ wait: false });
 const took = Date.now() - t0;
+// The searches wait for the feeds, then for the host's 500 ms gap: the first list may be out before
+// the first search is even sent. Wait for it, to see the order the host was asked in.
+for (const until = Date.now() + 5000; !asked.some((u) => u.includes('/gdacsapi/')) && Date.now() < until;) await new Promise((r) => setTimeout(r, 25));
 const firstSearch = asked.findIndex((u) => u.includes('/gdacsapi/'));
 ok(cold.mode === 'rss' && cold.events.some((e: any) => e.id === 'DR1018332') && took < 6000, 'the first list comes from the RSS feeds within seconds', { mode: cold.mode, took });
 ok(firstSearch > 0 && Object.keys(FEEDS).every((f) => { const i = asked.findIndex((u) => u.endsWith(`/xml/${f}`)); return i >= 0 && i < firstSearch; }), 'the feeds are asked before the event search, so a hanging search never holds them up', asked);
 ok(cold.feeds.find((f: any) => f.id === 'api-orange-red')?.note === 'still loading' && cold.feeds.find((f: any) => f.id === 'api-orange-red')?.ok === false, 'the search is listed as still loading, not as failed', cold.feeds[0]);
-// The searches answer late: the next build uses them.
+// The searches answer late: the next build uses them. GDACS answers a search that finds nothing with
+// 204 No Content and no body (seen on 28 Nov 2026): here, the Green droughts.
 const answer = (url: string) => {
   const q = new URL(url).searchParams;
-  const body = /Orange/.test(q.get('alertlevel') || '') ? orRaw : q.get('fromDate') === '2026-11-25' ? fxJson('api-green-recent.json') : fxJson('api-green-90d.json');
-  return new Response(JSON.stringify(body), { status: 200 });
+  if (/Orange/.test(q.get('alertlevel') || '')) return new Response(JSON.stringify(orRaw), { status: 200 });
+  if (q.get('eventlist') === 'DR') return new Response(null, { status: 204, statusText: 'No Content' });
+  return new Response(JSON.stringify(fxJson('api-green-recent.json')), { status: 200 });
 };
-// Two searches hold the host's two slots; the third starts when one is answered (and 500 ms after the
-// last start). Which two go first varies, so every request is answered as it comes, until all three are.
-const searchOf = (url: string) => { const q = new URL(url).searchParams; return `${q.get('alertlevel')} ${q.get('fromDate')}`; };
+// Two searches hold the host's two slots; the next starts when one is answered (and 500 ms after the
+// last start). Which go first varies, so every request is answered as it comes, until all three are.
+const searchOf = (url: string) => { const q = new URL(url).searchParams; return `${q.get('eventlist')} ${q.get('alertlevel')} ${q.get('fromDate')} ${q.get('toDate')}`; };
 const answered = new Set<string>();
 for (const until = Date.now() + 20_000; answered.size < 3 && Date.now() < until;) {
   for (const h of hanging.splice(0)) { h.resolve(answer(h.url)); answered.add(searchOf(h.url)); }
   await new Promise((r) => setTimeout(r, 50));
 }
 ok(answered.size === 3, 'all three searches were asked for and answered', [...answered]);
+ok(answered.has('EQ;TC;FL;VO;DR;WF Orange;Red 2026-08-30 2026-11-29') && answered.has('EQ;TC;FL;VO Green 2026-11-23 2026-11-29') && answered.has('DR Green 2026-10-29 2026-11-29'),
+  'the searches: Orange and Red of 90 days; Green going on now (earthquakes stay current about four days, so five days of them; droughts are assessed every ten days, so 30 days of those)', [...answered]);
 const later = await H._test.refresh({ wait: false });
 ok(later.mode === 'api' && later.events.some((e: any) => e.id === 'TC1001346' && e.via === 'api') && later.feeds.find((f: any) => f.id === 'api-orange-red')?.ok, 'once the search lands, the list comes from it', { mode: later.mode, feeds: later.feeds.map((f: any) => [f.id, f.ok, f.note]) });
+ok(later.parts.greenNow === true && later.feeds.find((f: any) => f.id === 'api-green')?.ok === true, 'a search GDACS answers with 204 No Content is an empty list, not a failure', later.feeds.find((f: any) => f.id === 'api-green'));
+ok(later.parts.green90 === false && later.blocks.held === 0 && /0 of 10 blocks loaded/.test(later.feeds.find((f: any) => f.id === 'api-green-90d')?.note || ''), 'the 90-day Green list is not searched by a build: its blocks load on their own', later.feeds.find((f: any) => f.id === 'api-green-90d'));
 for (const h of hanging.splice(0)) h.reject(new Error('the check is over'));
 globalThis.fetch = offline; H._test.setFirstBudget(5000); Net.resetHosts(); clearInterval(keepAlive);
+
+console.log('The 90-day list of Green alerts, in ten-day blocks');
+const blocks = H.greenBlocks(NOW);
+ok(blocks.length === 10 && blocks[0].from === '2026-11-23' && blocks[0].to === '2026-12-03' && blocks[0].ttlSec === 86400 && blocks[1].ttlSec === 86400 && blocks[2].ttlSec === 7 * 86400 && blocks.at(-1).from === '2026-08-25' && blocks.at(-1).ttlSec === 7 * 86400 && blocks.every((b: any, i: number) => i === 0 || b.to === blocks[i - 1].from),
+  'ten-day blocks fixed to the calendar cover the 90 days, newest first, each overlapping the next by a day; recent ones are searched daily, older ones weekly', blocks.map((b: any) => [b.from, b.to, b.ttlSec]));
+const shifted = H.greenBlocks(NOW + 10 * 86400_000);
+ok(new Set(blocks.map((b: any) => b.key)).size === 10 && blocks.every((b: any) => /^gdacs-green:block:\d$/.test(b.key)) && shifted[0].key === blocks.at(-1).key && shifted.slice(1).every((b: any, i: number) => b.key === blocks[i].key && b.from === blocks[i].from),
+  'ten slots: ten days on, the block that enters the window takes the slot of the one that left, so the cache keeps ten blocks however long it runs', shifted.map((b: any) => [b.key, b.from]));
+// Synthetic records in GDACS's exact shape (copies of a real Green earthquake with new ids): a block
+// with 100 of them fills a page, and GDACS answers the page after with 204 No Content.
+const eqShape = fxJson('api-green-recent.json').features.find((f: any) => f.properties.eventtype === 'EQ');
+const synth = (n: number, day: string) => Array.from({ length: n }, (_, i) => { const f = JSON.parse(JSON.stringify(eqShape)); Object.assign(f.properties, { eventid: 1590000 + i, episodeid: 1760000 + i, iscurrent: 'false', fromdate: `${day}T0${i % 10}:00:00`, todate: `${day}T0${i % 10}:00:00`, datemodified: `${day}T0${i % 10}:30:00` }); return f; });
+const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200 });
+const asked2: string[] = [];
+let script: (q: URLSearchParams) => Response = () => new Response(null, { status: 204 });
+globalThis.fetch = (async (u: any) => {
+  const url = String(u); asked2.push(url);
+  if (!url.startsWith('https://www.gdacs.org/gdacsapi/')) throw new Error(`network call in an offline check: ${url}`);
+  return script(new URL(url).searchParams);
+}) as any;
+const pool = '{"message":"Timeout expired.  The timeout period elapsed prior to obtaining a connection from the pool.  This may have occurred because all pooled connections were in use and max pool size was reached."}';
+script = (q) => {
+  const from = q.get('fromDate'); const page = q.get('pageNumber');
+  if (from === blocks[0].from) return page === '1' ? json({ type: 'FeatureCollection', features: synth(100, '2026-11-24') }) : new Response(null, { status: 204 });
+  if (from === blocks[1].from) return new Response(null, { status: 204 });
+  return new Response(pool, { status: 400 });
+};
+H._test.resetBlockFailure();
+await H._test.loadGreenBlocks();
+const blockOf = (url: string) => { const q = new URL(url).searchParams; return `${q.get('fromDate')} ${q.get('toDate')} p${q.get('pageNumber')}`; };
+ok(asked2.map(blockOf).join() === `${blocks[0].from} ${blocks[0].to} p1,${blocks[0].from} ${blocks[0].to} p2,${blocks[1].from} ${blocks[1].to} p1,${blocks[2].from} ${blocks[2].to} p1`,
+  'blocks are searched newest first, one at a time; a full page asks for the next; the first block that fails ends the run (one failing request, not ten)', asked2.map(blockOf));
+const meta1 = Ch.kvGet(H._test.blocksKv, {});
+ok(Object.keys(meta1).length === 2 && meta1[blocks[0].key]?.from === blocks[0].from && meta1[blocks[1].key]?.from === blocks[1].from && /overloaded/.test(H._test.lastBlockError() || ''), 'the two blocks that loaded are recorded with the slot that holds each; the failure is kept to be said', { meta1, err: H._test.lastBlockError() });
+// A round that follows at once (another search landing) does not ask a busy GDACS again.
+asked2.length = 0; Cache.retryFailedNow('gdacs');
+await H._test.loadGreenBlocks();
+ok(asked2.length === 0, 'a run right after a failed one asks nothing: GDACS is left alone for a minute', asked2.map(blockOf));
+H._test.reset(); Cache.retryFailedNow('gdacs'); H._test.resetBlockFailure();
+const b1 = await H._test.refresh();
+const f90 = b1.feeds.find((f: any) => f.id === 'api-green-90d');
+ok(b1.blocks.held === 2 && b1.blocks.total === 10 && b1.complete === false && /^2 of 10 blocks loaded; the last search failed: GDACS’s event search is overloaded/.test(f90?.error || '') && b1.events.some((e: any) => e.id === 'EQ1590099'),
+  'a build uses the blocks that loaded, and the feed row says how many and why the rest did not', f90);
+const held0 = (await Cache.cached(blocks[0].key, 3.15e8, async () => { throw new Error('not held'); })).data; const held1 = (await Cache.cached(blocks[1].key, 3.15e8, async () => { throw new Error('not held'); })).data;
+ok(held0.complete === true && held0.pages === 2 && held0.features.length === 100 && held1.complete === true && held1.pages === 1 && held1.features.length === 0,
+  'a block whose page after a full one is 204 is complete with its 100; a block GDACS answers with 204 is complete and empty', [held0.pages, held0.features.length, held1]);
+// GDACS answers 200 with nothing in it: not an empty list (only 204 says that), so the block is not recorded.
+asked2.length = 0; Cache.retryFailedNow('gdacs'); H._test.resetBlockFailure();
+script = () => new Response('', { status: 200 });
+await H._test.loadGreenBlocks();
+ok(asked2.length === 1 && Object.keys(Ch.kvGet(H._test.blocksKv, {})).length === 2 && /not a list of events: an empty answer/.test(H._test.lastBlockError() || ''), 'an empty 200 answer is a failure, not “no alerts”', { asked: asked2.map(blockOf), err: H._test.lastBlockError() });
+// GDACS answers again: the eight missing blocks load, the two held are not asked for again.
+asked2.length = 0; Cache.retryFailedNow('gdacs'); H._test.resetBlockFailure();
+script = () => new Response(null, { status: 204 });
+await H._test.loadGreenBlocks();
+ok(asked2.length === 8 && !asked2.some((u) => u.includes(`fromDate=${blocks[0].from}`) || u.includes(`fromDate=${blocks[1].from}`)) && H._test.lastBlockError() === undefined, 'the next run asks only for the blocks still missing', asked2.map(blockOf));
+asked2.length = 0;
+await H._test.loadGreenBlocks();
+ok(asked2.length === 0, 'with every block fresh, a run asks GDACS nothing');
+// That run ended without waiting for anything. The next round must still search a block that has
+// come due: here the newest, last searched two days ago (its copy and its record say so).
+const due0 = (await Cache.cached(blocks[0].key, 3.15e8, async () => { throw new Error('not held'); })).data;
+const twoDaysAgo = new Date(Date.now() - 2 * 86400_000).toISOString();
+Cache._test.forget(blocks[0].key); seed(blocks[0].key, due0, twoDaysAgo);
+const metaF = Ch.kvGet(H._test.blocksKv, {});
+Ch.kvSet(H._test.blocksKv, { ...metaF, [blocks[0].key]: { from: blocks[0].from, at: twoDaysAgo } });
+script = (q) => (q.get('fromDate') === blocks[0].from && q.get('pageNumber') === '1' ? json({ type: 'FeatureCollection', features: synth(100, '2026-11-24') }) : new Response(null, { status: 204 }));
+asked2.length = 0; Cache.retryFailedNow('gdacs');
+await H._test.loadGreenBlocks();
+ok(asked2.map(blockOf).join() === `${blocks[0].from} ${blocks[0].to} p1,${blocks[0].from} ${blocks[0].to} p2`, 'after a run with nothing due, the next run still searches a block that has come due', asked2.map(blockOf));
+script = () => new Response(null, { status: 204 });
+const freshLists = () => { H._test.reset(); for (const [k, v] of [[H.GDACS_KEYS.orangeRed, orRaw], [H.GDACS_KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { Cache._test.forget(k); seed(k, v); } };
+freshLists();
+const b2 = await H._test.refresh();
+ok(b2.blocks.held === 10 && b2.parts.green90 === true && b2.complete === true && b2.feeds.find((f: any) => f.id === 'api-green-90d')?.ok === true, 'with every block in hand the record is complete again', b2.blocks);
+ok(Object.values(((await H.hazardLayer()) as any).values).includes('none'), '…and the layer can call a country “none” again');
+// Blocks overlap by a day, and a long event is in every block it spans: the row counts alerts once.
+// (Block three holds the same 100 synthetic earthquakes as block one.)
+Cache._test.forget(blocks[2].key); seed(blocks[2].key, { from: blocks[2].from, to: blocks[2].to, pages: 1, complete: true, features: synth(100, '2026-11-24') });
+freshLists();
+const b3 = await H._test.refresh();
+ok(b3.feeds.find((f: any) => f.id === 'api-green-90d')?.count === 100, 'the 90-day row counts each alert once, however many blocks hold it', b3.feeds.find((f: any) => f.id === 'api-green-90d'));
+// Copies taken before their block's last days (the searches failed for days): GDACS may have listed
+// alerts there since, so the record is not called complete. Here every copy is from 20 Nov: the two
+// newest blocks end after it.
+freshLists(); seedBlocks('2026-11-20T00:00:00.000Z');
+const oc = await H._test.refresh();
+const oc90 = oc.feeds.find((f: any) => f.id === 'api-green-90d');
+ok(oc.blocks.held === 8 && oc.parts.green90 === false && oc.complete === false && /^10 of 10 blocks loaded \(2 of them taken before their last days\)/.test(oc90?.note || oc90?.error || ''),
+  'a block held in a copy taken before its last days does not make the record complete, and the row says why', oc90);
+// Ten days on, the newest block takes the slot of the block that left the window. That slot's copy,
+// taken moments ago, is not the new block's: a build does not read it as such (even with a record
+// that claims it), and the loader searches the new block at once.
+seedBlocks();
+await new Promise((r) => setTimeout(r, 20));
+const slotMeta = Ch.kvGet(H._test.blocksKv, {});
+Ch.kvSet(H._test.blocksKv, { ...slotMeta, [shifted[0].key]: { from: shifted[0].from, at: new Date().toISOString() } });
+H._test.setNow(NOW + 10 * 86400_000); freshLists();
+const sb = await H._test.refresh();
+const sb90 = sb.feeds.find((f: any) => f.id === 'api-green-90d');
+ok(/^9 of 10 blocks loaded/.test(sb90?.note || sb90?.error || '') && sb.parts.green90 === false, 'a build does not take the copy of the block that left for the block that entered', sb90);
+Ch.kvSet(H._test.blocksKv, slotMeta);
+asked2.length = 0; Cache.retryFailedNow('gdacs'); H._test.resetBlockFailure();
+await H._test.loadGreenBlocks();
+const meta2 = Ch.kvGet(H._test.blocksKv, {});
+ok(asked2.map(blockOf).join() === `${shifted[0].from} ${shifted[0].to} p1` && meta2[shifted[0].key]?.from === shifted[0].from && Object.keys(meta2).length === 10, 'the loader searches the new block at once, though its slot holds a copy of moments ago, and records the slot as the new block’s', { asked: asked2.map(blockOf), meta: meta2[shifted[0].key] });
+H._test.setNow(NOW);
+globalThis.fetch = offline; Net.resetHosts();
 
 // ───────────────────────── Client and the function ─────────────────────────
 console.log('Client and the HAZ function');

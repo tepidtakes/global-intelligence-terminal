@@ -34,7 +34,7 @@ export function HazardsPage() {
         <Link className="btn sm" to="/?fill=hazards">Countries by highest alert</Link>
       </div>
       <p className="small muted" style={{ maxWidth: 900, marginTop: 0 }}>
-        Earthquakes, tropical cyclones, floods, volcanic eruptions, droughts and forest fires with an alert from GDACS, the Global Disaster Alert and Coordination System run by the European Commission’s Joint Research Centre and the UN. Each alert has a level: <strong>Red</strong> means high expected humanitarian impact, <strong>Orange</strong> medium, <strong>Green</strong> low. Red and Orange alerts are listed while they go on and for {days} days after their last update; Green alerts while they go on. Green forest-fire notices, which are many and minor, are left out. Dates and times are in UTC.
+        Earthquakes, tropical cyclones, floods, volcanic eruptions, droughts and forest fires with an alert from GDACS, the Global Disaster Alert and Coordination System run by the European Commission’s Joint Research Centre and the UN. Each alert has a level: <strong>Red</strong> means high expected humanitarian impact, <strong>Orange</strong> medium, <strong>Green</strong> low. Red and Orange alerts are listed while they go on and for {days} days after they end; Green alerts while they go on. Green forest-fire notices, which are many and minor, are left out. Dates and times are in UTC.
       </p>
       <Disclaimer text={data?.disclaimer} />
 
@@ -45,9 +45,11 @@ export function HazardsPage() {
         <div className="seg" role="group" aria-labelledby="hz-level">{LEVELS.map(([k, l]) => <button key={k || 'all'} className={level === k ? 'on' : ''} aria-pressed={level === k} onClick={() => setLevel(k)}>{l}{data?.counts && k ? ` (${data.counts[(k[0].toUpperCase() + k.slice(1)) as Level]})` : ''}</button>)}</div>
       </div>
 
-      {loading && !data ? <Loading lines={8} /> : error && !data ? <Unavailable>Disaster alerts unavailable: {error.message}</Unavailable> : (
+      {loading && !data ? <Loading lines={8} /> : error && !data ? <Unavailable>{error.status === 503 ? error.message : `Disaster alerts unavailable: ${error.message}`}</Unavailable> : (
         <>
           <HazardStatus data={data} />
+          {/* What the list may lack, before the list (from the RSS feeds alone, most Green earthquakes). */}
+          {!data.complete && <div className="tiny muted" role="note" style={{ margin: '-4px 0 10px', maxWidth: 900 }}>{data.coverage}</div>}
           {filtered && <div className="small muted" style={{ marginBottom: 8 }}>Showing {events.length} of {data.total} alerts. <button className="linkish small" onClick={() => { setType(''); setLevel(''); }}>Show all</button></div>}
 
           <Card title={`Current Red and Orange alerts (${current.length})`} id="current">
@@ -62,11 +64,10 @@ export function HazardsPage() {
               {green.length > GREEN_SHOWN && <button className="btn ghost sm hazShowMore" onClick={() => setAllGreen(!allGreen)} aria-expanded={allGreen}>{allGreen ? 'Show fewer' : `Show all ${green.length} Green alerts`}</button>}
             </> : <div className="small muted">{filtered ? 'None that match the filter.' : 'GDACS has no current Green alert.'}</div>}
           </Card>
-          {!data.complete && <div className="tiny muted" style={{ margin: '-4px 0 12px' }}>{data.coverage}</div>}
 
-          <div className="grid2" style={{ gap: 14, alignItems: 'start' }}>
+          <div className="grid2" style={{ gap: 14, alignItems: 'start', marginBottom: 14 }}>
             <Quakes q={data.quakes} />
-            <Mapping list={data.mapping || []} credit={data.mappingCredit} />
+            <Mapping list={data.mapping || []} credit={data.mappingCredit} feed={(data.feeds || []).find((f: any) => f.id === 'cems')} />
           </div>
           <Feeds feeds={data.feeds || []} />
         </>
@@ -100,17 +101,20 @@ function Quakes({ q }: { q: any }) {
   );
 }
 
-/** Copernicus EMS rapid-mapping activations: satellite damage maps made for a disaster. */
-function Mapping({ list, credit }: { list: any[]; credit?: string }) {
+/** Copernicus EMS rapid-mapping activations: satellite damage maps made for a disaster. Each is linked
+ *  and credited as the service's citation guidelines ask: "[EMSR780] Tropical Cyclone CHIDO in
+ *  Mayotte, France", and "Copernicus Emergency Management Service (© 2025 European Union), EMSR780". */
+function Mapping({ list, credit, feed }: { list: any[]; credit?: string; feed?: { ok: boolean; error?: string; note?: string } }) {
   return (
     <Card title="Satellite damage mapping" id="mapping">
-      <div className="small muted" style={{ marginBottom: 6 }}>Activations of the Copernicus Emergency Management Service in the past 30 days: maps of the affected area made from satellite images, at the request of a national authority or a humanitarian agency.</div>
-      {!list.length ? <div className="small muted">No activation in the past 30 days, or the activation list did not load.</div> : (
+      <div className="small muted" style={{ marginBottom: 6 }}>Rapid-mapping activations of the Copernicus Emergency Management Service in the past 30 days: maps of the damage made from satellite images in the days after a disaster, at the request of a national authority or a humanitarian agency.</div>
+      {feed && !feed.ok ? <Unavailable>The list of activations did not load{feed.error ? `: ${feed.error}` : feed.note ? ` (${feed.note})` : ''}.</Unavailable>
+        : !list.length ? <div className="small muted">No rapid-mapping activation in the past 30 days.</div> : (
         <table className="data hazTable">
           <thead><tr><th>Activation</th><th>Activated</th><th className="hideSm">Status</th></tr></thead>
           <tbody>{list.map((a: any) => (
             <tr key={a.code}>
-              <td className="small"><a href={a.url} target="_blank" rel="noopener noreferrer"><strong>{a.code}</strong> {a.name} ↗</a><div className="tiny muted">{a.categoryName}{a.countryNames?.length ? ` · ${a.countryNames.join(', ')}` : ''}</div></td>
+              <td className="small"><a href={a.url} target="_blank" rel="noopener noreferrer">[{a.code}] {a.name} ↗</a><div className="tiny muted">{a.categoryName}{a.countryNames?.length ? ` · ${a.countryNames.join(', ')}` : ''}</div><div className="tiny muted">{a.citation}</div></td>
               <td className="small tab">{fmtUtc(a.activated)}</td>
               <td className="small hideSm">{a.closed ? 'closed' : 'open'}{a.lastUpdate ? <div className="tiny muted">updated {fmtUtc(a.lastUpdate)}</div> : null}</td>
             </tr>

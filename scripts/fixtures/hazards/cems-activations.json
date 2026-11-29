@@ -1,5 +1,5 @@
 {
- "count": 7,
+ "count": 9,
  "next": null,
  "previous": null,
  "results": [
@@ -92,6 +92,28 @@
    "past_items_search_text": ""
   },
   {
+   "code": "EMSN241",
+   "countries": [
+    {
+     "short_name": "Norway"
+    }
+   ],
+   "category": {
+    "slug": "fire",
+    "name": "Wildfire"
+   },
+   "name": "Pre- and Post-Wildfire Vegetation Condition and Damage Assessment in Krokstadelva, Norway",
+   "centroid": "POINT (10.03874 59.76241)",
+   "activationTime": "2026-09-09T12:28:47",
+   "lastUpdate": "2026-11-03T11:23:57.525714",
+   "drmPhase": "recovery",
+   "closed": false,
+   "n_aois": 1,
+   "n_products": 3,
+   "search_snippet": "The purpose of this activation is to support the Norwegian Directorate for Civil Protection in assessing a major wildfire that occurred in Krokstadelva, Drammen",
+   "past_items_search_text": ""
+  },
+  {
    "code": "EMSR930",
    "countries": [
     {
@@ -111,6 +133,28 @@
    "n_aois": 2,
    "n_products": 3,
    "search_snippet": "On the 2 September 2026, at 13:00 UTC a storm was reported to have affected the cities of Policoro and Scanzano Jonico, in the Basilicata region, Italy. The storm hit the cities, the coast and the countryside, downing trees, damaging beach establishments, structures and greenhouses, ripping off r...",
+   "past_items_search_text": ""
+  },
+  {
+   "code": "EMSR912",
+   "countries": [
+    {
+     "short_name": "Guatemala"
+    }
+   ],
+   "category": {
+    "slug": "volcan",
+    "name": "Volcanic Activity"
+   },
+   "name": "Volcano eruption in Guatemala",
+   "centroid": "POINT (-90.90488258150785 14.467714085412526)",
+   "activationTime": "2026-08-05T08:36:00",
+   "lastUpdate": "2026-08-14T07:16:43.835464",
+   "drmPhase": "response",
+   "closed": true,
+   "n_aois": 1,
+   "n_products": 2,
+   "search_snippet": "On 3 August 2026 at 07:00 UTC, a new eruptive phase of Volcan de Fuego was reported to have affected the surrounding regions of Guatemala. The volcano remained ",
    "past_items_search_text": ""
   },
   {
