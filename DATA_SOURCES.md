@@ -29,6 +29,8 @@ Missing values are shown as "—" or "no data", never as 0.
 | 10-year government bond yields | Daily: US Treasury, Bank of Canada, Japan MOF, Bank of England (par yields). Monthly: ECB convergence yields (all EU members), OECD via FRED (others) | 6–24 h | Free with attribution / OECD terms |
 | Daily yield curves | US Treasury · European Central Bank · Bank of England · Japan Ministry of Finance · Bank of Canada | 6 h | Public / free with attribution |
 | Earthquakes on the map (magnitude 4.5+, past 7 days) | U.S. Geological Survey real-time GeoJSON feed. The feed changes every minute; recent magnitudes and locations are automatic solutions and are revised, and each dot says whether a seismologist has reviewed it. The impact alert is USGS PAGER's estimate of losses; the "ocean event" flag only says the quake was large and at sea, not that a tsunami happened. | 10 min | Public domain |
+| Reported unrest by country and month (`COUP`, map layer, country profiles) | IMF Reported Social Unrest Index through the IMF's SDMX API (dataflow `IMF.WHD:RSUI`, no key): each country's index and the months the IMF codes as major unrest, about 130 countries. It counts press reports, not events, and runs about three months behind ([details below](#unrest-and-coups)). | 24 h | IMF terms for statistical data: free reuse with attribution, figures unaltered; commercial reuse by request to the IMF |
+| Coup attempts since 1950, successful and failed (`COUP`, map layer, profiles, alerts) | Powell & Thyne, *Global Instances of Coups*: the newest CSV linked from the authors' dataset page (the file name changes with each version, so the page is read first) | 7 days | Free download, no licence stated; cite Powell & Thyne (2011) |
 | Fed projections (FOMC medians) | Federal Reserve, via FRED | 24 h | Public domain |
 | Company financials (US filers) | SEC EDGAR | 24 h | Public domain |
 | Share prices, FX, commodity futures, fed funds futures | Yahoo Finance (unofficial endpoints) | 5–15 min | **Personal use only** — see below |
@@ -275,6 +277,54 @@ rates last reported more than 120 days ago are marked **stale** and left off the
 Bank "latest available" map layers leave out countries whose latest figure is more than six
 years old. Central-government debt (World Bank) and general-government debt (IMF) are labelled
 as such — they measure different things and are no longer both called "Govt debt".
+
+## Unrest and coups
+
+**The IMF's Reported Social Unrest Index** (`COUP`, the map layer **Reported unrest (IMF)** and
+the *Unrest and coups* card on country profiles) is read daily from the IMF's SDMX API: the last
+36 months of every country's series. It counts articles about protests, riots and unrest in a
+country in major English-language newspapers and broadcasters (mostly American, British and
+Canadian), as a share of everything they published that month, and scales each country so that
+its own average since 1986 is 100 (Barrett, Appendino, Nguyen and de Leon Miranda, 2022). So
+300 means three times the country's usual amount of unrest coverage. It measures reporting, not
+events: it rises with media attention and favours countries the English-language press covers,
+so a country is compared with its own past, never ranked against others as if the scale were
+shared. The IMF publishes each month about three months after it ends (in late November 2026
+the newest month was August 2026), and a few countries trail by a few months more: they are
+shown with their own latest month and marked as not yet published, never filled in. A month
+the IMF has not published is a gap in the bars, not a zero; a zero is a month with no unrest
+reported. The IMF notes that some of its sources mislabel China and Hong Kong, and that note is
+shown beside both.
+
+**Major unrest.** The IMF's own *events* series flags a month when the index makes a local peak
+that is extreme for that country (among its highest 2% of months, or four standard deviations
+above its average) and enough of the country's coverage is about unrest. The terminal shows
+those flags as they are (▲) and lists the flagged months of the last 12 on `/unrest`. The map's
+bands (four or more times the usual level, two to four, one to two, below) are the terminal's
+own reading of the index and are labelled as such; the default view is each country's highest
+month of the last 12 (darkest when the IMF flagged a month), the other the latest month alone.
+
+**Coups.** Jonathan Powell and Clayton Thyne list every coup attempt since 1950: "illegal and
+overt attempts by the military or other elites within the state apparatus to unseat the
+sitting executive", successful when the plotters hold power for at least seven days. The
+terminal reads the authors' dataset page weekly and takes the newest CSV it links to (a newer
+version offered only as a spreadsheet is reported, not read), with the authors' dated note
+about the latest update shown beside the list (in November 2026 it said the Niger attempt of
+29 August 2026 was coded tentatively). Successful coups and failed attempts are always counted
+apart, never added into one number. Countries are Correlates of War codes; states that no
+longer exist are shown under their successor and say which state they were (the Republic of
+Vietnam's coups on Vietnam, North and South Yemen's on Yemen). The list covers independent
+states only, so a
+territory (or Palestine) says it is not covered rather than showing "no coups". A file that
+reads as fewer than 100 rows, or no longer has the expected columns, is not used: the last good
+copy stays, marked as such, and the reason is on the Data page.
+
+**Alerts.** When the list gains an attempt dated in the last 12 months, it becomes an alert of
+kind *Coup attempts* for that country: importance 9 for a successful coup, 7 for a failed
+attempt, with the version it came from. An attempt whose outcome is recoded (the authors said
+they would update the Niger outcome) is a new alert that says what it was before. The first
+load is a silent baseline, and a revision that adds or re-dates old attempts is listed, not
+announced.
 
 ## How the live updating works
 
