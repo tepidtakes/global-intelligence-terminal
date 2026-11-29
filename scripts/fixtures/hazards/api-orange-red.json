@@ -1,0 +1,1441 @@
+{
+ "from": "2026-08-30",
+ "to": "2026-11-29",
+ "pages": 1,
+ "complete": true,
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     14.216,
+     47.431
+    ]
+   },
+   "properties": {
+    "eventtype": "DR",
+    "eventid": 1018332,
+    "episodeid": 28,
+    "eventname": "Europe-2026",
+    "glide": "DR-2025-000239-ALB",
+    "name": "Drought in Albania, Austria, Bosnia  and  Herzegovina, Belgium, Bulgaria, Belarus, Switzerland, Czech Republic, Germany, Denmark, Spain, France, Croatia, Hungary, Ireland, Italy, Liechtenstein, Luxembourg, Montenegro, Poland, Romania, Serbia, Sweden, Slovenia, Slovakia, Ukraine, ",
+    "alertlevel": "Orange",
+    "alertscore": 2,
+    "episodealertlevel": "Orange",
+    "episodealertscore": 1.25,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Albania, Austria, Bosnia & Herzegovina, Belgium, Bulgaria, Belarus, Switzerland, Czech Republic, Germany, Denmark, Spain, France, Croatia, Hungary, Ireland, Italy, Liechtenstein, Luxembourg, Montenegro, Poland, Romania, Serbia, Sweden, Slovenia, Slovakia, Ukraine, ",
+    "fromdate": "2025-12-21T00:00:00",
+    "todate": "2026-11-25T00:00:00",
+    "datemodified": "2026-11-27T05:57:02",
+    "iso3": "ALB",
+    "affectedcountries": [
+     {
+      "iso2": "AL",
+      "iso3": "ALB",
+      "countryname": "Albania"
+     },
+     {
+      "iso2": "AT",
+      "iso3": "AUT",
+      "countryname": "Austria"
+     },
+     {
+      "iso2": "BA",
+      "iso3": "BIH",
+      "countryname": "Bosnia & Herzegovina"
+     },
+     {
+      "iso2": "BE",
+      "iso3": "BEL",
+      "countryname": "Belgium"
+     },
+     {
+      "iso2": "BG",
+      "iso3": "BGR",
+      "countryname": "Bulgaria"
+     },
+     {
+      "iso2": "BY",
+      "iso3": "BLR",
+      "countryname": "Belarus"
+     },
+     {
+      "iso2": "CH",
+      "iso3": "CHE",
+      "countryname": "Switzerland"
+     },
+     {
+      "iso2": "CZ",
+      "iso3": "CZE",
+      "countryname": "Czech Republic"
+     },
+     {
+      "iso2": "DE",
+      "iso3": "DEU",
+      "countryname": "Germany"
+     },
+     {
+      "iso2": "DK",
+      "iso3": "DNK",
+      "countryname": "Denmark"
+     },
+     {
+      "iso2": "ES",
+      "iso3": "ESP",
+      "countryname": "Spain"
+     },
+     {
+      "iso2": "FR",
+      "iso3": "FRA",
+      "countryname": "France"
+     },
+     {
+      "iso2": "HR",
+      "iso3": "HRV",
+      "countryname": "Croatia"
+     },
+     {
+      "iso2": "HU",
+      "iso3": "HUN",
+      "countryname": "Hungary"
+     },
+     {
+      "iso2": "IE",
+      "iso3": "IRL",
+      "countryname": "Ireland"
+     },
+     {
+      "iso2": "IT",
+      "iso3": "ITA",
+      "countryname": "Italy"
+     },
+     {
+      "iso2": "LI",
+      "iso3": "LIE",
+      "countryname": "Liechtenstein"
+     },
+     {
+      "iso2": "LU",
+      "iso3": "LUX",
+      "countryname": "Luxembourg"
+     },
+     {
+      "iso2": "ME",
+      "iso3": "MNE",
+      "countryname": "Montenegro"
+     },
+     {
+      "iso2": "PL",
+      "iso3": "POL",
+      "countryname": "Poland"
+     },
+     {
+      "iso2": "RO",
+      "iso3": "ROU",
+      "countryname": "Romania"
+     },
+     {
+      "iso2": "RS",
+      "iso3": "SRB",
+      "countryname": "Serbia"
+     },
+     {
+      "iso2": "SE",
+      "iso3": "SWE",
+      "countryname": "Sweden"
+     },
+     {
+      "iso2": "SI",
+      "iso3": "SVN",
+      "countryname": "Slovenia"
+     },
+     {
+      "iso2": "SK",
+      "iso3": "SVK",
+      "countryname": "Slovakia"
+     },
+     {
+      "iso2": "UA",
+      "iso3": "UKR",
+      "countryname": "Ukraine"
+     }
+    ],
+    "severitydata": {
+     "severity": 1121702.0,
+     "severitytext": "Medium impact for agricultural drought in 1121702 km2",
+     "severityunit": "km2"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1018332&episodeid=28&eventtype=DR",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=DR&eventid=1018332"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -66.243,
+     7.036
+    ]
+   },
+   "properties": {
+    "eventtype": "DR",
+    "eventid": 1023877,
+    "episodeid": 15,
+    "eventname": "Northern South America, Panama Isthmus-2026",
+    "glide": "DR-2025-000172-SOM",
+    "name": "Drought in Aruba, , Brazil, Colombia, Costa Rica, , French Guiana, Guyana, Panama, Suriname, Venezuela",
+    "alertlevel": "Orange",
+    "alertscore": 2,
+    "episodealertlevel": "Orange",
+    "episodealertscore": 1.25,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Aruba, , Brazil, Colombia, Costa Rica, , French Guiana, Guyana, Panama, Suriname, Venezuela",
+    "fromdate": "2022-09-21T00:00:00",
+    "todate": "2026-11-25T00:00:00",
+    "datemodified": "2026-11-27T05:57:06",
+    "iso3": "ABW",
+    "affectedcountries": [
+     {
+      "iso2": "AW",
+      "iso3": "ABW",
+      "countryname": "Aruba"
+     },
+     {
+      "iso2": "BR",
+      "iso3": "BRA",
+      "countryname": "Brazil"
+     },
+     {
+      "iso2": "CO",
+      "iso3": "COL",
+      "countryname": "Colombia"
+     },
+     {
+      "iso2": "CR",
+      "iso3": "CRI",
+      "countryname": "Costa Rica"
+     },
+     {
+      "iso2": "GF",
+      "iso3": "GUF",
+      "countryname": "French Guiana"
+     },
+     {
+      "iso2": "GY",
+      "iso3": "GUY",
+      "countryname": "Guyana"
+     },
+     {
+      "iso2": "PA",
+      "iso3": "PAN",
+      "countryname": "Panama"
+     },
+     {
+      "iso2": "SR",
+      "iso3": "SUR",
+      "countryname": "Suriname"
+     },
+     {
+      "iso2": "VE",
+      "iso3": "VEN",
+      "countryname": "Venezuela"
+     }
+    ],
+    "severitydata": {
+     "severity": 1683760.0,
+     "severitytext": "Medium impact for agricultural drought in 1683760 km2",
+     "severityunit": "km2"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1023877&episodeid=15&eventtype=DR",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=DR&eventid=1023877"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     80.2,
+     15.8
+    ]
+   },
+   "properties": {
+    "eventtype": "TC",
+    "eventid": 1001346,
+    "episodeid": 10,
+    "eventname": "MURASU-26",
+    "glide": "TC-2026-000199-IND",
+    "name": "Tropical Cyclone MURASU-26",
+    "alertlevel": "Red",
+    "alertscore": 3,
+    "episodealertlevel": "Red",
+    "episodealertscore": 3.0,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "India",
+    "fromdate": "2026-11-01T00:00:00",
+    "todate": "2026-11-03T06:00:00",
+    "datemodified": "2026-11-04T06:01:20",
+    "iso3": "IND",
+    "affectedcountries": [
+     {
+      "iso2": "IN",
+      "iso3": "IND",
+      "countryname": "India"
+     }
+    ],
+    "severitydata": {
+     "severity": 157.4064,
+     "severitytext": "Hurricane/Typhoon > 74 mph (maximum wind speed of 157 km/h)",
+     "severityunit": "km/h"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1001346&episodeid=10&eventtype=TC",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=TC&eventid=1001346"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     127.4,
+     31.2
+    ]
+   },
+   "properties": {
+    "eventtype": "TC",
+    "eventid": 1001338,
+    "episodeid": 46,
+    "eventname": "CHAMPI-26",
+    "glide": "TC-2026-000192-GUM",
+    "name": "Tropical Cyclone CHAMPI-26",
+    "alertlevel": "Red",
+    "alertscore": 3,
+    "episodealertlevel": "Green",
+    "episodealertscore": 1.0,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Philippines, Guam, Northern Mariana Islands, Japan, China, South Korea",
+    "fromdate": "2026-10-14T12:00:00",
+    "todate": "2026-10-25T18:00:00",
+    "datemodified": "2026-10-26T22:00:19",
+    "iso3": "GUM",
+    "affectedcountries": [
+     {
+      "iso2": "PH",
+      "iso3": "PHL",
+      "countryname": "Philippines"
+     },
+     {
+      "iso2": "GU",
+      "iso3": "GUM",
+      "countryname": "Guam"
+     },
+     {
+      "iso2": "JP",
+      "iso3": "JPN",
+      "countryname": "Japan"
+     },
+     {
+      "iso2": "CN",
+      "iso3": "CHN",
+      "countryname": "China"
+     },
+     {
+      "iso2": "KR",
+      "iso3": "KOR",
+      "countryname": "South Korea"
+     }
+    ],
+    "severitydata": {
+     "severity": 296.2944,
+     "severitytext": "Tropical Storm (maximum wind speed of 296 km/h)",
+     "severityunit": "km/h"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1001338&episodeid=46&eventtype=TC",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=TC&eventid=1001338"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     93.7797,
+     32.3805
+    ]
+   },
+   "properties": {
+    "eventtype": "EQ",
+    "eventid": 1573141,
+    "episodeid": 1741837,
+    "eventname": "",
+    "glide": "",
+    "name": "Earthquake in China",
+    "alertlevel": "Orange",
+    "alertscore": 2,
+    "episodealertlevel": "Orange",
+    "episodealertscore": 1.94808711206828,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "China",
+    "fromdate": "2026-10-22T14:33:40",
+    "todate": "2026-10-22T14:33:40",
+    "datemodified": "2026-11-04T02:04:22",
+    "iso3": "CHN",
+    "affectedcountries": [
+     {
+      "iso2": "CN",
+      "iso3": "CHN",
+      "countryname": "China"
+     }
+    ],
+    "severitydata": {
+     "severity": 7.0,
+     "severitytext": "Magnitude 7M, Depth:18km",
+     "severityunit": "M"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1573141&episodeid=1741837&eventtype=EQ",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1573141"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     123.132,
+     10.412
+    ]
+   },
+   "properties": {
+    "eventtype": "VO",
+    "eventid": 1000152,
+    "episodeid": 1,
+    "eventname": "Kanlaon",
+    "glide": "VO-2026-000190-PHL",
+    "name": "Eruption  Kanlaon",
+    "alertlevel": "Orange",
+    "alertscore": 2,
+    "episodealertlevel": "Orange",
+    "episodealertscore": 1.5,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Philippines",
+    "fromdate": "2026-10-10T05:58:00",
+    "todate": "2026-10-10T05:58:00",
+    "datemodified": "2026-10-12T06:02:40",
+    "iso3": "PHL",
+    "affectedcountries": [
+     {
+      "iso2": "PH",
+      "iso3": "PHL",
+      "countryname": "Philippines"
+     }
+    ],
+    "severitydata": {
+     "severity": 0.0,
+     "severitytext": "",
+     "severityunit": ""
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1000152&episodeid=1&eventtype=VO",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=VO&eventid=1000152"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     -80.769,
+     7.5868
+    ]
+   },
+   "properties": {
+    "eventtype": "EQ",
+    "eventid": 1570339,
+    "episodeid": 1738684,
+    "eventname": "",
+    "glide": "",
+    "name": "Earthquake in Panama",
+    "alertlevel": "Orange",
+    "alertscore": 2,
+    "episodealertlevel": "Orange",
+    "episodealertscore": 1.42777390096292,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Panama",
+    "fromdate": "2026-10-09T17:56:06",
+    "todate": "2026-10-09T17:56:06",
+    "datemodified": "2026-10-19T10:10:23",
+    "iso3": "PAN",
+    "affectedcountries": [
+     {
+      "iso2": "PA",
+      "iso3": "PAN",
+      "countryname": "Panama"
+     }
+    ],
+    "severitydata": {
+     "severity": 7.7,
+     "severitytext": "Magnitude 7.7M, Depth:12.647km",
+     "severityunit": "M"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1570339&episodeid=1738684&eventtype=EQ",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1570339"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     78.6099,
+     11.3324
+    ]
+   },
+   "properties": {
+    "eventtype": "FL",
+    "eventid": 1104121,
+    "episodeid": 22,
+    "eventname": "",
+    "glide": "FL-2026-000165-IND",
+    "name": "Flood in India",
+    "alertlevel": "Orange",
+    "alertscore": 2,
+    "episodealertlevel": "Green",
+    "episodealertscore": 0.5,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "India",
+    "fromdate": "2026-08-09T01:00:00",
+    "todate": "2026-10-07T01:00:00",
+    "datemodified": "2026-10-11T06:51:33",
+    "iso3": "IND",
+    "affectedcountries": [
+     {
+      "iso2": "IN",
+      "iso3": "IND",
+      "countryname": "India"
+     }
+    ],
+    "severitydata": {
+     "severity": 0.0,
+     "severitytext": "Magnitude 0 ",
+     "severityunit": ""
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1104121&episodeid=22&eventtype=FL",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=FL&eventid=1104121"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     32.075,
+     -1.214
+    ]
+   },
+   "properties": {
+    "eventtype": "DR",
+    "eventid": 1027465,
+    "episodeid": 9,
+    "eventname": "Uganda, Kenya, Tanzania, Rwanda, Burundi-2026",
+    "glide": "DR-2026-000143-COD",
+    "name": "Drought in Burundi, Democratic Republic of Congo, Kenya, Rwanda, Tanzania, Uganda",
+    "alertlevel": "Orange",
+    "alertscore": 2,
+    "episodealertlevel": "Orange",
+    "episodealertscore": 1.25,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Burundi, Democratic Republic of Congo, Kenya, Rwanda, Tanzania, Uganda",
+    "fromdate": "2026-05-21T00:00:00",
+    "todate": "2026-09-30T00:00:00",
+    "datemodified": "2026-11-17T10:56:51",
+    "iso3": "BDI",
+    "affectedcountries": [
+     {
+      "iso2": "BI",
+      "iso3": "BDI",
+      "countryname": "Burundi"
+     },
+     {
+      "iso2": "CD",
+      "iso3": "COD",
+      "countryname": "Democratic Republic of Congo"
+     },
+     {
+      "iso2": "KE",
+      "iso3": "KEN",
+      "countryname": "Kenya"
+     },
+     {
+      "iso2": "RW",
+      "iso3": "RWA",
+      "countryname": "Rwanda"
+     },
+     {
+      "iso2": "TZ",
+      "iso3": "TZA",
+      "countryname": "Tanzania"
+     },
+     {
+      "iso2": "UG",
+      "iso3": "UGA",
+      "countryname": "Uganda"
+     }
+    ],
+    "severitydata": {
+     "severity": 172173.0,
+     "severitytext": "Medium impact for agricultural drought in 172173 km2",
+     "severityunit": "km2"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1027465&episodeid=9&eventtype=DR",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=DR&eventid=1027465"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     21.1671,
+     44.8678
+    ]
+   },
+   "properties": {
+    "eventtype": "WF",
+    "eventid": 1030252,
+    "episodeid": 40,
+    "eventname": "",
+    "glide": "WF-2026-000156-SRB",
+    "name": "Forest fires in Serbia",
+    "alertlevel": "Orange",
+    "alertscore": 2,
+    "episodealertlevel": "Orange",
+    "episodealertscore": 1.5,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Serbia",
+    "fromdate": "2026-08-05T00:00:00",
+    "todate": "2026-08-25T00:00:00",
+    "datemodified": "2026-09-30T09:40:21",
+    "iso3": "SRB",
+    "affectedcountries": [
+     {
+      "iso2": "RS",
+      "iso3": "SRB",
+      "countryname": "Serbia"
+     }
+    ],
+    "severitydata": {
+     "severity": 18310.0,
+     "severitytext": "Orange impact for forestfire in 18310 ha",
+     "severityunit": "ha"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1030252&episodeid=40&eventtype=WF",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=WF&eventid=1030252"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     121.3517,
+     -8.3101
+    ]
+   },
+   "properties": {
+    "eventtype": "EQ",
+    "eventid": 1558059,
+    "episodeid": 1725109,
+    "eventname": "",
+    "glide": "",
+    "name": "Earthquake in Indonesia",
+    "alertlevel": "Red",
+    "alertscore": 3,
+    "episodealertlevel": "Red",
+    "episodealertscore": 2.14589742473401,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Indonesia",
+    "fromdate": "2026-08-14T21:58:21",
+    "todate": "2026-08-14T21:58:21",
+    "datemodified": "2026-09-30T09:40:22",
+    "iso3": "IDN",
+    "affectedcountries": [
+     {
+      "iso2": "ID",
+      "iso3": "IDN",
+      "countryname": "Indonesia"
+     }
+    ],
+    "severitydata": {
+     "severity": 7.7,
+     "severitytext": "Magnitude 7.7M, Depth:10km",
+     "severityunit": "M"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1558059&episodeid=1725109&eventtype=EQ",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1558059"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     130.7217,
+     32.6817
+    ]
+   },
+   "properties": {
+    "eventtype": "EQ",
+    "eventid": 1554552,
+    "episodeid": 1721238,
+    "eventname": "",
+    "glide": "EQ-2026-000135-JPN",
+    "name": "Earthquake in Japan",
+    "alertlevel": "Orange",
+    "alertscore": 2,
+    "episodealertlevel": "Orange",
+    "episodealertscore": 1.04568866159891,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Japan",
+    "fromdate": "2026-07-28T07:27:15",
+    "todate": "2026-07-28T07:27:15",
+    "datemodified": "2026-09-30T09:40:25",
+    "iso3": "JPN",
+    "affectedcountries": [
+     {
+      "iso2": "JP",
+      "iso3": "JPN",
+      "countryname": "Japan"
+     }
+    ],
+    "severitydata": {
+     "severity": 6.8,
+     "severitytext": "Magnitude 6.8M, Depth:10km",
+     "severityunit": "M"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1554552&episodeid=1721238&eventtype=EQ",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1554552"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     14.216,
+     47.431
+    ]
+   },
+   "properties": {
+    "eventtype": "XX",
+    "eventid": 9999901,
+    "episodeid": 28,
+    "eventname": "Europe-2026",
+    "glide": "DR-2025-000239-ALB",
+    "name": "Drought in Albania, Austria, Bosnia  and  Herzegovina, Belgium, Bulgaria, Belarus, Switzerland, Czech Republic, Germany, Denmark, Spain, France, Croatia, Hungary, Ireland, Italy, Liechtenstein, Luxembourg, Montenegro, Poland, Romania, Serbia, Sweden, Slovenia, Slovakia, Ukraine, ",
+    "alertlevel": "Orange",
+    "alertscore": 2,
+    "episodealertlevel": "Orange",
+    "episodealertscore": 1.25,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Albania, Austria, Bosnia & Herzegovina, Belgium, Bulgaria, Belarus, Switzerland, Czech Republic, Germany, Denmark, Spain, France, Croatia, Hungary, Ireland, Italy, Liechtenstein, Luxembourg, Montenegro, Poland, Romania, Serbia, Sweden, Slovenia, Slovakia, Ukraine, ",
+    "fromdate": "2025-12-21T00:00:00",
+    "todate": "2026-11-25T00:00:00",
+    "datemodified": "2026-11-27T05:57:02",
+    "iso3": "ALB",
+    "affectedcountries": [
+     {
+      "iso2": "AL",
+      "iso3": "ALB",
+      "countryname": "Albania"
+     },
+     {
+      "iso2": "AT",
+      "iso3": "AUT",
+      "countryname": "Austria"
+     },
+     {
+      "iso2": "BA",
+      "iso3": "BIH",
+      "countryname": "Bosnia & Herzegovina"
+     },
+     {
+      "iso2": "BE",
+      "iso3": "BEL",
+      "countryname": "Belgium"
+     },
+     {
+      "iso2": "BG",
+      "iso3": "BGR",
+      "countryname": "Bulgaria"
+     },
+     {
+      "iso2": "BY",
+      "iso3": "BLR",
+      "countryname": "Belarus"
+     },
+     {
+      "iso2": "CH",
+      "iso3": "CHE",
+      "countryname": "Switzerland"
+     },
+     {
+      "iso2": "CZ",
+      "iso3": "CZE",
+      "countryname": "Czech Republic"
+     },
+     {
+      "iso2": "DE",
+      "iso3": "DEU",
+      "countryname": "Germany"
+     },
+     {
+      "iso2": "DK",
+      "iso3": "DNK",
+      "countryname": "Denmark"
+     },
+     {
+      "iso2": "ES",
+      "iso3": "ESP",
+      "countryname": "Spain"
+     },
+     {
+      "iso2": "FR",
+      "iso3": "FRA",
+      "countryname": "France"
+     },
+     {
+      "iso2": "HR",
+      "iso3": "HRV",
+      "countryname": "Croatia"
+     },
+     {
+      "iso2": "HU",
+      "iso3": "HUN",
+      "countryname": "Hungary"
+     },
+     {
+      "iso2": "IE",
+      "iso3": "IRL",
+      "countryname": "Ireland"
+     },
+     {
+      "iso2": "IT",
+      "iso3": "ITA",
+      "countryname": "Italy"
+     },
+     {
+      "iso2": "LI",
+      "iso3": "LIE",
+      "countryname": "Liechtenstein"
+     },
+     {
+      "iso2": "LU",
+      "iso3": "LUX",
+      "countryname": "Luxembourg"
+     },
+     {
+      "iso2": "ME",
+      "iso3": "MNE",
+      "countryname": "Montenegro"
+     },
+     {
+      "iso2": "PL",
+      "iso3": "POL",
+      "countryname": "Poland"
+     },
+     {
+      "iso2": "RO",
+      "iso3": "ROU",
+      "countryname": "Romania"
+     },
+     {
+      "iso2": "RS",
+      "iso3": "SRB",
+      "countryname": "Serbia"
+     },
+     {
+      "iso2": "SE",
+      "iso3": "SWE",
+      "countryname": "Sweden"
+     },
+     {
+      "iso2": "SI",
+      "iso3": "SVN",
+      "countryname": "Slovenia"
+     },
+     {
+      "iso2": "SK",
+      "iso3": "SVK",
+      "countryname": "Slovakia"
+     },
+     {
+      "iso2": "UA",
+      "iso3": "UKR",
+      "countryname": "Ukraine"
+     }
+    ],
+    "severitydata": {
+     "severity": 1121702.0,
+     "severitytext": "Medium impact for agricultural drought in 1121702 km2",
+     "severityunit": "km2"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1018332&episodeid=28&eventtype=DR",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=DR&eventid=1018332"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     14.216,
+     47.431
+    ]
+   },
+   "properties": {
+    "eventtype": "DR",
+    "episodeid": 28,
+    "eventname": "Europe-2026",
+    "glide": "DR-2025-000239-ALB",
+    "name": "Drought in Albania, Austria, Bosnia  and  Herzegovina, Belgium, Bulgaria, Belarus, Switzerland, Czech Republic, Germany, Denmark, Spain, France, Croatia, Hungary, Ireland, Italy, Liechtenstein, Luxembourg, Montenegro, Poland, Romania, Serbia, Sweden, Slovenia, Slovakia, Ukraine, ",
+    "alertlevel": "Orange",
+    "alertscore": 2,
+    "episodealertlevel": "Orange",
+    "episodealertscore": 1.25,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Albania, Austria, Bosnia & Herzegovina, Belgium, Bulgaria, Belarus, Switzerland, Czech Republic, Germany, Denmark, Spain, France, Croatia, Hungary, Ireland, Italy, Liechtenstein, Luxembourg, Montenegro, Poland, Romania, Serbia, Sweden, Slovenia, Slovakia, Ukraine, ",
+    "fromdate": "2025-12-21T00:00:00",
+    "todate": "2026-11-25T00:00:00",
+    "datemodified": "2026-11-27T05:57:02",
+    "iso3": "ALB",
+    "affectedcountries": [
+     {
+      "iso2": "AL",
+      "iso3": "ALB",
+      "countryname": "Albania"
+     },
+     {
+      "iso2": "AT",
+      "iso3": "AUT",
+      "countryname": "Austria"
+     },
+     {
+      "iso2": "BA",
+      "iso3": "BIH",
+      "countryname": "Bosnia & Herzegovina"
+     },
+     {
+      "iso2": "BE",
+      "iso3": "BEL",
+      "countryname": "Belgium"
+     },
+     {
+      "iso2": "BG",
+      "iso3": "BGR",
+      "countryname": "Bulgaria"
+     },
+     {
+      "iso2": "BY",
+      "iso3": "BLR",
+      "countryname": "Belarus"
+     },
+     {
+      "iso2": "CH",
+      "iso3": "CHE",
+      "countryname": "Switzerland"
+     },
+     {
+      "iso2": "CZ",
+      "iso3": "CZE",
+      "countryname": "Czech Republic"
+     },
+     {
+      "iso2": "DE",
+      "iso3": "DEU",
+      "countryname": "Germany"
+     },
+     {
+      "iso2": "DK",
+      "iso3": "DNK",
+      "countryname": "Denmark"
+     },
+     {
+      "iso2": "ES",
+      "iso3": "ESP",
+      "countryname": "Spain"
+     },
+     {
+      "iso2": "FR",
+      "iso3": "FRA",
+      "countryname": "France"
+     },
+     {
+      "iso2": "HR",
+      "iso3": "HRV",
+      "countryname": "Croatia"
+     },
+     {
+      "iso2": "HU",
+      "iso3": "HUN",
+      "countryname": "Hungary"
+     },
+     {
+      "iso2": "IE",
+      "iso3": "IRL",
+      "countryname": "Ireland"
+     },
+     {
+      "iso2": "IT",
+      "iso3": "ITA",
+      "countryname": "Italy"
+     },
+     {
+      "iso2": "LI",
+      "iso3": "LIE",
+      "countryname": "Liechtenstein"
+     },
+     {
+      "iso2": "LU",
+      "iso3": "LUX",
+      "countryname": "Luxembourg"
+     },
+     {
+      "iso2": "ME",
+      "iso3": "MNE",
+      "countryname": "Montenegro"
+     },
+     {
+      "iso2": "PL",
+      "iso3": "POL",
+      "countryname": "Poland"
+     },
+     {
+      "iso2": "RO",
+      "iso3": "ROU",
+      "countryname": "Romania"
+     },
+     {
+      "iso2": "RS",
+      "iso3": "SRB",
+      "countryname": "Serbia"
+     },
+     {
+      "iso2": "SE",
+      "iso3": "SWE",
+      "countryname": "Sweden"
+     },
+     {
+      "iso2": "SI",
+      "iso3": "SVN",
+      "countryname": "Slovenia"
+     },
+     {
+      "iso2": "SK",
+      "iso3": "SVK",
+      "countryname": "Slovakia"
+     },
+     {
+      "iso2": "UA",
+      "iso3": "UKR",
+      "countryname": "Ukraine"
+     }
+    ],
+    "severitydata": {
+     "severity": 1121702.0,
+     "severitytext": "Medium impact for agricultural drought in 1121702 km2",
+     "severityunit": "km2"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1018332&episodeid=28&eventtype=DR",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=DR&eventid=1018332"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     14.216,
+     47.431
+    ]
+   },
+   "properties": {
+    "eventtype": "DR",
+    "eventid": 9999903,
+    "episodeid": 28,
+    "eventname": "Europe-2026",
+    "glide": "DR-2025-000239-ALB",
+    "name": "Drought in Albania, Austria, Bosnia  and  Herzegovina, Belgium, Bulgaria, Belarus, Switzerland, Czech Republic, Germany, Denmark, Spain, France, Croatia, Hungary, Ireland, Italy, Liechtenstein, Luxembourg, Montenegro, Poland, Romania, Serbia, Sweden, Slovenia, Slovakia, Ukraine, ",
+    "alertlevel": "Purple",
+    "alertscore": 2,
+    "episodealertlevel": "Orange",
+    "episodealertscore": 1.25,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Albania, Austria, Bosnia & Herzegovina, Belgium, Bulgaria, Belarus, Switzerland, Czech Republic, Germany, Denmark, Spain, France, Croatia, Hungary, Ireland, Italy, Liechtenstein, Luxembourg, Montenegro, Poland, Romania, Serbia, Sweden, Slovenia, Slovakia, Ukraine, ",
+    "fromdate": "2025-12-21T00:00:00",
+    "todate": "2026-11-25T00:00:00",
+    "datemodified": "2026-11-27T05:57:02",
+    "iso3": "ALB",
+    "affectedcountries": [
+     {
+      "iso2": "AL",
+      "iso3": "ALB",
+      "countryname": "Albania"
+     },
+     {
+      "iso2": "AT",
+      "iso3": "AUT",
+      "countryname": "Austria"
+     },
+     {
+      "iso2": "BA",
+      "iso3": "BIH",
+      "countryname": "Bosnia & Herzegovina"
+     },
+     {
+      "iso2": "BE",
+      "iso3": "BEL",
+      "countryname": "Belgium"
+     },
+     {
+      "iso2": "BG",
+      "iso3": "BGR",
+      "countryname": "Bulgaria"
+     },
+     {
+      "iso2": "BY",
+      "iso3": "BLR",
+      "countryname": "Belarus"
+     },
+     {
+      "iso2": "CH",
+      "iso3": "CHE",
+      "countryname": "Switzerland"
+     },
+     {
+      "iso2": "CZ",
+      "iso3": "CZE",
+      "countryname": "Czech Republic"
+     },
+     {
+      "iso2": "DE",
+      "iso3": "DEU",
+      "countryname": "Germany"
+     },
+     {
+      "iso2": "DK",
+      "iso3": "DNK",
+      "countryname": "Denmark"
+     },
+     {
+      "iso2": "ES",
+      "iso3": "ESP",
+      "countryname": "Spain"
+     },
+     {
+      "iso2": "FR",
+      "iso3": "FRA",
+      "countryname": "France"
+     },
+     {
+      "iso2": "HR",
+      "iso3": "HRV",
+      "countryname": "Croatia"
+     },
+     {
+      "iso2": "HU",
+      "iso3": "HUN",
+      "countryname": "Hungary"
+     },
+     {
+      "iso2": "IE",
+      "iso3": "IRL",
+      "countryname": "Ireland"
+     },
+     {
+      "iso2": "IT",
+      "iso3": "ITA",
+      "countryname": "Italy"
+     },
+     {
+      "iso2": "LI",
+      "iso3": "LIE",
+      "countryname": "Liechtenstein"
+     },
+     {
+      "iso2": "LU",
+      "iso3": "LUX",
+      "countryname": "Luxembourg"
+     },
+     {
+      "iso2": "ME",
+      "iso3": "MNE",
+      "countryname": "Montenegro"
+     },
+     {
+      "iso2": "PL",
+      "iso3": "POL",
+      "countryname": "Poland"
+     },
+     {
+      "iso2": "RO",
+      "iso3": "ROU",
+      "countryname": "Romania"
+     },
+     {
+      "iso2": "RS",
+      "iso3": "SRB",
+      "countryname": "Serbia"
+     },
+     {
+      "iso2": "SE",
+      "iso3": "SWE",
+      "countryname": "Sweden"
+     },
+     {
+      "iso2": "SI",
+      "iso3": "SVN",
+      "countryname": "Slovenia"
+     },
+     {
+      "iso2": "SK",
+      "iso3": "SVK",
+      "countryname": "Slovakia"
+     },
+     {
+      "iso2": "UA",
+      "iso3": "UKR",
+      "countryname": "Ukraine"
+     }
+    ],
+    "severitydata": {
+     "severity": 1121702.0,
+     "severitytext": "Medium impact for agricultural drought in 1121702 km2",
+     "severityunit": "km2"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1018332&episodeid=28&eventtype=DR",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=DR&eventid=1018332"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     14.216,
+     47.431
+    ]
+   },
+   "properties": {
+    "eventtype": "DR",
+    "eventid": 9999904,
+    "episodeid": 28,
+    "eventname": "Europe-2026",
+    "glide": "DR-2025-000239-ALB",
+    "name": "Drought in Albania, Austria, Bosnia  and  Herzegovina, Belgium, Bulgaria, Belarus, Switzerland, Czech Republic, Germany, Denmark, Spain, France, Croatia, Hungary, Ireland, Italy, Liechtenstein, Luxembourg, Montenegro, Poland, Romania, Serbia, Sweden, Slovenia, Slovakia, Ukraine, ",
+    "alertlevel": "Orange",
+    "alertscore": 2,
+    "episodealertlevel": "Orange",
+    "episodealertscore": 1.25,
+    "istemporary": "false",
+    "iscurrent": "false",
+    "country": "Albania, Austria, Bosnia & Herzegovina, Belgium, Bulgaria, Belarus, Switzerland, Czech Republic, Germany, Denmark, Spain, France, Croatia, Hungary, Ireland, Italy, Liechtenstein, Luxembourg, Montenegro, Poland, Romania, Serbia, Sweden, Slovenia, Slovakia, Ukraine, ",
+    "fromdate": "not a date",
+    "todate": "",
+    "datemodified": "2026-11-27T05:57:02",
+    "iso3": "ALB",
+    "affectedcountries": [
+     {
+      "iso2": "AL",
+      "iso3": "ALB",
+      "countryname": "Albania"
+     },
+     {
+      "iso2": "AT",
+      "iso3": "AUT",
+      "countryname": "Austria"
+     },
+     {
+      "iso2": "BA",
+      "iso3": "BIH",
+      "countryname": "Bosnia & Herzegovina"
+     },
+     {
+      "iso2": "BE",
+      "iso3": "BEL",
+      "countryname": "Belgium"
+     },
+     {
+      "iso2": "BG",
+      "iso3": "BGR",
+      "countryname": "Bulgaria"
+     },
+     {
+      "iso2": "BY",
+      "iso3": "BLR",
+      "countryname": "Belarus"
+     },
+     {
+      "iso2": "CH",
+      "iso3": "CHE",
+      "countryname": "Switzerland"
+     },
+     {
+      "iso2": "CZ",
+      "iso3": "CZE",
+      "countryname": "Czech Republic"
+     },
+     {
+      "iso2": "DE",
+      "iso3": "DEU",
+      "countryname": "Germany"
+     },
+     {
+      "iso2": "DK",
+      "iso3": "DNK",
+      "countryname": "Denmark"
+     },
+     {
+      "iso2": "ES",
+      "iso3": "ESP",
+      "countryname": "Spain"
+     },
+     {
+      "iso2": "FR",
+      "iso3": "FRA",
+      "countryname": "France"
+     },
+     {
+      "iso2": "HR",
+      "iso3": "HRV",
+      "countryname": "Croatia"
+     },
+     {
+      "iso2": "HU",
+      "iso3": "HUN",
+      "countryname": "Hungary"
+     },
+     {
+      "iso2": "IE",
+      "iso3": "IRL",
+      "countryname": "Ireland"
+     },
+     {
+      "iso2": "IT",
+      "iso3": "ITA",
+      "countryname": "Italy"
+     },
+     {
+      "iso2": "LI",
+      "iso3": "LIE",
+      "countryname": "Liechtenstein"
+     },
+     {
+      "iso2": "LU",
+      "iso3": "LUX",
+      "countryname": "Luxembourg"
+     },
+     {
+      "iso2": "ME",
+      "iso3": "MNE",
+      "countryname": "Montenegro"
+     },
+     {
+      "iso2": "PL",
+      "iso3": "POL",
+      "countryname": "Poland"
+     },
+     {
+      "iso2": "RO",
+      "iso3": "ROU",
+      "countryname": "Romania"
+     },
+     {
+      "iso2": "RS",
+      "iso3": "SRB",
+      "countryname": "Serbia"
+     },
+     {
+      "iso2": "SE",
+      "iso3": "SWE",
+      "countryname": "Sweden"
+     },
+     {
+      "iso2": "SI",
+      "iso3": "SVN",
+      "countryname": "Slovenia"
+     },
+     {
+      "iso2": "SK",
+      "iso3": "SVK",
+      "countryname": "Slovakia"
+     },
+     {
+      "iso2": "UA",
+      "iso3": "UKR",
+      "countryname": "Ukraine"
+     }
+    ],
+    "severitydata": {
+     "severity": 1121702.0,
+     "severitytext": "Medium impact for agricultural drought in 1121702 km2",
+     "severityunit": "km2"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1018332&episodeid=28&eventtype=DR",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=DR&eventid=1018332"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": null
+  }
+ ]
+}

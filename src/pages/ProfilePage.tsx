@@ -23,6 +23,7 @@ import type { Entity, RelView, Source, Fact } from '../../shared/types';
 import { SECTION_ONLY } from '../../shared/functions';
 import { IS_PANE } from '../pane';
 import { PortsSection } from './profile/PortsSection';
+import { HazardsSection } from './profile/HazardsSection';
 
 // Organisations that run sanctions lists (their profiles list the regimes they impose), and
 // commodities with country stock data (JODI oil, USDA grain): kept with the function registry, so a
@@ -115,6 +116,7 @@ export function ProfilePage() {
         {(t === 'country' || t === 'state' || t === 'city') && <GovernmentSection e={e} rels={rels} events={data.events} partyOf={data.partyOf} mayors={data.mayors} />}
         {isElection && <ElectionSection id={e.id} />}
         {(t === 'country' || t === 'state') && <ConflictsSection id={e.id} name={e.name} />}
+        {t === 'country' && e.iso3 && <HazardsSection iso3={e.iso3} name={e.name} />}
         {(t === 'country' || t === 'igo' || t === 'institution') && <CalendarSection placeId={e.id} name={e.name} />}
         {t === 'country' && e.iso3 && <MacroSection iso3={e.iso3} />}
         {t === 'country' && e.iso3 && <AgreementSection iso3={e.iso3} />}

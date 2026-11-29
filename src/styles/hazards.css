@@ -1,0 +1,62 @@
+/* Disasters and hazards: GDACS alert levels as badges (word + colour, never colour alone), the
+   alert tables and the disclaimer. Loaded with the hazards page and the profile section. */
+:root {
+  --haz-red: #b42318; --haz-red-ink: #ffffff;
+  --haz-orange: #a84a06; --haz-orange-ink: #ffffff;
+  --haz-green: #2b6e33; --haz-green-ink: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    --haz-red: #ff8a80; --haz-red-ink: #1c0604;
+    --haz-orange: #ffb267; --haz-orange-ink: #221100;
+    --haz-green: #86d993; --haz-green-ink: #06180b;
+  }
+}
+:root[data-theme="dark"] {
+  --haz-red: #ff8a80; --haz-red-ink: #1c0604;
+  --haz-orange: #ffb267; --haz-orange-ink: #221100;
+  --haz-green: #86d993; --haz-green-ink: #06180b;
+}
+
+.badge.haz { border-color: transparent; font-weight: 650; }
+.badge.haz.red { background: var(--haz-red); color: var(--haz-red-ink); }
+.badge.haz.orange { background: var(--haz-orange); color: var(--haz-orange-ink); }
+.badge.haz.green { background: var(--haz-green); color: var(--haz-green-ink); }
+.badge.haz .lvlWord { font-weight: 500; opacity: .92; }
+
+.hazDisclaimer { border-left: 3px solid var(--warn); background: color-mix(in srgb, var(--warn) 9%, var(--surface)); padding: 8px 10px; border-radius: 0 6px 6px 0; font-size: 13px; margin: 8px 0 12px; max-width: 900px; }
+.hazStatus { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin: 4px 0 10px; }
+.hazStatus .warnText { color: var(--warn); }
+.hazTable td { line-height: 1.35; }
+.hazTable .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.hazTable .chipRun { display: contents; }
+.hazTable .chip { font-size: 12px; }
+.hazTable .exp strong { font-variant-numeric: tabular-nums; }
+.hazTable .evol { margin-top: 3px; max-width: 220px; }
+.hazTable .moreBtn { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; font-size: 12px; text-align: left; }
+.hazTable .moreBtn:hover { text-decoration: underline; }
+.hazCounts { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 10px; }
+.hazCounts .kpi { min-width: 120px; flex: 0 1 auto; }
+.hazToolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 6px 0 10px; }
+.hazToolbar .lbl { font-size: 12px; color: var(--muted); }
+.hazShowMore { margin-top: 8px; }
+.hazMapping { margin: 4px 0; padding-left: 18px; }
+.hazMapping li { margin: 2px 0; overflow-wrap: anywhere; }
+.hazTable .showSm { display: none; }
+.hazTable .smRow { margin-top: 4px; }
+.hazAlerts td:last-child a { white-space: nowrap; }
+
+@media (max-width: 760px) {
+  /* Two columns that fit the screen: the alert, and everything else about the event under its name. */
+  .card .bd > table.data.hazTable { display: table; overflow-x: visible; }
+  .hazTable .hideSm { display: none; }
+  .hazTable .showSm { display: block; }
+  .hazTable .evol { max-width: none; }
+  .hazAlerts td:first-child { width: 38%; }
+  .hazCounts .kpi { min-width: 0; flex: 1 1 28%; }
+  /* Every hazard type stays in sight: the buttons wrap instead of scrolling out of view. */
+  .hazToolbar .seg { flex-wrap: wrap; overflow: visible; border: 0; gap: 4px; }
+  .hazToolbar .seg button { border: 1px solid var(--border-strong); border-radius: 6px; }
+  .hazToolbar .seg button + button { border-left: 1px solid var(--border-strong); }
+  .hazToolbar .lbl { flex-basis: 100%; }
+}

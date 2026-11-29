@@ -205,6 +205,20 @@ its premise, and the order in which they are being closed, is in
   chokepoint's traffic first falls 30% or more below a year earlier, and again if that fall
   deepens to half. Counts come from ships' AIS signals; PortWatch updates them weekly and
   revises them.
+- **Disasters and hazards** (`HAZ`, page `/hazards`; `JPN HAZ` for one country): the sudden-onset
+  disasters the world is dealing with now (earthquakes, tropical cyclones, floods, volcanic
+  eruptions, droughts and forest fires) with the alert level GDACS gave each: Red, Orange or
+  Green, always as a word as well as a colour. Current Red and Orange alerts first, then those of
+  the past 30 days, then current Green ones, with filters by type and level; for each, the
+  countries it concerns, when it started and was last updated, its severity, the people GDACS's
+  models estimate are exposed (earthquakes and cyclones), and how its level changed. On the map
+  as points (`/?points=disasters`) and as a country layer (the highest alert of the past 30 days);
+  on every country profile (its alerts of the last 90 days, or plainly that GDACS issued none);
+  and in alerts, when a new Orange or Red alert, or an upgrade, concerns a country you follow.
+  Copernicus satellite damage mapping is linked where it was activated, and the strongest USGS
+  earthquakes of the week are listed beside the alerts. GDACS alerts are automated estimates,
+  not official warnings, and every place that shows them says so. Tested offline by
+  `npm run check:hazards`.
 - **One profile template** for 12 entity types (country, state, county, city, region,
   IGO, person, party, company, commodity, industry, event) with facts, relationships
   (bidirectional), timeline, events, news, your notes and sources.

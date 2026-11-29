@@ -1,0 +1,272 @@
+{
+ "from": "2026-11-25",
+ "to": "2026-11-29",
+ "pages": 1,
+ "complete": true,
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     178.3785,
+     -36.0927
+    ]
+   },
+   "properties": {
+    "eventtype": "EQ",
+    "eventid": 1579679,
+    "episodeid": 1749174,
+    "eventname": "",
+    "glide": "",
+    "name": "Earthquake in Off E. Coast Of N. Island, N.Z.",
+    "alertlevel": "Green",
+    "alertscore": 1,
+    "episodealertlevel": "Green",
+    "episodealertscore": 0.0,
+    "istemporary": "false",
+    "iscurrent": "true",
+    "country": "Off E. Coast Of N. Island, N.Z.",
+    "fromdate": "2026-11-28T01:08:45",
+    "todate": "2026-11-28T01:08:45",
+    "datemodified": "2026-11-28T01:39:03",
+    "iso3": "",
+    "affectedcountries": [],
+    "severitydata": {
+     "severity": 4.8,
+     "severitytext": "Magnitude 4.8M, Depth:10km",
+     "severityunit": "M"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1579679&episodeid=1749174&eventtype=EQ",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1579679"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     140.3307,
+     31.1518
+    ]
+   },
+   "properties": {
+    "eventtype": "EQ",
+    "eventid": 1579665,
+    "episodeid": 1749157,
+    "eventname": "",
+    "glide": "",
+    "name": "Earthquake in Japan",
+    "alertlevel": "Green",
+    "alertscore": 1,
+    "episodealertlevel": "Green",
+    "episodealertscore": 0.0,
+    "istemporary": "false",
+    "iscurrent": "true",
+    "country": "Japan",
+    "fromdate": "2026-11-27T21:47:28",
+    "todate": "2026-11-27T21:47:28",
+    "datemodified": "2026-11-27T23:00:44",
+    "iso3": "JPN",
+    "affectedcountries": [
+     {
+      "iso2": "JP",
+      "iso3": "JPN",
+      "countryname": "Japan"
+     }
+    ],
+    "severitydata": {
+     "severity": 4.5,
+     "severitytext": "Magnitude 4.5M, Depth:10km",
+     "severityunit": "M"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1579665&episodeid=1749157&eventtype=EQ",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1579665"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     9.0976,
+     40.0615
+    ]
+   },
+   "properties": {
+    "eventtype": "FL",
+    "eventid": 1104220,
+    "episodeid": 24,
+    "eventname": "",
+    "glide": "",
+    "name": "Flood in Italy",
+    "alertlevel": "Green",
+    "alertscore": 1,
+    "episodealertlevel": "Green",
+    "episodealertscore": 0.5,
+    "istemporary": "false",
+    "iscurrent": "true",
+    "country": "Italy",
+    "fromdate": "2026-10-07T01:00:00",
+    "todate": "2026-11-27T01:00:00",
+    "datemodified": "2026-11-26T12:54:43",
+    "iso3": "ITA",
+    "affectedcountries": [
+     {
+      "iso2": "IT",
+      "iso3": "ITA",
+      "countryname": "Italy"
+     }
+    ],
+    "severitydata": {
+     "severity": 0.0,
+     "severitytext": "Magnitude 0 ",
+     "severityunit": ""
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1104220&episodeid=24&eventtype=FL",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=FL&eventid=1104220"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     141.2639,
+     28.3661
+    ]
+   },
+   "properties": {
+    "eventtype": "EQ",
+    "eventid": 1579474,
+    "episodeid": 1748957,
+    "eventname": "",
+    "glide": "",
+    "name": "Earthquake in Japan",
+    "alertlevel": "Green",
+    "alertscore": 1,
+    "episodealertlevel": "Green",
+    "episodealertscore": 0.0,
+    "istemporary": "false",
+    "iscurrent": "true",
+    "country": "Japan",
+    "fromdate": "2026-11-26T19:33:08",
+    "todate": "2026-11-26T19:33:08",
+    "datemodified": "2026-11-26T19:54:41",
+    "iso3": "JPN",
+    "affectedcountries": [
+     {
+      "iso2": "JP",
+      "iso3": "JPN",
+      "countryname": "Japan"
+     }
+    ],
+    "severitydata": {
+     "severity": 5.1,
+     "severitytext": "Magnitude 5.1M, Depth:84.59km",
+     "severityunit": "M"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1579474&episodeid=1748957&eventtype=EQ",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1579474"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     117.1955,
+     -10.5618
+    ]
+   },
+   "properties": {
+    "eventtype": "EQ",
+    "eventid": 1579362,
+    "episodeid": 1748829,
+    "eventname": "",
+    "glide": "",
+    "name": "Earthquake in South Of Sumbawa, Indonesia",
+    "alertlevel": "Green",
+    "alertscore": 1,
+    "episodealertlevel": "Green",
+    "episodealertscore": 0.0,
+    "istemporary": "false",
+    "iscurrent": "true",
+    "country": "South Of Sumbawa, Indonesia",
+    "fromdate": "2026-11-26T09:08:40",
+    "todate": "2026-11-26T09:08:40",
+    "datemodified": "2026-11-27T14:01:28",
+    "iso3": "",
+    "affectedcountries": [
+     {
+      "iso2": "ID",
+      "iso3": "IDN",
+      "countryname": "Indonesia"
+     }
+    ],
+    "severitydata": {
+     "severity": 5.5,
+     "severitytext": "Magnitude 5.5M, Depth:15.139km",
+     "severityunit": "M"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1579362&episodeid=1748829&eventtype=EQ",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=EQ&eventid=1579362"
+    }
+   }
+  },
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Point",
+    "coordinates": [
+     31.5196,
+     8.3305
+    ]
+   },
+   "properties": {
+    "eventtype": "WF",
+    "eventid": 1034114,
+    "episodeid": 1,
+    "eventname": "",
+    "glide": "",
+    "name": "Forest fires in South Sudan",
+    "alertlevel": "Green",
+    "alertscore": 1,
+    "episodealertlevel": "Green",
+    "episodealertscore": 0.5,
+    "istemporary": "false",
+    "iscurrent": "true",
+    "country": "South Sudan",
+    "fromdate": "2026-11-26T00:00:00",
+    "todate": "2026-11-27T00:00:00",
+    "datemodified": "2026-11-28T00:01:26",
+    "iso3": "SSD",
+    "affectedcountries": [
+     {
+      "iso2": "SS",
+      "iso3": "SSD",
+      "countryname": "South Sudan"
+     }
+    ],
+    "severitydata": {
+     "severity": 6026.0,
+     "severitytext": "Green impact for forestfire in 6026 ha",
+     "severityunit": "ha"
+    },
+    "url": {
+     "report": "https://www.gdacs.org/report.aspx?eventid=1034114&episodeid=1&eventtype=WF",
+     "details": "https://www.gdacs.org/gdacsapi/api/events/geteventdata?eventtype=WF&eventid=1034114"
+    }
+   }
+  }
+ ]
+}

@@ -21,6 +21,8 @@ export const OVERLAYS: OverlayDef[] = [
     colors: { m7: ['#7f1d1d', '#fca5a5'], m6: ['#c2410c', '#fb923c'], m5: ['#d97706', '#fbbf24'], m45: ['#ca8a04', '#fde68a'] } },
   { id: 'chokepoints', label: 'Shipping chokepoints (ships a day)', hint: 'The 28 sea passages IMF PortWatch tracks: ships a day over the last 7 days against the same days a year earlier. Red and orange = fewer ships, grey = little change, blue = more; dot size = ships a day.', keywords: 'shipping ships lanes chokepoint chokepoints strait straits canal suez panama hormuz malacca bosporus gibraltar maritime vessels transits portwatch',
     colors: { down50: ['#a8201a', '#cf3a36'], down15: ['#e8743b', '#d58a1f'], flat: ['#8c8b85', '#8f8e88'], up15: ['#1d63c4', '#4a95ec'], nocmp: ['#d6d5ce', '#3f3f3c'] }, page: { path: '/shipping', label: 'All chokepoints' } },
+  { id: 'disasters', label: 'Disaster alerts (GDACS)', hint: 'Earthquakes, cyclones, floods, volcanoes, droughts and forest fires with a GDACS alert: Red and Orange ones going on or from the past 30 days, Green ones going on now. Automated estimates, not official warnings.', keywords: 'disaster disasters alert alerts gdacs cyclone cyclones hurricane typhoon flood floods drought droughts volcano volcanoes eruption wildfire wildfires emergency humanitarian',
+    colors: { red: ['#c81e1e', '#ff6b6b'], orange: ['#e8590c', '#ffa94d'], green: ['#2b8a3e', '#69db7c'] }, page: { path: '/hazards', label: 'All disaster alerts' } },
 ];
 
 export const overlayDef = (id: string) => OVERLAYS.find((o) => o.id === id);

@@ -1,0 +1,205 @@
+{
+ "count": 9,
+ "next": null,
+ "previous": null,
+ "results": [
+  {
+   "code": "EMSR937",
+   "countries": [
+    {
+     "short_name": "Portugal"
+    }
+   ],
+   "category": {
+    "slug": "mass",
+    "name": "Mass Movement"
+   },
+   "name": "Mass Movement in Manteigas, Portugal",
+   "centroid": "POINT (-7.544756649903161 40.40721481681957)",
+   "activationTime": "2026-11-20T14:51:00",
+   "lastUpdate": "2026-11-23T20:14:49.622588",
+   "drmPhase": "response",
+   "closed": true,
+   "n_aois": 1,
+   "n_products": 1,
+   "search_snippet": "On 18 November 2026, heavy rainfall triggered landslides and debris flows affecting the town of Manteigas, Portugal. The event is ongoing and additional heavy rainfall forecast for 21 November 2026 may reactivate unstable slopes, causing further ground movements, debris flows, and impacts to buil...",
+   "past_items_search_text": ""
+  },
+  {
+   "code": "EMSR936",
+   "countries": [
+    {
+     "short_name": "Ecuador"
+    }
+   ],
+   "category": {
+    "slug": "flood",
+    "name": "Flood"
+   },
+   "name": "Flood in Ecuador",
+   "centroid": "POINT (-79.62462476667793 -2.119817476419881)",
+   "activationTime": "2026-11-16T17:02:00",
+   "lastUpdate": "2026-11-24T09:28:24.051586",
+   "drmPhase": "response",
+   "closed": true,
+   "n_aois": 1,
+   "n_products": 3,
+   "search_snippet": "From 12 to 14 November 2026, torrential rain linked to El Nino flooded Guayaquil, Milagro and other parts of Ecuador’s Guayas province, killing two people in Guayaquil and raising the number of fatalities from El Nino rains in Ecuador to 14 since the national alert was declared at the end of Augu...",
+   "past_items_search_text": ""
+  },
+  {
+   "code": "EMSR934",
+   "countries": [
+    {
+     "short_name": "Panama"
+    }
+   ],
+   "category": {
+    "slug": "earthquake",
+    "name": "Earthquake"
+   },
+   "name": "Earthquake in Los Santos, Panama",
+   "centroid": "POINT (-80.67084785156305 8.006692455305458)",
+   "activationTime": "2026-10-09T23:19:00",
+   "lastUpdate": "2026-10-21T14:43:29.845108",
+   "drmPhase": "response",
+   "closed": true,
+   "n_aois": 9,
+   "n_products": 12,
+   "search_snippet": "Following a request from DG ECHO Panama Office, we would like to request earthquake damage assessment of the highly populated area near the epicenter\r\nOn 09 October at 17:56 UTC (12:56 Local Time) Panama was stuck by a 7.7M earthquake. The epicentre was 12 km west-southwest of Pitaloza Arriba, Pa...",
+   "past_items_search_text": ""
+  },
+  {
+   "code": "EMSR933",
+   "countries": [
+    {
+     "short_name": "Greece"
+    }
+   ],
+   "category": {
+    "slug": "flood",
+    "name": "Flood"
+   },
+   "name": "Flood in Crete, Greece",
+   "centroid": "POINT (24.978601792058495 35.22506250241993)",
+   "activationTime": "2026-10-04T11:02:00",
+   "lastUpdate": "2026-10-12T16:44:23.825381",
+   "drmPhase": "response",
+   "closed": true,
+   "n_aois": 8,
+   "n_products": 18,
+   "search_snippet": "On 01 October 2026, a severe rainfall and flooding event was reported to have affected Crete, Greece. The event is ongoing and increasing, with damage reported to affect buildings, critical infrastructure, transportation networks, agricultural areas and private properties. Copernicus EMS Rapid Ma...",
+   "past_items_search_text": ""
+  },
+  {
+   "code": "EMSN241",
+   "countries": [
+    {
+     "short_name": "Norway"
+    }
+   ],
+   "category": {
+    "slug": "fire",
+    "name": "Wildfire"
+   },
+   "name": "Pre- and Post-Wildfire Vegetation Condition and Damage Assessment in Krokstadelva, Norway",
+   "centroid": "POINT (10.03874 59.76241)",
+   "activationTime": "2026-09-09T12:28:47",
+   "lastUpdate": "2026-11-03T11:23:57.525714",
+   "drmPhase": "recovery",
+   "closed": false,
+   "n_aois": 1,
+   "n_products": 3,
+   "search_snippet": "The purpose of this activation is to support the Norwegian Directorate for Civil Protection in assessing a major wildfire that occurred in Krokstadelva, Drammen",
+   "past_items_search_text": ""
+  },
+  {
+   "code": "EMSR930",
+   "countries": [
+    {
+     "short_name": "Italy"
+    }
+   ],
+   "category": {
+    "slug": "storm",
+    "name": "Storm"
+   },
+   "name": "Storm in Basilicata, Italy.",
+   "centroid": "POINT (16.688524454669405 40.230673340667245)",
+   "activationTime": "2026-09-07T14:44:00",
+   "lastUpdate": "2026-09-09T19:40:06.497085",
+   "drmPhase": "response",
+   "closed": true,
+   "n_aois": 2,
+   "n_products": 3,
+   "search_snippet": "On the 2 September 2026, at 13:00 UTC a storm was reported to have affected the cities of Policoro and Scanzano Jonico, in the Basilicata region, Italy. The storm hit the cities, the coast and the countryside, downing trees, damaging beach establishments, structures and greenhouses, ripping off r...",
+   "past_items_search_text": ""
+  },
+  {
+   "code": "EMSR912",
+   "countries": [
+    {
+     "short_name": "Guatemala"
+    }
+   ],
+   "category": {
+    "slug": "volcan",
+    "name": "Volcanic Activity"
+   },
+   "name": "Volcano eruption in Guatemala",
+   "centroid": "POINT (-90.90488258150785 14.467714085412526)",
+   "activationTime": "2026-08-05T08:36:00",
+   "lastUpdate": "2026-08-14T07:16:43.835464",
+   "drmPhase": "response",
+   "closed": true,
+   "n_aois": 1,
+   "n_products": 2,
+   "search_snippet": "On 3 August 2026 at 07:00 UTC, a new eruptive phase of Volcan de Fuego was reported to have affected the surrounding regions of Guatemala. The volcano remained ",
+   "past_items_search_text": ""
+  },
+  {
+   "code": "NOT-A-CODE",
+   "countries": [
+    {
+     "short_name": "Portugal"
+    }
+   ],
+   "category": {
+    "slug": "mass",
+    "name": "Mass Movement"
+   },
+   "name": "Mass Movement in Manteigas, Portugal",
+   "centroid": "POINT (-7.544756649903161 40.40721481681957)",
+   "activationTime": "2026-11-20T14:51:00",
+   "lastUpdate": "2026-11-23T20:14:49.622588",
+   "drmPhase": "response",
+   "closed": true,
+   "n_aois": 1,
+   "n_products": 1,
+   "search_snippet": "On 18 November 2026, heavy rainfall triggered landslides and debris flows affecting the town of Manteigas, Portugal. The event is ongoing and additional heavy rainfall forecast for 21 November 2026 may reactivate unstable slopes, causing further ground movements, debris flows, and impacts to buil...",
+   "past_items_search_text": ""
+  },
+  {
+   "code": "EMSR999",
+   "countries": [
+    {
+     "short_name": "Portugal"
+    }
+   ],
+   "category": {
+    "slug": "mass",
+    "name": "Mass Movement"
+   },
+   "name": "Mass Movement in Manteigas, Portugal",
+   "centroid": "POINT (-7.544756649903161 40.40721481681957)",
+   "activationTime": "yesterday",
+   "lastUpdate": "2026-11-23T20:14:49.622588",
+   "drmPhase": "response",
+   "closed": true,
+   "n_aois": 1,
+   "n_products": 1,
+   "search_snippet": "On 18 November 2026, heavy rainfall triggered landslides and debris flows affecting the town of Manteigas, Portugal. The event is ongoing and additional heavy rainfall forecast for 21 November 2026 may reactivate unstable slopes, causing further ground movements, debris flows, and impacts to buil...",
+   "past_items_search_text": ""
+  }
+ ]
+}
