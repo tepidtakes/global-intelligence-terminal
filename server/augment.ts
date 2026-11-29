@@ -316,25 +316,51 @@ export function normalizeEventStatus() {
 
 // ───────────────────────── Orchestration ─────────────────────────
 let running: Promise<void> | null = null;
-export function refreshLiveData() {
+// A run in which a step failed, or could only use an older copy, is tried again after 5, 15 and 45
+// minutes, as connectors are (server/web/connectors.ts), instead of at the next regular run 12 hours
+// later: on a fresh start a source having a bad few minutes (Wikipedia's rate limit, a Wikidata
+// timeout) would otherwise leave conflicts or elections empty for half a day. A regular run starts
+// the series afresh; a fully fresh run ends it.
+let liveRetryDelaysMs = [5, 15, 45].map((m) => m * 60_000);
+const liveRetry: { retries: number; timer?: ReturnType<typeof setTimeout>; at?: string } = { retries: 0 };
+let stepsOverride: [string, string, () => Promise<LoadResult>][] | null = null;
+function scheduleLiveRetry(fresh: boolean) {
+  clearTimeout(liveRetry.timer); liveRetry.timer = undefined; liveRetry.at = undefined;
+  if (fresh) { liveRetry.retries = 0; return; }
+  const wait = liveRetryDelaysMs[liveRetry.retries];
+  if (wait === undefined) return; // the regular run tries again
+  liveRetry.retries++; liveRetry.at = new Date(Date.now() + wait).toISOString();
+  liveRetry.timer = setTimeout(() => { liveRetry.timer = undefined; void refreshLiveData(true); }, wait); liveRetry.timer.unref();
+}
+/** When the live-data chain will be tried again after a failed or stale run (undefined if not). */
+export const liveRetryAt = () => liveRetry.at;
+export function refreshLiveData(isRetry = false) {
   if (running) return running;
+  if (!isRetry) liveRetry.retries = 0;
   running = (async () => {
     const details = async (): Promise<LoadResult> => ({ detail: await refreshElectionDetails(), fetchedAt: new Date().toISOString(), stale: false });
-    const steps: [string, string, () => Promise<LoadResult>][] = [['congress', 'congress-legislators', loadCongress], ['leaders', 'wikidata', loadLeaders], ['mayors', 'wikidata-local', loadMayors],
+    const steps: [string, string, () => Promise<LoadResult>][] = stepsOverride || [['congress', 'congress-legislators', loadCongress], ['leaders', 'wikidata', loadLeaders], ['mayors', 'wikidata-local', loadMayors],
       ['conflicts', 'wikipedia-conflicts', loadConflicts], ['elections', 'wikipedia-elections', loadElections], ['local-elections', 'wikipedia-election-results', loadLocalElections], ['election-results', 'wikipedia-election-results', details]];
-    let ok = 0, failed = 0;
+    let ok = 0, failed = 0, stale = 0;
     for (const [name, sourceId, fn] of steps) {
       retrieved = '';
-      try { const r = await fn(); liveStatus[name] = { ok: true, at: new Date().toISOString(), ...r, sourceId }; ok++; }
+      try { const r = await fn(); liveStatus[name] = { ok: true, at: new Date().toISOString(), ...r, sourceId }; ok++; if (r.stale) stale++; }
       catch (e: any) { liveStatus[name] = { ok: false, at: new Date().toISOString(), detail: e.message, fetchedAt: liveStatus[name]?.fetchedAt, sourceId }; failed++; console.warn(`[live] ${name} failed: ${e.message}`); }
     }
     retrieved = '';
+    scheduleLiveRetry(failed === 0 && stale === 0);
+    if (liveRetry.at) console.warn(`[live] ${failed} step(s) failed and ${stale} used an older copy: trying again at ${liveRetry.at}`);
     normalizeEventStatus();
     console.log(`[live] ${Object.entries(liveStatus).map(([k, v]) => `${k}: ${v.ok ? v.detail + (v.stale ? ' (STALE copy)' : '') : 'FAILED'}`).join(' · ')}`);
     for (const fn of listeners) { try { fn({ ok, failed }); } catch (e: any) { console.warn('[live] listener failed:', e.message); } }
   })().finally(() => { running = null; });
   return running;
 }
+/** For tests: other retry delays (milliseconds), and steps that stand in for the real loaders. */
+export const _liveTest = {
+  retryDelaysMs: (ms: number[]) => { liveRetryDelaysMs = ms; },
+  steps: (s: [string, string, () => Promise<LoadResult>][] | null) => { stepsOverride = s; },
+};
 export function startLiveData() {
   normalizeEventStatus();
   setTimeout(() => { void refreshLiveData(); }, 300);

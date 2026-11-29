@@ -47,6 +47,35 @@ console.log('Network gate: limits');
   ok(Date.now() - t0 >= 280, 'six 100 ms requests, two at a time, take three rounds', Date.now() - t0);
   s.close();
 }
+console.log('Live data: a failed run is tried again');
+{
+  const A = await imp('server/augment.ts');
+  A._liveTest.retryDelaysMs([40, 40, 40]);
+  let calls = 0; const runs: string[] = [];
+  const flaky = async () => { calls++; if (calls <= 2) throw new Error('429 from en.wikipedia.org'); return { detail: 'loaded', fetchedAt: new Date().toISOString(), stale: false }; };
+  A._liveTest.steps([['test-step', 'wikipedia-conflicts', flaky]]);
+  A.onLiveRefresh((r: { ok: number; failed: number }) => runs.push(r.failed ? 'failed' : 'ok'));
+  await A.refreshLiveData();
+  ok(runs.join() === 'failed' && !!A.liveRetryAt(), 'a run with a failed step schedules another try', { runs, at: A.liveRetryAt() });
+  for (let i = 0; i < 40 && runs.length < 3; i++) await sleep(20);
+  ok(runs.join() === 'failed,failed,ok' && !A.liveRetryAt(), 'it is tried again until it works, and then no more', { runs, at: A.liveRetryAt() });
+  const st = A.liveStatus['test-step'];
+  ok(st?.ok === true && st.detail === 'loaded', 'the step reads as loaded once a retry works', st);
+  // Always failing: three tries after the first, then it waits for the regular run.
+  let n = 0; A._liveTest.steps([['test-step', 'wikipedia-conflicts', async () => { n++; throw new Error('offline'); }]]);
+  await A.refreshLiveData();
+  for (let i = 0; i < 60 && n < 4; i++) await sleep(20);
+  await sleep(120);
+  ok(n === 4 && !A.liveRetryAt(), 'a step that keeps failing is tried three more times, then left to the regular run', { n, at: A.liveRetryAt() });
+  // A run on an older copy counts as not fresh: tried again too.
+  A._liveTest.steps([['test-step', 'wikipedia-conflicts', async () => ({ detail: 'old copy', fetchedAt: '2026-01-01T00:00:00Z', stale: true })]]);
+  await A.refreshLiveData();
+  ok(!!A.liveRetryAt(), 'a run that only had an older copy is tried again as well', A.liveRetryAt());
+  A._liveTest.steps([['test-step', 'wikipedia-conflicts', async () => ({ detail: 'fresh', fetchedAt: new Date().toISOString(), stale: false })]]);
+  await A.refreshLiveData();
+  ok(!A.liveRetryAt(), 'a fresh regular run cancels the pending retry', A.liveRetryAt());
+  A._liveTest.steps(null);
+}
 console.log('Network gate: urgent requests');
 {
   // One at a time: a slow ordinary request is running and two more wait. An urgent request starts
