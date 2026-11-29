@@ -199,6 +199,7 @@ export function connectionPath(a: string, b: string, maxDepth = 3): RelView[][] 
     if (path.length >= maxDepth) continue;
     for (const rv of relationshipsFor(id)) {
       if (rv.rel.type === 'in_region' || (rv.rel.type === 'member_of' && rv.rel.to === 'igo:un')) continue; // too generic
+      if ((rv.rel.type === 'head_of_state' || rv.rel.type === 'head_of_government') && ended(rv.rel) && !(path.length === 0 && rv.other.id === b)) continue; // a former leader links only directly: not a present path between places (Jamaica and Barbados through Elizabeth II)
       const next = rv.other.id;
       // Trade and news links connect almost everything: use them only as the final step.
       if ((rv.rel.type === 'trades_with' || rv.rel.type === 'mentioned_with') && next !== b) continue;
