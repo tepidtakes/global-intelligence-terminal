@@ -282,6 +282,13 @@ ok(c1950.values.YEM === 'former' && /North Yemen.*: 3 successful .* · 2 failed 
 ok(c1950.values.RUS === 'former' && /^No attempt in today’s state since 1950; in the former Soviet Union \(USSR\), until 1991: no successful coup · 1 failed \(21 Aug 1991\)$/.test(c1950.detail.RUS), 'Russia: the August 1991 attempt is the Soviet Union’s', c1950.detail.RUS);
 ok(c1950.values.NER === 'both' && /in \d+ countries and 4 former states \(Soviet Union, North Yemen, South Yemen, South Vietnam\), never counted as today’s country’s\./.test(c1950.note) && c1950.categories.find((x: any) => x.key === 'former')?.label === 'Only in a former state here', 'the note counts the former states apart and names them; the legend has their own category', c1950.note);
 ok(coupL.values.VNM === 'none' && coupL.values.RUS === 'none', 'since 2000 none of that applies: Vietnam and Russia had no attempt', { VNM: coupL.values.VNM, RUS: coupL.values.RUS });
+// Built here (no such country in the real list): a country with attempts of its own and a former
+// state's is coloured by its own, and the detail lists the former state's apart.
+const mixed = P.coupLayer([
+  { country: 'Yemen', ccode: 679, iso3: 'YEM', date: '2001-01-01', precision: 'day', outcome: 'failed', version: 'V1' },
+  { country: 'Yemen Arab Republic; N. Yemen', ccode: 678, iso3: 'YEM', was: 'North Yemen (Yemen Arab Republic)', ended: 1990, date: '1974-06-13', precision: 'day', outcome: 'successful', version: 'V1' },
+], 1950, ['YEM']);
+ok(mixed.values.YEM === 'failed' && mixed.detail.YEM === 'no successful coup · 1 failed (1 Jan 2001); in the former North Yemen (Yemen Arab Republic), until 1990: 1 successful (13 Jun 1974) · no failed attempt', 'own attempts decide the colour; the former state’s are listed apart', mixed.detail.YEM);
 ok(await R.registeredLayer('coups:1800', {}).then(() => false, (e: any) => /No coup layer/.test(e.message)), 'a year before 1950 is refused');
 const ldef = L.layerDefFor('unrest'); const cdef = L.layerDefFor('coups:2020');
 ok(ldef?.group === 'security' && ldef.label === 'Reported unrest (IMF)' && P.UNREST_BANDS.every((x: any) => Array.isArray(ldef.color.colors[x.key])), 'the client has the unrest layer in Conflict & security, with light and dark colours for every band');
