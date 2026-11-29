@@ -114,6 +114,13 @@ ok(fl.map((f: any) => `${f.iso3}:${f.month}`).join() === 'ZMB:2026-08,BGD:2025-1
 const rank = P.rankUnrest(d, 24);
 ok(rank[0].iso3 === 'ZMB' && rank.at(-1).iso3 === 'BDI' && rank.every((c: any, i: number) => i === 0 || c.behind > 0 || rank[i - 1].latest.value >= c.latest.value), 'ranked by the latest month; a country behind goes last', rank.map((c: any) => `${c.iso3}:${Math.round(c.latest.value)}${c.behind ? '(behind)' : ''}`));
 ok(P.fmtIndex(12170.0037) === '12,170' && P.fmtIndex(9.94) === '9.9' && P.fmtIndex(0) === '0', 'index shown as whole numbers, one decimal below 10');
+// Built here: a country the IMF has not updated goes last even with a high figure, and the 12-month
+// window ends exactly 12 months back (a flag or a peak 12 months before the newest is outside it).
+const hot = structuredClone(d); hot.countries.BDI.index['2026-05'] = 5000;
+ok(P.rankUnrest(hot, 24).at(-1).iso3 === 'BDI', 'a country behind goes last even when its own latest month is the highest', P.rankUnrest(hot, 24).map((c: any) => c.iso3));
+const edge = structuredClone(d); edge.countries.FRA.events['2025-08'] = 1; edge.countries.FRA.index['2025-08'] = 99999; edge.countries.FRA.events['2025-09'] = 1;
+const fraEdge = P.countryUnrest(edge, 'FRA', 24);
+ok(fraEdge.flagged.map((f: any) => f.month).join() === '2025-09' && fraEdge.peak.month !== '2025-08', 'the 12 months are Sep 2025 to Aug 2026: August 2025 (flag and peak) is outside, September 2025 inside', { flagged: fraEdge.flagged, peak: fraEdge.peak });
 
 console.log('Map layer: reported unrest');
 ok(P.unrestBand(450, false) === 'x4' && P.unrestBand(400, false) === 'x4' && P.unrestBand(399.9, false) === 'x2' && P.unrestBand(200, false) === 'x2' && P.unrestBand(199, false) === 'x1' && P.unrestBand(100, false) === 'x1' && P.unrestBand(99.9, false) === 'low' && P.unrestBand(0, false) === 'low' && P.unrestBand(5, true) === 'flagged', 'bands: 4×, 2–4×, 1–2× the usual level, below; a flagged month above all');
@@ -256,7 +263,7 @@ const c1950 = await R.registeredLayer('coups:1950', {});
 ok(c1950.values.VNM === 'former' && /^No attempt in today’s state since 1950; in the former South Vietnam \(Republic of Vietnam\), until 1975: 4 successful \(11 Jun 1965, 27 Jan 1965, 30 Jan 1964, 1 Nov 1963\) · 3 failed \(19 Feb 1965, 13 Sep 1964, 11 Nov 1960\)$/.test(c1950.detail.VNM), 'since 1950: South Vietnam’s coups are not Vietnam’s; Vietnam is “former” and the detail names the state', c1950.detail.VNM);
 ok(c1950.values.YEM === 'former' && /North Yemen.*: 3 successful .* · 2 failed .*; in the former South Yemen.*: 2 successful .* · 2 failed/.test(c1950.detail.YEM), 'North and South Yemen, each counted apart, neither as today’s Yemen', c1950.detail.YEM);
 ok(c1950.values.RUS === 'former' && /^No attempt in today’s state since 1950; in the former Soviet Union \(USSR\), until 1991: no successful coup · 1 failed \(21 Aug 1991\)$/.test(c1950.detail.RUS), 'Russia: the August 1991 attempt is the Soviet Union’s', c1950.detail.RUS);
-ok(c1950.values.NER === 'both' && /and 4 former states \(/.test(c1950.note) && /Soviet Union/.test(c1950.note) && c1950.categories.find((x: any) => x.key === 'former')?.label === 'Only in a former state here', 'the note counts the former states apart and names them; the legend has their own category', c1950.note);
+ok(c1950.values.NER === 'both' && /in \d+ countries and 4 former states \(Soviet Union, North Yemen, South Yemen, South Vietnam\), never counted as today’s country’s\./.test(c1950.note) && c1950.categories.find((x: any) => x.key === 'former')?.label === 'Only in a former state here', 'the note counts the former states apart and names them; the legend has their own category', c1950.note);
 ok(coupL.values.VNM === 'none' && coupL.values.RUS === 'none', 'since 2000 none of that applies: Vietnam and Russia had no attempt', { VNM: coupL.values.VNM, RUS: coupL.values.RUS });
 ok(await R.registeredLayer('coups:1800', {}).then(() => false, (e: any) => /No coup layer/.test(e.message)), 'a year before 1950 is refused');
 const ldef = L.layerDefFor('unrest'); const cdef = L.layerDefFor('coups:2020');
@@ -292,6 +299,16 @@ const rc = Ch.recentChanges({ kinds: ['coup'] }).find((x: any) => x.key === 'cou
 ok(e3.recorded === 1 && rc?.importance === 9 && rc.title === 'Niger: the coup attempt of 29 Aug 2026 is now coded as successful (it was failed)', 'a recoded outcome is a change of its own, and says what it was', rc);
 ok(Ch.recentChanges({ kinds: ['coup'] }).filter((x: any) => x.grp === 'coup:436:2026-08-29').length === 1, 'views show one entry per attempt (the newest coding)');
 ok(Ch.changesFor(['country:NER']).some((x: any) => x.kind === 'coup'), 'the change reaches whoever follows Niger');
+// A re-dating, built here: the authors move the attempt by a day. It is a correction, not a second coup.
+const redated = recoded.map((r: any) => (r.ccode === 436 && r.date === '2026-08-29' ? { ...r, date: '2026-08-28' } : r));
+const e4 = U.emitCoupChanges({ rows: redated, version: 'V2026.09.12' }, AUG + 11 * 86400_000);
+const rd = Ch.recentChanges({ kinds: ['coup'] }).find((x: any) => x.key === 'coup:436:2026-08-28:successful');
+ok(e4.recorded === 1 && rd?.title === 'Niger: the coup attempt of 29 Aug 2026 is now dated 28 Aug 2026' && rd.importance === 3 && /^Re-dated in/.test(rd.detail), 'an attempt moved by a day is one low-importance correction, not a new coup', rd);
+// A second attempt in the same country three weeks later, built here, is news again.
+const second = [...redated, { country: 'Niger', ccode: 436, iso3: 'NER', date: '2026-09-20', precision: 'day', outcome: 'failed', version: 'V2026.09.20' }];
+const e5 = U.emitCoupChanges({ rows: second, version: 'V2026.09.20' }, AUG + 20 * 86400_000);
+const sc = Ch.recentChanges({ kinds: ['coup'] }).find((x: any) => x.key === 'coup:436:2026-09-20:failed');
+ok(e5.recorded === 1 && sc?.title === 'Niger: failed coup attempt on 20 Sep 2026' && sc.importance === 7, 'a different attempt in the same country weeks later is announced as an attempt', sc);
 const late = P.coupChanges([{ country: 'Mali', ccode: 432, iso3: 'MLI', date: '2020-08-18', precision: 'day', outcome: 'successful', version: 'V1' }], { now: NOW, pageUrl: U.COUP_PAGE, sourceId: 'powell-thyne-coups' });
 ok(late.length === 0, 'coupChanges: an attempt from 2020 found in 2026 is not news');
 // Built here: a row of a former state inside the window (none can occur in the real list) is titled

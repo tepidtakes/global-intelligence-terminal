@@ -373,7 +373,7 @@ export function coupLayer(rows: CoupRow[], since: number, states: Iterable<strin
   return {
     kind: 'ordinal' as const, label: `Coup attempts since ${since}, by outcome`,
     categories: COUP_CATEGORIES.map((x) => ({ ...x, label: x.key === 'none' ? `No attempt since ${since}` : x.label })), values, detail,
-    note: `${c.successful} successful coup${c.successful === 1 ? '' : 's'} and ${c.failed} failed attempt${c.failed === 1 ? '' : 's'} since ${since}, counted apart, in ${own.size} countries${gone.length ? ` and ${gone.length} former state${gone.length === 1 ? '' : 's'} (${gone.join('; ')}), whose attempts are not counted as today’s country’s: a country with only those is shaded “${COUP_CATEGORIES.find((x) => x.key === 'former')!.label}”` : ''}. A coup is an “illegal and overt attempt by the military or other elites within the state apparatus to unseat the sitting executive”; it is successful when the plotters hold power for seven days (Powell & Thyne).${none ? ` ${none} independent states had none since ${since};` : ''} territories are not covered.`,
+    note: `${c.successful} successful coup${c.successful === 1 ? '' : 's'} and ${c.failed} failed attempt${c.failed === 1 ? '' : 's'} since ${since}, counted apart, in ${own.size} countries${gone.length ? ` and ${gone.length} former state${gone.length === 1 ? '' : 's'} (${gone.map((g) => g.replace(/\s*\(.*\)$/, '')).join(', ')}), never counted as today’s country’s` : ''}. A coup is an “illegal and overt attempt by the military or other elites within the state apparatus to unseat the sitting executive”; it is successful when the plotters hold power for seven days (Powell & Thyne).${none ? ` ${none} independent states had none since ${since};` : ''} territories are not covered.`,
   };
 }
 
@@ -383,23 +383,44 @@ export function coupLayer(rows: CoupRow[], since: number, states: Iterable<strin
 export const ANNOUNCE_DAYS = 365;
 export const attemptKey = (r: Pick<CoupRow, 'ccode' | 'date'>) => `${r.ccode}:${r.date}`;
 
+/** The attempt of the version before that a new row re-dates: same country, gone from this version,
+ *  and within a week of it (the same month when either date has no day). */
+function redatedFrom(r: CoupRow, previous: Record<string, CoupOutcome> | undefined, current: Set<string>) {
+  if (!previous || attemptKey(r) in previous) return undefined;
+  const t = (d: string) => Date.parse(d.length === 7 ? `${d}-15` : d);
+  for (const k of Object.keys(previous)) {
+    const i = k.indexOf(':'); const date = k.slice(i + 1);
+    if (Number(k.slice(0, i)) !== r.ccode || current.has(k)) continue;
+    const near = date.length === 7 || r.date.length === 7 ? date.slice(0, 7) === r.date.slice(0, 7) : Math.abs(t(date) - t(r.date)) <= 7 * 86400_000;
+    if (near) return { date, outcome: previous[k] };
+  }
+  return undefined;
+}
+
 /** One change per attempt dated in the last year: successful coups importance 9, failed attempts 7.
  *  The key carries the outcome, so an attempt recoded from failed to successful (or back) is a change
- *  of its own; `previous` (attempt → outcome in the version before) lets its title say so. */
+ *  of its own; `previous` (attempt → outcome in the version before) lets its title say so. A row that
+ *  only moves an attempt of the version before by a few days is a correction, not a new attempt: its
+ *  title says so and it has importance 3 (unless the outcome changed too). */
 export function coupChanges(rows: CoupRow[], o: { now: number; previous?: Record<string, CoupOutcome>; pageUrl: string; sourceId: string; version?: string }): Change[] {
   const from = new Date(o.now - ANNOUNCE_DAYS * 86400_000).toISOString().slice(0, 10);
   const to = new Date(o.now + 2 * 86400_000).toISOString().slice(0, 10);
+  const current = new Set(rows.map(attemptKey));
   return rows.filter((r) => r.date >= from.slice(0, r.date.length) && r.date <= to).map((r): Change => {
-    const was = o.previous?.[attemptKey(r)];
+    const moved = redatedFrom(r, o.previous, current);
+    const was = moved?.outcome ?? o.previous?.[attemptKey(r)];
     const recoded = !!was && was !== r.outcome;
+    const name = r.was || r.country;
     const when = r.precision === 'day' ? `on ${dateLabel(r.date)}` : `in ${dateLabel(r.date)} (day not recorded)`;
-    const title = recoded
-      ? `${r.was || r.country}: the coup attempt of ${dateLabel(r.date)} is now coded as ${r.outcome} (it was ${was})`
-      : `${r.was || r.country}: ${r.outcome === 'successful' ? 'successful coup' : 'failed coup attempt'} ${when}`;
+    const title = moved
+      ? `${name}: the coup attempt of ${dateLabel(moved.date)} is now dated ${dateLabel(r.date)}${recoded ? ` and coded as ${r.outcome} (it was ${was})` : ''}`
+      : recoded
+        ? `${name}: the coup attempt of ${dateLabel(r.date)} is now coded as ${r.outcome} (it was ${was})`
+        : `${name}: ${r.outcome === 'successful' ? 'successful coup' : 'failed coup attempt'} ${when}`;
     return {
       key: `coup:${r.ccode}:${r.date}:${r.outcome}`, kind: 'coup', entityIds: r.iso3 ? [`country:${r.iso3}`] : [],
-      title, detail: `${recoded ? 'Recoded in' : 'Added to'} Powell & Thyne’s Global Instances of Coups${r.version || o.version ? `, version ${r.version || o.version}` : ''}. An attempt counts as successful when the plotters hold power for at least seven days; the authors revise their coding.`,
-      url: o.pageUrl, sourceId: o.sourceId, quality: 'curated', importance: r.outcome === 'successful' ? 9 : 7,
+      title, detail: `${moved ? 'Re-dated in' : recoded ? 'Recoded in' : 'Added to'} Powell & Thyne’s Global Instances of Coups${r.version || o.version ? `, version ${r.version || o.version}` : ''}. An attempt counts as successful when the plotters hold power for at least seven days; the authors revise their coding.`,
+      url: o.pageUrl, sourceId: o.sourceId, quality: 'curated', importance: moved && !recoded ? 3 : r.outcome === 'successful' ? 9 : 7,
       at: r.precision === 'day' ? r.date : `${r.date}-01`, grp: `coup:${r.ccode}:${r.date}`,
     };
   });
