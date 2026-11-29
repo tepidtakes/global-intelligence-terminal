@@ -78,8 +78,12 @@ ok(T.lightUs([{ Title: 'X - Level 1: Exercise Normal Precautions', Link: '', Sum
 const bad = T.parseUs(T.lightUs([...usRaw, null, 'x', { Title: 'Nowhere - no level', Link: '' }, { Title: 'Atlantis - Level 5: Unknown', Link: 'https://x/destination.atl.html' }]));
 ok(bad.unread === 2 && bad.advice.size === us.advice.size, 'malformed entries are skipped and counted, not guessed (no level, level 5, not an object)', bad.unread);
 ok(throws(() => T.lightUs({ not: 'a list' })) && throws(() => T.lightUs(null)), 'an answer that is not a list fails loudly (the last good copy stays in use)');
+{ const odd = T.parseUs(T.lightUs([{ ...usRaw.find((e: any) => e.Title.startsWith('Mali')), Link: 'javascript:alert(1)//destination.mli.html' }])).advice.get('MLI');
+  const ukOdd = T.ukAdviceOf({ ...T.lightUkDoc(FX('uk-docs/mali.json')), webUrl: 'http://example.com/mali' });
+  ok(odd?.url === T.GOVS.US.home && ukOdd.url === 'https://www.gov.uk/foreign-travel-advice/mali' && usA('MLI')?.url.startsWith('https://travel.state.gov/') && ukA0('mali').startsWith('https://www.gov.uk/'), 'a link that does not point at the government’s own site (https) is replaced by its travel advice page', { us: odd?.url, uk: ukOdd.url }); }
 ok(T.firstSentence('Exercise increased caution in the U.S. Virgin Islands due to crime. Read more.') === 'Exercise increased caution in the U.S. Virgin Islands due to crime.', 'a first sentence is not cut inside “U.S.”');
 
+function ukA0(slug: string) { return T.ukAdviceOf(T.lightUkDoc(FX(`uk-docs/${slug}.json`))).url as string; }
 console.log('Canada: risk levels, regional advisories, ISO2 codes');
 const caRaw = FX('ca-index.json');
 const ca = T.parseCa(T.lightCa(caRaw));

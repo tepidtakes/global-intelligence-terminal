@@ -119,6 +119,10 @@ const nameIso3 = (name: string) => {
   return undefined;
 };
 const countryName = (iso3: string) => getEntity(`country:${iso3}`)?.name || iso3;
+/** A link taken from a provider's answer is kept only when it points at that government's own site
+ *  (https); anything else falls back to the government's travel advice home page. */
+const ownLink = (u: string, site: RegExp, fallback: string) => (site.test(u) ? u : fallback);
+const US_SITE = /^https:\/\/travel\.state\.gov\//; const UK_SITE = /^https:\/\/www\.gov\.uk\//;
 const enough = <T>(list: T[], min: number, what: string) => { if (list.length < min) throw new Error(`${what}: only ${list.length} entries — the format may have changed`); return list; };
 /** Minimum entries a download must have to count as complete (a truncated answer keeps the last good copy). Tests lower it. */
 let MIN_ENTRIES = 100;
@@ -192,12 +196,12 @@ export function parseUs(list: UsLight[]): ParsedGov {
     const base = g[0];
     // Several advisories: each one's address code and level (xgz:4|xwb:3), so a retitled advisory is not a change.
     const a: Advice = { gov: 'US', code: g.length > 1 ? g.map((o) => `${o.slug || o.name}:${o.level}`).sort().join('|') : String(base.level), words: base.words, tier: base.level,
-      updated: g.map((o) => usDate(o.e.updated)).filter(Boolean).sort().at(-1), reasons: base.e.lead || undefined, title: base.e.title, url: base.e.link, sourceId: GOVS.US.sourceId };
+      updated: g.map((o) => usDate(o.e.updated)).filter(Boolean).sort().at(-1), reasons: base.e.lead || undefined, title: base.e.title, url: ownLink(base.e.link, US_SITE, GOVS.US.home), sourceId: GOVS.US.sourceId };
     if (g.length > 1) {
       // Several advisories for one country (Gaza and the West Bank): the lowest holds for all of it, the higher ones for their part.
       a.words = `${base.words} (${g.filter((o) => o.level === base.level).map((o) => o.name).join('; ')})`;
       const higher = g.filter((o) => o.level > base.level);
-      if (higher.length) a.parts = { tier: higher.at(-1)!.level, words: higher.map((o) => `${o.name}: ${o.words}`).join(' · '), areas: higher.map((o) => ({ name: o.name, words: o.words, tier: o.level, url: o.e.link })) };
+      if (higher.length) a.parts = { tier: higher.at(-1)!.level, words: higher.map((o) => `${o.name}: ${o.words}`).join(' · '), areas: higher.map((o) => ({ name: o.name, words: o.words, tier: o.level, url: ownLink(o.e.link, US_SITE, GOVS.US.home) })) };
     } else {
       // A line about the whole country ("Exercise increased caution in Denmark…") is not about some areas.
       const self = new RegExp(`^(?:level\\s*[1-4]\\s*:?\\s*)?(?:do not travel to|reconsider travel to|exercise increased caution\\s+\\w+)\\s+(?:the\\s+)?(?:mainland\\s+)?${base.name.replace(/^the\s+/i, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
@@ -301,7 +305,7 @@ export function ukAdviceOf(doc: UkDoc): Advice {
   const whole = known.map((s) => UK_PHRASE[s]).filter((p) => !p.parts).sort((a, b) => b.tier - a.tier)[0];
   const parts = known.map((s) => UK_PHRASE[s]).filter((p) => p.parts && p.tier > (whole?.tier || 1)).sort((a, b) => b.tier - a.tier);
   const a: Advice = { gov: 'UK', code: known.length ? [...known].sort().join('+') : 'none', words: whole?.words || (parts.length ? 'No advice against travel to the whole country' : 'No advice against travel'), tier: whole?.tier || 1,
-    updated: doc.updatedAt || undefined, updateNote: doc.change || undefined, title: doc.title || undefined, url: doc.webUrl, sourceId: GOVS.UK.sourceId };
+    updated: doc.updatedAt || undefined, updateNote: doc.change || undefined, title: doc.title || undefined, url: ownLink(doc.webUrl, UK_SITE, `${GOVS.UK.home}/${encodeURIComponent(doc.slug)}`), sourceId: GOVS.UK.sourceId };
   if (parts.length) a.parts = { tier: parts[0].tier, words: parts.length > 1 ? 'Advises against all travel to parts of the country, and against all but essential travel to other parts' : parts[0].words };
   return a;
 }
