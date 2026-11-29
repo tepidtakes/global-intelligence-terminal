@@ -185,11 +185,13 @@ ok(lay.sourceIds.join() === 'us-travel-advisories,ca-travel-advice,uk-fcdo-trave
 const layParts = await R.registeredLayer('travel:parts', {});
 ok(/any part of the country/.test(layParts.label) && layParts.values.COL === 'all' && layParts.values.THA === 'caution' && layParts.values.UKR === 'all', 'travel:parts counts advice for parts of the country', layParts.values.COL);
 const layCh = await R.registeredLayer('travel:changes', {});
-ok(layCh.kind === 'categorical' && !Object.keys(layCh.values).length && /No change seen/.test(layCh.note), 'travel:changes: nothing seen yet, and it says so', layCh.note);
+ok(layCh.kind === 'categorical' && Object.keys(layCh.values).length === T.allViews().length && Object.values(layCh.values).every((v) => v === 'same') && /No change seen/.test(layCh.note) && /^No change seen in the last 30 days\. Now: US: Level 4/.test(layCh.detail.MLI), 'travel:changes: nothing seen yet, and it says so; every listed country is “no change seen”, not “no data”', layCh.note);
+{ const lg = L.colorize(layCh, L.palette(false), 'quantile', L.layerDefFor('travel:changes'), 'travel:changes').legend.rows.map((r: any) => r.label);
+  ok(lg.join(' | ') === 'No change seen | No data / not listed', 'its legend: “No change seen”, and “No data” only for countries no government lists', lg); }
 ok(await R.registeredLayer('travel:bogus', {}).then(() => false, (e: any) => /No travel advice layer/.test(e.message)), 'an unknown variant is refused with a plain sentence');
 const def = L.layerDefFor('travel');
 ok(def?.group === 'security' && def.label === 'Travel advice' && L.layerDefFor('travel:parts') === def && L.layerDefFor('travel:changes') === def && L.defaultFill(def) === 'travel', 'the client layer is in Conflict & security, with its variants');
-ok(def.color.kind === 'categories' && ['all', 'essential', 'caution', 'normal', 'raised', 'lowered'].every((k) => Array.isArray(def.color.colors[k]) && def.color.colors[k][0] !== def.color.colors[k][1]), 'a light and a dark colour for every key the server sends');
+ok(def.color.kind === 'categories' && ['all', 'essential', 'caution', 'normal', 'raised', 'lowered', 'changed', 'same'].every((k) => Array.isArray(def.color.colors[k]) && def.color.colors[k][0] !== def.color.colors[k][1]), 'a light and a dark colour for every key the server sends');
 const Steps = await imp('src/pages/profile/travelSteps.ts');
 ok(JSON.stringify(def.color.colors) === JSON.stringify(Steps.STEP_COLORS), 'the page and profile swatches use exactly the map layer’s colours');
 const pal = L.palette(false); const col1 = L.colorize(lay, pal, 'quantile', def, 'travel');
@@ -235,8 +237,14 @@ ok(A.matches({ ...rule, id: 'r2', config: { entities: ['country:COL'], kinds: ['
 const seen = T.observedChanges();
 ok(seen.length === 6 && seen.find((c: any) => c.key === 'travel:US:COL:4:2026-11-30')?.dir === 'raised' && seen.find((c: any) => c.gov === 'CA' && c.iso3 === 'MLI')?.dir === 'lowered', 'the history keeps what was seen, with the direction', seen.length);
 const layCh2 = await R.registeredLayer('travel:changes', {});
-ok(layCh2.values.COL === 'raised' && layCh2.values.MLI === 'lowered' && layCh2.values.DNK === 'lowered' && /▲ raised/.test(layCh2.detail.COL) && /▼ lowered/.test(layCh2.detail.COL), 'travel:changes: raised wins over lowered, with arrows in the detail', layCh2.values);
+ok(layCh2.values.COL === 'raised' && layCh2.values.MLI === 'lowered' && layCh2.values.DNK === 'lowered' && /▲ raised/.test(layCh2.detail.COL) && /▼ lowered/.test(layCh2.detail.COL) && layCh2.values.FRA === 'same' && /^No change seen/.test(layCh2.detail.FRA), 'travel:changes: raised wins over lowered, with arrows in the detail; the others “no change seen”', layCh2.values);
 ok(T.viewOf('COL')?.highest?.tier === 4 && T.viewOf('MLI')?.advice.CA.words === 'Avoid non-essential travel', 'views follow the new advice');
+{ // A change of the same strength (the UK adding a second status for parts, say): "changed", neither raised nor lowered.
+  const hist = Ch.kvGet('travel:history', []);
+  Ch.kvSet('travel:history', [{ key: 'travel:UK:ESP:x:2026-11-29', gov: 'UK', iso3: 'ESP', dir: 'changed', from: 'a', to: 'b', fromTier: 1, toTier: 1, at: '2026-11-29T09:00:00Z', seenAt: new Date().toISOString(), importance: 5 }, ...hist]);
+  const l = await R.registeredLayer('travel:changes', {});
+  ok(l.values.ESP === 'changed' && /UK changed to “b”/.test(l.detail.ESP) && l.categories.some((c: any) => c.key === 'changed' && /neither raised nor lowered/.test(c.label)), 'a change that neither raises nor lowers is shown as such', l.values.ESP);
+  Ch.kvSet('travel:history', hist); }
 
 console.log('Run 3: the same answers again');
 calls.length = 0;

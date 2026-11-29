@@ -610,7 +610,11 @@ export async function travelLayer(layer: string) {
       const line = `${GOVS[c.gov].short} ${c.dir === 'raised' ? '▲ raised' : c.dir === 'lowered' ? '▼ lowered' : 'changed'} to “${c.to}” (${fmtDay(c.at || c.seenAt)})`;
       detail[c.iso3] = clip(detail[c.iso3] ? `${detail[c.iso3]} · ${line}` : line, 420);
     }
-    return { kind: 'categorical', label: 'Travel advice raised or lowered in the last 30 days (seen by the terminal)', categories: [{ key: 'raised', label: '▲ Raised by at least one government' }, { key: 'lowered', label: '▼ Lowered (none raised)' }],
+    for (const c of recent) if (c.dir === 'changed' && !values[c.iso3]) values[c.iso3] = 'changed';
+    // Every other country a government lists: no change seen, which is not the same as no data.
+    for (const v of allViews()) if (!values[v.iso3]) { values[v.iso3] = 'same'; detail[v.iso3] = clip(`No change seen in the last 30 days. Now: ${detailLine(v)}`, 420); }
+    return { kind: 'categorical', label: 'Travel advice raised or lowered in the last 30 days (seen by the terminal)',
+      categories: [{ key: 'raised', label: '▲ Raised by at least one government' }, { key: 'lowered', label: '▼ Lowered (none raised)' }, { key: 'changed', label: '• Changed, neither raised nor lowered' }, { key: 'same', label: 'No change seen' }],
       values, detail, sourceIds, fetchedAt: fetched[0], stale,
       note: `Changes the terminal saw between its six-hourly checks of ${names}${first ? `, watching since ${fmtDay(first)}` : ''}. The date shown is the government’s own. ${recent.length ? '' : 'No change seen in the last 30 days. '}A government lowering its advice is not a statement that a place is safe.${read}${notRead}` };
   }
