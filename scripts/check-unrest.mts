@@ -281,7 +281,7 @@ ok(c1950.values.VNM === 'former' && /^No attempt in today’s state since 1950; 
 ok(c1950.values.YEM === 'former' && /North Yemen.*: 3 successful .* · 2 failed .*; in the former South Yemen.*: 2 successful .* · 2 failed/.test(c1950.detail.YEM), 'North and South Yemen, each counted apart, neither as today’s Yemen', c1950.detail.YEM);
 ok(c1950.values.RUS === 'former' && /^No attempt in today’s state since 1950; in the former Soviet Union \(USSR\), until 1991: no successful coup · 1 failed \(21 Aug 1991\)$/.test(c1950.detail.RUS), 'Russia: the August 1991 attempt is the Soviet Union’s', c1950.detail.RUS);
 ok(c1950.values.NER === 'both' && /in \d+ countries and 4 former states \(Soviet Union, North Yemen, South Yemen, South Vietnam\), never counted as today’s country’s\./.test(c1950.note) && c1950.categories.find((x: any) => x.key === 'former')?.label === 'Only in a former state here', 'the note counts the former states apart and names them; the legend has their own category', c1950.note);
-ok(coupL.values.VNM === 'none' && coupL.values.RUS === 'none', 'since 2000 none of that applies: Vietnam and Russia had no attempt', { VNM: coupL.values.VNM, RUS: coupL.values.RUS });
+ok(coupL.values.VNM === 'none' && coupL.values.RUS === 'none' && !coupL.categories.some((x: any) => x.key === 'former'), 'since 2000 none of that applies: Vietnam and Russia had no attempt, and the legend has no former-state shade', { VNM: coupL.values.VNM, RUS: coupL.values.RUS, cats: coupL.categories.map((x: any) => x.key) });
 // Built here (no such country in the real list): a country with attempts of its own and a former
 // state's is coloured by its own, and the detail lists the former state's apart.
 const mixed = P.coupLayer([

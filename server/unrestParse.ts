@@ -373,7 +373,8 @@ export function coupLayer(rows: CoupRow[], since: number, states: Iterable<strin
   const gone = [...new Set(all.filter((r) => r.was).map((r) => r.was!))];
   return {
     kind: 'ordinal' as const, label: `Coup attempts since ${since}, by outcome`,
-    categories: COUP_CATEGORIES.map((x) => ({ ...x, label: x.key === 'none' ? `No attempt since ${since}` : x.label })), values, detail,
+    // The former-state shade is listed only when a country has it (never since 1992).
+    categories: COUP_CATEGORIES.filter((x) => x.key !== 'former' || Object.values(values).includes('former')).map((x) => ({ ...x, label: x.key === 'none' ? `No attempt since ${since}` : x.label })), values, detail,
     note: `${c.successful} successful coup${c.successful === 1 ? '' : 's'} and ${c.failed} failed attempt${c.failed === 1 ? '' : 's'} since ${since}, counted apart, in ${own.size} countries${gone.length ? ` and ${gone.length} former state${gone.length === 1 ? '' : 's'} (${gone.map((g) => g.replace(/\s*\(.*\)$/, '')).join(', ')}), never counted as today’s country’s` : ''}. A coup is an “illegal and overt attempt by the military or other elites within the state apparatus to unseat the sitting executive”; it is successful when the plotters hold power for seven days (Powell & Thyne).${none ? ` ${none} independent states had none since ${since};` : ''} territories are not covered.`,
   };
 }
