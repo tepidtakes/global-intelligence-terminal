@@ -1,0 +1,167 @@
+{
+ "events": [
+  {
+   "event_ticker": "KXFEDDECISION-26DEC",
+   "series_ticker": "KXFEDDECISION",
+   "title": "Fed decision in Dec 2026?",
+   "sub_title": "On Dec 9, 2026",
+   "strike_date": "2026-12-09T19:00:00Z",
+   "category": "Economics",
+   "mutually_exclusive": true,
+   "markets": [
+    {
+     "ticker": "KXFEDDECISION-26DEC-C26",
+     "status": "active",
+     "yes_sub_title": "Cut >25bps",
+     "no_sub_title": "Cut >25bps",
+     "title": "Will the Federal Reserve Cut rates by >25bps at their December 2026 meeting?",
+     "yes_bid_dollars": "0.0000",
+     "yes_ask_dollars": "0.0100",
+     "last_price_dollars": "0.0100",
+     "volume_fp": "1037203.13",
+     "close_time": "2026-12-09T18:59:00Z",
+     "expected_expiration_time": "2026-12-09T19:05:00Z",
+     "rules_primary": "If the Federal Reserve does a Cut of   25bps on December 09, 2026, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXFEDDECISION-26DEC-C25",
+     "status": "active",
+     "yes_sub_title": "Cut 25bps",
+     "no_sub_title": "Cut 25bps",
+     "title": "Will the Federal Reserve Cut rates by 25bps at their December 2026 meeting?",
+     "yes_bid_dollars": "0.0000",
+     "yes_ask_dollars": "0.0100",
+     "last_price_dollars": "0.0100",
+     "volume_fp": "1758974.36",
+     "close_time": "2026-12-09T18:59:00Z",
+     "expected_expiration_time": "2026-12-09T19:05:00Z",
+     "rules_primary": "If the Federal Reserve does a Cut of 25bps on December 09, 2026, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXFEDDECISION-26DEC-H0",
+     "status": "active",
+     "yes_sub_title": "Fed maintains rate",
+     "no_sub_title": "Fed maintains rate",
+     "title": "Will the Federal Reserve Hike rates by 0bps at their December 2026 meeting?",
+     "yes_bid_dollars": "0.0300",
+     "yes_ask_dollars": "0.0400",
+     "last_price_dollars": "0.0400",
+     "volume_fp": "11790359.77",
+     "close_time": "2026-12-09T18:59:00Z",
+     "expected_expiration_time": "2026-12-09T19:05:00Z",
+     "rules_primary": "If the Federal Reserve does a Hike of 0bps on December 09, 2026, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXFEDDECISION-26DEC-H25",
+     "status": "active",
+     "yes_sub_title": "Hike 25bps",
+     "no_sub_title": "Hike 25bps",
+     "title": "Will the Federal Reserve Hike rates by 25bps at their December 2026 meeting?",
+     "yes_bid_dollars": "0.9300",
+     "yes_ask_dollars": "0.9400",
+     "last_price_dollars": "0.9300",
+     "volume_fp": "5566236.99",
+     "close_time": "2026-12-09T18:59:00Z",
+     "expected_expiration_time": "2026-12-09T19:05:00Z",
+     "rules_primary": "If the Federal Reserve does a Hike of 25bps on December 09, 2026, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXFEDDECISION-26DEC-H26",
+     "status": "active",
+     "yes_sub_title": "Hike >25bps",
+     "no_sub_title": "Hike >25bps",
+     "title": "Will the Federal Reserve Hike rates by >25bps at their December 2026 meeting?",
+     "yes_bid_dollars": "0.0200",
+     "yes_ask_dollars": "0.0300",
+     "last_price_dollars": "0.0300",
+     "volume_fp": "9206513.71",
+     "close_time": "2026-12-09T18:59:00Z",
+     "expected_expiration_time": "2026-12-09T19:05:00Z",
+     "rules_primary": "If the Federal Reserve does a Hike of   25bps on December 09, 2026, then the market resolves to Yes."
+    }
+   ]
+  },
+  {
+   "event_ticker": "KXFEDDECISION-27JAN",
+   "series_ticker": "KXFEDDECISION",
+   "title": "Fed decision in Jan 2027?",
+   "sub_title": "On Jan 27, 2027",
+   "strike_date": "2027-01-27T19:00:00Z",
+   "category": "Economics",
+   "mutually_exclusive": true,
+   "markets": [
+    {
+     "ticker": "KXFEDDECISION-27JAN-C26",
+     "status": "active",
+     "yes_sub_title": "Cut >25bps",
+     "no_sub_title": "Cut >25bps",
+     "title": "Will the Federal Reserve Cut rates by >25bps at their January 2027 meeting?",
+     "yes_bid_dollars": "0.0000",
+     "yes_ask_dollars": "0.0300",
+     "last_price_dollars": "0.0500",
+     "volume_fp": "50446.77",
+     "close_time": "2027-01-27T18:59:00Z",
+     "expected_expiration_time": "2027-01-27T19:05:00Z",
+     "rules_primary": "If the Federal Reserve does a Cut of   25bps on January 27, 2027, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXFEDDECISION-27JAN-C25",
+     "status": "active",
+     "yes_sub_title": "Cut 25bps",
+     "no_sub_title": "Cut 25bps",
+     "title": "Will the Federal Reserve Cut rates by 25bps at their January 2027 meeting?",
+     "yes_bid_dollars": "0.0100",
+     "yes_ask_dollars": "0.0200",
+     "last_price_dollars": "0.0200",
+     "volume_fp": "90552.87",
+     "close_time": "2027-01-27T18:59:00Z",
+     "expected_expiration_time": "2027-01-27T19:05:00Z",
+     "rules_primary": "If the Federal Reserve does a Cut of 25bps on January 27, 2027, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXFEDDECISION-27JAN-H0",
+     "status": "active",
+     "yes_sub_title": "Fed maintains rate",
+     "no_sub_title": "Fed maintains rate",
+     "title": "Will the Federal Reserve Hike rates by 0bps at their January 2027 meeting?",
+     "yes_bid_dollars": "0.4000",
+     "yes_ask_dollars": "0.4200",
+     "last_price_dollars": "0.4200",
+     "volume_fp": "177055.66",
+     "close_time": "2027-01-27T18:59:00Z",
+     "expected_expiration_time": "2027-01-27T19:05:00Z",
+     "rules_primary": "If the Federal Reserve does a Hike of 0bps on January 27, 2027, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXFEDDECISION-27JAN-H25",
+     "status": "active",
+     "yes_sub_title": "Hike 25bps",
+     "no_sub_title": "Hike 25bps",
+     "title": "Will the Federal Reserve Hike rates by 25bps at their January 2027 meeting?",
+     "yes_bid_dollars": "0.5200",
+     "yes_ask_dollars": "0.5400",
+     "last_price_dollars": "0.5400",
+     "volume_fp": "370695.09",
+     "close_time": "2027-01-27T18:59:00Z",
+     "expected_expiration_time": "2027-01-27T19:05:00Z",
+     "rules_primary": "If the Federal Reserve does a Hike of 25bps on January 27, 2027, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXFEDDECISION-27JAN-H26",
+     "status": "active",
+     "yes_sub_title": "Hike >25bps",
+     "no_sub_title": "Hike >25bps",
+     "title": "Will the Federal Reserve Hike rates by >25bps at their January 2027 meeting?",
+     "yes_bid_dollars": "0.0200",
+     "yes_ask_dollars": "0.0400",
+     "last_price_dollars": "0.0400",
+     "volume_fp": "64839.35",
+     "close_time": "2027-01-27T18:59:00Z",
+     "expected_expiration_time": "2027-01-27T19:05:00Z",
+     "rules_primary": "If the Federal Reserve does a Hike of   25bps on January 27, 2027, then the market resolves to Yes."
+    }
+   ]
+  }
+ ],
+ "cursor": ""
+}

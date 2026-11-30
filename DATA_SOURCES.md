@@ -29,6 +29,9 @@ Missing values are shown as "—" or "no data", never as 0.
 | 10-year government bond yields | Daily: US Treasury, Bank of Canada, Japan MOF, Bank of England (par yields). Monthly: ECB convergence yields (all EU members), OECD via FRED (others) | 6–24 h | Free with attribution / OECD terms |
 | Daily yield curves | US Treasury · European Central Bank · Bank of England · Japan Ministry of Finance · Bank of Canada | 6 h | Public / free with attribution |
 | Earthquakes on the map (magnitude 4.5+, past 7 days) | U.S. Geological Survey real-time GeoJSON feed. The feed changes every minute; recent magnitudes and locations are automatic solutions and are revised, and each dot says whether a seismologist has reviewed it. The impact alert is USGS PAGER's estimate of losses; the "ocean event" flag only says the quake was large and at sea, not that a tsunami happened. | 10 min | Public domain |
+| Central banks: policy-rate moves day by day; hiking, holding or cutting (`CBANK`, the rate-cycle map layer, central banks' own profiles) | Bank for International Settlements, daily policy rates (WS_CBPOL) from 1 January three years back, and the last ten days of each series: the day each new rate took effect, as the BIS dates it — [details below](#central-banks) | Checked every 3 hours by the terminal itself: the BIS is asked whether it has released anything since (it publishes about weekly), and only a new release is downloaded | Free reuse with attribution |
+| Year-on-year consumer price inflation for real policy rates (`CBANK`, the real-rate map layer) | IMF CPI dataset through the IMF's SDMX API (dataflow `IMF.STA:CPI`, no key): the national CPI each month, the HICP where that is all the IMF has, quarterly for New Zealand; about 170 economies, the last 13 months. Cross-checked with the BIS long consumer-price series (WS_LONG_CPI, year-on-year change), which also stands in, marked, where the IMF has nothing from the last six months. The real rate is the terminal's own calculation | Checked once a day the same way (monthly figures) | IMF terms for statistical data: free reuse with attribution, figures unaltered · BIS: free reuse with attribution |
+| Traders' bets on the next central-bank decision (the Fed, the Bank of England, the Bank of Japan; the ECB above the floor) | Kalshi public API, decision series `KXFEDDECISION`, `KXCBDECISIONENGLAND`, `KXCBDECISIONJAPAN` and `KXCBDECISIONEU` (no key); shown only with 25,000 contracts traded or more and when the market settles on the bank's next meeting in the calendar | Every 3 hours, about 15 minutes after a market settles, and every 15 minutes while a page is open | Public market data; prices are traders' bets, not forecasts |
 | Ships through the 28 sea chokepoints, by vessel type; port calls and cargo at each country's ports; the chokepoint points and the port-calls layer on the map | IMF PortWatch (with Kpler and the UN Global Platform), read from its public ArcGIS layers. Ships are counted from their AIS signals; PortWatch updates the counts weekly (Tuesdays), 2–8 days behind, and revises earlier days. 7-day averages, changes on a year earlier, the 2025 average and port totals are the terminal's own calculations — [details below](#shipping-lanes-and-ports) | 12 h | IMF terms of use; cite "Sources: Kpler; UN Global Platform; IMF PortWatch (portwatch.imf.org)"; questions about commercial redistribution go to the IMF |
 | Disruptions at ports and chokepoints (the shipping page, profiles, alerts) | IMF PortWatch disruption register (with GDACS): events, alert levels and dates as the register gives them. It is edited when PortWatch sees fit, so it can lag behind GDACS; the page says when it was last edited | 12 h | IMF terms of use; cite "Sources: GDACS; IMF PortWatch" |
 | Disaster alerts: earthquakes, tropical cyclones, floods, volcanoes, droughts and forest fires with a Green, Orange or Red level (page `/hazards`, map points and country layer, country profiles, alerts) | GDACS, the Global Disaster Alert and Coordination System (European Commission Joint Research Centre and UN OCHA): its event search and RSS feeds — [details below](#disaster-alerts) | 15 min (the 90-day list of Green alerts: in ten-day blocks, recent ones daily, older ones weekly) | © European Union, CC BY 4.0, credit GDACS; provided as is: automated estimates, not official warnings |
@@ -568,6 +571,88 @@ holders recorded only on the office's item are not read. A holder known on Wikid
 an all-languages label (Mexico's president, for one) is now read too; such holders were
 dropped before. The hand-checked records (June 2026) keep priority for current holders, as
 described above.
+
+## Central banks
+
+Page `/cbank` (function `CBANK`; `GBR CBANK` opens one country's bank), the **Rate cycle** and
+**Real policy rate** map layers, and the card on a central bank's own profile.
+
+**Policy rates and moves.** The BIS publishes one policy-rate series per central bank, day by
+day. The terminal reads the last ten days of each (the newest day with a value is the rate: a
+weekend or holiday has no value, which used to drop the Philippines from every screen) and the
+daily values from 1 January three years back. A move is a day the rate differs from the last day
+with a value. It is dated as the BIS dates it, the day the new rate applies: often the day after
+the decision (the Fed), sometimes the following week (the ECB). Where the BIS has no values for
+more than ten days and the rate changed across that stretch, the move is shown as "between" the
+two days. The BIS's own words say what each rate is ("cash rate target"; for the United States,
+the middle of the federal funds target range). The euro area is one row (the ECB's deposit
+facility rate); the BIS's old series for members from before they joined the euro are not used.
+
+**Hiking, holding or cutting** is the net change in the policy rate over the six months to the
+bank's latest reading: higher is hiking, lower is cutting, the same is holding (moves that cancel
+out count as holding). A bank with no reading in the last 120 days has no current cycle
+(Argentina: the BIS records "no policy rate adopted" since July 2025).
+
+**Real policy rate**: the terminal's own calculation, and backward-looking. It is the policy rate
+minus the latest year-on-year consumer price inflation, each with its date. Inflation comes from
+the IMF's CPI dataset (the national index each month; the HICP where that is all the IMF has; New
+Zealand quarterly), to one decimal as statistical offices publish it. Where the IMF has nothing
+from the last six months, the BIS's figure is used and marked (Serbia, at the time of writing).
+The BIS figure for the same month is shown as a cross-check and flagged when the two differ by
+more than half a point. On the map, euro members show the ECB's rate minus their own inflation.
+
+**Next meeting** comes only from the terminal's calendar: the hand-checked schedules of the Fed,
+the ECB, the Bank of England, the Bank of Japan and the Bank of Canada (read against the banks'
+own pages), and China's loan prime rate fixing by the PBoC's published rule (the BIS's series for
+China is the one-year LPR). No date is typed in for the monitor. Other banks show "next meeting
+not in the terminal's calendar". A next date more than ten weeks after the one before is flagged,
+since the checked lists hold only confirmed dates.
+
+**Traders' bets** on the next decision of the Fed, the Bank of England and the Bank of Japan, and
+of the ECB when its market passes the floor, come from Kalshi's decision markets. Each outcome is
+shown in the market's own words ("Hike 25bps", "Maintain current rate") with its price (the middle
+of bid and ask when they are within 10 cents, else the last trade), the contracts traded and the
+time read. A market with fewer than 25,000 contracts traded (the floor the election odds use) is
+hidden and listed as hidden (the ECB's December market had about 20,000 at the time of writing).
+So is one that does not settle on the bank's next meeting in the calendar, judged by time, within
+36 hours: Kalshi names the Bank of Japan's 18 December decision in Tokyo "Dec 17". These are
+traders' bets, not a forecast. Kalshi lists decision markets for other central banks too; those
+checked for the review were much thinner, and they are not read.
+
+**Inflation targets** are not shown. The IMF's Monetary Policy Frameworks Toolkit, the one official
+compilation readable without a key, scores frameworks for 2007–2018 and does not list the targets
+themselves, and the terminal does not type them in.
+
+**Keeping itself current.** Once the server runs, nobody has to open the page or press anything.
+Every 3 hours the terminal asks the BIS whether it has released its policy rates since the copy it
+holds (the BIS's own `updatedAfter` query, from an hour before the copy's time in case the two
+clocks differ: a few hundred bytes, answered "no data" when nothing is new) and downloads only a new
+release, and in any case once a week. The BIS released about once a week at the time of writing
+(the last release before 30 November 2026 came on Wednesday 25 November, with figures to the
+24th), so a new week arrives within 3 hours. The IMF and BIS inflation series are checked the same
+way once a day. Kalshi's markets are read every 3 hours and again about 15 minutes after a market
+settles, so the next meeting's market takes its place; an open page also re-reads them when its
+copy is over 15 minutes old. Kalshi lists the Fed's meetings a year ahead but the other three banks'
+one at a time, so between a settlement and the next listing those three show "Kalshi lists no open
+market on this bank's next decision". When a source fails, or answers with too little to be whole
+(fewer than 20 policy-rate or 30 inflation series from the BIS, 80 economies from the IMF, or no
+open Fed market), the last good
+copy stays in use, labelled with its retrieval time and the reason, and the terminal tries again
+after 5, 15 and 45 minutes, then every 45 minutes. A window that moves with the calendar (the daily
+series from 1 January three years back; inflation over 13 months) keeps the old window's copy until
+the new one downloads. The page says when the terminal last checked, whether every source
+answered, and when it checks next.
+
+**Alerts.** Each policy-rate move the BIS publishes becomes one alert ("Policy-rate changes"),
+recorded by the central-bank job and dated by the day the new rate took effect (in the key too, so
+a same-day official reading of the same move is never repeated). What is new is measured from the
+copy held at the last successful check, not from a fixed window: the BIS publishes days after the
+decisions, so a move can take effect before the last check and still be news. After time off, the
+first check catches up once: up to 20 moves one by one, marked "found late" with the day of the
+last check, and any older ones in one alert. A change to days the BIS had already published (a
+move re-dated, a gap filled in) is one correction per bank, up to five, the rest in one. The
+calendar posts each decision's result separately. (Before this, the market watch recorded these
+moves by the day it first saw them; it now only keeps the readings the calendar compares.)
 
 ## How the live updating works
 
