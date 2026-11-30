@@ -17,6 +17,7 @@ import { plain } from './worldEvents.js';
 import { USER_AGENT } from './config.js';
 import type { Entity, Fact, Relationship } from '../shared/types.js';
 import { emitNew, type Change } from './changes.js';
+import { registerJob } from './schedule.js';
 
 const WP = 'https://en.wikipedia.org/w/api.php';
 const WP_UA = { 'User-Agent': USER_AGENT };
@@ -166,7 +167,7 @@ function emitElectionChanges() {
 }
 
 // ───────────────────────── Refresh loop ─────────────────────────
-let lastDetails: { at: string; hot: number; cold: number; updated: number; changed: boolean } | null = null;
+let lastDetails: { at: string; hot: number; cold: number; updated: number; changed: boolean; stale?: boolean; fetchedAt?: string } | null = null;
 let lastRevs = '';
 export async function refreshElectionDetails() {
   const hotFrom = dayOffset(-10), hotTo = dayOffset(2);
@@ -174,10 +175,11 @@ export async function refreshElectionDetails() {
   const items = [...entities.values()].filter(isElection).map((e) => ({ e, article: articleOf(e), date: String(e.attrs?.endDate || e.attrs?.date || '') }))
     .filter((x) => x.article && x.date >= from && x.date <= to);
   const hot = items.filter((x) => x.date >= hotFrom && x.date <= hotTo), cold = items.filter((x) => !hot.includes(x));
-  let updated = 0; const revs: string[] = [];
+  let updated = 0; const revs: string[] = []; let stale = false; let oldest: string | undefined;
   for (const [list, ttl] of [[hot, 1800], [cold, 12 * 3600]] as const) {
     if (!list.length) continue;
     const r = await wikiBatch([...new Set(list.map((x) => x.article!))], 'content', ttl);
+    stale ||= r.stale; if (!oldest || r.fetchedAt < oldest) oldest = r.fetchedAt;
     const byReq = new Map(r.pages.map((p) => [p.requested, p]));
     for (const x of list) {
       const p = byReq.get(x.article!);
@@ -191,7 +193,7 @@ export async function refreshElectionDetails() {
   flushCandidateRels();
   // Changed = an article was revised (or an election entered or left the window) since the last run.
   const sig = revs.sort().join('|'); const changed = sig !== lastRevs; lastRevs = sig;
-  lastDetails = { at: new Date().toISOString(), hot: hot.length, cold: cold.length, updated, changed };
+  lastDetails = { at: new Date().toISOString(), hot: hot.length, cold: cold.length, updated, changed, stale, fetchedAt: oldest };
   return `${updated} election articles read (${hot.length} near polling day, refreshed every 30 min)`;
 }
 
@@ -314,10 +316,19 @@ export function electionDetailsStatus() { return lastDetails; }
 export function startElectionDetails() {
   const run = async () => {
     try { liveStatus['election-results'] = { ok: true, at: new Date().toISOString(), detail: await refreshElectionDetails(), sourceId: SRC }; }
-    catch (e: any) { liveStatus['election-results'] = { ok: false, at: new Date().toISOString(), detail: e.message, sourceId: SRC }; }
+    catch (e: any) { liveStatus['election-results'] = { ok: false, at: new Date().toISOString(), detail: e.message, sourceId: SRC }; throw e; }
   };
-  // The first reading is part of the start-up refresh (announced as "live-data"); afterwards open
-  // pages are told only when an article was revised.
-  setInterval(() => { void run().then(() => { if (lastDetails?.changed) publish('elections'); }); }, 30 * 60_000).unref();
-  return run;
+  // The first reading is part of the start-up refresh (announced as "live-data"), so this job's first
+  // run is 30 minutes after start; afterwards open pages are told only when an article was revised.
+  // Articles near polling day are read every 30 minutes, the others every 12 hours (their cache life).
+  registerJob({
+    id: 'election-results', label: 'Election results and candidates (Wikipedia articles)', group: 'politics', everyMs: 30 * 60_000, firstDelayMs: 30 * 60_000, sourceIds: [SRC],
+    rhythm: 'edited as results come in',
+    run: async () => {
+      await run();
+      if (lastDetails?.changed) publish('elections');
+      return { detail: liveStatus['election-results']?.detail, fresh: !lastDetails?.stale, fetchedAt: lastDetails?.fetchedAt, changed: !!lastDetails?.changed, counts: lastDetails ? { read: lastDetails.updated, nearPollingDay: lastDetails.hot } : undefined };
+    },
+  });
+  return () => run().catch(() => undefined);
 }

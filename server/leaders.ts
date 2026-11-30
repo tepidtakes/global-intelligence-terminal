@@ -394,7 +394,7 @@ export function recordDepartures(cur: Record<Office, CurrentMap>, d: LeaderData,
   }
   const deps = prev ? findDepartures(prev, next, d, today) : [];
   for (const dep of deps) retireFacts(dep, d);
-  const r = emitNew('leader-exits', deps.map((dep) => departureChange(dep, d)));
+  const r = emitNew('leader-exits', deps.map((dep) => departureChange(dep, d)), undefined, { minBaseline: 0 }); // no departure is a real first state
   kvSet(STATE_KEY, next);
   return { departures: deps.length, recorded: r.recorded, baseline: r.baseline };
 }

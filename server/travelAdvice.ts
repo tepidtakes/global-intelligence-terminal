@@ -17,6 +17,8 @@ import { cached, fetchJson, nameProvider } from './cache.js';
 import { registerLayer } from './mapRegistry.js';
 import { registerChangeKind, emitNew, kvGet, kvSet, type Change } from './changes.js';
 import { publishRun } from './live.js';
+import { registerJob } from './schedule.js';
+import { registerKey } from './keys.js';
 import { byIso3, getEntity, countryIdByName } from './graph.js';
 
 export type Gov = 'US' | 'CA' | 'UK' | 'DE';
@@ -502,7 +504,7 @@ export function refreshTravelAdvice(): Promise<void> {
     applyLoad('UK', await ukP, last, out);
     kvSet(LAST, last);
     if (!kvGet<string | null>(FIRST, null) && GOV_IDS.some((g) => runs[g]?.ok)) kvSet(FIRST, new Date().toISOString());
-    const r = emitNew('travel', out.changes);
+    const r = emitNew('travel', out.changes, undefined, { minBaseline: 0 }); // the changes found this run (often none): the module keeps its own baseline
     if (out.observed.length) {
       const hist = kvGet<ObservedChange[]>(HISTORY, []);
       const have = new Set(hist.map((h) => h.key));
@@ -655,20 +657,24 @@ export function retryDelayMs(govs: { enabled: boolean; ok: boolean; stale: boole
   return short && retriesUsed < RETRY_MIN.length ? RETRY_MIN[retriesUsed] * 60_000 : undefined;
 }
 let started = false;
+registerKey({ env: 'TRAVEL_ADVICE_GERMANY', label: 'German Federal Foreign Office travel warnings (terms)', required: false, kind: 'terms',
+  unlocks: 'Germany as a fourth government in travel advice. Its open-data terms ask each user to write to the Office and accept them; set this to 1 once you have.', signup: 'https://www.auswaertiges-amt.de/de/open-data-schnittstelle/736118' });
 export function startTravelAdvice() {
   if (started) return; started = true;
-  // A government that did not answer (a network down at start-up, a provider's bad few minutes) is tried
-  // again after 15 and 45 minutes instead of only at the next six-hourly run.
-  let retries = 0; let retryTimer: ReturnType<typeof setTimeout> | undefined;
-  const run = (regular: boolean) => {
-    if (regular) { retries = 0; clearTimeout(retryTimer); }
-    void refreshTravelAdvice().then(() => {
-      const wait = retryDelayMs(govStatus(), retries);
-      if (wait !== undefined) { retries++; clearTimeout(retryTimer); retryTimer = setTimeout(() => run(false), wait); retryTimer.unref(); }
-    }, (e) => console.warn('[travel]', e?.message || e));
-  };
-  setTimeout(() => run(true), 5000).unref();
-  setInterval(() => run(true), REFRESH_MS).unref();
+  // Governments update their advice any day. A run in which a government could not be read afresh is
+  // not fresh: the scheduler tries again after 5, 15 and 45 minutes instead of only six hours later.
+  registerJob({
+    id: 'travel-advice', label: 'Travel advice (US, Canada, UK, Germany)', group: 'world', everyMs: REFRESH_MS, firstDelayMs: 5000, sourceIds: GOV_IDS.map((g) => GOVS[g].sourceId),
+    rhythm: 'each government updates its advice any day',
+    run: async () => {
+      await refreshTravelAdvice();
+      const govs = govStatus().filter((g) => g.enabled);
+      if (govs.every((g) => !g.ok)) throw new Error(`no government could be read: ${govs.map((g) => `${g.short} ${g.error || 'not read'}`).join('; ')}`.slice(0, 300));
+      const fetched = govs.map((g) => g.fetchedAt).filter(Boolean).sort() as string[];
+      return { detail: govs.map((g) => `${g.short} ${g.ok ? `${g.count} countries${g.stale ? ' (older copy)' : ''}` : `failed${g.error ? ` (${g.error.slice(0, 60)})` : ''}`}`).join(' · '),
+        fresh: retryDelayMs(govStatus(), 0) === undefined, fetchedAt: fetched[0] };
+    },
+  });
 }
 
 registerChangeKind('travel', 'Travel advice changes', '🧳');

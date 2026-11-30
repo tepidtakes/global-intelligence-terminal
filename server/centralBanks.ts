@@ -10,8 +10,8 @@
 //     ECB from Kalshi's public decision markets, shown only above 25,000 contracts traded and only
 //     when the market settles on the bank's next meeting.
 // Two map layers: `rate-cycle` and `real-rate`. The rules are pure functions in server/cbankParse.ts.
-// It keeps itself current with nobody looking: one job (CBANK_JOB, cbankRefresh) reads every source on
-// its own rhythm, records each policy-rate move the BIS publishes as a change of the existing kind
+// It keeps itself current with nobody looking: one job of the scheduler (CBANK_JOB, cbankRefresh;
+// server/schedule.ts) reads every source on its own rhythm, records each policy-rate move the BIS publishes as a change of the existing kind
 // "rate" (Policy-rate changes), dated by the day it took effect, catching up from its last success
 // after time off, and tells open pages when what they show changed. The calendar posts each decision's
 // result, so this module adds no change kind of its own.
@@ -26,6 +26,7 @@ import { byIso3, getEntity, relsOfType, stub } from './graph.js';
 import { policyRates, policyRateDaily, imfCpi, bisCpi, periodEnd, lastFailure, RATE_KEYS, EURO_AREA, type DailyRates, type InflationSeries, type InflationPoint, type PolicyRate } from './markets.js';
 import { calendarFor, calendarStatus, USUAL, BANK_SCHEDULES } from './econCalendar.js';
 import { gdpShare } from './web/weights.js';
+import { registerJob, jobStatus, schedulerStarted, raceTimeout } from './schedule.js';
 import * as P from './cbankParse.js';
 
 /** The four banks whose decision markets are read (Kalshi series). Other banks' markets are thinner.
@@ -83,9 +84,10 @@ export const MARKET_WAIT = { ms: 8000 };
 let marketsInFlight: Promise<Record<string, SeriesRead>> | null = null;
 async function marketsSoon(): Promise<Record<string, SeriesRead> | 'loading'> {
   if (!marketsInFlight) marketsInFlight = decisionMarkets().finally(() => { marketsInFlight = null; });
-  const p = marketsInFlight; let late = false;
-  const r = await Promise.race([p, new Promise<'loading'>((res) => { setTimeout(() => { late = true; res('loading'); }, MARKET_WAIT.ms); })]);
-  if (r === 'loading' && late) void p.then(() => publish('cbank'), () => undefined);
+  const p = marketsInFlight;
+  // The reads never answer 'loading' themselves: that answer means the wait ran out first.
+  const r = await raceTimeout(p, MARKET_WAIT.ms, () => 'loading' as const);
+  if (r === 'loading') void p.then(() => publish('cbank'), () => undefined);
   return r;
 }
 
@@ -256,7 +258,7 @@ registerLayer('real-rate', async (layer) => {
 // ───────────────────────── Keeping itself current ─────────────────────────
 const HOUR = 3600_000;
 const isoAt = (ms: number) => new Date(ms).toISOString();
-/** The background job, as server/schedule.ts registers it: registerJob({ ...CBANK_JOB, run: cbankRefresh }). */
+/** The background job, as startCentralBanks registers it with the scheduler (server/schedule.ts). */
 export const CBANK_JOB = {
   id: 'cbank', label: 'Central banks (CBANK): BIS policy rates and moves, IMF and BIS inflation, Kalshi decision markets', group: 'markets' as const,
   everyMs: 3 * HOUR, firstDelayMs: 45_000, priority: 2 as const, sourceIds: ['bis-policy', 'imf-cpi', 'bis-cpi', 'kalshi-cb'],
@@ -265,11 +267,14 @@ export const CBANK_JOB = {
 };
 /** How often each source is read, and why (the page and the job's detail say it). */
 export const RHYTHM = 'The terminal checks these sources by itself every 3 hours. The BIS publishes its daily policy rates about once a week, days after the decisions: each check asks the BIS whether it has released anything since the copy held (a few hundred bytes) and downloads only a new release (and in any case once a week), so a new week is found within 3 hours of its release. Kalshi’s decision markets are read on the same round, and again about 15 minutes after a market settles, so the next meeting’s market takes its place; a page that is open also re-reads them when its copy is over 15 minutes old. Inflation, which the IMF and the BIS publish monthly, is checked the same way once a day.';
-/** Read when a page is open as well (prices, with no change kind): registerOnView(CBANK_ON_VIEW) when server/schedule.ts lands. */
+/** Read when a page is open as well (prices, with no change kind): declared with registerOnView in
+ *  server/index.ts, so the Data page lists it with its reason. */
 export const CBANK_ON_VIEW = { id: 'kalshi-cb', label: 'Kalshi central-bank decision markets', sourceIds: ['kalshi-cb'], why: 'Prices move all day: an open page re-reads them when its copy is over 15 minutes old; the 3-hourly job keeps them current otherwise.' };
 
-/** The job's last runs, kept in the kv table so that a restart knows them (and the page can say when it checks). */
-export interface JobState { lastRunAt?: string; lastSuccessAt?: string; lastNewAt?: string; nextAt?: string; failures?: number; fresh?: boolean; detail?: string; error?: string }
+/** The job's last complete rounds as this module saw them, kept in the kv table so that a restart knows
+ *  them: the page's line on the last check (whether every source answered, and why not). The scheduler
+ *  keeps the timing (the next check) and the Data page's view of the job. */
+export interface JobState { lastRunAt?: string; lastSuccessAt?: string; lastNewAt?: string; failures?: number; fresh?: boolean; detail?: string; error?: string }
 const JOB_KV = 'cbank:job';
 export const cbankStatus = (): JobState => kvGet<JobState>(JOB_KV, {});
 const saveStatus = (patch: JobState) => kvSet(JOB_KV, { ...cbankStatus(), ...patch });
@@ -468,38 +473,33 @@ export async function cbankRefresh(ctx: RefreshContext = {}): Promise<RefreshRes
 }
 
 let started = false;
-let timer: ReturnType<typeof setTimeout> | undefined;
-/** Runs the job with nobody looking: the first round 45 s after start, then every 3 hours (sooner when
- *  a market settles first); after a round that could not read everything, again after 5, 15 and 45
- *  minutes, then every 45 minutes until one does. One timer at a time, checked against the wall clock at
- *  least every five minutes, so a computer that slept past the due time runs the round soon after it
- *  wakes (timers count awake time only). */
+/** Registers the job with the scheduler (server/schedule.ts), which runs it with nobody looking: the
+ *  first round 45 s after start, then every 3 hours from the start of the last round that read every
+ *  source (sooner when a market settles first: `nextInMs`); after a round that could not read
+ *  everything, again after 5, 15 and 45 minutes, then every 45 minutes (a quarter of the interval)
+ *  until one does. It keeps the computer's clock, so a round that fell due while the computer slept
+ *  or was off runs once soon after. */
 export function startCentralBanks() {
-  // converted to registerJob when server/schedule.ts lands: registerJob({ ...CBANK_JOB, run: cbankRefresh }),
-  // the same id, cadence and first delay; the scheduler's retry ladder replaces this timer and nextRoundMs.
   if (started) return; started = true;
   seedFromWatch(); // now, before the market watch's first round updates rates:last
-  let dueAt = Date.now() + CBANK_JOB.firstDelayMs;
-  saveStatus({ nextAt: isoAt(dueAt) });
-  const wait = () => { timer = setTimeout(tick, Math.max(1000, Math.min(5 * 60_000, dueAt - Date.now()))); timer.unref?.(); };
-  const tick = async () => {
-    if (Date.now() >= dueAt) {
-      const t0 = Date.now(); let r: RefreshResult | undefined;
-      try { r = await cbankRefresh(); } catch (e: any) {
-        console.warn('[cbank]', e?.message || e);
-        saveStatus({ lastRunAt: isoAt(t0), fresh: false, error: String(e?.message || e).slice(0, 300), failures: (cbankStatus().failures || 0) + 1 });
+  registerJob({
+    ...CBANK_JOB,
+    run: async (ctx) => {
+      try { return await cbankRefresh(ctx); } catch (e: any) {
+        // Each source's failure is caught and reported by the round itself; anything else that throws
+        // is still the page's last check, one that did not complete. The scheduler tries it again.
+        saveStatus({ lastRunAt: isoAt(ctx.now), fresh: false, error: String(e?.message || e).slice(0, 300), failures: (cbankStatus().failures || 0) + 1 });
+        throw e;
       }
-      dueAt = (r?.fresh ? t0 : Date.now()) + P.nextRoundMs(!!r?.fresh, cbankStatus().failures || 0, CBANK_JOB.everyMs, r?.nextInMs);
-      saveStatus({ nextAt: isoAt(dueAt) });
-    }
-    wait();
-  };
-  wait();
+    },
+  });
 }
-/** For the page: when the job last checked, whether everything answered, and when it checks next. */
+/** For the page: when the job last checked and whether every source answered (kv cbank:job, written at
+ *  the end of each round), and when the scheduler runs it next (nothing while a round is under way or
+ *  the scheduler has not started). */
 const refreshView = () => {
-  const s = cbankStatus();
-  return { lastRunAt: s.lastRunAt, lastSuccessAt: s.lastSuccessAt, lastNewAt: s.lastNewAt, nextAt: started ? s.nextAt : undefined, fresh: s.fresh, error: s.error, detail: s.detail, everyHours: CBANK_JOB.everyMs / HOUR, rhythm: RHYTHM };
+  const s = cbankStatus(); const j = schedulerStarted() ? jobStatus(CBANK_JOB.id) : undefined;
+  return { lastRunAt: s.lastRunAt, lastSuccessAt: s.lastSuccessAt, lastNewAt: s.lastNewAt, nextAt: j?.nextAt, fresh: s.fresh, error: s.error, detail: s.detail, everyHours: CBANK_JOB.everyMs / HOUR, rhythm: RHYTHM };
 };
 
 // ───────────────────────── Routes ─────────────────────────

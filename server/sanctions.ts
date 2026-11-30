@@ -13,6 +13,7 @@ import { countryIdByName, getEntity, listByType, normName, byIso3 } from './grap
 import { recordChange, kvGet, kvSet, type Change } from './changes.js';
 import { USER_AGENT } from './config.js';
 import { runConnector } from './web/connectors.js';
+import { registerJob } from './schedule.js';
 
 export type ListId = 'US' | 'UN' | 'EU' | 'UK';
 export const LIST_IDS: ListId[] = ['US', 'EU', 'UK', 'UN'];
@@ -353,9 +354,22 @@ export function sanctionsLayer(list: ListId | 'ALL') {
 }
 
 export function startSanctions() {
-  const run = () => { void refreshSanctions().then(() => publishRun('sanctions', true), (e) => { console.warn('[sanctions]', e.message); publishRun('sanctions', false); }); };
-  setTimeout(run, 15000).unref();
-  setInterval(run, 6 * 3600_000).unref();
+  // OFAC and the UK update their lists several times a week, the EU and the UN a few times a month.
+  registerJob({
+    id: 'sanctions', label: 'Sanctions lists (OFAC, EU, UK, UN)', group: 'lists', everyMs: 6 * 3600_000, firstDelayMs: 15000, sourceIds: LIST_IDS.map((l) => LISTS[l].sourceId),
+    rhythm: 'OFAC and the UK several times a week; the EU and the UN a few times a month',
+    run: async () => {
+      let s: State;
+      try { s = await refreshSanctions(); } catch (e) { console.warn('[sanctions]', (e as Error).message); publishRun('sanctions', false); throw e; }
+      publishRun('sanctions', true);
+      const lists = LIST_IDS.map((id) => [id, s.lists[id]] as const);
+      const bad = lists.filter(([, l]) => !l || l.error || l.stale);
+      const fetched = lists.map(([, l]) => l?.fetchedAt).filter(Boolean).sort() as string[];
+      if (bad.length === lists.length && lists.every(([, l]) => l?.error)) throw new Error(`no list could be read: ${lists.map(([id, l]) => `${id} ${l?.error}`).join('; ')}`.slice(0, 300));
+      return { detail: lists.map(([id, l]) => `${id} ${l?.error ? `failed (${l.error.slice(0, 80)})` : `${(l?.count || 0).toLocaleString('en-US')}${l?.stale ? ' (older copy)' : ''}`}`).join(' · '),
+        fresh: !bad.length, fetchedAt: fetched[0], counts: Object.fromEntries(lists.map(([id, l]) => [id, l?.count || 0])) };
+    },
+  });
 }
 
 export const _test = { setState: (s: any) => { state = s; nameIndex = null; }, splitCountries };

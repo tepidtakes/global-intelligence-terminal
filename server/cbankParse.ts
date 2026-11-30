@@ -9,8 +9,8 @@
 //     words, shown only above the product's floor for thin markets and only when the meeting they
 //     settle on is the bank's next meeting;
 //   • cycleLayer / realRateLayer: the two map layers;
-//   • newMoves / revisedMoves / lateChange / nextRoundMs: what the background job counts as new or
-//     corrected, how it marks what it found late, and when it tries again.
+//   • newMoves / revisedMoves / lateChange: what the background job counts as new or corrected, and
+//     how it marks what it found late (when it runs and tries again is the scheduler's, server/schedule.ts).
 import { periodEnd, RATE_GAP_DAYS, type DailyRates, type RateObs, type RateGap, type InflationSeries, type InflationPoint } from './markets.js';
 
 export type Cycle = 'hiking' | 'holding' | 'cutting' | 'nodata';
@@ -308,17 +308,9 @@ export const CAPS = { moves: 20, revisions: 5 };
 /** Moves found more than this long after the last successful check are marked as found late. */
 export const LATE_AFTER_MS = 24 * 3600_000;
 /** A change found late (the terminal was not running, or could not read its source): the detail says
- *  since when, and it matters one point less. The rule of lateChange in server/changes.ts when the
- *  platform package lands. */
+ *  since when, and it matters one point less. The rule of lateChange in server/changes.ts, worded for a
+ *  source the terminal could not read as well as for time it was off. */
 export function lateChange<T extends { detail?: string; importance: number }>(c: T, since: string | number, what = 'its source'): T {
   const day = dateWords(isoDay(typeof since === 'number' ? since : Date.parse(since)));
   return { ...c, detail: `${c.detail ? `${c.detail} ` : ''}Found late: the terminal had not read ${what} since ${day}.`, importance: Math.max(1, c.importance - 1) };
-}
-/** The wait before the next round: the regular interval after a fresh run; after `failures` failed or
- *  stale runs in a row, 5, 15 and 45 minutes, then a quarter of the interval (at most 6 hours), never
- *  longer than the interval. The scheduler's ladder, which replaces this when server/schedule.ts lands. */
-export function nextRoundMs(fresh: boolean, failures: number, everyMs: number, askedMs?: number) {
-  if (fresh) return Math.max(60_000, Math.min(everyMs, askedMs ?? everyMs));
-  const ladder = [5, 15, 45].map((m) => m * 60_000);
-  return Math.min(everyMs, ladder[Math.max(0, failures - 1)] ?? Math.min(everyMs / 4, 6 * 3600_000));
 }

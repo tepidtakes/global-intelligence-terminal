@@ -11,11 +11,15 @@ import { getQuote } from './providers.js';
 import { fxFor, yieldCurve, policyRates, EURO_AREA, mapLimit, currencyUsers } from './markets.js';
 import { recordChange, kvGet, kvSet } from './changes.js';
 import { allWatchedEntities, BUCKETS } from './alerts.js';
+import { registerJob } from './schedule.js';
 
 const DAILY_YIELD = ['USA', 'CAN', 'JPN', 'GBR'];
 const fmtPct = (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)}%`;
 
+/** What the last check could and could not read (for the scheduler's fresh flag and the Data page). */
+let tally = { asked: 0, failed: 0, ratesFailed: false };
 export async function checkMarkets() {
+  tally = { asked: 0, failed: 0, ratesFailed: false };
   const { entities: watched, places } = allWatchedEntities();
   // Companies and commodities located in watched places count as watched for price moves.
   if (places.size) for (const c of listByType('company')) if (geoChain(c.id).some((p) => places.has(p))) watched.add(c.id);
@@ -23,8 +27,10 @@ export async function checkMarkets() {
   let recorded = 0;
   await mapLimit(priceIds, 4, async (id) => {
     const e = getEntity(id)!; const sym = e.attrs!.quoteSymbol as string;
+    tally.asked++;
     try {
       const q = await getQuote(sym, '1mo');
+      if (q.stale) tally.failed++;
       if (q.changePct == null || q.stale) return;
       const abs = Math.abs(q.changePct); const day = q.marketTime.slice(0, 10); const dir = q.changePct > 0 ? 'up' : 'down';
       for (const b of BUCKETS.market) if (abs >= b && recordChange({
@@ -32,13 +38,14 @@ export async function checkMarkets() {
         title: `${e.name} ${q.changePct > 0 ? 'rose' : 'fell'} ${fmtPct(q.changePct)} (${day})`, detail: `${sym} closed at ${q.price.toLocaleString('en-US', { maximumFractionDigits: 2 })} ${q.currency}. Delayed quote.`,
         sourceId: 'yahoo-finance', quality: 'delayed', importance: 3 + BUCKETS.market.indexOf(b), at: q.marketTime,
       })) recorded++;
-    } catch { /* quote unavailable: try next time */ }
+    } catch { tally.failed++; /* quote unavailable: try next time */ }
   });
   // Currencies of watched countries.
   const users = currencyUsers();
   const codes = new Set<string>();
   for (const id of watched) { const e = getEntity(id); const code = e?.type === 'country' ? e.attrs?.currencies?.[0]?.code : undefined; if (code && code !== 'USD') codes.add(code); }
   await mapLimit([...codes].slice(0, 40), 4, async (code) => {
+    tally.asked++;
     try {
       const f = await fxFor(code, '1y'); const d1 = (f?.change as any)?.d1;
       if (!f || d1 == null) return;
@@ -49,7 +56,7 @@ export async function checkMarkets() {
         title: `${name} ${d1 > 0 ? 'strengthened' : 'weakened'} ${Math.abs(d1).toFixed(1)}% against the US dollar (${day})`, detail: `${f.perUsd.toLocaleString('en-US', { maximumSignificantDigits: 5 })} ${code} per US$. Delayed quote.`,
         sourceId: 'yahoo-finance', quality: 'delayed', importance: 3 + BUCKETS.fx.indexOf(b), at: f.time,
       })) recorded++;
-    } catch { /* next time */ }
+    } catch { tally.failed++; /* next time */ }
   });
   // Daily 10-year yields.
   for (const iso of DAILY_YIELD) {
@@ -76,7 +83,7 @@ export async function checkMarkets() {
  *  rate:<ISO3 or XM>:<the day the new rate applies>:<rate>: so every move is announced once, with its
  *  own day, including two made while the terminal was off. */
 export async function checkPolicyRates() {
-  let r; try { r = await policyRates(); } catch { return 0; }
+  let r; try { r = await policyRates(); } catch { tally.ratesFailed = true; return 0; }
   const prev = kvGet<Record<string, { value: number; date: string }> | null>('rates:last', null);
   const snap: Record<string, { value: number; date: string }> = {};
   let recorded = 0; const seenArea = new Set<string>();
@@ -94,8 +101,16 @@ export async function checkPolicyRates() {
 
 export function startMarketWatch() {
   // Nothing is published here: a move that crosses a threshold enters the change feed, and changed
-  // quotes are announced by the cache, each when it happens.
-  const run = () => { void checkMarkets().catch((e) => console.warn('[markets-watch]', e.message)); };
-  setTimeout(run, 60_000).unref();
-  setInterval(run, 10 * 60_000).unref();
+  // quotes are announced by the cache, each when it happens. Delayed quotes move all trading day.
+  registerJob({
+    id: 'market-watch', label: 'Price, currency and yield moves; latest policy rates for the calendar', group: 'markets', everyMs: 10 * 60_000, firstDelayMs: 60_000, sourceIds: ['yahoo-finance', 'bis-policy'],
+    // Each policy-rate move itself is recorded by the central-bank job (server/centralBanks.ts).
+    rhythm: 'delayed quotes through each trading day; the BIS’s latest policy rates, for the calendar’s decision results',
+    run: async () => {
+      const recorded = await checkMarkets();
+      const t = tally;
+      return { detail: `${t.asked} prices and currencies checked${t.failed ? ` (${t.failed} not read)` : ''}${t.ratesFailed ? '; policy rates not read' : ''}; ${recorded} move${recorded === 1 ? '' : 's'} recorded`,
+        fresh: !t.ratesFailed && t.failed <= t.asked / 10, recorded, changed: recorded > 0, counts: { checked: t.asked, failed: t.failed } };
+    },
+  });
 }

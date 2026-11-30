@@ -1,6 +1,7 @@
 // Offline checks for the knowledge web: links that corroborate or dispute each other, the Wikidata
 // backbone (countries, organizations, central banks, cities, companies), data links (trade,
-// sanctions, news), computed weights, the indicator catalog, and the connections API.
+// sanctions, news), computed weights, the indicator catalog, the connections API, and the trade
+// explorer (all partners and one pair from UN Comtrade, with US duties and sanctions between them).
 // Loaders run through their connectors against a seeded cache — no network.
 // Run: npm run check:web
 import { pathToFileURL } from 'node:url';
@@ -187,6 +188,47 @@ const wl = CN.webLayer('igo:wd-q41550');
 ok(wl.values.USA === 'member_of:in' && wl.categories.some((c: any) => c.key === 'member_of:in') && wl.values.FRA === 'self', 'map layer: where an entity is connected (and its home country)', wl);
 const st = CN.webStats();
 ok(st.links > 2000 && st.corroborated > 0 && st.disputed > 0 && st.byType.trades_with === 3, 'web statistics: links, corroborated and disputed', { links: st.links, corroborated: st.corroborated, disputed: st.disputed });
+
+// ───────────────────────── Trade explorer ─────────────────────────
+// All partners of a country and one pair from UN Comtrade, with US duties (Census) and sanctions
+// between the two. The sanctions lists were loaded above (data links); the Census months are seeded here.
+{
+const T = await imp('server/tariffs.ts');
+const TX = await imp('server/tradeExplorer.ts');
+const txt = (dir: string, f: string) => fs.readFileSync(path.join('scripts/fixtures', dir, f), 'utf8');
+const near = (a: number | undefined | null, b: number, eps = 0.05) => a != null && Math.abs(a - b) < eps;
+const C = JSON.parse(txt('trade', 'census-imports.json'));
+const [m1, m2] = [T._test.monthsBack(1), T._test.monthsBack(2)]; const ya = `${Number(m1.slice(0, 4)) - 1}${m1.slice(4)}`;
+seed(`tariffs:census:${m1}:v1`, T.parseCensusImports(C.cur)); seed(`tariffs:census:${m2}:v1`, T.parseCensusImports(C.prev)); seed(`tariffs:census:${ya}:v1`, T.parseCensusImports(C.yearAgo));
+seed('tariffs:federal-register:v2', T.parseFederalRegister(JSON.parse(txt('trade', 'federal-register.json'))));
+await T.refreshTariffs();
+console.log('\nTrade explorer');
+const CT = JSON.parse(txt('trade', 'comtrade.json'));
+const pp = TX.parsePartners(CT.partners.data);
+const chnP = pp.partners.find((p: any) => p.ccn3 === '156');
+ok(pp.world.exports === 2.06e12 && pp.world.imports === 3.27e12 && chnP.exports === 143.5e9 && chnP.imports === 438.9e9, 'partners: world totals and per-partner flows; re-exports and third-party rows left out', chnP);
+ok(pp.partners.some((p: any) => p.ccn3 === '250') && pp.partners[0].ccn3 === '484', 'Comtrade codes mapped back (France 251 → 250); sorted by total trade', pp.partners.map((p: any) => p.ccn3));
+seed('comtrade:partners:842:v1', { year: '2024', ...pp });
+const pv = await TX.partnersView('USA');
+const pvChn = pv.partners.find((p: any) => p.iso3 === 'CHN');
+ok(near(pvChn.share, ((143.5e9 + 438.9e9) / 5.33e12) * 100, 0.01) && pv.partners.find((p: any) => p.ccn3 === '490')?.areaName === 'Other Asia, n.e.s.', 'share of the reporter’s trade; unattributed areas named, not mapped to a country', pvChn);
+const tw = await TX.tradeWithLayer('USA', 'balance');
+ok(near(tw.values.CHN?.value, 143.5e9 - 438.9e9, 1) && !tw.values.USA && tw.unreported === 158e9 && tw.year === '2024', 'map: balance with every partner; the reporter itself and n.e.s. areas left off', { chn: tw.values.CHN, unreported: tw.unreported });
+const yNow = new Date().getFullYear(); const pyears = [yNow - 6, yNow - 5, yNow - 4, yNow - 3, yNow - 2, yNow - 1].map(String);
+const series = TX.pairSeries(CT.pairA.data, CT.pairB.data, pyears);
+const s2023 = series.find((x: any) => x.year === '2023');
+ok(s2023.aExports === 147.8e9 && s2023.bImports === 164.2e9 && s2023.bExports === 500.3e9 && series.find((x: any) => x.year === '2024').bImports === null, 'pair: each side’s report by year (a year one side has not reported stays empty, not zero)', s2023);
+const ch = TX.chapters(CT.products.data, 'X');
+ok(ch.length === 6 && ch[0].code === '12' && /Oil seeds/i.test(ch[0].name) && TX.chapters(CT.products.data, 'M')[0].code === '85', 'products by HS chapter, largest first; TOTAL row ignored', ch.slice(0, 2));
+seed(`comtrade:pair:842:156:v1`, { series, latestA: '2024', latestB: '2023', products: { year: '2024', reporter: 'USA', exports: ch, imports: TX.chapters(CT.products.data, 'M') } });
+const pair = await TX.tradePair('USA', 'CHN');
+ok(pair.mirror.year === '2023' && near(pair.mirror.gapAtoB, 11.1, 0.05) && near(pair.mirror.gapBtoA, -14.7, 0.05), 'mirror check on the latest year both reported: US exports vs China’s imports, and the reverse', pair.mirror);
+ok(pair.usTariff && near(pair.usTariff.rate, 30) && pair.usTariff.on === 'CHN', 'US tariff on the partner’s goods (Census) shown for pairs with the US', pair.usTariff);
+ok(pair.shared.some((g: any) => g.id === 'igo:g20') && pair.sanctions.length === 0, 'shared memberships (G20); no sanctions programme between them in the fixture lists', pair.shared.map((g: any) => g.id));
+seed(`comtrade:pair:842:643:v1`, { series: TX.pairSeries([], [], pyears).map((x: any) => (x.year === pyears[4] ? { ...x, aExports: 1e9, aImports: 3e9 } : x)), latestA: pyears[4], products: { year: pyears[4], reporter: 'USA', exports: [], imports: [] } });
+const usRus = await TX.tradePair('USA', 'RUS');
+ok(usRus.sanctions.some((x: any) => x.list === 'US' && x.target === 'RUS' && x.programmes.some((p: any) => p.program === 'RUSSIA-EO14024')) && !usRus.mirror, 'sanctions between a pair: US programmes aimed at Russia; no mirror check without both reports', usRus.sanctions);
+}
 
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll web checks passed');

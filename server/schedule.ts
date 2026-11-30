@@ -1,0 +1,533 @@
+// The one scheduler for every background job: news feeds, the live-data chain, calendars, lists,
+// the knowledge web's connectors, alert deliveries and housekeeping. A feature registers its job
+// with registerJob(); nothing else in server/ times its own refreshes.
+//
+// • Real clock time. Each job's next due time is a wall-clock time, kept in the key-value store, and
+//   a ticker compares it with Date.now() every minute. Node's timers count awake time only (they stop
+//   while a laptop sleeps), so a timer alone would wait out the rest of its interval after a wake; the
+//   ticker runs whatever fell due during sleep or downtime on its next tick.
+// • Gaps. A tick that finds the wall clock moved more than 150 s since the last tick records a gap:
+//   "asleep" when the wall clock moved at least 90 s more than the process's own monotonic clock
+//   (which stands still while the computer is suspended), else "stalled" (the process was paused or
+//   its event loop blocked). A start that finds the last tick older than 150 s records "not running".
+//   Jobs that fell due meanwhile run as "catch-up", and the gap says when they all had.
+// • Every job runs once at start (after its first delay), then every `everyMs` from the start of its
+//   last fresh run. A run that throws, or returns fresh: false, is tried again after 5, 15 and 45
+//   minutes, then every quarter of its interval (at least 5 minutes, at most 6 hours), never later
+//   than its regular time, until a run is fresh.
+// • A few at a time: at most 4 jobs run at once (jobs marked `light`, which read no data source, are
+//   not counted), starts at least 3 s apart, by priority and then by how far behind each is. A job
+//   never runs twice at once.
+// • Overdue (no fresh run for `overdueMs` of the terminal's running time, judged only once the job
+//   was tried after the last gap) and frozen (the newest date the source carries is older than
+//   `expectNewestDays`) show on the Data page and are recorded once each way as changes of kind
+//   "source"; more than three of one kind in one clock hour become one summary change.
+import { kvGet, kvSet, recordChange, type Change } from './changes.js';
+import { run as dbRun } from './db.js';
+
+export type JobGroup = 'news' | 'markets' | 'calendar' | 'politics' | 'world' | 'web' | 'lists' | 'delivery' | 'maintenance';
+export type RunReason = 'start' | 'regular' | 'retry' | 'catch-up' | 'manual' | 'soon';
+export type GapKind = 'asleep' | 'stalled' | 'not running';
+
+export interface JobContext {
+  reason: RunReason;
+  /** Start of the last fresh run (else the last run that worked), kept across restarts: measure
+   *  "what is new" from here, never from a fixed window before now. Undefined on a first run. */
+  lastSuccessAt?: number;
+  /** How far behind the job is: time since its last fresh run beyond one interval (0 when on time
+   *  or on a first run). */
+  gapMs: number;
+  /** Read with cached(key, ttl, fetch, { maxAgeSec: ctx.maxAgeSec, grace: 0 }) so every run fetches
+   *  what is due: the interval less a margin of 10% (at most 10 minutes). */
+  maxAgeSec: number;
+  /** The scheduler's clock when the run started (ms). */
+  now: number;
+}
+export interface JobResult {
+  /** One line for the Data page: what the run found. */
+  detail?: string;
+  /** False when any part failed or only an older copy was available: the run is tried again soon. */
+  fresh?: boolean;
+  /** Retrieval time of the oldest copy the run relied on. */
+  fetchedAt?: string;
+  /** The newest date the source itself carries (latest observation, newest item). */
+  newest?: string;
+  /** Changes recorded in the feed. */
+  recorded?: number;
+  /** The run brought something new (shown as "last new information"). */
+  changed?: boolean;
+  counts?: Record<string, number>;
+  /** Run again sooner than the interval (results due within the hour, say). */
+  nextInMs?: number;
+}
+export interface JobSpec {
+  id: string;
+  label: string;
+  group: JobGroup;
+  everyMs: number;
+  /** Delay before the run at start (default 20 s). */
+  firstDelayMs?: number;
+  /** 1 runs first when several are due; default 2. */
+  priority?: 1 | 2 | 3;
+  sourceIds: string[];
+  /** How often the source itself publishes, in a few words ("daily on working days"). */
+  rhythm?: string;
+  /** The newest date the source carries may be at most this many days old; older is "frozen". */
+  expectNewestDays?: number;
+  /** No fresh run for this long (running time) is "overdue". Default 2 × everyMs + 1 h. */
+  overdueMs?: number;
+  /** Local work only (no data source): not counted against the four-at-a-time limit. */
+  light?: boolean;
+  run: (ctx: JobContext) => Promise<JobResult | void>;
+}
+
+type Outcome = 'fresh' | 'stale' | 'failed';
+/** What is kept per job in the key-value store (`sched:<id>`), times in ms. */
+interface JobState {
+  trackedSince: number;
+  lastRunAt?: number; lastEndAt?: number; lastReason?: RunReason; lastOutcome?: Outcome; lastDurationMs?: number;
+  lastOkAt?: number; lastFreshAt?: number; lastNewAt?: number;
+  lastError?: string; lastErrorAt?: number; lastDetail?: string;
+  nextDueAt?: number; nextKind?: RunReason;
+  /** Start of the run the regular schedule counts from. */
+  cycleAt?: number;
+  retries: number;
+  newest?: string; fetchedAt?: string; notRefreshed?: boolean; counts?: Record<string, number>;
+  overdueSince?: number; frozenSince?: number;
+  /** The downtime counter when the overdue clock started (last fresh run, or tracking start). */
+  downAt: number;
+  runs: number; failures: number;
+}
+interface Job {
+  spec: JobSpec; st: JobState;
+  dueAt?: number; dueReason?: RunReason; soonAt?: number;
+  running?: Promise<JobStatus>; runStartedAt?: number;
+}
+export interface Gap { from: string; to: string; kind: GapKind; minutes: number; due: string[]; caughtUpAt?: string; }
+interface StoredGap { from: number; to: number; kind: GapKind; due: string[]; caughtUpAt?: number; }
+
+export interface JobStatus {
+  id: string; label: string; group: JobGroup; everyMs: number; rhythm?: string; sourceIds: string[]; priority: number; light: boolean;
+  expectNewestDays?: number; overdueMs: number;
+  state: 'waiting' | 'running' | 'ok' | 'stale copy' | 'retrying' | 'failed' | 'overdue' | 'frozen';
+  running: boolean; runningSince?: string;
+  lastRunAt?: string; lastReason?: RunReason; lastOutcome?: Outcome; lastDurationMs?: number;
+  lastOkAt?: string; lastFreshAt?: string; lastNewAt?: string;
+  lastError?: string; lastErrorAt?: string; detail?: string;
+  nextAt?: string; nextKind?: RunReason; retryAt?: string; retries: number;
+  newest?: string; fetchedAt?: string; notRefreshed: boolean; counts?: Record<string, number>;
+  overdueSince?: string; frozenSince?: string; runs: number; failures: number;
+}
+
+const MIN = 60_000, HOUR = 3600_000, DAY = 86400_000;
+const LADDER = [5 * MIN, 15 * MIN, 45 * MIN];
+const quarter = (everyMs: number) => Math.min(6 * HOUR, Math.max(5 * MIN, everyMs / 4));
+const TICK_MS = 60_000;
+const GAP_MS = 150_000, ASLEEP_MS = 90_000;
+const KEEP_GAPS = 20;
+let parallel = 4, spacingMs = 3000;
+
+// ───────────────────────── Clocks ─────────────────────────
+// Pinned by the offline checks (`_test`): then nothing here sets a real timer.
+let pinnedWall: number | null = null, pinnedMono: number | null = null;
+const wall = () => pinnedWall ?? Date.now();
+const mono = () => pinnedMono ?? performance.now();
+const iso = (ms?: number) => (ms === undefined || !Number.isFinite(ms) ? undefined : new Date(ms).toISOString());
+
+// ───────────────────────── Registry and state ─────────────────────────
+const jobs = new Map<string, Job>();
+const stateKey = (id: string) => `sched:${id}`;
+const save = (j: Job) => kvSet(stateKey(j.spec.id), j.st);
+let downtime = 0; // total ms of recorded gaps, ever (persisted)
+let gapList: StoredGap[] = [];
+let loaded = false;
+function load() {
+  if (loaded) return; loaded = true;
+  downtime = kvGet<number>('sched:downtime', 0);
+  gapList = kvGet<StoredGap[]>('sched:gaps', []);
+}
+
+export const overdueMsOf = (s: JobSpec) => s.overdueMs ?? 2 * s.everyMs + HOUR;
+export const maxAgeSecOf = (everyMs: number) => Math.max(1, Math.round(everyMs / 1000 - Math.min(600, everyMs / 10_000)));
+
+/** Register a background job. Registering the same id again (same label) keeps the first. */
+export function registerJob(spec: JobSpec) {
+  if (!/^[a-z0-9][a-z0-9-]{1,60}$/.test(spec.id)) throw new Error(`Job id “${spec.id}” must be a short lowercase word`);
+  if (!(spec.everyMs >= 1000)) throw new Error(`Job ${spec.id}: everyMs must be at least a second`);
+  load();
+  const had = jobs.get(spec.id);
+  if (had) { if (had.spec.label !== spec.label) throw new Error(`Job ${spec.id} is already registered as “${had.spec.label}”`); return; }
+  const now = wall();
+  const stored = kvGet<JobState | null>(stateKey(spec.id), null);
+  const st: JobState = stored ? { ...stored, retries: stored.retries || 0, runs: stored.runs || 0, failures: stored.failures || 0, downAt: stored.downAt ?? downtime } : { trackedSince: now, retries: 0, runs: 0, failures: 0, downAt: downtime };
+  const j: Job = { spec, st };
+  jobs.set(spec.id, j);
+  if (!stored) save(j);
+  if (started) { scheduleAtStart(j, now); pump(); }
+}
+/** Drop a job (tests, and a module that switches itself off). */
+export function removeJob(id: string) { const j = jobs.get(id); if (j) { j.dueAt = j.soonAt = undefined; jobs.delete(id); } }
+export const jobIds = () => [...jobs.keys()];
+
+// ───────────────────────── Fetched only when a page asks ─────────────────────────
+export interface OnView { id: string; label: string; sourceIds: string[]; why: string; }
+const onView = new Map<string, OnView>();
+/** Declare data fetched only when a page is opened (reference data with no change kind), and why. */
+export function registerOnView(spec: OnView | string, why?: string) {
+  const o = typeof spec === 'string' ? { id: spec, label: spec, sourceIds: [], why: why || '' } : spec;
+  onView.set(o.id, o);
+}
+export const onViewList = () => [...onView.values()];
+
+// ───────────────────────── Gaps ─────────────────────────
+let catchUp: { gap: StoredGap; left: Set<string> } | null = null;
+function recordGap(from: number, to: number, kind: GapKind, due: string[]) {
+  load();
+  const g: StoredGap = { from, to, kind, due };
+  downtime += Math.max(0, to - from);
+  gapList = [...gapList, g].slice(-KEEP_GAPS);
+  if (!due.length) g.caughtUpAt = to;
+  else catchUp = { gap: g, left: new Set(due) };
+  kvSet('sched:downtime', downtime); kvSet('sched:gaps', gapList);
+  console.log(`[schedule] ${kind === 'not running' ? 'not running' : kind} from ${iso(from)} to ${iso(to)}: ${due.length} job${due.length === 1 ? '' : 's'} to catch up`);
+}
+function caughtUp(id: string, at: number) {
+  if (!catchUp || !catchUp.left.delete(id) || catchUp.left.size) return;
+  catchUp.gap.caughtUpAt = at; catchUp = null;
+  kvSet('sched:gaps', gapList);
+}
+/** The recent gaps: periods the terminal was not running, was asleep or stalled (newest first). */
+export function gaps(): Gap[] {
+  load();
+  return [...gapList].reverse().map((g) => ({ from: iso(g.from)!, to: iso(g.to)!, kind: g.kind, minutes: Math.round((g.to - g.from) / MIN), due: g.due, caughtUpAt: iso(g.caughtUpAt) }));
+}
+/** True while jobs that fell due during the last gap are due or running and have not run since (a job
+ *  whose first run comes later by design, such as one with a long first delay, does not count). */
+export const catchingUp = () => !!catchUp && [...catchUp.left].some((id) => { const j = jobs.get(id); return !!j && (!!j.running || dueTime(j) <= wall()); });
+
+// ───────────────────────── Overdue, frozen, and the changes they record ─────────────────────────
+interface PendingSource { state: 'overdue' | 'frozen' | 'overdue-ended' | 'frozen-ended'; id: string; label: string; at: number; since: number; title: string; detail: string; sourceIds: string[]; }
+const PENDING = 'sched:pending-source';
+function queueSource(p: PendingSource) { kvSet(PENDING, [...kvGet<PendingSource[]>(PENDING, []), p]); }
+const fmtWhen = (ms?: number) => (ms === undefined ? 'never' : `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`);
+const fmtEvery = (ms: number) => (ms >= DAY ? `${+(ms / DAY).toFixed(1)} days` : ms >= HOUR ? `${+(ms / HOUR).toFixed(1)} hours` : `${Math.round(ms / MIN)} minutes`);
+
+function isOverdue(j: Job, now: number) {
+  const st = j.st;
+  if (!st.lastRunAt) return false; // never tried: nothing to judge yet
+  const lastGapEnd = gapList.at(-1)?.to ?? 0;
+  if (st.lastRunAt < lastGapEnd) return false; // not tried since the terminal came back: downtime is no alarm
+  const base = st.lastFreshAt ?? st.trackedSince;
+  const up = now - base - (downtime - st.downAt);
+  return up > overdueMsOf(j.spec);
+}
+function enterOverdue(j: Job, now: number) {
+  const st = j.st; st.overdueSince = now;
+  const since = st.lastFreshAt ? `since ${fmtWhen(st.lastFreshAt)}` : `since the terminal began tracking it on ${fmtWhen(st.trackedSince)}`;
+  const next = j.running ? ` A run has been under way since ${fmtWhen(j.runStartedAt)}.` : j.dueAt !== undefined ? ` It is tried again at ${fmtWhen(j.dueAt)}.` : '';
+  queueSource({ state: 'overdue', id: j.spec.id, label: j.spec.label, at: now, since: now, sourceIds: j.spec.sourceIds,
+    title: `Data source stopped: ${j.spec.label} has not refreshed ${since}`,
+    detail: `It is due every ${fmtEvery(j.spec.everyMs)}.${next}${st.lastOutcome === 'failed' && st.lastError ? ` Last error: ${st.lastError}.` : ''}${st.fetchedAt ? ` The last good copy (retrieved ${fmtWhen(Date.parse(st.fetchedAt))}) stays in use, labelled with its date.` : ' There is no earlier copy to show.'} Importance 5: a source the terminal depends on stopped.` });
+}
+function evaluateFrozen(j: Job, t0: number) {
+  const st = j.st; const days = j.spec.expectNewestDays;
+  if (days === undefined || !st.newest) return;
+  const newest = Date.parse(st.newest);
+  if (!Number.isFinite(newest)) return;
+  const frozen = t0 - newest > days * DAY;
+  if (frozen && st.frozenSince === undefined) {
+    st.frozenSince = t0;
+    queueSource({ state: 'frozen', id: j.spec.id, label: j.spec.label, at: t0, since: t0, sourceIds: j.spec.sourceIds,
+      title: `Data source frozen: ${j.spec.label} still answers, but its newest data is from ${st.newest.slice(0, 10)}`,
+      detail: `This source normally has data no older than ${days} day${days === 1 ? '' : 's'}. Figures from it are shown with their own dates. Importance 5: new information has stopped arriving.` });
+  } else if (!frozen && st.frozenSince !== undefined) {
+    queueSource({ state: 'frozen-ended', id: j.spec.id, label: j.spec.label, at: t0, since: st.frozenSince, sourceIds: j.spec.sourceIds,
+      title: `Data source updating again: ${j.spec.label} has data from ${st.newest.slice(0, 10)}`, detail: `Frozen since ${fmtWhen(st.frozenSince)}. Importance 3: a recovery.` });
+    st.frozenSince = undefined;
+  }
+}
+const SUMMARY: Record<PendingSource['state'], (n: number) => string> = {
+  overdue: (n) => `${n} data sources stopped within the same hour`, frozen: (n) => `${n} data sources froze within the same hour`,
+  'overdue-ended': (n) => `${n} data sources refreshed again within the same hour`, 'frozen-ended': (n) => `${n} data sources began updating again within the same hour`,
+};
+/** Record the queued "source" changes of every clock hour that has ended: up to three of one kind
+ *  each on its own, more as one summary (the network being down stops every source at once). */
+function flushSource(now: number) {
+  const pending = kvGet<PendingSource[]>(PENDING, []);
+  if (!pending.length) return;
+  const hourOf = (t: number) => Math.floor(t / HOUR);
+  const keep: PendingSource[] = []; const groups = new Map<string, PendingSource[]>();
+  for (const p of pending) {
+    if (hourOf(p.at) >= hourOf(now)) { keep.push(p); continue; }
+    const k = `${p.state}|${hourOf(p.at)}`; (groups.get(k) || groups.set(k, []).get(k)!).push(p);
+  }
+  if (keep.length === pending.length) return;
+  for (const [k, list] of groups) {
+    const state = list[0].state; const entering = state === 'overdue' || state === 'frozen';
+    const base = { kind: 'source', entityIds: [] as string[], sourceId: 'terminal-audit', quality: 'live' as const, importance: entering ? 5 : 3 };
+    if (list.length <= 3) {
+      for (const p of list) recordChange({ ...base, key: `source:${p.state}:${p.id}:${iso(p.since)}`, title: p.title, detail: p.detail, at: iso(p.at)!, url: undefined } as Change);
+    } else {
+      const hour = Number(k.split('|')[1]) * HOUR;
+      recordChange({ ...base, key: `source:${state}:summary:${iso(hour)}`, title: `${SUMMARY[state](list.length)}: ${list.map((p) => p.label).slice(0, 8).join(', ')}${list.length > 8 ? '…' : ''}`,
+        detail: [`Between ${fmtWhen(hour)} and ${fmtWhen(hour + HOUR)}.`, entering ? 'Several sources at once usually means the network or this computer had a problem, not each source.' : '', 'The Data page lists each source.'].filter(Boolean).join(' '), at: iso(list[0].at)! } as Change);
+    }
+  }
+  kvSet(PENDING, keep);
+}
+
+// ───────────────────────── Running ─────────────────────────
+type RunListener = (s: JobStatus, r: JobResult | undefined, err: unknown) => void;
+const listeners: RunListener[] = [];
+/** Called after every run of every job, with its status and what the run returned (or its error). */
+export const onJobRun = (fn: RunListener) => { listeners.push(fn); };
+
+let lastStartAt = -Infinity;
+/** Offline checks: only these jobs may start from a tick (others registered by imported modules wait). */
+let onlyIds: Set<string> | null = null;
+const heavyRunning = () => { let n = 0; for (const j of jobs.values()) if (j.running && !j.spec.light) n++; return n; };
+const dueTime = (j: Job) => Math.min(j.dueAt ?? Infinity, j.soonAt ?? Infinity);
+
+function launch(j: Job, reason: RunReason): Promise<JobStatus> {
+  const t0 = wall(); const st = j.st; const every = j.spec.everyMs;
+  if (j.soonAt !== undefined && j.soonAt <= t0) j.soonAt = undefined;
+  if (reason !== 'soon' && reason !== 'manual') j.dueAt = undefined; // a soon or manual run leaves the plan; the result sets the next
+  if (reason === 'start' || reason === 'catch-up' || reason === 'manual') st.retries = 0; // a new series of quick retries
+  if (reason === 'start' || reason === 'catch-up' || reason === 'regular' || st.cycleAt === undefined) st.cycleAt = t0;
+  st.lastRunAt = t0; st.lastReason = reason; j.runStartedAt = t0;
+  save(j);
+  const ctx: JobContext = { reason, lastSuccessAt: st.lastFreshAt ?? st.lastOkAt, gapMs: st.lastFreshAt ? Math.max(0, t0 - st.lastFreshAt - every) : 0, maxAgeSec: maxAgeSecOf(every), now: t0 };
+  let done!: (s: JobStatus) => void;
+  j.running = new Promise<JobStatus>((r) => { done = r; });
+  const p = j.running;
+  void (async () => {
+    let r: JobResult | undefined, err: unknown;
+    try { r = (await j.spec.run(ctx)) || {}; } catch (e) { err = e ?? new Error('failed'); }
+    try { finish(j, t0, r, err); } catch (e: any) { console.warn(`[schedule] ${j.spec.id}: could not record the run:`, e?.message || e); }
+    j.running = undefined; j.runStartedAt = undefined;
+    const s = statusOf(j);
+    done(s);
+    for (const fn of listeners) { try { fn(s, r, err); } catch (e: any) { console.warn('[schedule] listener failed:', e?.message || e); } }
+    pump();
+  })();
+  return p;
+}
+
+function finish(j: Job, t0: number, r: JobResult | undefined, err: unknown) {
+  const end = wall(); const st = j.st; const every = j.spec.everyMs;
+  st.runs++; st.lastEndAt = end; st.lastDurationMs = end - t0;
+  let fresh = false;
+  if (err !== undefined) {
+    st.failures++; st.lastOutcome = 'failed';
+    st.lastError = String((err as any)?.message || err).slice(0, 300); st.lastErrorAt = end; st.lastDetail = st.lastError;
+    if (!/^offline check/.test(st.lastError)) console.warn(`[schedule] ${j.spec.id} failed: ${st.lastError}`);
+  } else {
+    const res = r || {};
+    fresh = res.fresh !== false;
+    st.lastOkAt = t0; st.lastOutcome = fresh ? 'fresh' : 'stale';
+    st.lastDetail = res.detail?.slice(0, 600); st.counts = res.counts;
+    if (res.newest) st.newest = res.newest;
+    const fetched = res.fetchedAt ? Date.parse(res.fetchedAt) : NaN;
+    // Only what the run reports: a job that does not say how old its copy is shows no retrieval time,
+    // rather than its own run time (which would claim a freshness nobody measured).
+    st.fetchedAt = Number.isFinite(fetched) ? new Date(fetched).toISOString() : undefined;
+    // An ok run that relied on a copy older than its interval did not refresh: a cache lifetime longer
+    // than the interval, or a read without ctx.maxAgeSec. Shown, so it can be fixed.
+    st.notRefreshed = Number.isFinite(fetched) && t0 - fetched > every + 10 * MIN;
+    if (res.changed || (res.recorded ?? 0) > 0) st.lastNewAt = t0;
+  }
+  if (fresh) {
+    st.lastFreshAt = t0; st.retries = 0; st.cycleAt = t0; st.downAt = downtime;
+    j.dueAt = Math.max(t0 + Math.max(1000, r?.nextInMs ?? every), end + 1000); j.dueReason = 'regular';
+  } else {
+    const regularAt = (st.cycleAt ?? t0) + every;
+    const step = LADDER[st.retries] ?? quarter(every);
+    st.retries++;
+    let next = end + step;
+    if (r?.nextInMs != null) next = Math.min(next, t0 + Math.max(MIN, r.nextInMs));
+    if (next >= regularAt) { j.dueAt = Math.max(regularAt, end + MIN); j.dueReason = 'regular'; } else { j.dueAt = Math.max(next, end + MIN); j.dueReason = 'retry'; }
+  }
+  st.nextDueAt = j.dueAt; st.nextKind = j.dueReason;
+  // Frozen means the source answered but its newest data is old: judged on fresh runs only (an older
+  // copy's dates say nothing about whether the source still updates; a run that keeps failing is overdue).
+  if (fresh) evaluateFrozen(j, t0);
+  if (fresh && st.overdueSince !== undefined) {
+    queueSource({ state: 'overdue-ended', id: j.spec.id, label: j.spec.label, at: end, since: st.overdueSince, sourceIds: j.spec.sourceIds,
+      title: `Data source back: ${j.spec.label} refreshed again`, detail: `Marked as stopped at ${fmtWhen(st.overdueSince)}; read afresh at ${fmtWhen(t0)}. Importance 3: a recovery.` });
+    st.overdueSince = undefined;
+  } else if (!fresh && st.overdueSince === undefined && isOverdue(j, end)) enterOverdue(j, end);
+  save(j);
+  caughtUp(j.spec.id, end);
+}
+
+/** Start whatever is due: by priority, then by how far behind (as a share of the interval). */
+function pump() {
+  const now = wall();
+  const ready = [...jobs.values()].filter((j) => !j.running && dueTime(j) <= now && (!onlyIds || onlyIds.has(j.spec.id)))
+    .sort((a, b) => (a.spec.priority ?? 2) - (b.spec.priority ?? 2) || (now - dueTime(b)) / b.spec.everyMs - (now - dueTime(a)) / a.spec.everyMs);
+  let blockedUntil = Infinity;
+  if (lastStartAt > now) lastStartAt = -Infinity; // the clock went back: spacing counts from now
+  for (const j of ready) {
+    const reason: RunReason = j.dueAt !== undefined && j.dueAt <= now ? j.dueReason ?? 'regular' : 'soon';
+    if (j.spec.light) { launch(j, reason); continue; }
+    if (heavyRunning() >= parallel) continue; // the next run to end starts the next one
+    if (now - lastStartAt < spacingMs) { blockedUntil = Math.min(blockedUntil, lastStartAt + spacingMs); continue; }
+    lastStartAt = now; launch(j, reason);
+  }
+  let next = blockedUntil;
+  for (const j of jobs.values()) if (!j.running && dueTime(j) > now) next = Math.min(next, dueTime(j));
+  if (next < now + TICK_MS + 1000) wake(next);
+}
+
+// ───────────────────────── Ticks and timers ─────────────────────────
+let started = false;
+let lastTick: { wall: number; mono: number } | null = null;
+let lastTickSaved = 0;
+let ticker: ReturnType<typeof setInterval> | null = null;
+let wakeTimer: ReturnType<typeof setTimeout> | null = null, wakeAt = Infinity;
+function wake(at: number) {
+  if (pinnedWall !== null) return; // the offline checks move the clock themselves
+  if (wakeTimer && wakeAt <= at) return;
+  if (wakeTimer) clearTimeout(wakeTimer);
+  wakeAt = at;
+  wakeTimer = setTimeout(() => { wakeTimer = null; wakeAt = Infinity; if (started) tick(); else pump(); }, Math.max(0, at - wall()));
+  wakeTimer.unref?.();
+}
+function tick() {
+  const w = wall(), m = mono();
+  if (lastTick) {
+    const dw = w - lastTick.wall, dm = m - lastTick.mono;
+    if (dw > GAP_MS) {
+      const due = [...jobs.values()].filter((j) => !j.running && j.dueAt !== undefined && j.dueAt <= w);
+      for (const j of due) j.dueReason = 'catch-up';
+      recordGap(lastTick.wall, w, dw - dm >= ASLEEP_MS ? 'asleep' : 'stalled', due.map((j) => j.spec.id));
+    }
+    if (dw < -GAP_MS) for (const j of jobs.values()) if (j.dueAt !== undefined && j.dueAt > w + j.spec.everyMs) j.dueAt = w + j.spec.everyMs; // the clock went back
+  }
+  lastTick = { wall: w, mono: m };
+  if (w - lastTickSaved >= 30_000 || pinnedWall !== null) { kvSet('sched:lastTickAt', w); lastTickSaved = w; }
+  flushSource(w);
+  // Between runs too (a run that never ends included): the overdue clock is the last fresh run.
+  for (const j of jobs.values()) if (j.st.overdueSince === undefined && isOverdue(j, w)) { enterOverdue(j, w); save(j); }
+  pump();
+}
+function scheduleAtStart(j: Job, now: number) {
+  const missed = j.st.nextDueAt !== undefined && j.st.nextDueAt <= now && !!j.st.lastRunAt;
+  j.dueAt = now + (j.spec.firstDelayMs ?? 20_000);
+  j.dueReason = missed ? 'catch-up' : 'start';
+}
+/** Start the scheduler (server/index.ts, once every module has registered its jobs): a gap since the
+ *  last tick of the previous run is recorded, every job is due after its first delay, and the
+ *  minute ticker starts. */
+export function startScheduler() {
+  if (started) return; started = true; load();
+  const now = wall();
+  // A gap whose catch-up a restart interrupted: resume it from what has run since (by its stored end).
+  const open = gapList.at(-1);
+  if (open && open.caughtUpAt === undefined) {
+    const ran = (id: string) => (jobs.get(id)?.st.lastEndAt ?? 0) >= open.to;
+    const left = open.due.filter((id) => jobs.has(id) && !ran(id));
+    if (left.length) catchUp = { gap: open, left: new Set(left) };
+    else { open.caughtUpAt = Math.max(open.to, ...open.due.map((id) => jobs.get(id)?.st.lastEndAt ?? 0)); kvSet('sched:gaps', gapList); }
+  }
+  const lastTickAt = kvGet<number | null>('sched:lastTickAt', null);
+  if (lastTickAt !== null && now - lastTickAt > GAP_MS) {
+    const missed = [...jobs.values()].filter((j) => j.st.nextDueAt !== undefined && j.st.nextDueAt <= now && !!j.st.lastRunAt).map((j) => j.spec.id);
+    recordGap(lastTickAt, now, 'not running', missed);
+  }
+  for (const j of jobs.values()) scheduleAtStart(j, now);
+  lastTick = { wall: now, mono: mono() };
+  kvSet('sched:lastTickAt', now); lastTickSaved = now;
+  if (pinnedWall === null) { ticker = setInterval(tick, TICK_MS); ticker.unref?.(); }
+  tick();
+}
+export const schedulerStarted = () => started;
+
+/** Run a job now (the Data page's "Run now", or a module asking for fresh data). While it runs,
+ *  the run already under way is returned. */
+export function runJobNow(id: string): Promise<JobStatus> {
+  const j = jobs.get(id); if (!j) return Promise.reject(new Error(`Unknown job ${id}`));
+  return j.running || launch(j, 'manual');
+}
+/** Run a job within `ms` (several asks within that time make one run). A job running at that time
+ *  runs again as soon as it ends. */
+export function runJobSoon(id: string, ms = 1000) {
+  const j = jobs.get(id); if (!j) return;
+  const at = wall() + Math.max(0, ms);
+  if (j.soonAt === undefined || at < j.soonAt) j.soonAt = at;
+  wake(j.soonAt);
+}
+
+// ───────────────────────── Pauses that are not refreshes ─────────────────────────
+/** A pause for pacing requests or for a race against a slow answer, never a refresh (those are
+ *  jobs). The no-timer check (scripts/check-schedule.mts) allows timers only in this file and in the
+ *  plumbing it lists, so a module that needs a race uses these instead of a timer of its own. */
+export const sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms).unref?.(); });
+/** The answer of `p`, or `fallback()` once `ms` have passed without one. */
+export const raceTimeout = <T, F>(p: Promise<T>, ms: number, fallback: () => F): Promise<T | F> => Promise.race([p, sleep(ms).then(fallback)]);
+
+// ───────────────────────── Status ─────────────────────────
+function statusOf(j: Job): JobStatus {
+  const st = j.st, s = j.spec;
+  const nextAt = started || j.soonAt !== undefined ? dueTime(j) : st.nextDueAt;
+  const nextKind = j.soonAt !== undefined && j.soonAt <= (j.dueAt ?? Infinity) ? 'soon' : started ? j.dueReason : st.nextKind;
+  // "Did not refresh" (an ok run on a copy older than the interval) is a note beside the state, not a
+  // state: such a run is not tried again soon, so it must not read as "stale copy" or "retrying".
+  const state: JobStatus['state'] = j.running ? 'running' : st.overdueSince !== undefined ? 'overdue' : st.frozenSince !== undefined ? 'frozen' : !st.lastRunAt || !st.lastOutcome ? 'waiting'
+    : st.lastOutcome === 'failed' ? (st.lastOkAt ? 'retrying' : 'failed') : st.lastOutcome === 'stale' ? 'stale copy' : 'ok';
+  return {
+    id: s.id, label: s.label, group: s.group, everyMs: s.everyMs, rhythm: s.rhythm, sourceIds: s.sourceIds, priority: s.priority ?? 2, light: !!s.light,
+    expectNewestDays: s.expectNewestDays, overdueMs: overdueMsOf(s), state, running: !!j.running, runningSince: iso(j.runStartedAt),
+    lastRunAt: iso(st.lastRunAt), lastReason: st.lastReason, lastOutcome: st.lastOutcome, lastDurationMs: st.lastDurationMs,
+    lastOkAt: iso(st.lastOkAt), lastFreshAt: iso(st.lastFreshAt), lastNewAt: iso(st.lastNewAt),
+    lastError: st.lastError, lastErrorAt: iso(st.lastErrorAt), detail: st.lastDetail,
+    nextAt: nextAt === Infinity ? undefined : iso(nextAt), nextKind: nextAt === Infinity ? undefined : nextKind, retryAt: nextKind === 'retry' && nextAt !== Infinity ? iso(nextAt) : undefined, retries: st.retries,
+    newest: st.newest, fetchedAt: st.fetchedAt, notRefreshed: !!st.notRefreshed, counts: st.counts,
+    overdueSince: iso(st.overdueSince), frozenSince: iso(st.frozenSince), runs: st.runs, failures: st.failures,
+  };
+}
+/** Every job, as the Data page's Sources table shows it. */
+export function jobsStatus(): JobStatus[] { return [...jobs.values()].map(statusOf); }
+export function jobStatus(id: string) { const j = jobs.get(id); return j ? statusOf(j) : undefined; }
+export function schedulerStatus() {
+  return { started, parallel, spacingMs, catchingUp: catchingUp(), lastTickAt: iso(lastTick?.wall), downtimeMinutes: Math.round(downtime / MIN) };
+}
+
+/** For the offline checks: a pinned, movable clock and a way to start over. */
+export const _test = {
+  /** Pin both clocks (no real timers while pinned). Without `monoMs` the monotonic clock moves with the wall clock. */
+  pin(wallMs: number, monoMs?: number) {
+    const prevWall = pinnedWall;
+    pinnedMono = monoMs ?? (pinnedMono !== null && prevWall !== null ? pinnedMono + (wallMs - prevWall) : wallMs);
+    pinnedWall = wallMs;
+    if (ticker) { clearInterval(ticker); ticker = null; }
+    if (wakeTimer) { clearTimeout(wakeTimer); wakeTimer = null; wakeAt = Infinity; }
+  },
+  /** Move the clocks and tick once; returns the ids of the jobs started by it. Without `monoMs` the
+   *  process is taken to have run normally meanwhile (no gap); with it, the two clocks decide. */
+  async tick(wallMs: number, monoMs?: number) {
+    _test.pin(wallMs, monoMs);
+    if (monoMs === undefined && lastTick) lastTick = { wall: wallMs - TICK_MS, mono: mono() - TICK_MS };
+    const before = new Set([...jobs.values()].filter((j) => j.running).map((j) => j.spec.id));
+    if (started) tick(); else pump();
+    await new Promise((r) => setImmediate(r));
+    return [...jobs.values()].filter((j) => j.running && !before.has(j.spec.id)).map((j) => j.spec.id);
+  },
+  /** Wait until no job is running. */
+  async idle() { for (let i = 0; i < 1000; i++) { const r = [...jobs.values()].map((j) => j.running).filter(Boolean); if (!r.length) return; await Promise.all(r); await new Promise((x) => setImmediate(x)); } },
+  /** As if the process ended: jobs, timers and the started flag go; with keepKv the stored state stays. */
+  reset(o: { keepKv?: boolean } = {}) {
+    if (ticker) { clearInterval(ticker); ticker = null; }
+    if (wakeTimer) { clearTimeout(wakeTimer); wakeTimer = null; wakeAt = Infinity; }
+    jobs.clear(); started = false; lastTick = null; lastStartAt = -Infinity; catchUp = null; loaded = false; lastTickSaved = 0; onlyIds = null;
+    if (!o.keepKv) { dbRun("DELETE FROM kv WHERE k LIKE 'sched:%'"); downtime = 0; gapList = []; }
+  },
+  setParallel(n: number) { parallel = n; },
+  /** Only these jobs may start from ticks (null: all). */
+  only(ids: string[] | null) { onlyIds = ids ? new Set(ids) : null; },
+  setSpacing(ms: number) { spacingMs = ms; },
+  unpin() { pinnedWall = pinnedMono = null; },
+  now: () => wall(),
+  mono: () => mono(),
+  state: (id: string) => jobs.get(id)?.st,
+};

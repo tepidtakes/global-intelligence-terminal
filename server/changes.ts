@@ -17,7 +17,7 @@ CREATE INDEX IF NOT EXISTS change_entities_entity_idx ON change_entities(entity_
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at TEXT NOT NULL);
 `);
 
-type CoreKind = 'news' | 'signal' | 'election' | 'leader' | 'conflict' | 'market' | 'fx' | 'yield' | 'rate' | 'econ' | 'econ-upcoming' | 'sanctions' | 'tariff' | 'igo' | 'mayor' | 'data';
+type CoreKind = 'news' | 'signal' | 'election' | 'leader' | 'conflict' | 'market' | 'fx' | 'yield' | 'rate' | 'econ' | 'econ-upcoming' | 'sanctions' | 'tariff' | 'igo' | 'mayor' | 'data' | 'source';
 /** The core kinds, plus any a feature module adds with registerChangeKind (disaster alerts, shipping…). */
 export type ChangeKind = CoreKind | (string & {});
 export const CHANGE_KINDS: Record<string, { label: string; icon: string }> = {
@@ -26,6 +26,7 @@ export const CHANGE_KINDS: Record<string, { label: string; icon: string }> = {
   fx: { label: 'Currency moves', icon: '💱' }, yield: { label: 'Bond-yield moves', icon: '🏦' }, rate: { label: 'Policy-rate changes', icon: '🏦' },
   econ: { label: 'Economic data released', icon: '📊' }, 'econ-upcoming': { label: 'Economic data due soon', icon: '⏰' }, sanctions: { label: 'Sanctions designations', icon: '⛔' },
   tariff: { label: 'Tariff actions', icon: '🚧' }, igo: { label: 'Summits, assemblies & votes', icon: '🗓' }, mayor: { label: 'New mayors', icon: '🏙' }, data: { label: 'Data discrepancies', icon: '⚠' },
+  source: { label: 'Data sources stopped or recovered', icon: '📡' },
 };
 
 /** Add a kind of change from a feature module, so alert rules and the inbox can name it. */
@@ -71,19 +72,38 @@ export function recordChange(c: Change): boolean {
   return true;
 }
 
-/** Record only items this producer has not seen before. The first run stores a silent baseline. */
-export function emitNew(producer: string, items: Change[], keep = 20000) {
+/** Record only items this producer has not seen before. The first run stores a silent baseline, but
+ *  never from an empty snapshot (a source that answered with nothing has not been read), nor from one
+ *  smaller than `minBaseline`: the producer is asked again next run. When trimming to `keep`, the
+ *  current snapshot's keys come first and older ones after them, so an item still listed is never
+ *  forgotten and announced again however long the list grows. */
+export function emitNew(producer: string, items: Change[], keep = 20000, opts: { minBaseline?: number } = {}) {
   const k = `seen:${producer}`;
-  const seen = kvGet<string[] | null>(k, null);
-  if (seen === null) { kvSet(k, items.map((i) => i.key).slice(-keep)); return { baseline: true, recorded: 0 }; }
+  const stored = kvGet<string[] | { v: 2; keys: string[] } | null>(k, null);
+  // Lists stored before this version are oldest first; the current format is newest first.
+  const seen = stored === null ? null : Array.isArray(stored) ? [...stored].reverse() : stored.keys;
+  const current = [...new Set(items.map((i) => i.key))];
+  const store = (rest: string[]) => { const cur = new Set(current); kvSet(k, { v: 2, keys: [...current, ...rest.filter((x) => !cur.has(x))].slice(0, Math.max(keep, current.length)) }); };
+  if (seen === null) {
+    if (current.length < (opts.minBaseline ?? 1)) return { baseline: false, recorded: 0, waiting: true };
+    store([]); return { baseline: true, recorded: 0 };
+  }
   const set = new Set(seen); let recorded = 0;
   for (const c of items) {
     if (set.has(c.key)) continue;
     set.add(c.key);
     if (recordChange(c)) recorded++;
   }
-  kvSet(k, [...set].slice(-keep));
+  store(seen);
   return { baseline: false, recorded };
+}
+
+const fmtSince = (since: number | string) => { const d = new Date(since); return Number.isFinite(d.getTime()) ? `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC` : String(since); };
+/** A change found on the first run after the terminal was not running (or asleep): the detail says
+ *  so and the importance is one lower, since it is no longer news as it happens. */
+export function lateChange(c: Change, since: number | string): Change {
+  const note = `Found after the terminal was not running, since ${fmtSince(since)}.`;
+  return { ...c, detail: c.detail ? `${c.detail.replace(/\.?\s*$/, '.')} ${note}` : note, importance: Math.max(1, c.importance - 1) };
 }
 
 // ───────────────────────── Reading ─────────────────────────
@@ -132,10 +152,10 @@ export function countChanges(entityIds: string[], since: string, minImportance =
     WHERE e.entity_id IN (${ids.map(() => '?').join(',')}) AND f.created_at > ? AND f.importance >= ?`, ...ids, since, minImportance)?.n || 0;
 }
 
-/** Drop changes older than 120 days (alerts that point at them are dropped too). */
+/** Drop changes older than 120 days (alerts that point at them are dropped too). Run daily and at
+ *  start by the 'prune' job (server/index.ts). */
 export function pruneChanges(days = 120) {
   const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
   run('DELETE FROM change_entities WHERE change_key IN (SELECT key FROM change_feed WHERE created_at < ?)', cutoff);
-  run('DELETE FROM change_feed WHERE created_at < ?', cutoff);
+  return run('DELETE FROM change_feed WHERE created_at < ?', cutoff).changes;
 }
-setInterval(() => { try { pruneChanges(); } catch { /* next time */ } }, 24 * 3600_000).unref();
