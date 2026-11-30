@@ -174,10 +174,27 @@ await R.vdemData();
 
 // ───────────────────────── World Bank governance estimates ─────────────────────────
 console.log('World Bank Worldwide Governance Indicators');
-ok(R.WGI_LIMITS.minCountries === 150, 'an all-country answer with fewer than 150 economies is refused by default');
+ok(R.WGI_LIMITS.minCountries === 150 && WB.WB_MIN_VALUES[3] === 150, 'an all-country answer with fewer than 150 economies is refused by default, by the job and by the World Bank reader itself');
 ok(await rejects(WB.wbIndicatorAll('GOV_WGI_VA.EST', undefined, 3, { minValues: R.WGI_LIMITS.minCountries }), /held 11 economies with a value: too few to be the whole series/), 'the trimmed fixture (11 economies) is refused under it, in words');
+// A reader that sets no floor of its own (the map's year picker, the standard-error layers through the
+// map's catalog route) reads the cache keys the job keeps: a cut-short answer is refused for it too.
+ok(await rejects(WB.wbIndicatorAll('GOV_WGI_VA.SE', '2020', 3), /GOV_WGI_VA\.SE in 2020 held \d+ economies with a value: too few/), 'a reader without a floor of its own (the map’s year picker, the standard-error layers) is held to the database’s floor: a cut-short answer never lands in the job’s cache keys');
+// A year the governance indicators do not cover (they begin in 1996; the map offers 1990) is no figures, not a failure.
+served.set(`${WB_BASE}GOV_WGI_PV.EST?format=json&per_page=1000&date=1990&source=3`, () => ({ body: JSON.stringify([WGI_FX['GOV_WGI_PV.EST|2020'][0], WGI_FX['GOV_WGI_PV.EST|2020'][1].map((r: any) => ({ ...r, date: '1990', value: null }))]) }));
+const y1990: any = await WB.wbIndicatorAll('GOV_WGI_PV.EST', '1990', 3).catch((e: any) => ({ error: String(e?.message || e) }));
+ok(!y1990.error && Object.keys(y1990.data.values).length === 0 && !y1990.stale, 'a year before the indicators began (1990) is an empty answer, not a refused one', y1990.error || y1990.data?.values);
 Cache.retryFailedNow('wb');
-R.WGI_LIMITS.minCountries = 5; // the fixture is a trimmed copy
+R.WGI_LIMITS.minCountries = 5; WB.WB_MIN_VALUES[3] = 5; // the fixture is a trimmed copy
+// With a copy held, a cut-short answer to a reader without a floor of its own leaves that copy in use, labelled stale.
+const seKey = WB.wbKey('wb:all:GOV_WGI_RL.SE:2020', 3); const twoDaysAgo = new Date(Date.now() - 2 * 86400_000).toISOString();
+const seRows = WGI_FX['GOV_WGI_RL.SE|2020'][1]; const seValues: Record<string, any> = {};
+for (const r of seRows) { const iso = WB.wbRowIso3(r); if (iso && r.value != null) seValues[iso] = { value: r.value, period: r.date }; }
+seed(seKey, { code: 'GOV_WGI_RL.SE', label: 'Rule of law: Standard Error', unit: '', short: 'Rule of law: Standard Error', values: seValues, lastUpdated: '2026-09-25' }, twoDaysAgo);
+const seUrl = `${WB_BASE}GOV_WGI_RL.SE?format=json&per_page=1000&date=2020&source=3`; const seServe = served.get(seUrl)!;
+served.set(seUrl, () => ({ body: JSON.stringify([WGI_FX['GOV_WGI_RL.SE|2020'][0], seRows.slice(0, 3)]) }));
+const seRead = await WB.wbIndicatorAll('GOV_WGI_RL.SE', '2020', 3, { grace: 0 });
+ok(seRead.stale && seRead.fetchedAt === twoDaysAgo && Object.keys(seRead.data.values).length === Object.keys(seValues).length && Object.keys(seValues).length >= 5, 'with a copy held, that copy stays in use (labelled stale with its retrieval time) when the answer is cut short', { stale: seRead.stale, n: Object.keys(seRead.data.values).length });
+served.set(seUrl, seServe); Cache._test.forget(seKey); fs.rmSync(cacheFile(seKey), { force: true }); Cache.retryFailedNow('wb');
 ok(S.WGI.map((w: any) => w.est).join() === 'GOV_WGI_VA.EST,GOV_WGI_PV.EST,GOV_WGI_GE.EST,GOV_WGI_RQ.EST,GOV_WGI_RL.EST,GOV_WGI_CC.EST' && S.WGI.every((w: any) => w.se === w.est.replace('.EST', '.SE')), 'the six estimates and their standard errors, by the codes the API knows');
 const pv = await WB.wbIndicatorAll('GOV_WGI_PV.EST', undefined, 3);
 ok(pv.data.sourceId === 'world-bank-wgi' && pv.data.lastUpdated === '2026-09-25', 'read under source 3, named as the governance indicators, with the World Bank’s update date', [pv.data.sourceId, pv.data.lastUpdated]);
@@ -306,7 +323,7 @@ ok(bvt && !bvt.independent && bvt.vdem === null && bvt.why.vdem === 'not covered
 ok(bvt.coups === null && bvt.why.coups === 'not a state the coup list covers' && bvt.imf.debt === null && bvt.flags.length === 0, 'not a state in the coup list (missing, not “no coups”), no IMF figure, and no flags', bvt.coups);
 ok(bvt.conflicts?.n === 0 && bvt.sanctions?.n === 0, 'lists that cover every country say none for it: a known zero (conflicts, sanctions)');
 const pse = row('PSE');
-ok(pse.vdem === null && pse.vdemParts.map((p: any) => p.name).sort().join() === 'Palestine/Gaza,Palestine/West Bank' && /rates the Gaza and the West Bank separately|rates the West Bank and the Gaza separately|separately/.test(pse.why.vdem), 'Palestine: no V-Dem figure of its own, the two parts shown apart', { vdem: pse.vdem, parts: pse.vdemParts, why: pse.why.vdem });
+ok(pse.vdem === null && pse.vdemParts.map((p: any) => p.name).sort().join() === 'Palestine/Gaza,Palestine/West Bank' && pse.why.vdem === 'V-Dem rates Gaza and the West Bank separately', 'Palestine: no V-Dem figure of its own, the two parts shown apart, named as a sentence names them', { vdem: pse.vdem, parts: pse.vdemParts, why: pse.why.vdem });
 const unk = row('UNK');
 ok(unk.wgi.PV?.v === -0.1798 && unk.vdem?.y === '2025' && unk.unrest?.month, 'Kosovo: the World Bank’s XKX, OWID’s OWID_KOS and the IMF’s KOS all reach the terminal’s UNK', { wgi: unk.wgi.PV, vdem: unk.vdem, unrest: unk.unrest });
 const twn = row('TWN'); const syr = row('SYR');

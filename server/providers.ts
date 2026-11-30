@@ -123,6 +123,12 @@ export const wbRowIso3 = (r: { countryiso3code?: string; country?: { id?: string
  *  instead of serving the expired copy, and an answer with fewer than `minValues` economies is
  *  refused, so the last good copy stays (marked stale). */
 export interface WbReadOpts { ttlSec?: number; grace?: number; minValues?: number }
+/** The fewest economies an all-country answer of a database must hold, whoever asks for it: a page or
+ *  map layer reads the same cache key as a background job, so an answer cut short (a first page of
+ *  rows, say) must not replace the last good copy there either. The governance indicators cover
+ *  about 214 economies, 189 even in 1996. A year the database has no figures for is an empty answer,
+ *  not a cut-short one, unless the reader sets `minValues` itself. */
+export const WB_MIN_VALUES: Record<number, number> = { 3: 150 };
 /** `source`: the World Bank database (WB_SOURCES; 2, World Development Indicators, by default). */
 export async function wbIndicatorAll(code: string, year?: string, source = 2, opts: WbReadOpts = {}) {
   if (!WB_CODE.test(code)) throw new Error('Unknown indicator');
@@ -146,7 +152,8 @@ export async function wbIndicatorAll(code: string, year?: string, source = 2, op
       if (!values[iso] || r.date > values[iso].period) values[iso] = { value: r.value, period: r.date };
     }
     if (!rows.length && !WB_INDICATORS[code]) throw new Error(`The World Bank has no data for indicator ${code} in ${name}`);
-    if (opts.minValues && Object.keys(values).length < opts.minValues) throw new Error(`The World Bank’s answer for ${code} held ${Object.keys(values).length} economies with a value: too few to be the whole series (${opts.minValues} or more expected), so it is not used`);
+    const n = Object.keys(values).length; const floor = opts.minValues ?? WB_MIN_VALUES[source] ?? 0;
+    if (floor && n < floor && (n > 0 || !year || opts.minValues != null)) throw new Error(`The World Bank’s answer for ${code}${year ? ` in ${year}` : ''} held ${n} economies with a value: too few to be the whole series (${floor} or more expected), so it is not used`);
     return { code, ...wbMeta(code, rows[0]?.indicator?.value), values, lastUpdated };
   }, { grace: opts.grace });
   return { ...r, data: { ...r.data, sourceId } };

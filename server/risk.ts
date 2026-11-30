@@ -28,7 +28,7 @@ import type express from 'express';
 import { cached, fetchJson, fetchText, nameProvider, providerHealth } from './cache.js';
 import { registerLayer } from './mapRegistry.js';
 import { publish, publishRun, streamStatus } from './live.js';
-import { wbIndicatorAll, wbSourceInfo, type WbReadOpts } from './providers.js';
+import { wbIndicatorAll, wbSourceInfo, WB_MIN_VALUES, type WbReadOpts } from './providers.js';
 import { imfIndicator, imfEdition } from './markets.js';
 import { rsuiData, coupData } from './unrest.js';
 import * as UP from './unrestParse.js';
@@ -101,8 +101,10 @@ const keyed = (values: Record<string, Val>) => { const o: Record<string, Val> = 
 const maxPeriod = (values: Record<string, Val>) => Object.values(values).map((v) => v.period).sort().at(-1);
 
 /** An all-country answer with fewer economies than this is not the whole series (the WGI cover
- *  about 214): it is refused and the last good copy stays. The checks lower it for their trimmed copy. */
-export const WGI_LIMITS = { minCountries: 150 };
+ *  about 214): it is refused and the last good copy stays. The same floor as the World Bank reader's
+ *  own for the database (WB_MIN_VALUES), which holds any other reader of these cache keys to it. The
+ *  checks lower both for their trimmed copy. */
+export const WGI_LIMITS = { minCountries: WB_MIN_VALUES[S.WGI_SOURCE] };
 /** How long a copy of the series is kept. The job checks the World Bank's edition every 6 hours and
  *  reads the series again as soon as it moves, so a copy of the current edition is good for a week
  *  (then read again, as a backstop for corrections made without a new date). */
@@ -300,7 +302,7 @@ export async function gatherWorld(o: { now?: number; budgetMs?: number } = {}): 
     timed('rsui', 'The IMF’s unrest index', asPart(rsuiData())),
     timed('coups', 'The coup list', asPart(coupData())),
     hazardsPart(now, Math.min(budget, 3000)),
-    within(imfPart(year), budget).then((r) => (r.done ? r.value : (tellWhenDone('imf', imfPart(year)), null))),
+    (async () => { const p = imfPart(year); const r = await within(p, budget); if (r.done) return r.value; tellWhenDone('imf', p); return null; })(),
   ]);
   const imfLoading = (): Part<never> => ({ ok: false, loading: true, error: 'The IMF figures are still loading: the page updates when they arrive.' });
   return {
@@ -313,6 +315,8 @@ export async function gatherWorld(o: { now?: number; budgetMs?: number } = {}): 
 }
 
 // ───────────────────────── One row per country ─────────────────────────
+/** A part V-Dem rates on its own, as a sentence names it: "Gaza", "the West Bank", "Somaliland". */
+const partWords = (name: string) => ({ 'Palestine/Gaza': 'Gaza', 'Palestine/West Bank': 'the West Bank' } as Record<string, string>)[name] || name;
 const coupIndex = (rows: UP.CoupRow[]) => { const m = new Map<string, UP.CoupRow[]>(); for (const r of rows) if (r.iso3 && !r.was) (m.get(r.iso3) || m.set(r.iso3, []).get(r.iso3)!).push(r); return m; };
 const TIER_KEY: Record<number, string> = { 4: 'all', 3: 'essential', 2: 'caution', 1: 'normal' };
 
@@ -341,7 +345,7 @@ export function buildRows(w: World): S.RiskRow[] {
       vdem = P.vdemCell(w.vdem.data.byIso[iso]);
       const parts = w.vdem.data.parts[iso];
       if (parts?.length) vdemParts = parts.map((x) => { const y = Object.keys(x.byYear).sort().at(-1)!; return { name: x.name, v: x.byYear[y], y }; });
-      if (!vdem) why.vdem = vdemParts ? `V-Dem rates ${vdemParts.map((x) => x.name.replace(/^Palestine\//, 'the ')).join(' and ')} separately` : 'not covered by V-Dem';
+      if (!vdem) why.vdem = vdemParts ? `V-Dem rates ${vdemParts.map((x) => partWords(x.name)).join(' and ')} separately` : 'not covered by V-Dem';
     }
     // Unrest
     let unrest: S.UnrestCell | null = null;
