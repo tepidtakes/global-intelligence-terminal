@@ -384,12 +384,22 @@ ok(!T.germanyEnabled() && !asked.some((a) => a.url === T.DE_URL) && !T.viewOf('M
   const before = Ch.recentChanges({ kinds: ['travel'], limit: 500 }).length;
   await T.refreshTravelAdvice({ maxAgeSec: 0, lastSuccessAt: Date.now() - 2 * 86400_000, gapMs: 2 * 86400_000 - 3600_000 });
   const lateFra = Ch.recentChanges({ kinds: ['travel'], limit: 500 }).find((c: any) => c.key.startsWith(`travel:US:MEX:${now?.code}:`));
-  ok(now && now.tier >= 2 && lateFra && /raised its travel advice for Mexico/.test(lateFra.title) && /Found after the terminal was not running/.test(lateFra.detail) && lateFra.importance === T.importanceOf(now) - 1 && Ch.recentChanges({ kinds: ['travel'], limit: 500 }).length === before + 1, 'after two days off, the change the State Department made meanwhile is recorded once, marked as found late (one point less)', { now: now && [now.code, now.tier], lateFra }); }
-// The job: hourly, with the newest of each government's own dates.
+  ok(now && now.tier >= 2 && lateFra && /raised its travel advice for Mexico/.test(lateFra.title) && /Found after the terminal was not running/.test(lateFra.detail) && lateFra.importance === Math.max(5, T.importanceOf(now) - 1) && Ch.recentChanges({ kinds: ['travel'], limit: 500 }).length === before + 1, 'after two days off, the change the State Department made meanwhile is recorded once, marked as found late (one point less)', { now: now && [now.code, now.tier], lateFra }); }
+// Found late, a lowering to normal precautions keeps importance 5, so an alert rule at the default threshold still hears it.
+const calmOnes = T.allViews().filter((v: any) => v.advice.US?.tier === 1 && !v.advice.US.parts);
+{ const last = Ch.kvGet('travel:last', {}); const calm = calmOnes.find((v: any) => last.US?.[v.iso3]);
+  last.US[calm.iso3] = { ...last.US[calm.iso3], code: 'x-before-3', words: 'Level 3: Reconsider Travel', tier: 3, parts: false, partsTier: undefined, partsWords: undefined }; Ch.kvSet('travel:last', last);
+  await T.refreshTravelAdvice({ maxAgeSec: 0, lastSuccessAt: Date.now() - 2 * 86400_000, gapMs: 2 * 86400_000 - 3600_000 });
+  const low = Ch.recentChanges({ kinds: ['travel'], limit: 500 }).find((c: any) => c.key.startsWith(`travel:US:${calm.iso3}:`) && /lowered/.test(c.title));
+  ok(T.importanceOf(calm.advice.US) === 5 && low && /Found after the terminal was not running/.test(low.detail) && low.importance === 5, 'a lowering to normal precautions found late keeps importance 5 (never below the default alert threshold)', { iso3: calm.iso3, low: low && [low.title, low.importance] }); }
+// The job: hourly, with the newest of each government's own dates; a change it records is "last new information".
+{ const last = Ch.kvGet('travel:last', {}); const calm = calmOnes.filter((v: any) => last.US?.[v.iso3])[1];
+  last.US[calm.iso3] = { ...last.US[calm.iso3], code: 'x-before-2', words: 'Level 2: Exercise Increased Caution', tier: 2, parts: false, partsTier: undefined, partsWords: undefined }; Ch.kvSet('travel:last', last); }
 SC._test.reset(); const T0 = Date.now(); SC._test.pin(T0); SC._test.only(['travel-advice']); T.startTravelAdvice(); SC.startScheduler();
 await SC._test.tick(T0 + 5_000); await SC._test.idle();
 const js = SC.jobStatus('travel-advice');
 ok(js.everyMs === 3600_000 && js.state === 'ok' && js.newest && /latest updates: /.test(js.detail) && js.expectNewestDays === 14, 'the job runs every hour by itself, and its newest date is the oldest of the governments’ own latest updates', { state: js.state, newest: js.newest, detail: js.detail });
+ok(js.lastNewAt && /; 1 change recorded/.test(js.detail), 'a run that records a change says so, and the Data page shows it as the last new information', { lastNewAt: js.lastNewAt, detail: js.detail });
 SC._test.reset();
 process.env.TRAVEL_ADVICE_GERMANY = '1';
 }

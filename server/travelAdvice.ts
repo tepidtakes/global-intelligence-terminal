@@ -576,10 +576,12 @@ function applyLoad(gov: Gov, l: Load, last: Partial<Record<Gov, Record<string, S
     newest: [...p.advice.values()].map((a) => a.updated).filter(Boolean).sort().at(-1) };
 }
 
-let running: Promise<void> | null = null;
+/** What a run found: changes recorded in the feed, and changes of advice seen (recorded or not). */
+interface TravelRun { recorded: number; observed: number }
+let running: Promise<TravelRun> | null = null;
 /** One run: read every government (the UK only for countries that changed), record changes, tell open
  *  pages. With the job's context, Canada and the UK index are asked again every run (conditionally). */
-export function refreshTravelAdvice(ctx?: Partial<Pick<JobContext, 'maxAgeSec' | 'lastSuccessAt' | 'gapMs'>>): Promise<void> {
+export function refreshTravelAdvice(ctx?: Partial<Pick<JobContext, 'maxAgeSec' | 'lastSuccessAt' | 'gapMs'>>): Promise<TravelRun> {
   if (running) return running;
   running = (async () => {
     const last = kvGet<Partial<Record<Gov, Record<string, Snap>>>>(LAST, {});
@@ -601,7 +603,10 @@ export function refreshTravelAdvice(ctx?: Partial<Pick<JobContext, 'maxAgeSec' |
     const lateSince = ctx?.lastSuccessAt && (ctx.gapMs ?? 0) >= 6 * 3600_000 ? ctx.lastSuccessAt : undefined;
     // The government's own date for each change (a date alone for the US and Canada's day).
     const dated = new Map(out.observed.map((o) => [o.key, Date.parse(o.at || o.seenAt)]));
-    const found = lateSince === undefined ? out.changes : out.changes.map((c) => ((dated.get(c.key) ?? Date.now()) < Date.now() - 2 * 3600_000 ? lateChange(c, lateSince) : c));
+    // Found late, a change is one point less important, but never below 5 (see importanceOf): an alert rule
+    // at the default threshold still hears it, a lowering to normal precautions included.
+    const late = (c: Change) => { const l = lateChange(c, lateSince!); return { ...l, importance: Math.max(5, l.importance) }; };
+    const found = lateSince === undefined ? out.changes : out.changes.map((c) => ((dated.get(c.key) ?? Date.now()) < Date.now() - 2 * 3600_000 ? late(c) : c));
     const r = emitNew('travel', found, undefined, { minBaseline: 0 }); // the changes found this run (often none): the module keeps its own baseline
     if (out.observed.length) {
       const hist = kvGet<ObservedChange[]>(HISTORY, []);
@@ -611,6 +616,7 @@ export function refreshTravelAdvice(ctx?: Partial<Pick<JobContext, 'maxAgeSec' |
     }
     builtAt = new Date().toISOString();
     publishRun('travel', out.observed.length > 0 || first || !!r.recorded);
+    return { recorded: r.recorded, observed: out.observed.length };
   })().finally(() => { running = null; });
   return running;
 }
@@ -779,7 +785,7 @@ export function startTravelAdvice() {
     id: 'travel-advice', label: 'Travel advice (US, Canada, UK, Germany)', group: 'world', everyMs: REFRESH_MS, firstDelayMs: 5000, sourceIds: GOV_IDS.map((g) => GOVS[g].sourceId),
     rhythm: 'each government updates its advice any day (Canada and the UK checked hourly, the US every two hours)', expectNewestDays: 14,
     run: async (ctx) => {
-      await refreshTravelAdvice(ctx);
+      const r = await refreshTravelAdvice(ctx);
       const govs = govStatus().filter((g) => g.enabled);
       if (govs.every((g) => !g.ok)) throw new Error(`no government could be read: ${govs.map((g) => `${g.short} ${g.error || 'not read'}`).join('; ')}`.slice(0, 300));
       const fetched = govs.map((g) => g.fetchedAt).filter(Boolean).sort() as string[];
@@ -787,8 +793,10 @@ export function startTravelAdvice() {
       const dated = govs.filter((g) => g.newest).sort((a, b) => a.newest!.localeCompare(b.newest!));
       return {
         detail: govs.map((g) => `${g.short} ${g.ok ? `${g.count} countries${g.stale ? ' (older copy)' : ''}${g.unmatched?.length ? `, ${g.unmatched.length} not matched (${g.unmatched.slice(0, 3).join(', ')})` : ''}${g.notRead?.length ? `, ${g.notRead.length} not read (${g.notRead.slice(0, 2).map((x) => `${x.name}: ${x.why.replace(/^not read: /, '')}`).join('; ')})` : ''}${g.failed?.length ? `, ${g.failed.length} UK page${g.failed.length === 1 ? '' : 's'} not read` : ''}` : `failed${g.error ? ` (${g.error.slice(0, 60)})` : ''}`}`).join(' · ')
-          + (dated.length ? `; latest updates: ${dated.map((g) => `${g.short} ${g.newest!.slice(0, 10)}`).join(', ')}` : ''),
-        fresh: allFresh(govStatus()), fetchedAt: fetched[0], newest: dated[0]?.newest,
+          + (dated.length ? `; latest updates: ${dated.map((g) => `${g.short} ${g.newest!.slice(0, 10)}`).join(', ')}` : '')
+          + (r.recorded ? `; ${r.recorded} change${r.recorded === 1 ? '' : 's'} recorded` : ''),
+        // A change of advice seen is new information (the Data page's "last new information"), recorded or not.
+        fresh: allFresh(govStatus()), fetchedAt: fetched[0], newest: dated[0]?.newest, recorded: r.recorded, changed: r.recorded > 0 || r.observed > 0,
       };
     },
   });
