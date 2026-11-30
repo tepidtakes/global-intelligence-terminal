@@ -230,6 +230,21 @@ its premise, and the order in which they are being closed, is in
   Hover a dot for what it is; click it for the time, depth, impact alert and a link to the
   USGS event page. The legend counts each band and lists the strongest, which keyboard users
   can open.
+- **Central banks** (`CBANK`, page `/cbank`; `GBR CBANK` opens one country's bank): every central
+  bank the BIS tracks (about 40, the euro area as one), with its policy rate and the day it was
+  read, its last move (the day it took effect, its size in basis points and the months since), and
+  whether it is hiking, holding or cutting: the net change over the six months to its latest
+  reading, a rule the page states. Its real policy rate is the rate minus the latest year-on-year
+  inflation (IMF, cross-checked with the BIS): the terminal's own calculation, backward-looking,
+  with both dates. Its next meeting comes from the calendar, or the page says it is not there.
+  For the Fed, the Bank of England and the Bank of Japan (the ECB when its market passes 25,000
+  contracts), traders' bets on the next decision from Kalshi, each outcome in the market's own
+  words, with volume and the time read: traders' bets, not a forecast. Two map layers, **Rate
+  cycle** and **Real policy rate**; a central bank's own profile shows its rate, cycle and next
+  meeting. Inflation targets are left out: no current official list can be read openly. It keeps
+  itself current: every 3 hours it asks the BIS for a new release and records each new move as an
+  alert dated by the day it took effect, catching up after time off; the page says when it last
+  checked and when it checks next.
 - **Shipping lanes and ports** (`LANE`, `/shipping`): how many ships pass each of the 28 sea
   chokepoints IMF PortWatch tracks (Suez, Panama, Hormuz, Bab el-Mandeb, Malacca, the Bosporus,
   Gibraltar, the Taiwan Strait, the Cape of Good Hope…): ships a day over the last 7 days against

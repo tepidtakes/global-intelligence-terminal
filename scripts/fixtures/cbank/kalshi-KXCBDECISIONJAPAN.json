@@ -1,0 +1,85 @@
+{
+ "events": [
+  {
+   "event_ticker": "KXCBDECISIONJAPAN-26DEC17",
+   "series_ticker": "KXCBDECISIONJAPAN",
+   "title": "Bank of Japan rate decision in December",
+   "sub_title": "Dec 17, 2026 meeting",
+   "category": "Economics",
+   "mutually_exclusive": true,
+   "markets": [
+    {
+     "ticker": "KXCBDECISIONJAPAN-26DEC17-C25P",
+     "status": "active",
+     "yes_sub_title": "Cut more than 25bps",
+     "no_sub_title": "Cut more than 25bps",
+     "title": "Will the Bank of Japan Cut more than 25bps at the December 2026 Monetary Policy Meeting?",
+     "yes_bid_dollars": "0.0000",
+     "yes_ask_dollars": "0.0100",
+     "last_price_dollars": "0.0200",
+     "volume_fp": "255.13",
+     "close_time": "2026-12-18T03:29:00Z",
+     "expected_expiration_time": "2026-12-18T03:30:00Z",
+     "rules_primary": "If the Bank of Japan takes the action of Cut more than 25bps at December 2026 Monetary Policy Meeting, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXCBDECISIONJAPAN-26DEC17-C25",
+     "status": "active",
+     "yes_sub_title": "Cut 25bps",
+     "no_sub_title": "Cut 25bps",
+     "title": "Will the Bank of Japan Cut 25bps at the December 2026 Monetary Policy Meeting?",
+     "yes_bid_dollars": "0.0000",
+     "yes_ask_dollars": "0.0100",
+     "last_price_dollars": "0.0200",
+     "volume_fp": "345.46",
+     "close_time": "2026-12-18T03:29:00Z",
+     "expected_expiration_time": "2026-12-18T03:30:00Z",
+     "rules_primary": "If the Bank of Japan takes the action of Cut 25bps at December 2026 Monetary Policy Meeting, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXCBDECISIONJAPAN-26DEC17-HOLD",
+     "status": "active",
+     "yes_sub_title": "Maintain current rate",
+     "no_sub_title": "Maintain current rate",
+     "title": "Will the Bank of Japan Maintain current rate at the December 2026 Monetary Policy Meeting?",
+     "yes_bid_dollars": "0.1600",
+     "yes_ask_dollars": "0.1800",
+     "last_price_dollars": "0.1700",
+     "volume_fp": "39212.04",
+     "close_time": "2026-12-18T03:29:00Z",
+     "expected_expiration_time": "2026-12-18T03:30:00Z",
+     "rules_primary": "If the Bank of Japan takes the action of Maintain current rate at December 2026 Monetary Policy Meeting, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXCBDECISIONJAPAN-26DEC17-H25",
+     "status": "active",
+     "yes_sub_title": "Hike 25bps",
+     "no_sub_title": "Hike 25bps",
+     "title": "Will the Bank of Japan Hike 25bps at the December 2026 Monetary Policy Meeting?",
+     "yes_bid_dollars": "0.8100",
+     "yes_ask_dollars": "0.8200",
+     "last_price_dollars": "0.8100",
+     "volume_fp": "29076.46",
+     "close_time": "2026-12-18T03:29:00Z",
+     "expected_expiration_time": "2026-12-18T03:30:00Z",
+     "rules_primary": "If the Bank of Japan takes the action of Hike 25bps at December 2026 Monetary Policy Meeting, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXCBDECISIONJAPAN-26DEC17-H25P",
+     "status": "active",
+     "yes_sub_title": "Hike more than 25bps",
+     "no_sub_title": "Hike more than 25bps",
+     "title": "Will the Bank of Japan Hike more than 25bps at the December 2026 Monetary Policy Meeting?",
+     "yes_bid_dollars": "0.0000",
+     "yes_ask_dollars": "0.0100",
+     "last_price_dollars": "0.0200",
+     "volume_fp": "3042.48",
+     "close_time": "2026-12-18T03:29:00Z",
+     "expected_expiration_time": "2026-12-18T03:30:00Z",
+     "rules_primary": "If the Bank of Japan takes the action of Hike more than 25bps at December 2026 Monetary Policy Meeting, then the market resolves to Yes."
+    }
+   ]
+  }
+ ],
+ "cursor": ""
+}

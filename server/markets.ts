@@ -2,6 +2,8 @@
 // anything a provider does not report is left out (never filled with 0 or a guess).
 //   FX & commodity futures ... Yahoo Finance spark endpoint (delayed)
 //   Policy rates ............. BIS central bank policy rates (official)
+//   Policy-rate moves ........ BIS daily policy rates: the day each change took effect (official)
+//   Inflation, year on year .. IMF CPI dataset (SDMX); BIS long consumer-price series (official)
 //   Yield curves ............. US Treasury, Bank of Canada, Japan MOF, Bank of England, ECB
 //   10-year yields ........... one resolver for map, Markets page and profiles: daily official
 //                              closes (US Treasury, Bank of Canada, Japan MOF, Bank of England par
@@ -10,7 +12,9 @@
 //                              Economic Projections (via FRED); fed funds futures (CBOT, delayed)
 //   Analyst consensus ........ Yahoo Finance quoteSummary (broker estimates, delayed)
 import { netFetch } from './net.js';
-import { cached, fetchJson, fetchText } from './cache.js';
+import { cached, fetchJson, fetchText, nameProvider, type Cached } from './cache.js';
+import { USER_AGENT } from './config.js';
+import { kvGet, kvSet } from './changes.js';
 import { entities, getEntity } from './graph.js';
 import { usTreasuryCurve, minorUnitFactor } from './providers.js';
 import { gdpRanking } from './web/weights.js';
@@ -179,24 +183,112 @@ export async function commodityBoard() {
 export const EURO_AREA = ['AUT', 'BEL', 'BGR', 'HRV', 'CYP', 'EST', 'FIN', 'FRA', 'DEU', 'GRC', 'IRL', 'ITA', 'LVA', 'LTU', 'LUX', 'MLT', 'NLD', 'PRT', 'SVK', 'SVN', 'ESP'];
 const iso2to3 = () => { const m: Record<string, string> = {}; for (const e of entities.values()) if (e.type === 'country' && e.iso2) m[e.iso2] = e.iso3!; return m; };
 
-export async function policyRates() {
-  return cached('bis:policy:latest', 6 * 3600, async () => {
-    const rows = parseCsv(await fetchText('https://stats.bis.org/api/v1/data/WS_CBPOL/D./all?lastNObservations=1&format=csv', {}, 30000));
+/** One bank's latest reading as policyRates gives it; `basis` says what the rate is, in the BIS's words. */
+export interface PolicyRate { value: number; date: string; bank: string; area: string; stale: boolean; basis?: string; }
+/** What a BIS policy-rate series measures now, from the first clause of its compilation note
+ *  ("From 2 Aug 1990 onwards: cash rate target; from 23 Jan…" → "Cash rate target"). */
+export function rateBasis(compilation?: string) {
+  let s = String(compilation || '').replace(/\s+/g, ' ').trim();
+  const m = /^From [^:]*?onwards:?\s*(.*)$/i.exec(s) || /^From \d{1,2} \w+ \d{4}:\s*(.*)$/i.exec(s);
+  if (m) s = m[1];
+  s = s.split(/;|: from | from \d{1,2} \w+ \d{4}|\. /i)[0].replace(/\.$/, '').trim();
+  return s ? s[0].toUpperCase() + s.slice(1) : undefined;
+}
+
+/** How old a copy a read accepts: the loader's own lifetime, or less when a background job asks for a
+ *  copy younger than its round (`maxAgeSec`), so that every round reads what is due. */
+const lifetime = (ttlSec: number, maxAgeSec?: number) => Math.max(60, Math.min(ttlSec, maxAgeSec ?? ttlSec));
+/** A read whose window moves with the calendar (from 1 January three years back; the last 13 months),
+ *  under one cache key: the copy says which window it holds. When the window has moved, the new one is
+ *  downloaded at once; if that fails, the copy for the old window stays in use, labelled stale with its
+ *  retrieval time, instead of nothing (a window in the key would leave no copy to fall back on). A read
+ *  that accepts no age remembers no failure, so the new window is tried at most once a minute. */
+const windowTried = new Map<string, number>();
+/** The last failed download of each of these loaders (by cache key) until one succeeds: why a copy in
+ *  use is older than it should be, and since when. A background job that read a copy and then failed to
+ *  refresh it can say so, even while the copy is young enough for a page to accept. */
+const failures = new Map<string, { at: string; error: string }>();
+export const lastFailure = (key: string) => failures.get(key);
+/** The cache keys of the policy-rate and inflation loaders, for lastFailure. */
+export const RATE_KEYS = { latest: 'bis:policy:latest', daily: 'bis:policy:daily', imf: 'imf-cpi:yoy', bisCpi: 'bis-cpi:yoy' } as const;
+const noting = <T>(key: string, fetcher: () => Promise<T>) => async () => {
+  try { const v = await fetcher(); failures.delete(key); kvSet(`downloaded:${key}`, new Date().toISOString()); return v; }
+  catch (e: any) { failures.set(key, { at: new Date().toISOString(), error: String(e?.message || e).slice(0, 200) }); throw e; }
+};
+/** How a loader is read: `grace` and `maxAgeSec` as for cached(); `conditional` for a background job,
+ *  which then downloads only after the provider has released new figures (see onRelease). */
+export type LoadOpts = { grace?: number; maxAgeSec?: number; conditional?: boolean };
+/** Whether an SDMX provider has released anything in a query since a time, by its own `updatedAfter`
+ *  parameter, asking for series keys only: the BIS answers 404 “No data” when nothing was released
+ *  after it (about 450 bytes) and re-releases a dataflow whole (about weekly for policy rates); the
+ *  IMF answers with an empty body. A few hundred bytes instead of the download. */
+export async function sdmxReleasedSince(url: string, sinceIso: string, headers: Record<string, string> = {}): Promise<boolean> {
+  const res = await netFetch(`${url}${url.includes('?') ? '&' : '?'}updatedAfter=${encodeURIComponent(sinceIso)}&detail=serieskeysonly`, { headers: { 'User-Agent': USER_AGENT, ...headers }, timeoutMs: 30_000 });
+  const text = await res.text();
+  if (res.status === 404 && /no ?data/i.test(text)) return false;
+  if (!res.ok) throw new Error(`${res.status} from ${new URL(url).host} for a release check`);
+  return text.split('\n').filter((l) => l.trim()).length > 1;
+}
+/** A background read that downloads only after a release. The copy is read as pages read it (within
+ *  its own lifetime, nothing is downloaded); when it is older than the job's round, `released` decides:
+ *  nothing new since the copy was read gives the same figures under the time they were checked
+ *  (nothing is published to pages), as a 304 would; a release, or a check that fails, downloads now.
+ *  The check asks from an hour before the copy's time, so a release the provider stamps a little
+ *  after our clock read it is not missed, and a full download is made at least once a week whatever
+ *  the checks say (kv downloaded:<key>, written by each download). */
+export const RELEASE_CHECK = { marginMs: 3600_000, fullEveryMs: 7 * 86400_000 };
+async function onRelease<T>(key: string, opts: LoadOpts, read: (o: LoadOpts) => Promise<Cached<T>>, released: (since: string) => Promise<boolean>): Promise<Cached<T> & { unchanged?: boolean }> {
+  const held = await read({ grace: opts.grace });
+  if (held.stale || opts.maxAgeSec == null || Date.now() - Date.parse(held.fetchedAt) <= opts.maxAgeSec * 1000) return held;
+  const downloaded = kvGet<string | null>(`downloaded:${key}`, null);
+  let fresh = true;
+  if (downloaded && Date.now() - Date.parse(downloaded) < RELEASE_CHECK.fullEveryMs) {
+    try { fresh = await released(new Date(Date.parse(held.fetchedAt) - RELEASE_CHECK.marginMs).toISOString()); } catch { /* the check failed: download as due */ }
+  }
+  if (fresh) return read({ grace: 0, maxAgeSec: opts.maxAgeSec });
+  return { ...(await cached(key, 0, async () => held.data, { grace: 0 })), unchanged: true };
+}
+const BIS_DATA = 'https://stats.bis.org/api/v1/data';
+async function windowed<T extends { start: string }>(key: string, start: string, ttlSec: number, load: () => Promise<T>, grace?: number) {
+  const fetcher = noting(key, load);
+  const r = await cached(key, ttlSec, fetcher, { grace });
+  if (r.data?.start === start) return r;
+  if (Date.now() - (windowTried.get(key) ?? -Infinity) < 60_000) return { ...r, stale: true };
+  windowTried.set(key, Date.now());
+  return cached(key, 0, fetcher, { grace: 0 });
+}
+/** A whole answer of the latest readings holds about 50 series (39 banks still reported on 30 Nov 2026,
+ *  with the euro members' old ones); fewer than this is a cut-off answer, and the last good copy stays.
+ *  The checks lower it for their trimmed copy. */
+export const BIS_LATEST_LIMITS = { minAreas: 30 };
+export async function policyRates(opts: LoadOpts = {}): Promise<Cached<Record<string, PolicyRate>> & { unchanged?: boolean }> {
+  if (opts.conditional) return onRelease(RATE_KEYS.latest, opts, policyRates, (since) => sdmxReleasedSince(`${BIS_DATA}/WS_CBPOL/D./all?format=csv`, since));
+  return cached(RATE_KEYS.latest, lifetime(6 * 3600, opts.maxAgeSec), noting(RATE_KEYS.latest, async () => {
+    // The last ten days of each series: a day without a value (a weekend or holiday for some banks)
+    // is NaN, so the newest day that has one is the rate (one day alone dropped such banks).
+    const rows = parseCsv(await fetchText('https://stats.bis.org/api/v1/data/WS_CBPOL/D./all?lastNObservations=10&format=csv', {}, 30000));
     const h = rows[0]; const col = (n: string) => h.indexOf(n);
     const map = iso2to3();
     const out: Record<string, { value: number; date: string; bank: string; area: string; stale: boolean }> = {};
     const staleBefore = daysAgo(120);
+    const newest = new Map<string, string>(); // area → the day of the value kept
     for (const r of rows.slice(1)) {
       const area = r[col('REF_AREA')]; const v = parseFloat(r[col('OBS_VALUE')]);
       if (!Number.isFinite(v)) continue;
       // A bank that stopped reporting keeps its last value forever; flag it rather than show it as current.
       const date = r[col('TIME_PERIOD')];
+      if ((newest.get(area) || '') >= date) continue;
+      newest.set(area, date);
+      // A euro member's own series ended when it joined the euro: the ECB's rate is its rate.
+      if (area !== 'XM' && EURO_AREA.includes(map[area])) continue;
       const rec = { value: v, date, bank: r[col('SOURCE_REF')], area, stale: date < staleBefore };
+      Object.assign(rec, { basis: rateBasis(r[col('COMPILATION')]) }); // what the rate is, in the BIS's words (PolicyRate.basis)
       if (area === 'XM') for (const iso of EURO_AREA) out[iso] = rec;
       else if (map[area]) out[map[area]] = rec;
     }
+    if (newest.size < BIS_LATEST_LIMITS.minAreas) throw new Error(`The BIS answer held policy rates for ${newest.size} areas: too few to be the whole set (about 40), so it is not used`);
     return out;
-  });
+  }), { grace: opts.grace });
 }
 
 export async function policyRateHistory(iso3: string) {
@@ -211,6 +303,154 @@ export async function policyRateHistory(iso3: string) {
     return { area, bank: rows[1][h.indexOf('SOURCE_REF')], points: pts };
   });
 }
+
+// ───────────────────────── Policy-rate moves, day by day (BIS) ─────────────────────────
+// The daily series give the day each new rate took effect. The BIS dates a change on the day it
+// applies, which can be the day after the decision (the Fed) or the following week (the ECB). Each
+// series is kept as its first and last values and the days its value changed, not day by day.
+export interface RateObs { t: string; v: number; }
+/** A change of rate: the new value from day `t`, the old one (`from`) and the last day the old one
+ *  was reported (`prevT`; long before `t` means the BIS has no values in between). */
+export interface RateStep extends RateObs { from: number; prevT: string; }
+export interface RateGap { from: string; to: string; days: number; }
+export interface DailyRates { first: RateObs; last: RateObs; steps: RateStep[]; gaps: RateGap[]; days: number; }
+/** Longer than this without a value is a gap in a series (weekends and most holidays are shorter). */
+export const RATE_GAP_DAYS = 10;
+const isNumber = (s: string | undefined) => !!s && /^-?\d+(\.\d+)?([eE][-+]?\d+)?$/.test(s.trim());
+const dayGap = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400_000);
+/** WS_CBPOL daily SDMX-CSV (detail=dataonly) → each BIS area's first and last values, the days its rate
+ *  changed and the stretches without values. Days without a number (NaN, empty) are skipped; rows
+ *  out of order are put in date order, and a day given twice keeps its last value. */
+export function parseBisDaily(csv: string): Record<string, DailyRates> {
+  const rows = parseCsv(csv); const h = (rows[0] || []).map((x) => x.trim());
+  const ai = h.indexOf('REF_AREA'), ti = h.indexOf('TIME_PERIOD'), vi = h.indexOf('OBS_VALUE');
+  if (ai < 0 || ti < 0 || vi < 0) throw new Error('The BIS answer has no REF_AREA, TIME_PERIOD and OBS_VALUE columns');
+  const by = new Map<string, Map<string, number>>();
+  for (const r of rows.slice(1)) {
+    const area = r[ai]?.trim(), t = r[ti]?.trim() || '';
+    if (!area || !/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(t) || !isNumber(r[vi])) continue;
+    (by.get(area) || by.set(area, new Map()).get(area)!).set(t, Number(r[vi]));
+  }
+  const out: Record<string, DailyRates> = {};
+  for (const [area, days] of by) {
+    const pts = [...days].sort((a, b) => a[0].localeCompare(b[0]));
+    const steps: RateStep[] = []; const gaps: RateGap[] = [];
+    for (let i = 1; i < pts.length; i++) {
+      const [t, v] = pts[i], [pt, pv] = pts[i - 1];
+      const d = dayGap(pt, t);
+      if (d > RATE_GAP_DAYS) gaps.push({ from: pt, to: t, days: d });
+      if (v !== pv) steps.push({ t, v, from: pv, prevT: pt });
+    }
+    out[area] = { first: { t: pts[0][0], v: pts[0][1] }, last: { t: pts.at(-1)![0], v: pts.at(-1)![1] }, steps, gaps, days: pts.length };
+  }
+  return out;
+}
+/** A whole answer holds about 40 series (39 on 30 Nov 2026; a series the BIS stops stays in it for the
+ *  three years read); fewer than this is a cut-off answer, and the last good copy stays, so a partial
+ *  answer never becomes the job's starting point. The checks lower it for their trimmed copy. */
+export const BIS_DAILY_LIMITS = { minAreas: 30 };
+/** Every BIS policy-rate series day by day from 1 January three years back (the start moves once a
+ *  year, worked out at each read), as first and last values and changes. */
+export async function policyRateDaily(opts: LoadOpts = {}): Promise<Cached<{ start: string; series: Record<string, DailyRates> }> & { unchanged?: boolean }> {
+  if (opts.conditional) return onRelease(RATE_KEYS.daily, opts, policyRateDaily, (since) => sdmxReleasedSince(`${BIS_DATA}/WS_CBPOL/D./all?format=csv`, since));
+  const start = `${new Date().getUTCFullYear() - 3}-01-01`;
+  return windowed(RATE_KEYS.daily, start, lifetime(6 * 3600, opts.maxAgeSec), async () => {
+    const series = parseBisDaily(await fetchText(`https://stats.bis.org/api/v1/data/WS_CBPOL/D./all?startPeriod=${start}&format=csv&detail=dataonly`, {}, 60000));
+    const n = Object.keys(series).length;
+    if (n < BIS_DAILY_LIMITS.minAreas) throw new Error(`The BIS answer held ${n} policy-rate series: too few to be the whole set (about 40), so it is not used`);
+    return { start, series };
+  }, opts.grace);
+}
+
+// ───────────────────────── Consumer prices, year on year (IMF, BIS) ─────────────────────────
+// Inflation for real policy rates and for peer tables. The IMF's CPI dataset (the IFS successor on
+// api.imf.org, keyless SDMX) covers the most economies; the BIS's long consumer-price series is the
+// cross-check. Periods are '2026-10' for a month and '2026-Q3' for a quarter.
+export interface InflationPoint { period: string; value: number; }
+export interface InflationSeries { index: 'CPI' | 'HICP'; frequency: 'monthly' | 'quarterly'; points: InflationPoint[]; latest: InflationPoint; }
+/** The month a period ends with: '2026-10' → '2026-10', '2026-Q3' → '2026-09'. */
+export const periodEnd = (p: string) => { const q = /^(\d{4})-Q([1-4])$/.exec(p); return q ? `${q[1]}-${String(Number(q[2]) * 3).padStart(2, '0')}` : p; };
+/** IMF codes that differ from the terminal's: Kosovo, West Bank and Gaza, and the euro area (kept as EA). */
+const IMF_SDMX_CODES: Record<string, string> = { KOS: 'UNK', UVK: 'UNK', WBG: 'PSE', G163: 'EA' };
+/** All items, year-on-year change of the period average: the national CPI and the HICP, monthly and quarterly. */
+export const IMF_CPI_KEY = '.CPI+HICP._T.YOY_PCH_PA_PT.M+Q';
+/** The IMF CPI dataset's SDMX-CSV → one series per economy: the national CPI each month where it is
+ *  published, else the HICP each month, else the quarterly CPI (New Zealand publishes quarterly), taking
+ *  whichever reaches the latest period, national and monthly first on a tie. Regional aggregates are
+ *  left out except the euro area (EA); rows without a period or a number are skipped. */
+export function parseImfCpi(csv: string): Record<string, InflationSeries> {
+  const rows = parseCsv(csv); const h = (rows[0] || []).map((x) => x.trim());
+  const ci = h.indexOf('COUNTRY'), ii = h.indexOf('INDEX_TYPE'), fi = h.indexOf('FREQUENCY'), ti = h.indexOf('TIME_PERIOD'), vi = h.indexOf('OBS_VALUE');
+  if ([ci, ii, fi, ti, vi].some((i) => i < 0)) throw new Error('The IMF answer has no COUNTRY, INDEX_TYPE, FREQUENCY, TIME_PERIOD and OBS_VALUE columns');
+  const by = new Map<string, Map<string, Map<string, number>>>(); // economy → "CPI|M" → period → value
+  for (const r of rows.slice(1)) {
+    const raw = r[ci]?.trim() || ''; const code = IMF_SDMX_CODES[raw] || raw;
+    if (!/^[A-Z]{3}$/.test(code) && code !== 'EA') continue;
+    const index = r[ii]?.trim(), freq = r[fi]?.trim(), t = r[ti]?.trim() || '';
+    if ((index !== 'CPI' && index !== 'HICP') || (freq !== 'M' && freq !== 'Q') || !isNumber(r[vi])) continue;
+    const m = /^(\d{4})-M(0[1-9]|1[0-2])$/.exec(t);
+    const period = freq === 'M' ? (m ? `${m[1]}-${m[2]}` : undefined) : /^\d{4}-Q[1-4]$/.test(t) ? t : undefined;
+    if (!period) continue;
+    const per = by.get(code) || by.set(code, new Map()).get(code)!; const k = `${index}|${freq}`;
+    (per.get(k) || per.set(k, new Map()).get(k)!).set(period, Number(r[vi]));
+  }
+  const out: Record<string, InflationSeries> = {};
+  for (const [code, per] of by) {
+    let best: InflationSeries | undefined;
+    for (const k of ['CPI|M', 'HICP|M', 'CPI|Q', 'HICP|Q']) {
+      const vals = per.get(k); if (!vals?.size) continue;
+      const points = [...vals].map(([period, value]) => ({ period, value })).sort((a, b) => a.period.localeCompare(b.period));
+      const s: InflationSeries = { index: k.startsWith('CPI') ? 'CPI' : 'HICP', frequency: k.endsWith('M') ? 'monthly' : 'quarterly', points, latest: points.at(-1)! };
+      if (!best || periodEnd(s.latest.period) > periodEnd(best.latest.period)) best = s;
+    }
+    if (best) out[code] = best;
+  }
+  return out;
+}
+/** A whole answer covers about 170 economies; fewer than this is not used. The checks lower it. */
+export const IMF_CPI_LIMITS = { minEconomies: 80 };
+/** Year-on-year inflation for every economy the IMF's CPI dataset covers, the last 13 months (the
+ *  start is the first of the month 13 months back, worked out at each read). */
+export async function imfCpi(opts: LoadOpts = {}): Promise<Cached<{ start: string; series: Record<string, InflationSeries> }> & { unchanged?: boolean }> {
+  if (opts.conditional) return onRelease(RATE_KEYS.imf, opts, imfCpi, (since) => sdmxReleasedSince(`https://api.imf.org/external/sdmx/2.1/data/IMF.STA,CPI,5.0.0/${IMF_CPI_KEY}?startPeriod=${monthsAgo(13).slice(0, 7)}`, since, { Accept: 'application/vnd.sdmx.data+csv;version=1.0.0' }));
+  const start = monthsAgo(13).slice(0, 7);
+  return windowed(RATE_KEYS.imf, start, lifetime(24 * 3600, opts.maxAgeSec), async () => {
+    const series = parseImfCpi(await fetchText(`https://api.imf.org/external/sdmx/2.1/data/IMF.STA,CPI,5.0.0/${IMF_CPI_KEY}?startPeriod=${start}&detail=dataonly`, { Accept: 'application/vnd.sdmx.data+csv;version=1.0.0' }, 60000));
+    const n = Object.keys(series).length;
+    if (n < IMF_CPI_LIMITS.minEconomies) throw new Error(`The IMF answer held inflation for ${n} economies: too few to be the whole dataset (about 170), so it is not used`);
+    return { start, series };
+  }, opts.grace);
+}
+/** BIS WS_LONG_CPI SDMX-CSV, year-on-year change (unit 771), monthly → per BIS area (ISO2; XM = euro area). */
+export function parseBisCpi(csv: string): Record<string, InflationPoint[]> {
+  const rows = parseCsv(csv); const h = (rows[0] || []).map((x) => x.trim());
+  const ai = h.indexOf('REF_AREA'), ui = h.indexOf('UNIT_MEASURE'), ti = h.indexOf('TIME_PERIOD'), vi = h.indexOf('OBS_VALUE');
+  if (ai < 0 || ti < 0 || vi < 0) throw new Error('The BIS answer has no REF_AREA, TIME_PERIOD and OBS_VALUE columns');
+  const by = new Map<string, Map<string, number>>();
+  for (const r of rows.slice(1)) {
+    const area = r[ai]?.trim(), t = r[ti]?.trim() || '';
+    if (!area || (ui >= 0 && r[ui]?.trim() !== '771') || !/^\d{4}-(0[1-9]|1[0-2])$/.test(t) || !isNumber(r[vi])) continue;
+    (by.get(area) || by.set(area, new Map()).get(area)!).set(t, Number(r[vi]));
+  }
+  return Object.fromEntries([...by].map(([area, m]) => [area, [...m].map(([period, value]) => ({ period, value })).sort((a, b) => a.period.localeCompare(b.period))]));
+}
+/** A whole answer covers about 60 areas; fewer than this is not used. The checks lower it. */
+export const BIS_CPI_LIMITS = { minAreas: 30 };
+/** BIS year-on-year consumer-price inflation, monthly, the last 13 months, keyed by ISO3 (EA = euro area). */
+export async function bisCpi(opts: LoadOpts = {}): Promise<Cached<{ start: string; series: Record<string, InflationPoint[]> }> & { unchanged?: boolean }> {
+  if (opts.conditional) return onRelease(RATE_KEYS.bisCpi, opts, bisCpi, (since) => sdmxReleasedSince(`${BIS_DATA}/WS_LONG_CPI/M..771/all?format=csv`, since));
+  const start = monthsAgo(13).slice(0, 7);
+  return windowed(RATE_KEYS.bisCpi, start, lifetime(24 * 3600, opts.maxAgeSec), async () => {
+    const byArea = parseBisCpi(await fetchText(`https://stats.bis.org/api/v1/data/WS_LONG_CPI/M..771/all?startPeriod=${start}&format=csv&detail=dataonly`, {}, 30000));
+    const map = iso2to3(); const series: Record<string, InflationPoint[]> = {};
+    for (const [area, pts] of Object.entries(byArea)) { const k = area === 'XM' ? 'EA' : map[area]; if (k && pts.length) series[k] = pts; }
+    const n = Object.keys(series).length;
+    if (n < BIS_CPI_LIMITS.minAreas) throw new Error(`The BIS answer held consumer prices for ${n} areas: too few to be the whole set (about 60), so it is not used`);
+    return { start, series };
+  }, opts.grace);
+}
+nameProvider('imf-cpi', 'IMF consumer prices (CPI dataset, SDMX)', 'imf-cpi');
+nameProvider('bis-cpi', 'BIS consumer prices (long series)', 'bis-cpi');
 
 // ───────────────────────── 10-year government bond yields (OECD via FRED) ─────────────────────────
 const OECD_10Y = ['AU', 'AT', 'BE', 'CA', 'CL', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR', 'HU', 'IS', 'IE', 'IL', 'IT', 'JP', 'KR', 'LV', 'LT', 'LU', 'MX', 'NL', 'NZ', 'NO', 'PL', 'PT', 'SK', 'SI', 'ES', 'SE', 'CH', 'GB', 'US', 'ZA', 'CR', 'CO', 'TR', 'IN', 'BR', 'CN', 'ID'];

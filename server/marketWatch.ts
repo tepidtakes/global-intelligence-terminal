@@ -2,7 +2,8 @@
 //   • daily price moves of watched companies and commodities (Yahoo, delayed);
 //   • currency moves against the dollar for watched countries;
 //   • daily 10-year yield moves where an official daily close exists (US, Canada, Japan, UK);
-//   • every central-bank policy-rate change reported to the BIS (all ~40 banks, not just watched ones).
+//   • the BIS's latest policy rates, kept for the calendar's decision results (each move itself is a
+//     change recorded by the central-bank job in server/centralBanks.ts, dated by the day it took effect).
 // A move is recorded once per threshold it crosses (e.g. 2 %, 3 %, 5 % …); each rule picks the
 // threshold it asked for, and views show only the largest version of the same move.
 import { getEntity, listByType, geoChain, stub } from './graph.js';
@@ -76,7 +77,11 @@ export async function checkMarkets() {
   return recorded;
 }
 
-/** Every policy-rate change reported to the BIS since the last check (first check = baseline). */
+/** The BIS's latest reading of each area, kept as rates:last and in a short history (rates:hist, which
+ *  the calendar's decision results compare before and after a meeting). Each move becomes a change in
+ *  the central-bank job (recordRateMoves in server/centralBanks.ts), from the BIS daily series, keyed
+ *  rate:<ISO3 or XM>:<the day the new rate applies>:<rate>: so every move is announced once, with its
+ *  own day, including two made while the terminal was off. */
 export async function checkPolicyRates() {
   let r; try { r = await policyRates(); } catch { tally.ratesFailed = true; return 0; }
   const prev = kvGet<Record<string, { value: number; date: string }> | null>('rates:last', null);
@@ -89,16 +94,6 @@ export async function checkPolicyRates() {
     // Keep a short history of rates per area (calendar results compare before and after a meeting).
     const hk = `rates:hist:${area}`; const hist = kvGet<{ date: string; value: number }[]>(hk, []);
     if (!hist.length || hist[hist.length - 1].value !== v.value) kvSet(hk, [...hist, { date: v.date, value: v.value }].slice(-40));
-    const p = prev?.[area];
-    if (!prev || !p || p.value === v.value || v.date <= p.date) continue;
-    const bp = Math.round((v.value - p.value) * 100);
-    const entityIds = area === 'XM' ? ['igo:eu', ...EURO_AREA.map((x) => `country:${x}`)] : [`country:${iso}`];
-    const big = ['USA', 'XM', 'GBR', 'JPN', 'CHN'].includes(area);
-    if (recordChange({
-      key: `rate:${area}:${v.date}:${v.value}`, kind: 'rate', entityIds,
-      title: `${v.bank} ${bp > 0 ? 'raised' : 'cut'} its policy rate by ${Math.abs(bp)} bp to ${v.value.toFixed(2)}%`, detail: `Previous ${p.value.toFixed(2)}% (as of ${p.date}). Bank for International Settlements policy-rate data.`,
-      sourceId: 'bis-policy', quality: 'official', importance: big ? 9 : 7, at: `${v.date}T12:00:00Z`,
-    })) recorded++;
   }
   kvSet('rates:last', { ...(prev || {}), ...snap });
   return recorded;

@@ -1,0 +1,85 @@
+{
+ "events": [
+  {
+   "event_ticker": "KXCBDECISIONENGLAND-26DEC17",
+   "series_ticker": "KXCBDECISIONENGLAND",
+   "title": "Bank of England rate decision in December",
+   "sub_title": "Dec 17, 2026 meeting",
+   "category": "Economics",
+   "mutually_exclusive": true,
+   "markets": [
+    {
+     "ticker": "KXCBDECISIONENGLAND-26DEC17-C25P",
+     "status": "active",
+     "yes_sub_title": "Cut more than 25bps",
+     "no_sub_title": "Cut more than 25bps",
+     "title": "Will the Bank of England Cut more than 25bps at the December Monetary Policy Committee meeting?",
+     "yes_bid_dollars": "0.0000",
+     "yes_ask_dollars": "0.0100",
+     "last_price_dollars": "0.0100",
+     "volume_fp": "1290.00",
+     "close_time": "2026-12-17T11:55:00Z",
+     "expected_expiration_time": "2026-12-17T11:56:00Z",
+     "rules_primary": "If the Bank of England takes the action of Cut more than 25bps at December Monetary Policy Committee meeting, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXCBDECISIONENGLAND-26DEC17-C25",
+     "status": "active",
+     "yes_sub_title": "Cut 1-25bps",
+     "no_sub_title": "Cut 1-25bps",
+     "title": "Will the Bank of England Cut 1-25bps at the December Monetary Policy Committee meeting?",
+     "yes_bid_dollars": "0.0000",
+     "yes_ask_dollars": "0.0100",
+     "last_price_dollars": "0.0100",
+     "volume_fp": "3051.71",
+     "close_time": "2026-12-17T11:55:00Z",
+     "expected_expiration_time": "2026-12-17T11:56:00Z",
+     "rules_primary": "If the Bank of England takes the action of Cut 1-25bps at December Monetary Policy Committee meeting, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXCBDECISIONENGLAND-26DEC17-HOLD",
+     "status": "active",
+     "yes_sub_title": "Maintain current rate",
+     "no_sub_title": "Maintain current rate",
+     "title": "Will the Bank of England Maintain current rate at the December Monetary Policy Committee meeting?",
+     "yes_bid_dollars": "0.2100",
+     "yes_ask_dollars": "0.2200",
+     "last_price_dollars": "0.2100",
+     "volume_fp": "16391.79",
+     "close_time": "2026-12-17T11:55:00Z",
+     "expected_expiration_time": "2026-12-17T11:56:00Z",
+     "rules_primary": "If the Bank of England takes the action of Maintain current rate at December Monetary Policy Committee meeting, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXCBDECISIONENGLAND-26DEC17-H25",
+     "status": "active",
+     "yes_sub_title": "Hike 1-25bps",
+     "no_sub_title": "Hike 1-25bps",
+     "title": "Will the Bank of England Hike 1-25bps at the December Monetary Policy Committee meeting?",
+     "yes_bid_dollars": "0.7800",
+     "yes_ask_dollars": "0.8000",
+     "last_price_dollars": "0.8000",
+     "volume_fp": "35609.79",
+     "close_time": "2026-12-17T11:55:00Z",
+     "expected_expiration_time": "2026-12-17T11:56:00Z",
+     "rules_primary": "If the Bank of England takes the action of Hike 1-25bps at December Monetary Policy Committee meeting, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXCBDECISIONENGLAND-26DEC17-H25P",
+     "status": "active",
+     "yes_sub_title": "Hike more than 25bps",
+     "no_sub_title": "Hike more than 25bps",
+     "title": "Will the Bank of England Hike more than 25bps at the December Monetary Policy Committee meeting?",
+     "yes_bid_dollars": "0.0100",
+     "yes_ask_dollars": "0.0200",
+     "last_price_dollars": "0.0100",
+     "volume_fp": "3770.33",
+     "close_time": "2026-12-17T11:55:00Z",
+     "expected_expiration_time": "2026-12-17T11:56:00Z",
+     "rules_primary": "If the Bank of England takes the action of Hike more than 25bps at December Monetary Policy Committee meeting, then the market resolves to Yes."
+    }
+   ]
+  }
+ ],
+ "cursor": ""
+}

@@ -36,6 +36,7 @@
     "check:economy": "tsx scripts/check-economy.mts",
     "check:schedule": "tsx scripts/check-schedule.mts",
     "check:sources": "tsx scripts/check-sources.mts",
+    "check:cbank": "tsx scripts/check-cbank.mts",
     "check:map": "tsx scripts/check-map.mts"
   },
   "dependencies": {
