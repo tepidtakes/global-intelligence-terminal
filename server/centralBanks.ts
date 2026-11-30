@@ -309,6 +309,13 @@ function bankOf(area: string, info: BankInfo) {
 }
 const READ = (readAt: number) => `Bank for International Settlements daily policy rates, read ${P.dateWords(P.isoDay(readAt))}.`;
 const hash = (text: string) => crypto.createHash('sha1').update(text).digest('hex').slice(0, 16);
+/** Items joined with '; ', cut after a whole item at about `max` characters, saying how many were left
+ *  out: the change feed keeps 1,000 characters of a detail, and a list cut mid-word reads as broken. */
+export const fitList = (items: string[], max: number) => {
+  const out: string[] = []; let len = 0;
+  for (const it of items) { if (out.length && len + it.length + 2 > max) break; out.push(it); len += it.length + 2; }
+  return out.length < items.length ? `${out.join('; ')}; and ${items.length - out.length} more` : out.join('; ');
+};
 /** One move as a change of kind 'rate'. The key is rate:<ISO3 or XM>:<the day the new rate applies>:<rate>,
  *  the shape an official same-day reading of the same move uses, so the BIS's later reading never
  *  repeats it; readings of one move share a group. */
@@ -330,7 +337,7 @@ function moreChange(rest: P.FoundMove[], info: BankInfo, since: number, readAt: 
   return {
     key: `rate:more:${hash(rest.map((m) => `${m.area}:${m.date}:${m.to}`).sort().join('|'))}`, kind: 'rate', entityIds: [...new Set(each.flatMap((c) => c.entityIds))],
     title: `${rest.length} more policy-rate move${rest.length === 1 ? '' : 's'}, ${oldest === newest ? `on ${P.dateWords(newest)}` : `from ${P.dateWords(oldest)} to ${P.dateWords(newest)}`}`,
-    detail: `Found together after the terminal had not read the BIS since ${P.dateWords(P.isoDay(since))}, so listed in one change: ${each.map((c, i) => `${c.title.replace(' its policy rate', '')} (${P.dateWords(rest[i].date)})`).join('; ')}. Each took effect on the day given, as the BIS dates it. ${READ(readAt)} Importance 5: older moves, summarised.`,
+    detail: `Found together after the terminal had not read the BIS since ${P.dateWords(P.isoDay(since))}, so listed in one change: ${fitList(each.map((c, i) => `${c.title.replace(' its policy rate', '')} (${P.dateWords(rest[i].date)})`), 560)}. Each took effect on the day given, as the BIS dates it. ${READ(readAt)} Importance 5: older moves, summarised.`,
     url: 'https://data.bis.org/topics/CBPOL', sourceId: 'bis-policy', quality: 'official', importance: 5, at: `${newest}T12:00:00Z`,
   };
 }
@@ -345,7 +352,7 @@ function revisionChange(r: P.Revision, info: BankInfo, readAt: number): Change {
   return {
     key: `rate:${b.code}:revised:${hash(`${r.from}|${r.now.join(',')}`)}`, kind: 'rate', entityIds: b.entityIds,
     title: `The BIS revised ${b.bank}’s past policy rates`,
-    detail: `${now.length ? `Changes now listed: ${now.join('; ')}. ` : ''}${gone.length ? `No longer listed: ${gone.join('; ')}. ` : ''}These are days the BIS had already published, compared with the copy the terminal read before. ${READ(readAt)} Importance 6: a correction of published figures.`,
+    detail: `${now.length ? `Changes now listed: ${fitList(now, 330)}. ` : ''}${gone.length ? `No longer listed: ${fitList(gone, 330)}. ` : ''}These are days the BIS had already published, compared with the copy the terminal read before. ${READ(readAt)} Importance 6: a correction of published figures.`,
     url: b.url, sourceId: 'bis-policy', quality: 'official', importance: 6, at: `${r.newest}T12:00:00Z`,
   };
 }
@@ -354,7 +361,7 @@ function moreRevisionsChange(rest: P.Revision[], info: BankInfo, readAt: number)
   return {
     key: `rate:revised:more:${hash(rest.map((r) => `${r.area}|${r.from}|${r.now.join(',')}`).sort().join('#'))}`, kind: 'rate', entityIds: [...new Set(rest.flatMap((r) => bankOf(r.area, info).entityIds))],
     title: `The BIS revised the past policy rates of ${rest.length} more central bank${rest.length === 1 ? '' : 's'}`,
-    detail: `Listed in one change: ${names.join('; ')}. Each bank’s page on the BIS’s site has the figures as now published. ${READ(readAt)} Importance 5: corrections, summarised.`,
+    detail: `Listed in one change: ${fitList(names, 700)}. Each bank’s page on the BIS’s site has the figures as now published. ${READ(readAt)} Importance 5: corrections, summarised.`,
     url: 'https://data.bis.org/topics/CBPOL', sourceId: 'bis-policy', quality: 'official', importance: 5, at: `${rest[0].newest}T12:00:00Z`,
   };
 }

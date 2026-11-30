@@ -550,6 +550,20 @@ const from2025 = bisNow.split('\n').filter((l) => !/^D,[A-Z]{2},2024-/.test(l)).
 const nWindow = rateChanges().length;
 const wm = CB.recordRateMoves(M.parseBisDaily(from2025), {}, Date.now());
 ok(wm.found === 0 && wm.revised === 0 && wm.recorded === 0 && rateChanges().length === nWindow && held().first.US >= '2025-01-01' && !held().steps.US.some((k: string) => k < '2025'), 'a window that moves a year on reports no correction for the days it no longer covers, and the job keeps the new start', wm);
+// Many moves found at once (built here: the copy held ends in June 2024, the cap lowered to 2): the
+// summary names as many as fit and says how many more, cut after a whole move, never mid-word (the
+// change feed keeps 1,000 characters of a detail).
+const keepHeld = held();
+kvDel('cbank:rates');
+CB.recordRateMoves(cutAll(daily, '2024-06-01'), {}, Date.parse('2024-06-01T12:00:00Z'));
+P.CAPS.moves = 2;
+const nLong = rateChanges().length;
+const lr = CB.recordRateMoves(daily, {}, Date.now());
+P.CAPS.moves = 20;
+const sumLong = rateChanges().slice(0, rateChanges().length - nLong).find((c: any) => c.key.startsWith('rate:more:'));
+ok(lr.summarised > 20 && !!sumLong && sumLong.detail.length <= 1000 && /; and \d+ more\. Each took effect/.test(sumLong.detail) && /Importance 5: older moves, summarised\.$/.test(sumLong.detail), 'a long list in one change is cut after a whole move and says how many more, so the feed keeps it whole', [lr.summarised, sumLong?.detail?.length, sumLong?.detail?.slice(-160)]);
+ok(CB.fitList(['a', 'bb', 'cc'], 100) === 'a; bb; cc' && CB.fitList(['aaaa', 'bbbb', 'cccc'], 8) === 'aaaa; and 2 more' && CB.fitList(['a very long first item'], 3) === 'a very long first item', 'the list is cut between items, keeps at least one, and counts the rest');
+Ch.kvSet('cbank:rates', keepHeld);
 
 // ───────────────────────── A market that settles gives way to the next ─────────────────────────
 console.log('A settled market gives way to the next, with nobody acting');
