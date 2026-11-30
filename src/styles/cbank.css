@@ -1,0 +1,83 @@
+/* Central banks (page /cbank, the card on a central bank's profile).
+   The cycle colours are the "Rate cycle" map layer's (src/map/layers.ts): orange for hiking, blue for
+   cutting, pale gold for holding (distinct from the map's grey for no data). Every badge also carries a mark and a word (▲ Hiking, = Holding,
+   ▼ Cutting), so colour is never alone. Class names start with "cb". */
+:root {
+  --cb-hike: #d9542e;
+  --cb-hold: #c9a227;
+  --cb-cut: #2a78d6;
+  --cb-none: #8b877c;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    --cb-hike: #ff7a59;
+    --cb-hold: #c4a64a;
+    --cb-cut: #6fb3ff;
+    --cb-none: #7b7a74;
+  }
+}
+:root[data-theme="dark"] {
+  --cb-hike: #ff7a59;
+  --cb-hold: #c4a64a;
+  --cb-cut: #6fb3ff;
+  --cb-none: #7b7a74;
+}
+
+.badge.cbCycle { font-weight: 600; white-space: nowrap; color: var(--text); }
+.badge.cbCycle.hiking { background: color-mix(in srgb, var(--cb-hike) 16%, var(--surface)); border-color: var(--cb-hike); }
+.badge.cbCycle.cutting { background: color-mix(in srgb, var(--cb-cut) 16%, var(--surface)); border-color: var(--cb-cut); }
+.badge.cbCycle.holding { background: color-mix(in srgb, var(--cb-hold) 16%, var(--surface)); border-color: var(--cb-hold); }
+.badge.cbCycle.nodata { background: transparent; border: 1px dashed var(--border-strong); color: var(--text-2); }
+/* Not the app's .up / .down (rises and falls in prices): a hike is not good or bad news here. */
+.cbMove { color: var(--text); }
+.cbMove .mk { font-size: 0.85em; }
+.cbMove.cbUp .mk { color: var(--cb-hike); }
+.cbMove.cbDown .mk { color: var(--cb-cut); }
+
+.cbankPage .intro { max-width: 920px; margin: 0 0 14px; line-height: 1.5; }
+.cbankPage .head { align-items: baseline; gap: 6px 12px; margin-bottom: 6px; }
+.cbCounts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.cbCounts button { display: inline-flex; gap: 6px; align-items: center; }
+.cbCounts button .n { font-variant-numeric: tabular-nums; font-weight: 700; }
+.cbFilters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
+.cbFilters input[type="search"] { min-width: 0; flex: 0 1 240px; }
+.cbFilters select { max-width: 100%; }
+.cbankPage table.data td, .cbankPage table.data th { vertical-align: top; }
+.cbankPage td.tab, .cbBank td.tab { white-space: nowrap; }
+.cbBankName { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.cbBankName .place { color: var(--text-2); }
+.cbFold > div { margin-top: 2px; }
+.cbankPage .narrowOnly { display: none; }
+@media (max-width: 860px) {
+  .cbankPage .wideOnly { display: none; }
+  .cbankPage .narrowOnly { display: block; }
+}
+.cbBet { margin-top: 3px; }
+.cbBet a { white-space: nowrap; }
+.cbWarn { color: var(--warn); }
+.cbNote { max-width: 82ch; line-height: 1.5; margin: 8px 0 0; }
+.cbFoot { display: grid; gap: 4px; margin-top: 8px; }
+.cbFoot > span { line-height: 1.45; }
+
+/* One bank: figures as tiles, the chart, the moves */
+.cbTiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin: 4px 0 10px; }
+.cbTile { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; min-width: 0; background: var(--surface); }
+.cbTile .lbl { font-size: 12px; color: var(--text-2); }
+.cbTile .val { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; margin: 2px 0; }
+.cbTile .sub { font-size: 12px; color: var(--text-2); line-height: 1.4; }
+.cbTile .sub + .sub { margin-top: 2px; }
+.cbDetail .links { gap: 6px 14px; margin-top: 6px; }
+.cbDetail h3 { margin: 12px 0 4px; }
+.cbChart { max-width: 760px; }
+
+/* Traders' bets */
+.cbMarkets { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }
+.cbMarket { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; min-width: 0; max-width: 620px; }
+.cbMarket .hd { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.cbOutcome { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 8px; align-items: center; font-size: 13px; }
+.cbOutcome + .cbOutcome { margin-top: 3px; }
+.cbOutcome .nm { min-width: 0; overflow-wrap: anywhere; }
+.cbOutcome .probBar { margin: 0; }
+.cbOutcome .num { min-width: 3.2em; text-align: right; }
+.cbHidden { margin-top: 10px; }
+.cbHidden li { margin: 2px 0; }

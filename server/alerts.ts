@@ -13,6 +13,7 @@ import { getEntity, stub, geoChain, countryOf } from './graph.js';
 import { positionsFor } from './private.js';
 import { loadNote, saveNote, findNoteByTitle } from './notes.js';
 import type { AuthedRequest } from './auth.js';
+import { registerJob } from './schedule.js';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS alert_rules (
@@ -133,6 +134,7 @@ export function webhookBody(format: string, items: StoredChange[], ruleName: str
 }
 async function flushOutbox() {
   const pending = all<any>('SELECT * FROM alert_outbox WHERE sent_at IS NULL ORDER BY created_at LIMIT 200');
+  let sent = 0, failedSends = 0;
   const byRule = new Map<string, any[]>();
   for (const p of pending) (byRule.get(p.rule_id) || byRule.set(p.rule_id, []).get(p.rule_id)!).push(p);
   for (const [ruleId, rows] of byRule) {
@@ -145,12 +147,21 @@ async function flushOutbox() {
     const { body, type, headers } = webhookBody(cfg.webhook.format, items, rule.name) as any;
     try {
       const res = await fetch(cfg.webhook.url, { method: 'POST', headers: { 'Content-Type': type, ...(headers || {}) }, body, signal: AbortSignal.timeout(10000) });
-      mark(res.ok ? undefined : `HTTP ${res.status}`);
-    } catch (e: any) { mark(String(e.message || e).slice(0, 200)); }
+      mark(res.ok ? undefined : `HTTP ${res.status}`); if (res.ok) sent++; else failedSends++;
+    } catch (e: any) { mark(String(e.message || e).slice(0, 200)); failedSends++; }
   }
   run('DELETE FROM alert_outbox WHERE sent_at IS NOT NULL AND sent_at < ?', new Date(Date.now() - 7 * 86400_000).toISOString());
+  return { pending: pending.length, sent, failed: failedSends };
 }
-setInterval(() => { void flushOutbox().catch(() => {}); }, 30_000).unref();
+// Webhook deliveries leave within a minute of the change.
+registerJob({
+  id: 'alert-delivery', label: 'Alert deliveries (webhooks)', group: 'delivery', everyMs: 60_000, firstDelayMs: 30_000, light: true, priority: 1, sourceIds: [],
+  rhythm: 'as alerts arrive',
+  run: async () => {
+    const r = await flushOutbox();
+    return { detail: r.pending ? `${r.sent} sent, ${r.failed} failed of ${r.pending} waiting` : 'nothing waiting', recorded: 0, changed: r.sent > 0 };
+  },
+});
 
 // ───────────────────────── Views ─────────────────────────
 function alertView(r: any) {

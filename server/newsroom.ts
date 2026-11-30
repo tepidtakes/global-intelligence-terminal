@@ -24,6 +24,7 @@ import {
 import { publisherById, publisherForDomain, publisherForName, tierForDomain, TIER_INFO, isTrusted, cleanDomain, type PublisherTier } from '../shared/newsSources.js';
 import type { Entity, Fact } from '../shared/types.js';
 import { emitNew, type Change } from './changes.js';
+import { registerJob } from './schedule.js';
 
 const require = createRequire(import.meta.url);
 const worldCountries: any[] = require('world-countries');
@@ -374,13 +375,35 @@ export function retagAll() {
   reconcileSignals();
 }
 
+/** Whether a news run is fresh: at least nine in ten of the feeds that answered within the last week
+ *  were read this time (a feed down for a week or more no longer counts, until it answers again). */
+export function newsFreshness(ok: number, feeds: Pick<FeedHealth, 'ok' | 'lastOk'>[], now = Date.now()) {
+  const weekAgo = new Date(now - 7 * 86400_000).toISOString();
+  const alive = feeds.filter((h) => h.ok || (!!h.lastOk && h.lastOk >= weekAgo)).length;
+  return { fresh: ok > 0 && ok >= 0.9 * alive, alive, dead: feeds.length - alive };
+}
 export function startNews() {
   load();
   // Open pages are told when a refresh brought new headlines (and after the first one, which ends
-  // "still loading"); new signals announce themselves through the change feed.
-  const run = () => { void refreshNews().then(() => publishRun('news', (lastRun?.added || 0) > 0), () => undefined); };
-  setTimeout(run, 2000);
-  setInterval(run, REFRESH_MS).unref();
+  // "still loading"); new signals announce themselves through the change feed. Feeds publish all day.
+  // A run counts as fresh when nine in ten of the feeds that answered within the last week were read:
+  // some publishers' feeds are down for good (moved, or closed to readers like this one; the Data page
+  // lists each), and counting them would leave the job never fresh, retried every few minutes and
+  // reported as stopped while the news flows.
+  registerJob({
+    id: 'news', label: 'Trusted news feeds', group: 'news', everyMs: REFRESH_MS, firstDelayMs: 2000, priority: 1, sourceIds: ['trusted-news'],
+    rhythm: 'publishers post all day', expectNewestDays: 1,
+    run: async () => {
+      await refreshNews();
+      const r = lastRun || { at: undefined, ok: 0, failed: 0, added: 0 }; // feeds are read afresh on every run (no cache)
+      publishRun('news', r.added > 0);
+      if (!r.ok) throw new Error(`none of the ${FEEDS.length} feeds could be read`);
+      const soon = new Date(Date.now() + 3600_000).toISOString(); // a feed dated in the future is not the newest news
+      let newest = ''; for (const a of articles.values()) if (a.published > newest && a.published <= soon) newest = a.published;
+      const f = newsFreshness(r.ok, [...health.values()]);
+      return { detail: `${r.ok} of ${FEEDS.length} feeds read${f.dead ? ` (${f.dead} not read in the last week)` : ''}, ${r.added} new headlines, ${articles.size.toLocaleString('en-US')} stored`, fresh: f.fresh, fetchedAt: r.at, newest: newest || undefined, changed: r.added > 0, counts: { feeds: r.ok, failed: r.failed, added: r.added, notReadForAWeek: f.dead } };
+    },
+  });
 }
 
 // ───────────────────────── Signals ─────────────────────────
@@ -512,10 +535,11 @@ export function reconcileSignals() {
     // Every signal (even single-source) is listed on its entity, labelled by strength.
     for (const id of [target.id, ...s.relatedIds]) { const e = touch(getEntity(id)!); (e.attrs!.newsSignals ||= []).push(signalView(s)); }
   }
+  // No signal among stored headlines is a real first state; with no headlines yet it is not one.
   emitNew('signals', [...signals.values()].filter((x) => x.strength !== 'single-source' && (x.status === 'differs-from-record' || x.status === 'outcome-reported')).map((x): Change => ({
     key: `signal:${x.key}:${x.status}`, kind: 'signal', entityIds: [x.entityId, ...(x.relatedIds || [])], title: x.summary || `${x.person} — ${x.entityName}`,
     detail: `Corroborated by ${x.publishers.slice(0, 4).join(', ')}`, url: x.evidence[0]?.url, sourceId: 'trusted-news', quality: x.strength === 'official' ? 'official' : 'reported', importance: 8, at: x.firstSeen,
-  })));
+  })), undefined, { minBaseline: articles.size ? 0 : 1 });
 }
 
 /** Change feed: a story becomes a change once two independent trusted outlets (or an official

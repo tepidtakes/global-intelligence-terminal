@@ -28,6 +28,7 @@ import { TravelSection } from './profile/TravelSection';
 import { UnrestSection } from './profile/UnrestSection';
 import { fmtPrecise } from './profile/PreviousHolders';
 import { RiskSection } from './profile/RiskSection';
+import { CentralBankSection } from './profile/CentralBankSection';
 
 // Organisations that run sanctions lists (their profiles list the regimes they impose), and
 // commodities with country stock data (JODI oil, USDA grain): kept with the function registry, so a
@@ -141,6 +142,7 @@ export function ProfilePage() {
         {t === 'country' && e.iso3 && <HazardsSection iso3={e.iso3} name={e.name} />}
         {t === 'country' && e.iso3 && <TravelSection id={e.id} name={e.name} />}
         {t === 'country' && e.iso3 && <UnrestSection iso3={e.iso3} name={e.name} />}
+        {t === 'institution' && rels.some((r) => r.rel.type === 'central_bank_of' && r.direction === 'out') && <CentralBankSection id={e.id} />}
         {(t === 'country' || t === 'igo' || t === 'institution') && <CalendarSection placeId={e.id} name={e.name} />}
         {t === 'country' && e.iso3 && <MacroSection iso3={e.iso3} />}
         {t === 'country' && e.iso3 && <AgreementSection iso3={e.iso3} />}

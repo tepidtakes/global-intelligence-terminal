@@ -51,13 +51,30 @@ five minutes, once.
 
 5. **Open <http://localhost:5180>** in your browser. Keep the terminal window open while you
    use it; close it (or press Ctrl+C) to stop.
+6. **Let it keep itself current (recommended).** The terminal reads its sources by itself, each at
+   its own rhythm (news every half hour, disaster alerts every 15 minutes, sanctions lists and travel
+   advice every 6 hours…), but only while it runs. Set it up once as a background service and it
+   starts when you log in, starts again if it stops, and catches up on whatever fell due while the
+   computer was off or asleep:
+   - Linux and macOS: `bash start.sh --service` (a systemd user service on Linux, a LaunchAgent on
+     macOS; on Linux it offers to keep running while you are logged out).
+   - Windows: `start.cmd --service` in the same Command Prompt (it starts minimized at each log-on;
+     delete the file it names to stop that).
+
+   Two sources need a free key that only you can get, once: `CENSUS_API_KEY` (US duties by country,
+   <https://api.census.gov/data/key_signup.html>) and `AGSI_API_KEY` (European gas storage,
+   <https://agsi.gie.eu/account>). Put them in front of the command (`CENSUS_API_KEY=… bash start.sh
+   --service`), or on Windows run `setx CENSUS_API_KEY …` and open a new Command Prompt before
+   `start.cmd --service`. The Data page lists every key, whether it is set and what it unlocks; its
+   **Sources** table shows, for every source, when it last worked, when it last brought something new
+   and when it runs next, and it lists any time the terminal was not running.
 
 **Shortcut on Linux (and macOS):** instead of steps 4 and 5, run `bash start.sh` in that folder. It
 checks Node.js, installs what is needed on the first run, starts the terminal and opens your
 browser. `bash start.sh --desktop` also adds the terminal to your applications menu, and
-`bash start.sh --service` runs it in the background whenever you log in (a systemd user service;
-the script prints how to stop it). The menu entry and the service remember the folder they were
-set up from. Behind a proxy (`HTTPS_PROXY` set) the script also tells
+`bash start.sh --service` runs it in the background as in step 6 (`--print-service` shows the
+service file without installing anything). The menu entry and the service remember the folder they
+were set up from. Behind a proxy (`HTTPS_PROXY` set) the script also tells
 Node.js to use it for the terminal's own data requests (Node.js 22.21 or newer); if you start
 with `npm run dev` instead, set `NODE_USE_ENV_PROXY=1` yourself.
 
@@ -67,12 +84,13 @@ the terminal is not in the project folder; redo step 3 from the folder that cont
 `package.json`. "'npm' is not recognized" → Node.js is not installed yet, or the terminal was
 opened before installing it — close it and open a new one.
 
-Next time, only steps 3, the second line of 4 (`npm run dev`) and 5 are needed. To update,
+With the service installed, the terminal is already running: just open <http://localhost:5180>.
+Without it, next time only steps 3, the second line of 4 (`npm run dev`) and 5 are needed. To update,
 download the ZIP again and copy your old `data` folder into the new one to keep your notes. If
-you used `bash start.sh --service` or `--desktop`, run that command again from the new folder
-(and stop using the old one): until then the background service and the menu entry still start
-the old copy, with the old `data` folder. After updating in place (`git pull`), run
-`bash start.sh --service` again as well, so the background copy is rebuilt and restarted.
+you used `bash start.sh --service` (or `start.cmd --service`) or `--desktop`, run that command again
+from the new folder (and stop using the old one): until then the background service and the menu
+entry still start the old copy, with the old `data` folder. After updating in place (`git pull`), run
+the `--service` command again as well, so the background copy is rebuilt and restarted.
 
 ## Run it (developers)
 
@@ -89,10 +107,13 @@ Optional settings (environment variables): `CONTACT_EMAIL` (sent to SEC/Wikipedi
 which ask API users for one), `ALLOW_SIGNUP=0`, `HOST`, `PORT`, `TERMINAL_VAULT`. The
 server listens on this computer only unless you change `HOST` — see [SECURITY.md](SECURITY.md).
 
-Optional free API keys that add sources (everything works without them):
-`FRED_API_KEY` (official dates for every US release, not only BLS ones), `EIA_API_KEY`
-(weekly Strategic Petroleum Reserve levels straight from the EIA), `AGSI_API_KEY` (European
-gas storage), `CENSUS_API_KEY` (higher rate limit for US duty data). Size of the web:
+Keys (free; the rest works without them, and the Data page's *Keys and terms* card shows which are
+set): `CENSUS_API_KEY` is needed for US duties by country (since 2026 the Census API sends requests
+without a key to a "missing key" page), `AGSI_API_KEY` for European gas storage; `FRED_API_KEY`
+(official dates for every US release, not only BLS ones) and `EIA_API_KEY` (weekly Strategic
+Petroleum Reserve levels straight from the EIA) are optional. `TRAVEL_ADVICE_GERMANY=1` adds
+Germany's travel warnings once you have accepted its terms. `bash start.sh --service` writes the
+keys set in its environment into the service. Size of the web:
 `WIKIDATA_COMPANY_MIN_SITELINKS` (default 25 — lower loads more companies) and
 `TRADE_WEB_COUNTRIES` (default 40 largest economies). Alert webhooks go to
 Slack, Discord and ntfy by default; add hosts with `TERMINAL_WEBHOOK_HOSTS=host1,host2`.
@@ -101,10 +122,16 @@ Checks: `npm run check:obsidian` · `npm run check:tickers` · `npm run check:li
 `npm run check:news` (news parsing, tagging and signals, offline) · `npm run check:data`
 (consistency audit of the built-in dataset, offline; fails on errors) · `npm run check:parsers`
 (rates, election, prediction-market and mayor parsers on fixtures, offline) ·
-`npm run check:econ` (alerts, calendar, sanctions, tariffs, budgets, reserves and trade
-explorer on fixtures, offline) · `npm run check:web` (the knowledge web: Wikidata loaders,
-corroboration and disputes, trade/sanctions/news links, weights, catalog, connections; offline) · `npm run check:quality` (the network gate against local
-HTTP servers: limits, gaps, Retry-After, circuit breaker, readable errors; and the World Bank vs IMF cross-checks; offline) · `npm run check:updates` (live updates to open pages,
+`npm run check:econ` (the economic and IGO calendar on fixtures, offline) · `npm run check:alerts`
+(alert rules and webhook hosts) · `npm run check:lists` (sanctions lists and US tariffs on fixtures) ·
+`npm run check:economy` (budgets and reserves on fixtures) · `npm run check:web` (the knowledge web:
+Wikidata loaders, corroboration and disputes, trade/sanctions/news links, weights, catalog,
+connections and the trade explorer; offline) · `npm run check:schedule` (the scheduler on a pinned
+clock: jobs on time with no page view, one catch-up after sleep, retries, overdue and frozen sources,
+the cache's refresh rules, the service files; offline) · `npm run check:sources` (lists every
+background job offline; `npm run check:sources -- hazards news` runs named jobs against the real
+sources) · `npm run check:quality` (the network gate against local
+HTTP servers: limits, gaps, Retry-After, circuit breaker, readable errors; the World Bank vs IMF cross-checks; and the retries of the live data and connectors; offline) · `npm run check:updates` (live updates to open pages,
 central-bank dates read from the banks' pages, meetings from Wikidata; offline) ·
 `npm run check:terminal` (function codes, the command line and its entity resolution, keys;
 offline) · `npm run check:monitors` (share-index board, currency cross table, table export;
@@ -154,6 +181,16 @@ its premise, and the order in which they are being closed, is in
 
 ## What's in it
 
+- **Keeps itself current**: once it runs, every feature reads its own sources at their own rhythm,
+  on the computer's clock, with nobody opening a page: news every half hour, disaster alerts every
+  15 minutes, travel advice, sanctions lists and tariffs every 6 hours, the knowledge web's
+  connectors daily to weekly. A source that fails is tried again after 5, 15 and 45 minutes, then
+  regularly, and the last good copy stays in use, labelled with its date; after the computer was
+  off or asleep, whatever fell due runs once. A source that stops refreshing, or whose data stops
+  moving, is flagged on the Data page and sent to the change feed (alert kind *Data sources stopped
+  or recovered*). The Data page's **Sources** table shows each source's last success, last new
+  information, next run and newest data, the times the terminal was not running, the keys, and the
+  reference data fetched only when a page asks. Tested offline by `npm run check:schedule`.
 - **The knowledge web**: everything is one connected graph — countries, every international
   organization countries belong to (discovered from Wikidata, with join and leave dates),
   central banks and governors, listed companies with their executives, parents, industries
@@ -193,6 +230,21 @@ its premise, and the order in which they are being closed, is in
   Hover a dot for what it is; click it for the time, depth, impact alert and a link to the
   USGS event page. The legend counts each band and lists the strongest, which keyboard users
   can open.
+- **Central banks** (`CBANK`, page `/cbank`; `GBR CBANK` opens one country's bank): every central
+  bank the BIS tracks (about 40, the euro area as one), with its policy rate and the day it was
+  read, its last move (the day it took effect, its size in basis points and the months since), and
+  whether it is hiking, holding or cutting: the net change over the six months to its latest
+  reading, a rule the page states. Its real policy rate is the rate minus the latest year-on-year
+  inflation (IMF, cross-checked with the BIS): the terminal's own calculation, backward-looking,
+  with both dates. Its next meeting comes from the calendar, or the page says it is not there.
+  For the Fed, the Bank of England and the Bank of Japan (the ECB when its market passes 25,000
+  contracts), traders' bets on the next decision from Kalshi, each outcome in the market's own
+  words, with volume and the time read: traders' bets, not a forecast. Two map layers, **Rate
+  cycle** and **Real policy rate**; a central bank's own profile shows its rate, cycle and next
+  meeting. Inflation targets are left out: no current official list can be read openly. It keeps
+  itself current: every 3 hours it asks the BIS for a new release and records each new move as an
+  alert dated by the day it took effect, catching up after time off; the page says when it last
+  checked and when it checks next.
 - **Shipping lanes and ports** (`LANE`, `/shipping`): how many ships pass each of the 28 sea
   chokepoints IMF PortWatch tracks (Suez, Panama, Hormuz, Bab el-Mandeb, Malacca, the Bosporus,
   Gibraltar, the Taiwan Strait, the Cape of Good Hope…): ships a day over the last 7 days against
@@ -417,6 +469,8 @@ server/          Express API (one process; mounts Vite in dev)
   newsroom.ts    trusted news feeds: ingest, de-duplicate, tag entities, signals
   newsParse.ts   feed parsing, entity tagger, headline signal extraction (pure, tested)
   consistency.ts provenance & consistency audit (Data page, npm run check:data)
+  schedule.ts    the scheduler: every background job, retries, catch-up, overdue and frozen sources
+  keys.ts        the keys and terms some sources need (Data page keys card)
   elections.ts   election articles: results, candidates, local races, candidate policies
   electionParse.ts  Infobox election / party parsers (pure, tested)
   predictionMarkets.ts  Polymarket + Kalshi, matched to elections and candidates
@@ -441,6 +495,10 @@ data/            runtime: SQLite DB, provider cache, uploads (git-ignored)
 ```
 
 ## Live updates
+
+The server keeps its data current by itself (see *Keeps itself current* above): one scheduler
+(`server/schedule.ts`) runs every background job on the computer's clock, a few at a time, retries
+failures and catches up after sleep or downtime.
 
 What you see updates by itself. The server tells open pages when its data changes (a provider
 answered with different figures, a connector changed the knowledge web, a calendar result came in,

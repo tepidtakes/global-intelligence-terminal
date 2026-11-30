@@ -11,7 +11,7 @@ fact in it says which source it came from and that it was checked in **June 2026
 | Kind | Example | How it gets updated | How you can tell |
 |---|---|---|---|
 | **Fetched when you look** | GDP, prices, yields, trade, forecasts, news | Downloaded the first time someone views it, then reused until it is "too old" (times below), then downloaded again | Every number shows its source and period; most show "retrieved … ago" |
-| **Loaded in the background** | Members of Congress, world leaders, wars, elections | Checked when the server starts and every 12 hours after | Labelled **community** (Wikidata/Wikipedia) or **official**; <http://localhost:5180/api/live/status> shows when each last ran and whether it worked |
+| **Read in the background** | News, disaster alerts, travel advice, sanctions, tariffs, the calendar, leaders, wars, elections, the knowledge web | By background jobs, each at its source's own rhythm, from start-up on, whether or not anyone has a page open; a failed read is tried again within minutes | Labelled **community** (Wikidata/Wikipedia) or **official**; the Data page's **Sources** table shows when each last worked, last brought something new and runs next |
 | **Hand-checked (curated)** | Government type, ministers, company HQs, IGO members, commodity producer rankings | Only changes when someone edits `server/data/curated.ts` | Labelled **curated**, with "Verified 2026-06" |
 
 If a source is down, you see **the last copy that worked, marked as cached** — never a
@@ -29,6 +29,9 @@ Missing values are shown as "—" or "no data", never as 0.
 | 10-year government bond yields | Daily: US Treasury, Bank of Canada, Japan MOF, Bank of England (par yields). Monthly: ECB convergence yields (all EU members), OECD via FRED (others) | 6–24 h | Free with attribution / OECD terms |
 | Daily yield curves | US Treasury · European Central Bank · Bank of England · Japan Ministry of Finance · Bank of Canada | 6 h | Public / free with attribution |
 | Earthquakes on the map (magnitude 4.5+, past 7 days) | U.S. Geological Survey real-time GeoJSON feed. The feed changes every minute; recent magnitudes and locations are automatic solutions and are revised, and each dot says whether a seismologist has reviewed it. The impact alert is USGS PAGER's estimate of losses; the "ocean event" flag only says the quake was large and at sea, not that a tsunami happened. | 10 min | Public domain |
+| Central banks: policy-rate moves day by day; hiking, holding or cutting (`CBANK`, the rate-cycle map layer, central banks' own profiles) | Bank for International Settlements, daily policy rates (WS_CBPOL) from 1 January three years back, and the last ten days of each series: the day each new rate took effect, as the BIS dates it — [details below](#central-banks) | Checked every 3 hours by a background job: the BIS is asked whether it has released anything since (it publishes about weekly), and only a new release is downloaded; *Sources* on the Data page shows when it last refreshed | Free reuse with attribution |
+| Year-on-year consumer price inflation for real policy rates (`CBANK`, the real-rate map layer) | IMF CPI dataset through the IMF's SDMX API (dataflow `IMF.STA:CPI`, no key): the national CPI each month, the HICP where that is all the IMF has, quarterly for New Zealand; about 170 economies, the last 13 months. Cross-checked with the BIS long consumer-price series (WS_LONG_CPI, year-on-year change), which also stands in, marked, where the IMF has nothing from the last six months. The real rate is the terminal's own calculation | Checked once a day the same way (monthly figures) | IMF terms for statistical data: free reuse with attribution, figures unaltered · BIS: free reuse with attribution |
+| Traders' bets on the next central-bank decision (the Fed, the Bank of England, the Bank of Japan; the ECB above the floor) | Kalshi public API, decision series `KXFEDDECISION`, `KXCBDECISIONENGLAND`, `KXCBDECISIONJAPAN` and `KXCBDECISIONEU` (no key); shown only with 25,000 contracts traded or more and when the market settles on the bank's next meeting in the calendar | Every 3 hours, about 15 minutes after a market settles, and every 15 minutes while a page is open | Public market data; prices are traders' bets, not forecasts |
 | Ships through the 28 sea chokepoints, by vessel type; port calls and cargo at each country's ports; the chokepoint points and the port-calls layer on the map | IMF PortWatch (with Kpler and the UN Global Platform), read from its public ArcGIS layers. Ships are counted from their AIS signals; PortWatch updates the counts weekly (Tuesdays), 2–8 days behind, and revises earlier days. 7-day averages, changes on a year earlier, the 2025 average and port totals are the terminal's own calculations — [details below](#shipping-lanes-and-ports) | 12 h | IMF terms of use; cite "Sources: Kpler; UN Global Platform; IMF PortWatch (portwatch.imf.org)"; questions about commercial redistribution go to the IMF |
 | Disruptions at ports and chokepoints (the shipping page, profiles, alerts) | IMF PortWatch disruption register (with GDACS): events, alert levels and dates as the register gives them. It is edited when PortWatch sees fit, so it can lag behind GDACS; the page says when it was last edited | 12 h | IMF terms of use; cite "Sources: GDACS; IMF PortWatch" |
 | Disaster alerts: earthquakes, tropical cyclones, floods, volcanoes, droughts and forest fires with a Green, Orange or Red level (page `/hazards`, map points and country layer, country profiles, alerts) | GDACS, the Global Disaster Alert and Coordination System (European Commission Joint Research Centre and UN OCHA): its event search and RSS feeds — [details below](#disaster-alerts) | 15 min (the 90-day list of Green alerts: in ten-day blocks, recent ones daily, older ones weekly) | © European Union, CC BY 4.0, credit GDACS; provided as is: automated estimates, not official warnings |
@@ -39,7 +42,7 @@ Missing values are shown as "—" or "no data", never as 0.
 | Travel advice — Germany (off unless `TRAVEL_ADVICE_GERMANY=1`) | Auswärtiges Amt open-data interface: its travel warning (Reisewarnung) and partial travel warning (Teilreisewarnung) flags, shown in German with an English gloss. | 6 h | The Office's terms: each user writes to it and accepts them first; shown complete, current and marked as the Office's |
 | Reported unrest by country and month (`COUP`, map layer, country profiles) | IMF Reported Social Unrest Index through the IMF's SDMX API (dataflow `IMF.WHD:RSUI`, no key): each country's index and the months the IMF codes as major unrest, about 130 countries. It counts press reports, not events, and runs about three months behind ([details below](#unrest-and-coups)). | 24 h | IMF terms for statistical data: free reuse with attribution, figures unaltered; commercial reuse by request to the IMF |
 | Coup attempts since 1950, successful and failed (`COUP`, map layer, profiles, alerts) | Powell & Thyne, *Global Instances of Coups*: the newest CSV linked from the authors' dataset page (the file name changes with each version, so the page is read first) | 7 days | Free download, no licence stated; cite Powell & Thyne (2011) |
-| Leaders and tenure: who held each country's top offices when, acting holders, how terms ended, leaders leaving office ([details below](#leaders-and-tenure)) | Wikidata: head of state (P35) and head of government (P6) statements on each country's item, current and ended, with start (P580) and end (P582) dates and their precision; each term's office name from the holder's own positions held (P39). Time in office is the terminal's own calculation from those dates. Whose term ends within 12 months also uses the election calendar above (Wikipedia) | 24 h (loaded every 12 h) | CC0; community-edited, so verify with an official source |
+| Leaders and tenure: who held each country's top offices when, acting holders, how terms ended, leaders leaving office ([details below](#leaders-and-tenure)) | Wikidata: head of state (P35) and head of government (P6) statements on each country's item, current and ended, with start (P580) and end (P582) dates and their precision; each term's office name from the holder's own positions held (P39). Time in office is the terminal's own calculation from those dates. Whose term ends within 12 months also uses the election calendar above (Wikipedia) | Every 12 h, a background job (*Sources* on the Data page shows when it last refreshed) | CC0; community-edited, so verify with an official source |
 | Governance estimates: voice and accountability, political stability, government effectiveness, regulatory quality, rule of law, control of corruption, each with its standard error (`RISK`, the Governance map group, country profiles) | World Bank Worldwide Governance Indicators through the World Bank API (source 3): every economy's latest estimate and the one five years before. Perception-based estimates combining many surveys and expert assessments, each with a margin of error ([details below](#country-risk-inputs)) | The edition date is checked every 6 h; the figures are downloaded after a new edition, and weekly | CC BY 4.0 |
 | Electoral democracy index (`RISK`, the Governance map group, country profiles) | V-Dem (Varieties of Democracy) Electoral Democracy Index as Our World in Data's grapher chart publishes it (CSV and metadata, no key), with V-Dem's version as OWID states it. The chart carries the central estimate only, without V-Dem's interval | The update date is checked every 6 h; the figures are downloaded after a new update, and weekly | V-Dem's data: CC BY-SA 4.0, share-alike (what is built from them is shared under the same licence); Our World in Data's processing: CC BY 4.0. Cited as "V-Dem (year) – processed by Our World in Data" |
 | Fed projections (FOMC medians) | Federal Reserve, via FRED | 24 h | Public domain |
@@ -59,16 +62,16 @@ Missing values are shown as "—" or "no data", never as 0.
 | Economic & IGO calendar — US release dates | BLS release calendar (iCalendar); with `FRED_API_KEY`, the FRED release calendar | 6 h | Public domain / FRED terms |
 | Central-bank decision dates, summits, assemblies and votes | Fed, ECB, Bank of England, Bank of Japan, Bank of Canada schedules; UN, EU, G20, IMF and World Bank, APEC, ASEAN, OPEC+ announcements — entered by hand, checked against several sources where there are several (a date from a single source is labelled "to verify") | Edited in `server/econCalendar.ts`; meetings are added once their dates are announced | Official publications |
 | Release results | FRED (BLS, BEA, Census series) · Eurostat HICP · BIS policy rates | 15 min after an event | Public domain / free with attribution |
-| Sanctions | US OFAC SDN list · UN Security Council consolidated list · EU financial sanctions file · UK Sanctions List (FCDO) | 12 h (checked every 6 h) | Public domain · UN terms · EU reuse · OGL v3 |
-| US tariff actions | Federal Register API (proclamations, executive orders, USTR, Commerce, CBP) | 6 h | Public domain |
-| US duties by country of origin | US Census Bureau international trade API (calculated duties, imports for consumption) | 12 h | Public domain |
-| Tariffs each country applies | World Bank WDI (UNCTAD TRAINS / WTO) | 24 h | CC BY 4.0 |
-| US federal debt, interest, average rates | US Treasury Fiscal Data (Debt to the Penny, interest expense, average interest rates) | 6–24 h | Public domain |
-| US monthly receipts, outlays, deficit | Monthly Treasury Statement, via FRED | 24 h | Public domain |
-| General-government revenue, spending, balances | IMF World Economic Outlook and Fiscal Monitor (DataMapper) | 24 h | Free reuse with attribution |
-| Spending by function (EU and EFTA) | Eurostat `gov_10a_exp` (COFOG) | 7 days | Free reuse with attribution |
-| Crude-oil stocks by country | JODI-Oil World Database | 7 days | Free reuse with attribution |
-| US Strategic Petroleum Reserve (weekly) | EIA (with `EIA_API_KEY`), otherwise the same series via FRED | 12–24 h | Public domain |
+| Sanctions | US OFAC SDN list · UN Security Council consolidated list · EU financial sanctions file · UK Sanctions List (FCDO) | Checked every 6 h by a background job; *Sources* on the Data page shows when it last refreshed | Public domain · UN terms · EU reuse · OGL v3 |
+| US tariff actions | Federal Register API (proclamations, executive orders, USTR, Commerce, CBP) | Checked every 6 h by a background job; *Sources* on the Data page shows when it last refreshed | Public domain |
+| US duties by country of origin | US Census Bureau international trade API (calculated duties, imports for consumption) | Checked every 6 h by a background job; *Sources* on the Data page shows when it last refreshed; needs a free `CENSUS_API_KEY` | Public domain |
+| Tariffs each country applies | World Bank WDI (UNCTAD TRAINS / WTO) | When a page asks (a copy is kept a day) | CC BY 4.0 |
+| US federal debt, interest, average rates | US Treasury Fiscal Data (Debt to the Penny, interest expense, average interest rates) | Checked every 6 h by a background job; *Sources* on the Data page shows when it last refreshed | Public domain |
+| US monthly receipts, outlays, deficit | Monthly Treasury Statement, via FRED | Checked every 6 h by a background job; *Sources* on the Data page shows when it last refreshed | Public domain |
+| General-government revenue, spending, balances | IMF World Economic Outlook and Fiscal Monitor (DataMapper) | When a page asks (a copy is kept a day) | Free reuse with attribution |
+| Spending by function (EU and EFTA) | Eurostat `gov_10a_exp` (COFOG) | When a page asks (a copy is kept a week) | Free reuse with attribution |
+| Crude-oil stocks by country | JODI-Oil World Database | Checked every 12 h by a background job; *Sources* on the Data page shows when it last refreshed | Free reuse with attribution |
+| US Strategic Petroleum Reserve (weekly) | EIA (with `EIA_API_KEY`), otherwise the same series via FRED | When a page asks (a copy is kept 12–24 h) | Public domain |
 | Grain stocks (wheat, corn, rice) | USDA Foreign Agricultural Service, PSD | 7 days | Public domain |
 | European gas storage | GIE AGSI+ (needs a free `AGSI_API_KEY`) | 6 h | Free with registration |
 | FX and gold reserves | World Bank (IMF International Financial Statistics) | 24 h | CC BY 4.0 |
@@ -190,11 +193,11 @@ code. Each **connector** (listed on the Data page with what it adds and when it 
 | Central banks | Wikidata | Each country's central bank (the ECB for the euro area) and its governor | 3 days |
 | Capitals & big cities | Wikidata | Every capital and city of 1M+ people, with population and location | 7 days |
 | Listed companies | Wikidata | Companies known in 25+ Wikipedia languages: tickers → live quotes, head office, industry, parent, CEO and chair | 3 days |
-| Trade web | UN Comtrade | Goods trade between the 40 largest economies (by IMF GDP) and their top 30 partners, as each reports it | 7 days |
+| Trade web | UN Comtrade | Goods trade between the 40 largest economies (by IMF GDP) and their top 30 partners, as each reports it | checked weekly (see *Sources*) |
 | Sanctions web | OFAC, EU, UK, UN lists | Imposer → country, for programmes aimed at the country | with the lists |
 | News web | Trusted outlets | Entities named together in 2+ trusted stories in the last 7 days | 30 min |
 | Economy weights | IMF WEO (World Bank fallback) | Share of world GDP — calendar importance and node size | daily |
-| Indicator catalog | World Bank, IMF | ~1,700 searchable series for maps and charts | 3 days |
+| Indicator catalog | World Bank, IMF | ~1,700 searchable series for maps and charts | checked every 3 days (see *Sources*) |
 
 **How sources are combined.** Records are matched by Wikidata id, then by exact name, ticker
 or country code — never by guesswork. When a live source reports a link the hand-checked data
@@ -571,6 +574,87 @@ an all-languages label (Mexico's president, for one) is now read too; such holde
 dropped before. The hand-checked records (June 2026) keep priority for current holders, as
 described above.
 
+## Central banks
+
+Page `/cbank` (function `CBANK`; `GBR CBANK` opens one country's bank), the **Rate cycle** and
+**Real policy rate** map layers, and the card on a central bank's own profile.
+
+**Policy rates and moves.** The BIS publishes one policy-rate series per central bank, day by
+day. The terminal reads the last ten days of each (the newest day with a value is the rate: a
+weekend or holiday has no value, which used to drop the Philippines from every screen) and the
+daily values from 1 January three years back. A move is a day the rate differs from the last day
+with a value. It is dated as the BIS dates it, the day the new rate applies: often the day after
+the decision (the Fed), sometimes the following week (the ECB). Where the BIS has no values for
+more than ten days and the rate changed across that stretch, the move is shown as "between" the
+two days. The BIS's own words say what each rate is ("cash rate target"; for the United States,
+the middle of the federal funds target range). The euro area is one row (the ECB's deposit
+facility rate); the BIS's old series for members from before they joined the euro are not used.
+
+**Hiking, holding or cutting** is the net change in the policy rate over the six months to the
+bank's latest reading: higher is hiking, lower is cutting, the same is holding (moves that cancel
+out count as holding). A bank with no reading in the last 120 days has no current cycle
+(Argentina: the BIS records "no policy rate adopted" since July 2025).
+
+**Real policy rate**: the terminal's own calculation, and backward-looking. It is the policy rate
+minus the latest year-on-year consumer price inflation, each with its date. Inflation comes from
+the IMF's CPI dataset (the national index each month; the HICP where that is all the IMF has; New
+Zealand quarterly), to one decimal as statistical offices publish it. Where the IMF has nothing
+from the last six months, the BIS's figure is used and marked (Serbia, at the time of writing).
+The BIS figure for the same month is shown as a cross-check and flagged when the two differ by
+more than half a point. On the map, euro members show the ECB's rate minus their own inflation.
+
+**Next meeting** comes only from the terminal's calendar: the hand-checked schedules of the Fed,
+the ECB, the Bank of England, the Bank of Japan and the Bank of Canada (read against the banks'
+own pages), and China's loan prime rate fixing by the PBoC's published rule (the BIS's series for
+China is the one-year LPR). No date is typed in for the monitor. Other banks show "next meeting
+not in the terminal's calendar". A next date more than ten weeks after the one before is flagged,
+since the checked lists hold only confirmed dates.
+
+**Traders' bets** on the next decision of the Fed, the Bank of England and the Bank of Japan, and
+of the ECB when its market passes the floor, come from Kalshi's decision markets. Each outcome is
+shown in the market's own words ("Hike 25bps", "Maintain current rate") with its price (the middle
+of bid and ask when they are within 10 cents, else the last trade), the contracts traded and the
+time read. A market with fewer than 25,000 contracts traded (the floor the election odds use) is
+hidden and listed as hidden (the ECB's December market had about 20,000 at the time of writing).
+So is one that does not settle on the bank's next meeting in the calendar, judged by time, within
+36 hours: Kalshi names the Bank of Japan's 18 December decision in Tokyo "Dec 17". These are
+traders' bets, not a forecast. Kalshi lists decision markets for other central banks too; those
+checked for the review were much thinner, and they are not read.
+
+**Inflation targets** are not shown. The IMF's Monetary Policy Frameworks Toolkit, the one official
+compilation readable without a key, scores frameworks for 2007–2018 and does not list the targets
+themselves, and the terminal does not type them in.
+
+**Keeping itself current.** Once the server runs, nobody has to open the page or press anything.
+Every 3 hours the terminal asks the BIS whether it has released its policy rates since the copy it
+holds (the BIS's own `updatedAfter` query, from an hour before the copy's time in case the two
+clocks differ: a few hundred bytes, answered "no data" when nothing is new) and downloads only a new
+release, and in any case once a week. The BIS released about once a week at the time of writing
+(the last release before 30 November 2026 came on Wednesday 25 November, with figures to the
+24th), so a new week arrives within 3 hours. The IMF and BIS inflation series are checked the same
+way once a day. Kalshi's markets are read every 3 hours and again about 15 minutes after a market
+settles, so the next meeting's market takes its place; an open page also re-reads them when its
+copy is over 15 minutes old. Kalshi lists the Fed's meetings a year ahead but the other three banks'
+one at a time, so between a settlement and the next listing those three show "Kalshi lists no open
+market on this bank's next decision". When a source fails, or answers with too little to be whole
+(fewer than 30 policy-rate or inflation series from the BIS, 80 economies from the IMF, or no
+open Fed market), the last good copy stays in use, labelled with its retrieval time and the reason, and the terminal tries again
+after 5, 15 and 45 minutes, then every 45 minutes. A window that moves with the calendar (the daily
+series from 1 January three years back; inflation over 13 months) keeps the old window's copy until
+the new one downloads. The page says when the terminal last checked, whether every source
+answered, and when it checks next.
+
+**Alerts.** Each policy-rate move the BIS publishes becomes one alert ("Policy-rate changes"),
+recorded by the central-bank job and dated by the day the new rate took effect (in the key too, so
+a same-day official reading of the same move is never repeated). What is new is measured from the
+copy held at the last successful check, not from a fixed window: the BIS publishes days after the
+decisions, so a move can take effect before the last check and still be news. After time off, the
+first check catches up once: up to 20 moves one by one, marked "found late" with the day of the
+last check, and any older ones in one alert. A change to days the BIS had already published (a
+move re-dated, a gap filled in) is one correction per bank, up to five, the rest in one. The
+calendar posts each decision's result separately. (Before this, the market watch recorded these
+moves by the day it first saw them; it now only keeps the readings the calendar compares.)
+
 ## Country risk inputs
 
 **What it is.** `RISK` (the page `/risk` and the *Risk inputs* card on country profiles) lays
@@ -679,13 +763,18 @@ is recorded from them here.
         ├─ success ─► save copy with timestamp ─► send it
         └─ failure ─► send the last copy, flagged "cached", or say "unavailable"
 
-  Separately, every 12 hours (and at start-up):
-     Congress list · Wikidata leaders · Wikipedia conflicts · Wikipedia elections
+  Separately, background jobs (server/schedule.ts), each at its source's rhythm and on the
+  computer's clock, with no page open:
+     disaster alerts 15 min · market moves 10 min · news feeds 30 min · calendar results 15 min ·
+     travel advice, sanctions, tariffs, calendar, US debt 6 h · leaders, Congress, conflicts,
+     elections 12 h · knowledge-web connectors daily to weekly · … (the Data page lists all)
             │
-            ▼
-     Added to the app's knowledge graph, replacing the previous batch
+            ├─ read afresh ─► new items become changes (alerts) ─► open pages are told
+            ├─ failed, or only an older copy ─► the last good copy stays, labelled with its date;
+            │      tried again after 5, 15 and 45 minutes, then every quarter of its interval
+            └─ computer asleep or terminal off ─► whatever fell due runs once on its return
 
-  Separately, every 30 minutes:
+  Among them, every 30 minutes:
      67 trusted news feeds ─► de-duplicate into stories ─► link to profiles
             │
             ▼
@@ -695,10 +784,19 @@ is recorded from them here.
 ```
 
 **Checking freshness yourself.** The **Data** page (top bar, or <http://localhost:5180/data>)
-shows each provider's state — *ok*, *stale* (the source failed and the last good copy is
-being served) or *failing* (no copy to fall back on) — when each background loader last
-downloaded its data, each news feed's status, and a consistency audit of the whole
-dataset. Facts loaded in the background show "Retrieved … ago"; scheduled events whose date
+starts with **Sources**: every background job with its state (*ok*, *running*, *retrying*, *stale
+copy*, *overdue*, *frozen*, *failed*, *not run yet*), its last success and the age of the data in
+use, when it last brought something new, when it runs next (or is retried), the newest date the
+source's own data carries, and what the last run found or why it failed; signed in, *Run now*
+reads a source at once. These times are measured, not promised. A source is *overdue* after twice
+its interval and an hour without fresh data (counting only time the terminal was running) and
+*frozen* when it answers but its newest data is older than usual; both, and their recovery, also
+reach the change feed (alert kind *Data sources stopped or recovered*, importance 5; several at
+once become one summary). Beside it: the times the terminal was not running or the computer was
+asleep, and when it had caught up; the keys some sources need; and the reference data fetched only
+when a page asks, with the reason. Below: each provider's state — *ok*, *stale* (the source failed
+and the last good copy is being served) or *failing* (no copy to fall back on) — each news feed's
+status, and a consistency audit of the whole dataset. Facts loaded in the background show "Retrieved … ago"; scheduled events whose date
 has passed switch to "outcome not recorded" automatically instead of staying "scheduled".
 
 **Leaders: live data vs. the hand-checked list.** When Wikidata says a different person took
@@ -707,6 +805,14 @@ shows the new person, and puts a warning on the old person's profile and on othe
 of that country (they may have changed too). Example found this way: Andy Burnham replacing
 Keir Starmer as UK Prime Minister (July 2026). Any other disagreement is shown as a **verify**
 note — the app never silently picks one.
+
+**What only you can do.** Keep the computer on (a sleeping or switched-off computer reads nothing;
+on its return the terminal catches up and the Data page lists the gap) and install the background
+service once (`bash start.sh --service`, or `start.cmd --service` on Windows), so the terminal runs
+without a window open and starts again if it stops. Get the free keys that two sources require
+(`CENSUS_API_KEY` for US duties by country, `AGSI_API_KEY` for European gas storage): their terms ask
+each user to register. Germany's travel warnings stay off until you accept its open-data terms
+(`TRAVEL_ADVICE_GERMANY=1`). Everything else updates by itself.
 
 **Your own data never leaves your computer.** Notes, positions, watchlists and the Obsidian
 vault sync are stored in `data/` (SQLite) and are not sent to any of the sources above.
@@ -756,7 +862,7 @@ Central-bank decision days come from the banks' own schedule pages where the ter
   which feeds failed and why. Headline searches for wire services depend on Google News.
 - The live formats of the newer sources (sanctions lists, Federal Register, Census, Treasury
   Fiscal Data, Eurostat COFOG, JODI, USDA PSD, EIA, AGSI+) are read from their published
-  specifications and tested on sample files (`npm run check:econ`); if a publisher changes a
+  specifications and tested on sample files (`npm run check:lists`, `check:economy`, `check:econ`); if a publisher changes a
   format, that source shows as failing on the Data page instead of showing wrong numbers.
 - Bilateral tariffs are shown only where the US is one side; sanctions name matches are not
   identity checks; hand-entered central-bank and summit dates need adding each year (the

@@ -18,6 +18,8 @@ import {
 import { startLiveData, liveStatus, onLiveRefresh } from './augment.js';
 import { startNews, retagAll, newsFor, latestStories, allSignals, newsStatus, countryAttention, FEEDS } from './newsroom.js';
 import { audit, summarize, coverage, entityProvenance, CATEGORY_LABEL } from './consistency.js';
+import { startScheduler, registerJob, runJobNow, runJobSoon, jobsStatus, jobIds, gaps, onViewList, registerOnView, schedulerStatus } from './schedule.js';
+import { keysStatus } from './keys.js';
 import { providerHealth, providerName, retryFailedNow } from './cache.js';
 import { electionCandidates, startElectionDetails, electionDetailsStatus } from './elections.js';
 import { allMarkets, marketsForElection, PLATFORM, clearMarketTags } from './predictionMarkets.js';
@@ -25,7 +27,7 @@ import { mayorsWithin } from './localPolitics.js';
 import { registerAlertRoutes, alertsByPlace } from './alerts.js';
 import { startMarketWatch } from './marketWatch.js';
 import { startCalendar, calendarFor, calendarPlaces, calendarStatus } from './econCalendar.js';
-import { changesFor, recentChanges, emitNew, onChange, CHANGE_KINDS, type Change } from './changes.js';
+import { changesFor, recentChanges, onChange, CHANGE_KINDS, pruneChanges } from './changes.js';
 import { startSanctions, sanctionsFor, listingsFor, regimesOf, sanctionsLayer, sanctionsStatus, sanctionsMeta, LIST_OF_IMPOSER, LISTS, LIST_IDS, type ListId } from './sanctions.js';
 import { startTariffs, tariffsFor, tariffLayer, tariffsStatus } from './tariffs.js';
 import { startBudgets, budgetFor } from './budgets.js';
@@ -41,7 +43,6 @@ import { startReserves, reservesFor, stocksForCommodity, reservesLayer, gasLayer
 import { hostHealth } from './net.js';
 import { publish, publishRun, liveStream, liveState, streamStatus, dropStreamsOf } from './live.js';
 import { agreementFor, agreementSummary, agreementStatus } from './agreement.js';
-import crypto from 'node:crypto';
 import { normName, onGraphChange } from './graph.js';
 import { canonicalUrl, titleKey, sameStory } from './newsParse.js';
 import { publisherForDomain, publisherForName, tierForDomain, isTrusted, TIER_INFO, PUBLISHERS } from '../shared/newsSources.js';
@@ -53,6 +54,7 @@ import { indexBoard, fxMatrix } from './marketBoards.js';
 import { overlaysData, overlayIds, registeredLayer } from './mapRegistry.js';
 import './hazards.js';
 import { registerRiskRoutes } from './risk.js';
+import { registerCentralBankRoutes, CBANK_ON_VIEW } from './centralBanks.js';
 import { registerShippingRoutes } from './shipping.js';
 import { registerHazardRoutes } from './hazards.js';
 import { registerTravelRoutes } from './travelAdvice.js';
@@ -640,6 +642,13 @@ api.post('/web-status/run/:id', wrap(async (req, res) => {
   retryFailedNow(); // a person asked to try again: do not answer from a failure remembered moments ago
   res.json(await runConnector(req.params.id));
 }));
+// Run any background job now (the Data page's Sources table): signed-in users, as for connectors.
+api.post('/jobs/:id/run', wrap(async (req, res) => {
+  if (!req.userId) return res.status(401).json({ error: 'Sign in to run a source now' });
+  if (!jobIds().includes(req.params.id)) return res.status(404).json({ error: 'Unknown job' });
+  retryFailedNow(); // a person asked to try again: do not answer from a failure remembered moments ago
+  res.json(await runJobNow(req.params.id));
+}));
 // Indicator catalog: any World Bank or IMF series as a map layer or chart.
 api.get('/catalog/metrics', (req, res) => res.json(searchMetrics(String(req.query.q || ''), { provider: req.query.provider === 'wb' || req.query.provider === 'imf' ? req.query.provider : undefined, limit: Math.min(60, Number(req.query.limit) || 30) })));
 api.get('/catalog/metric/:id', (req, res) => { const m = metricMeta(req.params.id); if (!m) return res.status(404).json({ error: 'Not in the catalog (yet)' }); res.json(m); });
@@ -787,8 +796,24 @@ function providerRows() {
     return { ...h, ...(PROVIDER_LABELS[h.provider] || providerName(h.provider) || { label: h.provider }), state };
   }).sort((a, b) => a.label.localeCompare(b.label));
 }
+// Data read only when a page asks (reference data with no change kind), and why: listed on the Data
+// page beside the scheduled sources, so nothing that depends on someone looking is silent.
+registerOnView({ id: 'wb', label: 'World Bank indicators (beyond the first screens)', sourceIds: ['world-bank-wdi'], why: 'Annual statistics, revised a few times a year: read when a profile, chart or map layer asks, and kept a day. The first screens are kept warm by a job.' });
+registerOnView({ id: 'imf', label: 'IMF World Economic Outlook series', sourceIds: ['imf-weo'], why: 'Published twice a year (April, October): read when a page asks, kept a day. Economy weights and the World Bank–IMF checks read their own figures daily.' });
+registerOnView({ id: 'comtrade', label: 'UN Comtrade trade by product and pair', sourceIds: ['un-comtrade'], why: 'Annual figures behind rate limits: read when a trade view opens, kept a week. The trade web connector reads the largest economies’ partners on its own.' });
+registerOnView({ id: 'yahoo', label: 'Quotes and price history (Yahoo Finance)', sourceIds: ['yahoo-finance'], why: 'Delayed quotes for the security on screen. Moves of watched companies, currencies and yields are checked every 10 minutes by the market-watch job.' });
+registerOnView({ id: 'consensus', label: 'Analyst consensus (Yahoo Finance)', sourceIds: ['yahoo-consensus'], why: 'Reference figures for one company, no change kind: read when its profile opens, kept 6 hours.' });
+registerOnView({ id: 'sec', label: 'Company financials (SEC EDGAR)', sourceIds: ['sec-edgar'], why: 'Quarterly filings for one company: read when its profile opens, kept a day.' });
+registerOnView({ id: 'gnews', label: 'Headlines for one profile (Google News, GDELT)', sourceIds: ['google-news', 'gdelt'], why: 'A search for the entity on screen. The trusted news feeds job is what records news in the change feed.' });
+registerOnView({ id: 'wp:positions', label: 'Candidates’ policy positions (Wikipedia)', sourceIds: ['wikipedia-election-results'], why: 'Reference text for one election: read when it opens, kept a week.' });
+registerOnView({ id: 'pm', label: 'Election odds (Polymarket, Kalshi)', sourceIds: ['polymarket', 'kalshi'], why: 'Market prices for the election on screen, kept 15 minutes; prices are bets, not results.' });
+registerOnView({ id: 'portwatch:country', label: 'A country’s ports (IMF PortWatch)', sourceIds: ['imf-portwatch'], why: 'The ports card of one country, read when its profile opens. The chokepoints are read by the shipping job.' });
+registerOnView({ id: 'curve', label: 'Yield curves and 10-year yields (Treasury, ECB, BoE, MOF, BoC, OECD)', sourceIds: ['us-treasury', 'ecb-yield-curve', 'bank-of-england', 'mof-japan', 'bank-of-canada', 'oecd-mei'], why: 'Read when a rates view opens. Daily 10-year moves of watched countries are checked by the market-watch job.' });
+registerOnView({ id: 'eurostat', label: 'Spending by function (Eurostat COFOG)', sourceIds: ['eurostat-cofog'], why: 'Annual figures for one country’s budget card, read when it opens, kept a week.' });
+registerOnView({ id: 'usgs', label: 'Earthquakes of the past week (USGS)', sourceIds: ['usgs-earthquakes'], why: 'The earthquake points on the map and the strongest quakes on the disasters page: read when shown, kept 10 minutes. Strong earthquakes also come as GDACS alerts, which the disaster-alerts job reads every 15 minutes.' });
+registerOnView(CBANK_ON_VIEW); // Kalshi's central-bank decision markets: an open CBANK page re-reads them after 15 minutes
 api.get('/provenance/status', (_req, res) => {
-  res.json({ providers: providerRows(), live: liveStatus, news: newsStatus(), calendar: calendarStatus(), sanctions: sanctionsStatus(), tariffs: tariffsStatus(), reserves: reservesStatus(), web: { connectors: connectorsStatus(), stats: webStats(), catalog: catalogStatus(), weights: weightsStatus() }, net: hostHealth(), stream: streamStatus(), agreement: agreementStatus(), coverage: coverage(), generatedAt: new Date().toISOString() });
+  res.json({ jobs: jobsStatus(), gaps: gaps(), keys: keysStatus(), onView: onViewList(), scheduler: schedulerStatus(), providers: providerRows(), live: liveStatus, news: newsStatus(), calendar: calendarStatus(), sanctions: sanctionsStatus(), tariffs: tariffsStatus(), reserves: reservesStatus(), web: { connectors: connectorsStatus(), stats: webStats(), catalog: catalogStatus(), weights: weightsStatus() }, net: hostHealth(), stream: streamStatus(), agreement: agreementStatus(), coverage: coverage(), generatedAt: new Date().toISOString() });
 });
 // World Bank vs IMF: the summary (Data page) and one country (profile).
 api.get('/quality/agreement', (_req, res) => res.json(agreementSummary() || { ready: false }));
@@ -917,6 +942,7 @@ registerAlertRoutes(priv);
 api.use(priv);
 app.use('/api', api);
 registerRiskRoutes(api);
+registerCentralBankRoutes(api);
 registerTravelRoutes(api);
 registerUnrestRoutes(api);
 registerLeadersRoutes(api, () => liveStatus.leaders);
@@ -946,31 +972,45 @@ startTariffs();
 startBudgets();
 startReserves();
 startConnectors();
-// Warm the caches behind the first screens people open (default map layer, map previews, rates),
-// a few seconds after start-up and at low concurrency, so the first visit does not wait on providers.
-setTimeout(() => {
-  const jobs: (() => Promise<unknown>)[] = [
-    ...PREVIEW_CODES.map((c) => () => wbIndicatorAll(c)), () => wbIndicatorAll('NY.GDP.PCAP.CD'), () => wbCountryMeta(), () => policyRates(), () => tenYearBoard(), () => fxBoard(), () => commodityBoard(),
-  ];
-  let i = 0;
-  const worker = async () => { while (i < jobs.length) { const job = jobs[i++]; await job().catch(() => {}); } };
-  void Promise.all([worker(), worker(), worker()]).then(() => console.log('[warm] caches ready'));
-}, 4000).unref();
+// Keep the caches behind the first screens people open (default map layer, map previews, rates,
+// boards) warm, a few seconds after start-up and every 6 hours, at low concurrency, so a first visit
+// does not wait on providers.
+registerJob({
+  id: 'warm-first-screens', label: 'First screens kept ready (map, previews, rates, boards)', group: 'maintenance', everyMs: 6 * 3600_000, firstDelayMs: 4000, priority: 1,
+  sourceIds: ['world-bank-wdi', 'world-bank-class', 'bis-policy', 'oecd-mei', 'yahoo-finance'], rhythm: 'kept within their cache lifetimes',
+  run: async () => {
+    const tasks: [string, () => Promise<{ fetchedAt?: string; stale?: boolean } | unknown>][] = [
+      ...PREVIEW_CODES.map((c): [string, () => Promise<unknown>] => [c, () => wbIndicatorAll(c)]), ['NY.GDP.PCAP.CD', () => wbIndicatorAll('NY.GDP.PCAP.CD')], ['country meta', () => wbCountryMeta()],
+      ['policy rates', () => policyRates()], ['10-year yields', () => tenYearBoard()], ['currencies', () => fxBoard()], ['commodities', () => commodityBoard()],
+    ];
+    let i = 0, failed = 0, stale = 0; const fetched: string[] = [];
+    const worker = async () => {
+      while (i < tasks.length) {
+        const [, fn] = tasks[i++];
+        try { const r: any = await fn(); if (r?.stale) stale++; if (typeof r?.fetchedAt === 'string') fetched.push(r.fetchedAt); } catch { failed++; }
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    console.log('[warm] caches ready');
+    return { detail: `${tasks.length - failed} of ${tasks.length} first-screen datasets ready${stale ? ` (${stale} on an older copy)` : ''}`, fresh: !failed && !stale, fetchedAt: fetched.sort()[0] };
+  },
+});
+// The change feed keeps 120 days (alerts pointing at older changes go with them): daily, and at start.
+registerJob({ id: 'prune', label: 'Change feed upkeep (120 days kept)', group: 'maintenance', everyMs: 24 * 3600_000, firstDelayMs: 60_000, light: true, sourceIds: [], rhythm: 'local housekeeping',
+  run: async () => { const n = pruneChanges(); return { detail: `${n} change${n === 1 ? '' : 's'} older than 120 days removed` }; } });
+startScheduler();
 // When live leaders/conflicts change, re-tag headlines and re-check news signals against them.
-onLiveRefresh(() => retagAll());
+onLiveRefresh(() => { retagAll(); runJobSoon('audit-to-feed', 10_000); });
 // Tell open pages when data changes (and only then: a failed or fruitless run is not news); modules
 // with their own refresh loops publish too.
 onGraphChange(() => publish('graph'));
-onConnectorRun((id, ok, changed) => { if (ok && changed) publish(`connector:${id}`); });
+onConnectorRun((id, ok, changed) => { if (ok && changed) { publish(`connector:${id}`); runJobSoon('audit-to-feed', 60_000); } });
 onLiveRefresh((r) => { publishRun('live-data', r.ok > 0); });
 onChange(() => publish('changes'));
-// Data discrepancies become (low-importance) changes, so a rule can watch for them. World Bank vs
-// IMF conflicts post their own, once per country, figure and year (agreement.ts).
-onLiveRefresh(() => {
-  const h = (s: string) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 12);
-  emitNew('audit', audit(true).filter((i) => i.severity !== 'info' && i.entityId && i.category !== 'source-figures-conflict').map((i): Change => ({
-    key: `audit:${i.category}:${i.entityId}:${h(i.message)}`, kind: 'data', entityIds: [i.entityId!, ...(i.relatedIds || [])], title: `${i.entityName || i.entityId}: ${i.message}`.slice(0, 300),
-    detail: CATEGORY_LABEL[i.category] || i.category, sourceId: 'terminal-audit', quality: 'estimate', importance: i.severity === 'error' ? 4 : 3, at: new Date().toISOString(),
-  })));
-});
+// Data discrepancies become changes through the hourly 'audit-to-feed' job (server/consistency.ts).
+// A stray promise rejection is logged and the server carries on (Node 22 would otherwise exit); an
+// uncaught exception is logged and the process exits, so the service manager starts it again and
+// the scheduler catches up what fell due meanwhile.
+process.on('unhandledRejection', (reason) => { console.error('[server] unhandled rejection:', (reason as any)?.stack || reason); });
+process.on('uncaughtException', (err) => { console.error('[server] uncaught exception, exiting so the service restarts it:', err?.stack || err); process.exit(1); });
 void fs;

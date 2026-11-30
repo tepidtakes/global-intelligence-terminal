@@ -1,0 +1,85 @@
+{
+ "events": [
+  {
+   "event_ticker": "KXCBDECISIONEU-26DEC17",
+   "series_ticker": "KXCBDECISIONEU",
+   "title": "European Central Bank rate decision in December",
+   "sub_title": "Dec 17, 2026 meeting",
+   "category": "Economics",
+   "mutually_exclusive": true,
+   "markets": [
+    {
+     "ticker": "KXCBDECISIONEU-26DEC17-C25P",
+     "status": "active",
+     "yes_sub_title": "Cut more than 25bps",
+     "no_sub_title": "Cut more than 25bps",
+     "title": "Will the European Central Bank Cut more than 25bps at the December ECB Governing Council monetary policy meeting?",
+     "yes_bid_dollars": "0.0000",
+     "yes_ask_dollars": "0.0100",
+     "last_price_dollars": "0.0100",
+     "volume_fp": "335.00",
+     "close_time": "2026-12-17T13:14:00Z",
+     "expected_expiration_time": "2026-12-17T13:15:00Z",
+     "rules_primary": "If the European Central Bank takes the action of Cut more than 25bps at December ECB Governing Council monetary policy meeting, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXCBDECISIONEU-26DEC17-C25",
+     "status": "active",
+     "yes_sub_title": "Cut 1-25bps",
+     "no_sub_title": "Cut 1-25bps",
+     "title": "Will the European Central Bank Cut 1-25bps at the December ECB Governing Council monetary policy meeting?",
+     "yes_bid_dollars": "0.0000",
+     "yes_ask_dollars": "0.0100",
+     "last_price_dollars": "0.0100",
+     "volume_fp": "373.00",
+     "close_time": "2026-12-17T13:14:00Z",
+     "expected_expiration_time": "2026-12-17T13:15:00Z",
+     "rules_primary": "If the European Central Bank takes the action of Cut 1-25bps at December ECB Governing Council monetary policy meeting, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXCBDECISIONEU-26DEC17-HOLD",
+     "status": "active",
+     "yes_sub_title": "Maintain current rate",
+     "no_sub_title": "Maintain current rate",
+     "title": "Will the European Central Bank Maintain current rate at the December ECB Governing Council monetary policy meeting?",
+     "yes_bid_dollars": "0.0200",
+     "yes_ask_dollars": "0.0300",
+     "last_price_dollars": "0.0400",
+     "volume_fp": "5222.46",
+     "close_time": "2026-12-17T13:14:00Z",
+     "expected_expiration_time": "2026-12-17T13:15:00Z",
+     "rules_primary": "If the European Central Bank takes the action of Maintain current rate at December ECB Governing Council monetary policy meeting, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXCBDECISIONEU-26DEC17-H25",
+     "status": "active",
+     "yes_sub_title": "Hike 1-25bps",
+     "no_sub_title": "Hike 1-25bps",
+     "title": "Will the European Central Bank Hike 1-25bps at the December ECB Governing Council monetary policy meeting?",
+     "yes_bid_dollars": "0.9700",
+     "yes_ask_dollars": "0.9800",
+     "last_price_dollars": "0.9800",
+     "volume_fp": "13022.72",
+     "close_time": "2026-12-17T13:14:00Z",
+     "expected_expiration_time": "2026-12-17T13:15:00Z",
+     "rules_primary": "If the European Central Bank takes the action of Hike 1-25bps at December ECB Governing Council monetary policy meeting, then the market resolves to Yes."
+    },
+    {
+     "ticker": "KXCBDECISIONEU-26DEC17-H25P",
+     "status": "active",
+     "yes_sub_title": "Hike more than 25bps",
+     "no_sub_title": "Hike more than 25bps",
+     "title": "Will the European Central Bank Hike more than 25bps at the December ECB Governing Council monetary policy meeting?",
+     "yes_bid_dollars": "0.0000",
+     "yes_ask_dollars": "0.0100",
+     "last_price_dollars": "0.0100",
+     "volume_fp": "1175.59",
+     "close_time": "2026-12-17T13:14:00Z",
+     "expected_expiration_time": "2026-12-17T13:15:00Z",
+     "rules_primary": "If the European Central Bank takes the action of Hike more than 25bps at December ECB Governing Council monetary policy meeting, then the market resolves to Yes."
+    }
+   ]
+  }
+ ],
+ "cursor": ""
+}

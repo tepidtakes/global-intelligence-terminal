@@ -75,6 +75,7 @@ export function RatesSection({ iso3 }: { iso3: string }) {
             {data.policy.stale && <div className="tiny" style={{ color: 'var(--warn)' }}>Last reported more than 120 days ago — may no longer be current.</div>}
             {data.policyHistory?.points?.length > 2 && <LineChart ariaLabel="Policy rate history" height={140} series={[{ label: 'Policy rate', color: 'var(--s5)', points: data.policyHistory.points.map((p: any) => ({ x: Date.parse(p.t + '-01'), y: p.v, xLabel: p.t })) }]} yFormat={(v) => `${v.toFixed(1)}%`} baseline={0} />}
             <SourceRef id="bis-policy" />
+            <div className="tiny" style={{ marginTop: 4 }}><Link to={`/cbank?bank=${encodeURIComponent(`country:${iso3}`)}`}>Hiking, holding or cutting, the rate after inflation and the next meeting (CBANK) →</Link></div>
           </> : <div className="small muted">Not reported to the BIS.</div>}
         </div>
         <div>

@@ -85,6 +85,7 @@ ok(P.gdacsDate('2026-11-26T10:26:03.81') === '2026-11-26T10:26:03.810Z', 'a modi
 }
 // Two shapes seen in the live answer of 28 Nov 2026: POLO-26 had an empty iso3 and its country only in
 // affectedcountries; SIMON-26 had no affectedcountries, its country only in iso3 and "country".
+ok(P.parseApiFeature({ properties: { eventtype: 'DR', eventid: 1023877, alertlevel: 'Orange', fromdate: '2026-05-01T00:00:00', todate: '2026-11-20T00:00:00', name: 'Drought in Aruba, , Brazil, Colombia, Costa Rica, , French Guiana' } })?.name === 'Drought in Aruba, Brazil, Colombia, Costa Rica, French Guiana' && P.tidyName('Drought in , Brazil, ') === 'Drought in Brazil' && P.tidyName('Off E. Coast Of N. Island, N.Z.') === 'Off E. Coast Of N. Island, N.Z.', 'empty places in a GDACS name are dropped (seen live on 29 Nov 2026), and nothing else changes');
 const polo = P.parseApiFeature({ geometry: { type: 'Point', coordinates: [-104.4, 18.1] }, properties: { eventtype: 'TC', eventid: 1001325, episodeid: 38, eventname: 'POLO-26', name: 'Tropical Cyclone POLO-26', alertlevel: 'Red', alertscore: 3, episodealertlevel: 'Green', iscurrent: 'false', country: 'Mexico', iso3: '', affectedcountries: [{ iso2: 'MX', iso3: 'MEX', countryname: 'Mexico' }], fromdate: '2026-09-21T03:00:00', todate: '2026-09-30T03:00:00', datemodified: '2026-10-01T05:00:43', url: { report: 'https://www.gdacs.org/report.aspx?eventid=1001325&episodeid=38&eventtype=TC' } } });
 const simon = P.parseApiFeature({ geometry: { type: 'Point', coordinates: [-106.7, 17.9] }, properties: { eventtype: 'TC', eventid: 1001335, episodeid: 38, eventname: 'SIMON-26', alertlevel: 'Orange', episodealertlevel: 'Green', iscurrent: 'false', country: 'México', iso3: 'MEX', affectedcountries: [], fromdate: '2026-10-07T15:00:00', todate: '2026-10-16T21:00:00', datemodified: '2026-10-17T17:37:52' } });
 ok(polo?.countries.join() === 'MEX' && polo.countryNames.join() === 'Mexico' && simon?.countries.join() === 'MEX' && simon.countryNames.join() === 'México', 'a country given only in affectedcountries, or only in iso3, is read either way', [polo?.countries, simon?.countries, simon?.countryNames]);
@@ -631,6 +632,19 @@ ok(u1.url === '/hazards' && u2.url === '/entity/country%3AJPN#hazards', 'HAZ ope
 const back = F.fnAt({ pathname: '/entity/country%3AJPN', search: '', hash: '#hazards' });
 ok(back?.fn.code === 'HAZ' && F.fnAt({ pathname: '/hazards', search: '', hash: '' })?.fn.code === 'HAZ', 'both addresses read back as HAZ');
 ok(!G.byIso3.has('HAZ'), 'HAZ is not a country code');
+
+// A first run in which no alert changed within three days is still the baseline: the list was read.
+console.log('A first run with nothing new to announce');
+Ch.kvSet('seen:gdacs-alerts', null); Ch.kvSet('hazards:quiet', []);
+const LATER = NOW + 20 * 86400_000; H._test.setNow(LATER); freshLists();
+const q1 = H.afterRefresh(await H._test.refresh());
+const iso19 = (ms: number) => new Date(ms).toISOString().slice(0, 19);
+const raw7 = JSON.parse(JSON.stringify(orRaw)); const f7 = JSON.parse(JSON.stringify(raw7.features.find((f: any) => f.properties?.eventid === 1573141)));
+Object.assign(f7.properties, { eventid: 1590001, episodeid: 1760001, fromdate: iso19(LATER - 2 * 3600_000), todate: iso19(LATER - 2 * 3600_000), datemodified: iso19(LATER - 3600_000), iscurrent: 'true' }); raw7.features.push(f7);
+H._test.reset(); Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, raw7);
+const q2 = H.afterRefresh(await H._test.refresh());
+ok(q1.baseline === true && q1.recorded === 0 && q2.recorded === 1 && Ch.recentChanges({ kinds: ['hazard'] }).some((c: any) => c.key === 'hazard:EQ1590001:Orange'), 'no alert changed in three days on the first run is still a baseline, so the next new Orange alert is announced', { q1, q2 });
+H._test.setNow(NOW);
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll hazard checks passed');
 process.exit(failures ? 1 : 0);

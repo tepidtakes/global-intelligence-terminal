@@ -14,6 +14,10 @@ import { USER_AGENT } from './config.js';
 import { loadMayors } from './localPolitics.js';
 import { loadLocalElections, refreshElectionDetails } from './elections.js';
 import { emitNew, type Change } from './changes.js';
+import { registerJob, jobStatus } from './schedule.js';
+import { allRels, listByType } from './graph.js';
+import { kvGet, kvSet } from './changes.js';
+import crypto from 'node:crypto';
 import { termsQuery, titlesQuery, descQuery, officesQuery, parseOffices, parseTerms, applyTitles, applyDescriptions, isEnded, termData, historyLinks, recordDepartures, openTerms, pickHolders, titleOf, type Term } from './leaders.js';
 
 type NewRel = Omit<Relationship, 'id' | 'origin'>;
@@ -76,8 +80,10 @@ async function loadCongress(): Promise<LoadResult> {
 
 // ───────────────────────── Wikidata: leaders and US governors ─────────────────────────
 const qid = (uri: string) => uri.split('/').pop()!;
+// Urgent: the live-data chain (conflicts, elections) waits for this loader, so its queries go ahead
+// of the bulk Wikidata connectors (server/net.ts).
 async function sparql(q: string): Promise<any[]> {
-  const j = await fetchJson(`https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(q)}`, { Accept: 'application/sparql-results+json', 'User-Agent': USER_AGENT }, 90000);
+  const j = await fetchJson(`https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(q)}`, { Accept: 'application/sparql-results+json', 'User-Agent': USER_AGENT }, 90000, { urgent: true });
   return j?.results?.bindings || [];
 }
 interface Holder { key: string; qid: string; name: string; desc?: string; start?: string; preferred: boolean; }
@@ -93,9 +99,12 @@ async function wikidataLeaders() {
     // still load without them (then today's office names and generated summaries are used).
     let titled = false;
     try { applyTitles(hos, await sparql(titlesQuery('P35'))); applyTitles(hog, await sparql(titlesQuery('P6'))); titled = true; } catch (e: any) { console.warn(`[leaders] office names per term not loaded: ${e.message}`); }
+    // Descriptions only word the summaries of people the web does not otherwise describe: they get
+    // at most 90 seconds, so a slow Wikidata does not hold up conflicts and elections behind them.
     try {
-      const people = [...new Set([...hos, ...hog].map((t) => t.qid))];
-      for (let i = 0; i < people.length; i += 150) applyDescriptions([...hos, ...hog], await sparql(descQuery(people.slice(i, i + 150))));
+      const people = [...new Set([...hos, ...hog].map((t) => t.qid))]; const until = Date.now() + 90_000; let i = 0;
+      for (; i < people.length && Date.now() < until; i += 150) applyDescriptions([...hos, ...hog], await sparql(descQuery(people.slice(i, i + 150))));
+      if (i < people.length) console.warn(`[leaders] descriptions loaded for ${i} of ${people.length} people within the time allowed`);
     } catch (e: any) { console.warn(`[leaders] descriptions not loaded: ${e.message}`); }
     const governors = holderRows(await sparql(`SELECT ?code ?person ?name ?desc ?start ?rank WHERE { ?state wdt:P31 wd:Q35657; wdt:P300 ?code; p:P6 ?st . ?st ps:P6 ?person ; wikibase:rank ?rank . FILTER NOT EXISTS { ?st pq:P582 [] } FILTER(?rank != wikibase:DeprecatedRank) OPTIONAL { ?st pq:P580 ?start } ?person rdfs:label ?name . FILTER(LANG(?name)="en") OPTIONAL { ?person schema:description ?desc . FILTER(LANG(?desc) = "en") } }`), 'code');
     const offices = parseOffices(await sparql(officesQuery));
@@ -310,28 +319,68 @@ export function normalizeEventStatus() {
 }
 
 // ───────────────────────── Orchestration ─────────────────────────
-let running: Promise<void> | null = null;
-export function refreshLiveData() {
+let running: Promise<LiveRun> | null = null;
+let stepsOverride: [string, string, () => Promise<LoadResult>][] | null = null;
+/** What one pass of the chain found: steps that worked, failed or only had an older copy, and the
+ *  retrieval time of the oldest copy used. */
+export interface LiveRun { ok: number; failed: number; stale: number; fetchedAt?: string; detail: string; }
+/** When the live-data chain will be tried again after a failed or stale run (undefined if not): the
+ *  scheduler's retry time for the 'live-data' job. */
+export const liveRetryAt = () => jobStatus('live-data')?.retryAt;
+/** One pass of the chain: Congress, leaders, mayors, conflicts, elections, local elections and
+ *  election results, in that order (which loader creates a person first decides the person's id).
+ *  Run by the 'live-data' job; a run already under way is joined. */
+export function refreshLiveData(): Promise<LiveRun> {
   if (running) return running;
   running = (async () => {
     const details = async (): Promise<LoadResult> => ({ detail: await refreshElectionDetails(), fetchedAt: new Date().toISOString(), stale: false });
-    const steps: [string, string, () => Promise<LoadResult>][] = [['congress', 'congress-legislators', loadCongress], ['leaders', 'wikidata', loadLeaders], ['mayors', 'wikidata-local', loadMayors],
+    const steps: [string, string, () => Promise<LoadResult>][] = stepsOverride || [['congress', 'congress-legislators', loadCongress], ['leaders', 'wikidata', loadLeaders], ['mayors', 'wikidata-local', loadMayors],
       ['conflicts', 'wikipedia-conflicts', loadConflicts], ['elections', 'wikipedia-elections', loadElections], ['local-elections', 'wikipedia-election-results', loadLocalElections], ['election-results', 'wikipedia-election-results', details]];
-    let ok = 0, failed = 0;
+    let ok = 0, failed = 0, stale = 0; let oldest: string | undefined;
     for (const [name, sourceId, fn] of steps) {
       retrieved = '';
-      try { const r = await fn(); liveStatus[name] = { ok: true, at: new Date().toISOString(), ...r, sourceId }; ok++; }
+      try { const r = await fn(); liveStatus[name] = { ok: true, at: new Date().toISOString(), ...r, sourceId }; ok++; if (r.stale) stale++; if (r.fetchedAt && (!oldest || r.fetchedAt < oldest)) oldest = r.fetchedAt; }
       catch (e: any) { liveStatus[name] = { ok: false, at: new Date().toISOString(), detail: e.message, fetchedAt: liveStatus[name]?.fetchedAt, sourceId }; failed++; console.warn(`[live] ${name} failed: ${e.message}`); }
     }
     retrieved = '';
+    if (failed || stale) console.warn(`[live] ${failed} step(s) failed and ${stale} used an older copy: the scheduler tries again soon`);
     normalizeEventStatus();
-    console.log(`[live] ${Object.entries(liveStatus).map(([k, v]) => `${k}: ${v.ok ? v.detail + (v.stale ? ' (STALE copy)' : '') : 'FAILED'}`).join(' · ')}`);
+    console.log(`[live] ${Object.entries(liveStatus).filter(([k]) => steps.some(([n]) => n === k)).map(([k, v]) => `${k}: ${v.ok ? v.detail + (v.stale ? ' (STALE copy)' : '') : 'FAILED'}`).join(' · ')}`);
     for (const fn of listeners) { try { fn({ ok, failed }); } catch (e: any) { console.warn('[live] listener failed:', e.message); } }
+    const parts = steps.map(([n]) => n);
+    return { ok, failed, stale, fetchedAt: oldest, detail: `${ok} of ${parts.length} steps loaded${failed ? `, ${failed} failed` : ''}${stale ? `, ${stale} on an older copy` : ''} (${parts.join(', ')})` };
   })().finally(() => { running = null; });
   return running;
 }
+/** For tests: steps that stand in for the real loaders. */
+export const _liveTest = {
+  steps: (s: [string, string, () => Promise<LoadResult>][] | null) => { stepsOverride = s; },
+};
+/** The links the chain writes (officeholders, Congress, mayors, parties, conflicts, elections and
+ *  their candidates), the curated links it closes, corroborates or disputes, and each election's
+ *  status and winner, as one fingerprint: a run that leaves it as it was brought nothing new, also
+ *  after a restart (the last one is kept in the key-value store). Links of the knowledge web's
+ *  connectors are theirs, not this job's. */
+const LIVE_ORIGINS = new Set(['congress', 'wikidata-leaders', 'wikidata-parties', 'wp-conflicts', 'wp-elections', 'wikidata-mayors', 'wikidata-mayor-parties', 'election-candidates', 'wp-local-elections']);
+export function liveSignature() {
+  const rows = allRels().filter((r) => !r.origin || LIVE_ORIGINS.has(r.origin))
+    .map((r) => `${r.origin || ''}|${r.from}|${r.type}|${r.to}|${r.role || ''}|${r.validFrom || ''}|${r.validTo || ''}|${(r.alsoIn || []).join(',')}|${(r.disputes || []).map((d) => d.detail).join(';')}`);
+  for (const type of ['election', 'conflict']) for (const e of listByType(type)) rows.push(`${type}|${e.id}|${e.name}|${e.attrs?.election?.status || ''}|${e.attrs?.election?.winner?.name || ''}`);
+  const h = crypto.createHash('sha1'); for (const r of rows.sort()) h.update(`${r}\n`);
+  return h.digest('hex');
+}
 export function startLiveData() {
   normalizeEventStatus();
-  setTimeout(() => { void refreshLiveData(); }, 300);
-  setInterval(() => { void refreshLiveData(); }, 12 * 3600_000).unref();
+  // Wikidata and Wikipedia change all the time; the lists it reads are re-read every 12 hours. A step
+  // that failed or only had an older copy makes the run not fresh, so the scheduler tries again soon.
+  registerJob({
+    id: 'live-data', label: 'Leaders, Congress, mayors, conflicts and elections', group: 'politics', everyMs: 12 * 3600_000, firstDelayMs: 300, priority: 1,
+    sourceIds: ['congress-legislators', 'wikidata', 'wikidata-local', 'wikipedia-conflicts', 'wikipedia-elections', 'wikipedia-election-results'],
+    rhythm: 'community-edited lists that change any day',
+    run: async () => {
+      const r = await refreshLiveData();
+      const sig = liveSignature(); const changed = sig !== kvGet<string | null>('live:signature', null); kvSet('live:signature', sig);
+      return { detail: r.detail, fresh: r.failed === 0 && r.stale === 0, fetchedAt: r.fetchedAt, changed };
+    },
+  });
 }

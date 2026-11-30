@@ -30,6 +30,8 @@ import { getEntity, listByType, relsOfType, stub } from './graph.js';
 import { policyRates, policyRateHistory, fredSeries, EURO_AREA } from './markets.js';
 import { recordChange, emitNew, kvGet, kvSet, type Change } from './changes.js';
 import { USER_AGENT } from './config.js';
+import { registerJob } from './schedule.js';
+import { registerKey } from './keys.js';
 
 export type CalKind = 'release' | 'central-bank' | 'igo' | 'budget' | 'election' | 'event';
 export type DateBasis = 'official-live' | 'official-curated' | 'official-page' | 'page-unconfirmed' | 'official-rule' | 'usual-timing' | 'to-verify' | 'reference-live';
@@ -650,7 +652,7 @@ function emitUpcoming() {
   const nowMs = Date.now();
   emitNew('econ-upcoming', calendar.filter((e) => e.importance >= 6 && e.basis !== 'usual-timing' && e.basis !== 'page-unconfirmed' && !(e.kind === 'central-bank' && e.basis === 'to-verify')).filter((e) => { const t = Date.parse(e.start); return t > nowMs && t < nowMs + 24 * 3600_000; })
     .map((e): Change => ({ key: `upcoming:${e.id}`, kind: e.kind === 'igo' ? 'igo' : 'econ-upcoming', entityIds: e.placeIds, title: `Within 24 h: ${e.title}${e.timeLabel ? ` (${e.timeLabel})` : ''}${e.basis === 'official-page' ? ' — date as read from the bank’s page' : ''}`, detail: e.importanceWhy.join(' · '),
-      url: e.url, sourceId: e.sourceId, quality: e.basis === 'reference-live' ? 'community' : 'official', importance: Math.max(1, e.importance - 1), at: e.start })));
+      url: e.url, sourceId: e.sourceId, quality: e.basis === 'reference-live' ? 'community' : 'official', importance: Math.max(1, e.importance - 1), at: e.start })), undefined, { minBaseline: 0 }); // nothing due within 24 h is a real state
 }
 
 /** Events for a place: a euro-area member also sees ECB decisions and euro-area releases. */
@@ -715,11 +717,31 @@ export function calendarSourceIds() {
 
 // Rebuild when weights or organizations change, so importance reflects the latest data.
 onConnectorRun((id, ok, changed) => { if (ok && changed && (id === 'economy-weights' || id === 'wikidata-organizations' || id === 'wikidata-events')) void buildCalendar().catch(() => undefined); });
+/** A build in which a live calendar or a bank's page could not be read today used an older or a
+ *  hand-checked copy for it: not fresh, so it is tried again soon. */
+const READ_FAILED = /^(BLS|FRED) calendar: |could not be read today|has not been readable since| schedule page: /;
+registerKey({ env: 'FRED_API_KEY', label: 'FRED (St. Louis Fed) API key', required: false, unlocks: 'Official dates for every US release in the calendar, not only the BLS ones (GDP, PCE, retail sales).', signup: 'https://fred.stlouisfed.org/docs/api/api_key.html' });
 export function startCalendar() {
-  setTimeout(() => { void buildCalendar().catch((e) => console.warn('[calendar]', e.message)); }, 8000).unref();
-  setInterval(() => { void buildCalendar().catch(() => {}); }, 6 * 3600_000).unref();
+  // Release calendars and banks' schedule pages change a few times a month; the build reads them every 6 hours.
+  registerJob({
+    id: 'calendar', label: 'Economic and IGO calendar', group: 'calendar', everyMs: 6 * 3600_000, firstDelayMs: 8000, sourceIds: ['bls-schedule', 'fred-releases', 'fed-fomc', 'ecb-calendar', 'boe-mpc'],
+    rhythm: 'release calendars and banks’ pages, updated a few times a month',
+    run: async () => {
+      const b = await buildCalendar();
+      const failedReads = b.errors.filter((e) => READ_FAILED.test(e));
+      return { detail: `${calendar.length} events${failedReads.length ? `; ${failedReads.join('; ')}` : ''}`.slice(0, 600), fresh: !failedReads.length, counts: b.counts };
+    },
+  });
   // Results: every 15 minutes (a release's figures appear in the sources within minutes to hours).
-  setInterval(() => { void updateResults().then(() => { emitUpcoming(); announce(); }).catch(() => {}); }, 15 * 60_000).unref();
+  registerJob({
+    id: 'calendar-results', label: 'Calendar results and 24-hour reminders', group: 'calendar', everyMs: 15 * 60_000, firstDelayMs: 10 * 60_000, sourceIds: ['fred', 'eurostat', 'bis-policy'],
+    rhythm: 'figures appear minutes to hours after each release',
+    run: async () => {
+      const changed = await updateResults(); emitUpcoming(); announce();
+      const waiting = calendar.filter((e) => e.status === 'result-pending').length;
+      return { detail: `${calendar.filter((e) => e.status === 'released').length} results held${waiting ? `, ${waiting} waiting for their figures` : ''}`, changed };
+    },
+  });
 }
 
 export const _test = { bankEvents, usualEvents, igoEvents, budgetEvents };
