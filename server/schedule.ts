@@ -338,7 +338,8 @@ function finish(j: Job, t0: number, r: JobResult | undefined, err: unknown) {
   }
   if (fresh) {
     st.lastFreshAt = t0; st.retries = 0; st.cycleAt = t0; st.downAt = downtime;
-    j.dueAt = Math.max(t0 + Math.max(1000, r?.nextInMs ?? every), end + 1000); j.dueReason = 'regular';
+    // nextInMs can only bring the next run forward: never later than the regular interval.
+    j.dueAt = Math.max(t0 + Math.min(every, Math.max(1000, r?.nextInMs ?? every)), end + 1000); j.dueReason = 'regular';
   } else {
     const regularAt = (st.cycleAt ?? t0) + every;
     const step = LADDER[st.retries] ?? quarter(every);

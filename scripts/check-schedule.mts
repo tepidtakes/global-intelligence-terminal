@@ -174,6 +174,18 @@ SC._test.pin(T2);
 const boot = job('boot', { everyMs: 12 * H, firstDelayMs: 300, behave: () => { throw new Error('network not up yet'); } });
 SC.startScheduler(); await tick(T2 + 300);
 ok(boot.length === 1 && Date.parse(status('boot').retryAt!) === T2 + 300 + 5 * M, 'a job failing at start is due again 5 minutes later', status('boot').retryAt);
+// nextInMs can only bring the next run forward: never later than the interval.
+SC._test.reset();
+SC._test.pin(T2);
+const early = job('early', { everyMs: 6 * H, firstDelayMs: 0, behave: (_c, n) => ({ fresh: true, nextInMs: n === 1 ? 30 * M : 48 * H }) });
+SC.startScheduler(); await tick(T2);
+ok(early.length === 1, 'a job that names its own next time runs at start', early.length);
+await tick(T2 + 30 * M);
+ok(early.length === 2 && early[1].reason === 'regular', 'a fresh run asking for 30 min is run again 30 min later', early.map((r) => r.reason));
+await tick(T2 + 30 * M + 6 * H - M);
+ok(early.length === 2, 'asking for 48 h does not run it sooner than its interval', early.length);
+await tick(T2 + 30 * M + 6 * H);
+ok(early.length === 3 && status('early').nextKind === 'regular', 'asking for 48 h is capped at the 6 h interval', [early.length, status('early').nextAt]);
 
 // ───────────────────────── 6. Overdue ─────────────────────────
 console.log('Overdue: one change in, one change out; downtime is no alarm');
