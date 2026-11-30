@@ -187,7 +187,7 @@ const US_TITLE = /^(.*?)\s*[-–]\s*Level\s*([1-4])\s*:\s*(.+)$/i;
  *  is the advisory of 24 November, as the State Department's own feed dates it): the UTC calendar date. */
 export const usDate = (v: string) => isoUtc(v)?.slice(0, 10);
 /** A country whose advice a government gives but the terminal could not read (an unknown status). */
-export interface NotRead { iso3: string; name: string; why: string; url?: string }
+export interface NotRead { iso3: string; name: string; why: string; url?: string; /** The government's own date for the advice it could not read. */ updated?: string }
 export interface ParsedGov { advice: Map<string, Advice>; unmatched: string[]; unread: number; notRead?: NotRead[] }
 export function parseUs(list: UsLight[]): ParsedGov {
   const unmatched: string[] = []; let unread = 0;
@@ -392,7 +392,7 @@ export function parseUk(index: UkIndexEntry[], stored: Record<string, UkStored>)
     if (!isos.length) { unmatched.push(c.name || c.slug); continue; }
     // A status the terminal does not know: shown as not read (missing), with the status, never as "no advice".
     const unknown = ukUnknown(doc);
-    if (unknown.length) { for (const iso3 of isos) notRead.push({ iso3, name: c.name || c.slug, why: `not read: unknown status ${unknown.join(', ')}`, url: ownLink(doc.webUrl, UK_SITE, GOVS.UK.home) }); continue; }
+    if (unknown.length) { for (const iso3 of isos) notRead.push({ iso3, name: c.name || c.slug, why: `not read: unknown status ${unknown.join(', ')}`, url: ownLink(doc.webUrl, UK_SITE, GOVS.UK.home), updated: doc.updatedAt || undefined }); continue; }
     for (const iso3 of isos) advice.set(iso3, ukAdviceOf(doc));
   }
   return { advice, unmatched, unread: notRead.length, missing, notRead };
@@ -560,6 +560,25 @@ export function diffGov(gov: Gov, before: Record<string, Snap> | undefined, now:
   return { changes, observed };
 }
 
+/** The advice kept for the next comparison: what was read now and, for a country whose advice could not be read
+ *  this time (a status the reader does not know), the last advice read, so that the next advice the terminal
+ *  can read is compared with it instead of being taken as a first listing. */
+export function nextSnaps(before: Record<string, Snap> | undefined, p: ParsedGov): Record<string, Snap> {
+  const next: Record<string, Snap> = Object.fromEntries([...p.advice].map(([iso3, a]) => [iso3, snap(a)]));
+  for (const n of p.notRead || []) if (!next[n.iso3] && before?.[n.iso3]) next[n.iso3] = before[n.iso3];
+  return next;
+}
+/** A government's advice for a country that the reader could not read (a status it does not know): one "data"
+ *  change per country and status, so the owner learns of it, while the page shows it as not read. */
+export function notReadChanges(gov: Gov, list: NotRead[] = []): Change[] {
+  return list.map((n) => ({
+    key: `data:travel:${gov}:not-read:${n.iso3}:${keyPart(n.why.replace(/^not read: /, ''))}`, kind: 'data', entityIds: [`country:${n.iso3}`], sourceId: GOVS[gov].sourceId, quality: 'official', importance: 5,
+    url: n.url || GOVS[gov].home, at: n.updated && n.updated.length > 10 ? n.updated : new Date().toISOString(),
+    title: clip(`${GOVS[gov].name}: its travel advice for ${countryName(n.iso3)} could not be read (${n.why.replace(/^not read: /, '')})`, 300),
+    detail: `${GOVS[gov].office}, advice dated ${fmtDay(n.updated)}. The terminal does not know this status, so the advice is shown as not read rather than guessed; the last advice it read stays the point of comparison. Read the advice on the government’s own page. Importance 5: a source the terminal depends on changed.`,
+  }));
+}
+
 function applyLoad(gov: Gov, l: Load, last: Partial<Record<Gov, Record<string, Snap>>>, out: { changes: Change[]; observed: ObservedChange[] }) {
   const prevRun = runs[gov];
   if (!l.ok || !l.parsed) {
@@ -570,8 +589,9 @@ function applyLoad(gov: Gov, l: Load, last: Partial<Record<Gov, Record<string, S
   const p = l.parsed;
   if (!l.stale) {
     const d = diffGov(gov, last[gov], p.advice);
-    out.changes.push(...d.changes); out.observed.push(...d.observed);
-    last[gov] = Object.fromEntries([...p.advice].map(([iso3, a]) => [iso3, snap(a)]));
+    // A status the reader does not know is said once (not on a government's first read: that is its baseline).
+    out.changes.push(...d.changes, ...(last[gov] ? notReadChanges(gov, p.notRead) : [])); out.observed.push(...d.observed);
+    last[gov] = nextSnaps(last[gov], p);
   }
   current[gov] = p.advice;
   runs[gov] = { ok: true, at: new Date().toISOString(), fetchedAt: l.fetchedAt, stale: !!l.stale, error: l.error, count: p.advice.size, unmatched: p.unmatched, unread: p.unread, missing: p.missing, notRead: p.notRead, ...(l.extra || {}),

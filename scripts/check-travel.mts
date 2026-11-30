@@ -123,6 +123,13 @@ ok(ukA('MAF') && ukA('BLM') && ukA('MAF').url === ukA('BLM').url && ukA('MMR') &
 const oddDoc = { ...T.lightUkDoc(FX('uk-docs/france.json')), statuses: ['something_new'] };
 const oddUk = T.parseUk(ukIdx.filter((c: any) => c.slug === 'france'), { france: { ...oddDoc, name: 'France', indexAt: ukIdx.find((c: any) => c.slug === 'france').updatedAt, fetchedAt: new Date().toISOString() } });
 ok(T.ukUnknown(oddDoc).join() === 'something_new' && !oddUk.advice.get('FRA') && oddUk.notRead?.[0]?.iso3 === 'FRA' && oddUk.notRead[0].why === 'not read: unknown status something_new' && oddUk.unread === 1, 'an alert status the terminal does not know: “not read: unknown status …”, shown as missing (no step), never as “no advice”', oddUk.notRead);
+// While it cannot be read, the last advice read is kept for comparison, and the status is said once as a "data" change.
+{ const before = { FRA: { code: 'none', words: 'No advice against travel', tier: 1, parts: false, url: 'https://www.gov.uk/foreign-travel-advice/france' } };
+  const kept = T.nextSnaps(before, oddUk); const said = T.notReadChanges('UK', oddUk.notRead);
+  ok(kept.FRA?.code === 'none' && said.length === 1 && said[0].kind === 'data' && said[0].key === 'data:travel:UK:not-read:FRA:unknown-status-something_new' && said[0].entityIds.join() === 'country:FRA' && said[0].importance === 5 && /could not be read \(unknown status something_new\)/.test(said[0].title) && /^https:\/\/www\.gov\.uk\//.test(said[0].url), 'a status the reader does not know: the last advice read is kept to compare with, and one “data” change says so for that country', { kept: kept.FRA, said: said.map((c: any) => [c.key, c.title]) });
+  const known = T.parseUk(ukIdx.filter((c: any) => c.slug === 'france'), { france: { ...oddDoc, statuses: ['avoid_all_travel_to_whole_country'], name: 'France', indexAt: '2026-12-02T09:00:00Z', fetchedAt: new Date().toISOString() } });
+  const d = T.diffGov('UK', kept, known.advice);
+  ok(d.changes.length === 1 && /United Kingdom raised its travel advice for France: now “Advises against all travel to the whole country” \(was “No advice against travel”\)/.test(d.changes[0].title), 'when the advice can be read again, it is compared with the last advice read: a raise is recorded, not taken as a first listing', d.changes.map((c: any) => c.title)); }
 ok(throws(() => T.lightUkDoc({ details: { country: { slug: 'x' } } })) && T.lightUkIndex({ links: { children: [{ details: { country: { slug: 'Bad Slug!' } } }] } }).length === 0, 'a document without an alert status fails; an index entry with a malformed address is dropped');
 ok(T.ukToRead(ukIdx, {}).length === 10 && T.ukToRead(ukIdx, docs).length === 0, 'nothing stored: every country is read; all stored and unchanged: none');
 { const raw = FX('uk-index.json'); raw.links.children[0] = { ...raw.links.children[0], withdrawn: true };
@@ -379,6 +386,21 @@ ok(asked.some((a) => a.url === T.DE_URL && a.status === 200) && T.govStatus().fi
 handler({ body: { on: false }, userId: 'u-check' }, resStub);
 asked.length = 0; await T.refreshTravelAdvice(job);
 ok(!T.germanyEnabled() && !asked.some((a) => a.url === T.DE_URL) && !T.viewOf('MLI')?.advice.DE, 'switched off again: not read, and its advice is no longer shown');
+// GOV.UK gives France a status the reader does not know: one "data" change, and France's last advice is kept;
+// when its status can be read again, the change is measured against that advice (a raise), not taken as new.
+{ const idx = JSON.parse(JSON.stringify(bodies[T.UK_INDEX_URL])); const fr = idx.links.children.find((c: any) => c.details?.country?.slug === 'france');
+  const doc = JSON.parse(JSON.stringify(bodies[T.ukDocUrl('france')]));
+  fr.public_updated_at = '2026-12-02T09:00:00Z'; doc.public_updated_at = '2026-12-02T09:00:00Z'; doc.details.alert_status = ['something_new'];
+  bodies[T.UK_INDEX_URL] = idx; bodies[T.ukDocUrl('france')] = doc; etags[T.UK_INDEX_URL] = 'W/"uk-2"';
+  await settle(); await T.refreshTravelAdvice(job);
+  const said = Ch.getChange('data:travel:UK:not-read:FRA:unknown-status-something_new');
+  ok(said && said.kind === 'data' && said.entityIds.join() === 'country:FRA' && Ch.kvGet('travel:last', {}).UK?.FRA?.code === 'none' && T.travelStatus().governments.find((g: any) => g.id === 'UK').notRead?.some((n: any) => n.iso3 === 'FRA'), 'a run that meets a UK status it does not know records one “data” change for that country and keeps its last advice read', said && [said.title, said.detail]);
+  await settle(); await T.refreshTravelAdvice(job);
+  ok(Ch.recentChanges({ kinds: ['data'], limit: 500 }).filter((c: any) => c.key === 'data:travel:UK:not-read:FRA:unknown-status-something_new').length === 1, 'and only once');
+  fr.public_updated_at = '2026-12-02T10:00:00Z'; doc.public_updated_at = '2026-12-02T10:00:00Z'; doc.details.alert_status = ['avoid_all_travel_to_whole_country']; etags[T.UK_INDEX_URL] = 'W/"uk-3"';
+  await settle(); await T.refreshTravelAdvice(job);
+  const raised = Ch.recentChanges({ kinds: ['travel'], limit: 500 }).find((c: any) => c.key === 'travel:UK:FRA:avoid_all_travel_to_whole_country:2026-12-02');
+  ok(raised && /^United Kingdom raised its travel advice for France: now “Advises against all travel to the whole country” \(was “No advice against travel”\)/.test(raised.title), 'readable again: the raise is recorded against the last advice read', raised?.title); }
 // After two days off: a change a government made meanwhile is recorded once, marked as found late.
 // (A synthetic earlier snapshot: Mexico at a lower level than the fixture's.)
 { const last = Ch.kvGet('travel:last', {}); const fra = last.US?.MEX; const now = T.viewOf('MEX')?.advice.US;
