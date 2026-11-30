@@ -593,7 +593,10 @@ and on 29 November 2026 it coded "Taiwan, China" as Syria (SYR) and the Netherla
 the Netherlands (NLD): those rows are matched by their names (Taiwan, Anguilla, the Cook
 Islands, French Guiana, Jersey, Martinique, Niue, Réunion) or left out (the Netherlands
 Antilles), so Syria and the Netherlands keep their own figures. Kosovo comes as XKX. An answer
-with fewer than 150 economies (the WGI cover about 214) is refused and the last good copy stays.
+with fewer than 150 economies (the WGI cover about 214, and 189 even in 1996) is refused and the
+last good copy stays, whoever asked for it: the map's year picker and the standard-error layers
+read the same copies as the background job. A year before the indicators began (the map offers
+1990) is simply empty.
 
 **Democracy (V-Dem).** V-Dem's Electoral Democracy Index, from 0 to 1 (most democratic), read
 from Our World in Data's grapher CSV of the chart *Electoral Democracy Index* (every year, every
@@ -652,8 +655,9 @@ taken in without an announcement; figures that change under the same date are re
 revision, once per distinct set of figures (importance 3); a date earlier than the one held is
 ignored. While a source lists an edition its figures do not carry yet, the job looks again every
 hour for three days. A failed, empty or implausibly short answer is a failure: the last good
-copy stays in use, labelled with its date and the reason, and the job tries again after 5, 15
-and 45 minutes, then every 90 minutes until it reads everything. A round missed while the
+copy stays in use, labelled with its date and the reason (as an older copy when the source
+lists a newer edition, as not confirmed when the source could not be asked), and the job tries
+again after 5, 15 and 45 minutes, then every 90 minutes until it reads everything. A round missed while the
 computer slept or was off runs soon after it wakes or the terminal starts. The page `/risk`
 says when the job last checked, whether everything answered and when it checks next; each
 column of its source table gives the edition in use and when it was last confirmed. The IMF
