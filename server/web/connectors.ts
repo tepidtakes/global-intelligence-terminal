@@ -53,6 +53,7 @@ export async function runConnector(id: string) {
 
 async function execute(c: Connector): Promise<JobResult> {
   let ok = false, changed = false;
+  const kept = jobStatus(c.id); // its last run as the scheduler keeps it, across restarts
   try {
     const r = await c.run();
     const last = lastOk.get(c.id); const counts = JSON.stringify(r.counts ?? null);
@@ -63,7 +64,10 @@ async function execute(c: Connector): Promise<JobResult> {
     lastOk.set(c.id, { fetchedAt: r.fetchedAt, counts });
     ok = true;
     if (changed) graphChanged();
-    return { detail: r.detail, fresh: !r.stale, fetchedAt: r.fetchedAt, counts: r.counts, changed, newest: r.newest };
+    // "Last new information" (Data page): judged against the last run kept across restarts, so the
+    // first run after a start, which re-reads the same copy and must still rebuild the web, is not new.
+    const keptSame = !!r.fetchedAt && !!kept?.fetchedAt && Date.parse(kept.fetchedAt) === Date.parse(r.fetchedAt) && JSON.stringify(kept.counts ?? null) === counts;
+    return { detail: r.detail, fresh: !r.stale, fetchedAt: r.fetchedAt, counts: r.counts, changed: changed && !keptSame, newest: r.newest };
   } catch (e: any) {
     liveStatus[c.id] = { ok: false, at: new Date().toISOString(), detail: String(e?.message || e).slice(0, 300), sourceId: c.sourceIds[0] };
     throw e;
@@ -84,3 +88,5 @@ export function connectorsStatus() {
   });
 }
 export const connectorIds = () => registry.map((c) => c.id);
+/** For tests: forget the runs held in memory, as a restart does. */
+export const _test = { forgetRuns: () => lastOk.clear() };

@@ -296,6 +296,11 @@ const ev = LV.flush();
 ok(heard.join() === 'true,false' && graphChanges === 1, 'the first run since start counts as a change; the same copy and counts again is not one', { heard, graphChanges });
 ok(!ev || !ev.sources.some((s: string) => /chkconn|graph|connector/.test(s)), 'and nothing is published to open pages for it', ev?.sources);
 ok(CON.connectorsStatus().find((c: any) => c.id === 'check-reread')?.nextAt && SC.jobIds().includes('check-reread'), 'a connector is a job of the scheduler, with its next run shown');
+const newBefore = SC.jobStatus('check-reread').lastNewAt;
+CON._test.forgetRuns(); // as after a restart: the web is rebuilt from the same copy
+await new Promise((r) => realSetTimeout(r, 5));
+await CON.runConnector('check-reread');
+ok(heard.at(-1) === true && SC.jobStatus('check-reread').lastNewAt === newBefore, 'after a restart, re-reading the same copy rebuilds the web but is not "new information" on the Data page', { heard, newBefore, after: SC.jobStatus('check-reread').lastNewAt });
 
 // ───────────────────────── 10. The cache ─────────────────────────
 console.log('Cache: max age, 304, invalidation, empty answers');
