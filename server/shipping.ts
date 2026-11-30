@@ -9,17 +9,21 @@
 //   • Ports: a country's ports with their shares of its sea trade (PortWatch_ports_database), and port
 //     calls and estimated cargo tonnes over the last 28 days against the same days a year earlier
 //     (Daily_Ports_Data, summed by the provider's own statistics queries).
-// PortWatch counts ships from their AIS transponder signals, updates weekly (Tuesdays) 2–8 days behind,
-// and revises earlier days, so copies are kept 12 hours. The layers are pinned by name: one that
-// disappears is a failure (the Data page shows it), never a silent switch to another service.
-// Nothing from PortWatch is stored in the repository; it is fetched when a page asks.
+// PortWatch counts ships from their AIS transponder signals, updates weekly (Tuesdays, about 11:20 UTC)
+// 2–8 days behind, and revises earlier days. The shipping job reads each layer's edit date every hour
+// (about 10 KB) and fetches the counts again only when PortWatch has edited the layer since the copy
+// held. The layers are pinned by name: one that disappears is a failure (the Data page shows it, and a
+// "source" change names any look-alike layers in PortWatch's directory), never a silent switch to
+// another service. Nothing from PortWatch is stored in the repository.
+import { createRequire } from 'node:module';
+import * as topojson from 'topojson-client';
 import type { Router, Request, Response } from 'express';
-import { cached, fetchJson, nameProvider, type Cached } from './cache.js';
+import { cached, fetchJson, nameProvider, NOT_MODIFIED, type Cached, type Conditional, type NotModified } from './cache.js';
 import { registerOverlay, registerLayer, validLonLat, type MapPoint, type OverlayPayload } from './mapRegistry.js';
-import { registerChangeKind, emitNew, type Change } from './changes.js';
+import { registerChangeKind, emitNew, recordChange, lateChange, kvGet, kvSet, type Change } from './changes.js';
 import { publishRun } from './live.js';
-import { registerJob } from './schedule.js';
-import { getEntity } from './graph.js';
+import { registerJob, type JobContext } from './schedule.js';
+import { getEntity, byCcn3, countryIdByName } from './graph.js';
 import { LEVELS, levelFor, fmtShips, fmtPct, type Level } from '../shared/shipping.js';
 export { LEVELS, levelFor, fmtShips, fmtPct, type Level };
 
@@ -38,9 +42,13 @@ export const DISRUPTION_CITATION = 'Sources: GDACS; IMF PortWatch';
 export const SOURCE_ID = 'imf-portwatch';
 export const DISRUPTION_SOURCE_ID = 'imf-portwatch-disruptions';
 
+/** How long a page may use a copy before asking PortWatch again (the job keeps it younger: each hourly
+ *  check that finds the layer unedited moves its retrieval time). */
 const TTL = 12 * 3600;
-/** The longer baseline: a fixed calendar year, always named with its year. */
-export const BASELINE_YEAR = 2025;
+const HOUR_MS = 3600_000;
+/** The longer baseline: the last complete calendar year before the latest day PortWatch reports, worked
+ *  out from the data at each fetch (so it moves on by itself on 1 January), always named with its year. */
+export const baselineYearOf = (latest: string) => +latest.slice(0, 4) - 1;
 /** The alert rule: a week's average (Monday to Sunday) 30% or more below the same days a year earlier…
  *  …for the first time after four weeks that were not (weekly counts at mid-size chokepoints swing by
  *  a quarter either way, so a fall is new only after a quiet spell)… */
@@ -49,8 +57,10 @@ export const ALERT_FALL_PCT = -30;
 export const ALERT_DEEP_PCT = -50;
 export const ALERT_QUIET_WEEKS = 4;
 /** …reported in the latest complete week, or the week before (a refresh that was missed catches up,
- *  under the same key)… */
-const ALERT_LOOKBACK = 2;
+ *  under the same key); after the terminal was off for longer, in every week since the last one it
+ *  evaluated (kept in kv `shipping:lastWeek`), up to ALERT_EPISODE_WEEKS, marked as found late… */
+export const ALERT_LOOKBACK = 2;
+const LAST_WEEK_KV = 'shipping:lastWeek';
 /** …for a fall that began at most this many weeks ago (an older one is followed no further). */
 export const ALERT_EPISODE_WEEKS = 12;
 const ALERT_WEEKS = ALERT_EPISODE_WEEKS + ALERT_QUIET_WEEKS;
@@ -141,14 +151,20 @@ export function queryUrl(layer: string, params: Record<string, string | number>)
 }
 export const infoUrl = (layer: string) => `${PW_BASE}/${layer}/FeatureServer/0?f=json`;
 
+/** A layer that is gone ("missing"), or that is there but refused a query ("refused"; since late
+ *  November 2026 Daily_Chokepoints_Data answers every query with "Invalid URL" while its description
+ *  still answers), or sent nothing readable ("empty"). */
+export class LayerError extends Error {
+  constructor(message: string, readonly layer: string, readonly kind: 'missing' | 'refused' | 'empty') { super(message); this.name = 'LayerError'; }
+}
 /** ArcGIS answers HTTP 200 with an `error` object when a layer is gone or a query is refused. */
 export function checkArcgis(layer: string, j: any) {
-  if (!j || typeof j !== 'object' || Array.isArray(j)) throw new Error(`PortWatch layer ${layer} sent an empty or unreadable answer`);
+  if (!j || typeof j !== 'object' || Array.isArray(j)) throw new LayerError(`PortWatch layer ${layer} sent an empty or unreadable answer`, layer, 'empty');
   if (j.error) {
     const e = j.error || {};
     const why = [e.message, ...(Array.isArray(e.details) ? e.details : [])].filter((x, i, a) => typeof x === 'string' && x && a.indexOf(x) === i).join(' ');
-    const gone = e.code === 499 || /does not exist|inaccessible|Invalid URL|not found/i.test(why);
-    throw new Error(`PortWatch layer ${layer} ${gone ? 'is missing or inaccessible' : 'refused the query'} (ArcGIS ${e.code ?? 'error'}: ${why || 'no reason given'})`.slice(0, 300));
+    const gone = e.code === 499 || /does not exist|inaccessible|not found/i.test(why);
+    throw new LayerError(`PortWatch layer ${layer} ${gone ? 'is missing or inaccessible' : 'refused the query'} (ArcGIS ${e.code ?? 'error'}: ${why || 'no reason given'})`.slice(0, 300), layer, gone ? 'missing' : 'refused');
   }
   return j;
 }
@@ -171,7 +187,7 @@ async function queryPaged(layer: string, params: Record<string, string | number>
   throw new Error(`PortWatch layer ${layer} has more rows than this query expects (${maxPages} pages)`);
 }
 /** When the layer was last edited: the date PortWatch last updated it. */
-async function layerInfo(layer: string) {
+export async function layerInfo(layer: string) {
   const j = checkArcgis(layer, await fetchJson(infoUrl(layer), {}, 30_000));
   return { name: j.name, type: j.type, maxRecordCount: j.maxRecordCount, editingInfo: j.editingInfo };
 }
@@ -185,25 +201,50 @@ const rowsOf = (j: any): any[] => (Array.isArray(j?.features) ? j.features.map((
 const rowsOfPages = (pages: any): any[] => (Array.isArray(pages) ? pages.flatMap(rowsOf) : rowsOf(pages));
 /** The `latest` value of a max(date) statistics answer. */
 export const latestOf = (j: any): string | null => dayOf(rowsOf(j)[0]?.latest);
-const editedOf = (info: any) => { const t = info?.editingInfo?.dataLastEditDate ?? info?.editingInfo?.lastEditDate; return typeof t === 'number' && Number.isFinite(t) ? new Date(t).toISOString() : null; };
+export const editedOf = (info: any) => { const t = info?.editingInfo?.dataLastEditDate ?? info?.editingInfo?.lastEditDate; return typeof t === 'number' && Number.isFinite(t) ? new Date(t).toISOString() : null; };
+/** The newest day a daily layer holds: its max(date) statistic or, where the layer refuses that query,
+ *  its newest row by date (answered in the same form, `latest`, and marked `via`). */
+export async function latestDay(layer: string) {
+  try { return await query(layer, { where: '1=1', outStatistics: LATEST }); } catch (e) {
+    if (!(e instanceof LayerError) || e.kind !== 'refused') throw e;
+    const j = await query(layer, { where: '1=1', outFields: 'date', orderByFields: 'date DESC', resultRecordCount: 1, returnGeometry: 'false' });
+    const d = dayOf(rowsOf(j)[0]?.date);
+    if (!d) throw new LayerError(`PortWatch layer ${layer} refused its newest-date statistic and sent no dated row either`, layer, 'empty');
+    return { features: [{ attributes: { latest: d } }], via: 'newest row' };
+  }
+}
 /** The provider's own page for a chokepoint, port or event (ArcGIS Hub page ids). */
 const pageUrl = (pageid: unknown) => (typeof pageid === 'string' && /^[0-9a-f]{32}$/.test(pageid) ? `${PW_SITE}pages/${pageid}` : undefined);
 
-export interface ChokepointBundle { info: any; meta: any; latest: any; days: any[]; base: any; }
-export async function fetchChokepoints(): Promise<ChokepointBundle> {
-  const info = await layerInfo(PW_LAYERS.chokepointDays);
+export interface ChokepointBundle { info: any; meta: any; latest: any; days: any[]; base: any; baseYear?: number; }
+export async function fetchChokepoints(info?: any): Promise<ChokepointBundle> {
+  info ??= await layerInfo(PW_LAYERS.chokepointDays);
   const meta = await query(PW_LAYERS.chokepoints, { where: '1=1', outFields: 'portid,portname,lat,lon,pageid,industry_top1,industry_top2,industry_top3', returnGeometry: 'false', orderByFields: 'portid ASC' });
-  const latest = await query(PW_LAYERS.chokepointDays, { where: '1=1', outStatistics: LATEST });
+  const latest = await latestDay(PW_LAYERS.chokepointDays);
   const last = latestOf(latest);
   if (!last) throw new Error(`PortWatch layer ${PW_LAYERS.chokepointDays} gave no latest date`);
   const days = await queryPaged(PW_LAYERS.chokepointDays, { where: `date >= DATE '${addDays(last, -FETCH_DAYS)}' AND date <= DATE '${last}'`, outFields: DAY_FIELDS.join(','), orderByFields: 'date ASC,portid ASC', returnGeometry: 'false' }, 10000);
+  const baseYear = baselineYearOf(last);
   const base = await query(PW_LAYERS.chokepointDays, {
-    where: `date >= DATE '${BASELINE_YEAR}-01-01' AND date <= DATE '${BASELINE_YEAR}-12-31'`,
+    where: `date >= DATE '${baseYear}-01-01' AND date <= DATE '${baseYear}-12-31'`,
     outStatistics: stats([['avg', 'n_total', 'avg_total'], ...VESSEL_TYPES.map((t): [string, string, string] => ['avg', t.field, `avg_${t.key}`]), ['count', 'n_total', 'days']]),
     groupByFieldsForStatistics: 'portid',
   });
-  return { info, meta, latest, days, base };
+  return { info, meta, latest, days, base, baseYear };
 }
+/** A conditional fetcher for cached(): reads the layer's description (about 10 KB) and fetches the
+ *  counts again only when PortWatch has edited the layer since the copy held (its edit date is kept with
+ *  the copy, in its Last-Modified slot). An unedited layer moves the copy's retrieval time only. */
+export function ifEdited<T>(layer: string, fetch: (info: any) => Promise<T>) {
+  return async (v?: Conditional): Promise<T | NotModified> => {
+    const info = await layerInfo(layer);
+    const edited = editedOf(info);
+    if (v) v.next = { lastModified: edited || undefined };
+    if (edited && v?.lastModified === edited) return NOT_MODIFIED;
+    return fetch(info);
+  };
+}
+export const fetchChokepointsIfEdited = ifEdited(PW_LAYERS.chokepointDays, fetchChokepoints);
 /** Every port's id, name and country (about 2,000 rows), to name the ports the register affects. */
 export const PORT_NAMES_TTL = 7 * 86400;
 export const fetchPortNames = () => queryPaged(PW_LAYERS.ports, { where: '1=1', outFields: 'portid,portname,ISO3', returnGeometry: 'false', orderByFields: 'portid ASC' }, 1000, 6);
@@ -216,12 +257,14 @@ export function parsePortNames(pages: any) {
   }
   return out;
 }
-export async function fetchDisruptions() {
-  const info = await layerInfo(PW_LAYERS.disruptions);
+export async function fetchDisruptions(info?: any) {
+  info ??= await layerInfo(PW_LAYERS.disruptions);
   const events = await queryPaged(PW_LAYERS.disruptions, { where: '1=1', outFields: 'eventid,eventtype,eventname,htmlname,alertlevel,country,fromdate,todate,severitytext,editdate,affectedports,n_affectedports,pageid', orderByFields: 'fromdate DESC', returnGeometry: 'false' }, 2000);
   return { info, events };
 }
-const portsLatest = () => cached(KEYS.portsLatest, TTL, () => query(PW_LAYERS.portDays, { where: '1=1', outStatistics: LATEST }));
+export const fetchDisruptionsIfEdited = ifEdited(PW_LAYERS.disruptions, fetchDisruptions);
+// The port windows are counted back from this date, so it is never taken from an expired copy (no grace).
+const portsLatest = () => cached(KEYS.portsLatest, TTL, () => latestDay(PW_LAYERS.portDays), { grace: 0 });
 /** The last 28 days of port data, and the same calendar days a year earlier. */
 export function portWindows(last: string) {
   const from = addDays(last, -(PORT_WINDOW_DAYS - 1));
@@ -284,6 +327,9 @@ export function registerStatus(bundle: any, events: Disruption[]) {
   const edits = events.map((e) => e.edited).filter(Boolean).sort() as string[];
   return { count: events.length, lastEdited: editedOf(bundle?.info) || edits.at(-1) || null, newest: events.find((e) => e.from)?.from || null };
 }
+/** The register events announced as changes: every "other event" (OT: a closure, a conflict, a strike,
+ *  a collapse; HORMUZ-26 is one) and every Red alert that names ports or chokepoints. */
+export const announcedEvent = (e: Disruption) => !!e.from && (e.type === 'OT' || (e.alert === 'RED' && e.affected.length > 0));
 /** "HORMUZ-26 (red alert, from 1 Mar 2026, no end date)": the register's own words and dates. */
 export const eventText = (e: Disruption) => `${e.name} (${e.alertLabel.toLowerCase()} alert, from ${e.from ? fmtDay(e.from) : 'an unknown date'}${e.noEnd ? ', no end date' : ` to ${fmtDay(e.to!)}`})`;
 
@@ -307,6 +353,8 @@ export interface ChokepointSummary {
 interface Computed extends ChokepointSummary { weeks: { to: string; avg: number | null; before: number | null; pct: number | null }[]; }
 export interface ChokepointView {
   latestDate: string; start: string; dataUpdated: string | null; sparkDates: string[];
+  /** The calendar year of the longer baseline: the year before the latest day's (see baselineYearOf). */
+  baseYear: number;
   chokepoints: ChokepointSummary[]; counts: Record<Level, number>; rows: { read: number; skipped: number; duplicates: number };
   /** Internal: aligned daily counts per chokepoint, for the one-chokepoint series. */
   series: Map<string, (Counts | undefined)[]>; computed: Computed[];
@@ -390,6 +438,7 @@ export function buildChokepoints(b: ChokepointBundle, events: Disruption[] = [])
   const start = addDays(latest, -FETCH_DAYS);
   const { byPort, names, read, skipped, duplicates } = alignDays(b.days, start, latest);
   const base = parseBaseline(b?.base);
+  const baseYear = b?.baseYear ?? baselineYearOf(latest);
   const ids = [...new Set([...meta.keys(), ...byPort.keys()])].filter((id) => /^chokepoint\d+$/.test(id)).sort(byNumber);
   const yearIdx = daysBetween(start, addDays(latest, -364)); // the first day of the one-year charts
   const sparkDates: string[] = []; for (let k = 52; k >= 0; k--) sparkDates.push(addDays(latest, -7 * k));
@@ -409,7 +458,7 @@ export function buildChokepoints(b: ChokepointBundle, events: Disruption[] = [])
     return {
       id, name: m?.name || names.get(id) || id, lat: m?.lat, lon: m?.lon, url: m?.url || PW_SITE, latestDate: latest!,
       week: roundWin(week), yearAgo: roundWin(yearAgo), changePct, changeByType,
-      baseline: bl ? { year: BASELINE_YEAR, avg: round(bl.avg), byType: Object.fromEntries(VKEYS.map((k) => [k, round(bl.byType[k])])) as Record<VesselKey, number | null>, days: bl.days } : null,
+      baseline: bl ? { year: baseYear, avg: round(bl.avg), byType: Object.fromEntries(VKEYS.map((k) => [k, round(bl.byType[k])])) as Record<VesselKey, number | null>, days: bl.days } : null,
       vsBaselinePct: round(pctChange(week.avg, bl?.avg), 1), level: week.avg == null ? 'nocmp' : levelFor(changePct),
       fewShips: yearAgo.avg != null && yearAgo.avg < ALERT_MIN_SHIPS,
       spark: sparkDates.map((d) => round(ma[daysBetween(addDays(latest!, -364), d)] ?? null, 1)),
@@ -417,7 +466,7 @@ export function buildChokepoints(b: ChokepointBundle, events: Disruption[] = [])
     };
   });
   const counts = Object.fromEntries(LEVELS.map((l) => [l.key, computed.filter((c) => c.level === l.key).length])) as Record<Level, number>;
-  return { latestDate: latest, start, dataUpdated: editedOf(b?.info), sparkDates, chokepoints: computed.map(({ weeks: _w, ...pub }) => pub), counts, rows: { read, skipped, duplicates }, series: byPort, computed };
+  return { latestDate: latest, start, dataUpdated: editedOf(b?.info), sparkDates, baseYear, chokepoints: computed.map(({ weeks: _w, ...pub }) => pub), counts, rows: { read, skipped, duplicates }, series: byPort, computed };
 }
 const roundWin = (w: WindowStat): WindowStat => ({ ...w, avg: round(w.avg), byType: Object.fromEntries(VKEYS.map((k) => [k, round(w.byType[k])])) as Record<VesselKey, number | null> });
 
@@ -469,20 +518,101 @@ export function overlayFrom(v: ChokepointView, fetchedAt?: string, stale?: boole
   };
 }
 
+// ───────────────────────── The countries on a chokepoint's shores ─────────────────────────
+// PortWatch gives a chokepoint's position but no country (its country and ISO3 fields are empty), so
+// a shipping change would reach no one who follows a country. The terminal works out the countries
+// itself, once per chokepoint position, from the Natural Earth borders that world-atlas ships with
+// (countries-50m): every country, other than a landlocked one, with land within COAST_KM of the
+// position; and where a strait has only one such shore and the position is not inside it, the nearest
+// other shore within COAST_FAR_KM (Mexico across the Yucatán Channel, Ukraine across the Kerch Strait).
+// A canal or strait inside one country (Suez, Panama, the Bosporus) gets that country alone.
+export const COAST_KM = 100;
+export const COAST_FAR_KM = 200;
+const requireJson = createRequire(import.meta.url);
+interface Shape { id: string | null; name: string; landlocked: boolean; polys: number[][][][] }
+let shapes: Shape[] | null = null;
+function countryShapes() {
+  if (shapes) return shapes;
+  const atlas = requireJson('world-atlas/countries-50m.json');
+  shapes = (topojson.feature(atlas, atlas.objects.countries) as any).features.map((f: any): Shape => {
+    // Natural Earth shapes without a numeric code (Somaliland, Kosovo, Northern Cyprus…) have no
+    // country the terminal can name: they are kept only to be counted.
+    const id = f.id != null ? byCcn3.get(String(f.id).padStart(3, '0')) || null : null;
+    const g = f.geometry; const polys = g?.type === 'Polygon' ? [g.coordinates] : g?.type === 'MultiPolygon' ? g.coordinates : [];
+    return { id, name: String(f.properties?.name || f.id || '?'), landlocked: !!id && getEntity(id)?.attrs?.landlocked === true, polys };
+  });
+  return shapes!;
+}
+const RAD = Math.PI / 180, EARTH_KM = 6371;
+/** Kilometres from a point to a ring of [lon, lat] (0 inside it), on a plane around the point: good to a
+ *  few kilometres at these distances. Rings far from the point (by their bounding box) are skipped. */
+function ringKm(lat0: number, lon0: number, ring: number[][], maxKm: number): { km: number; inside: boolean } {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [x, y] of ring) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+  const dLat = maxKm / 111, dLon = maxKm / (111 * Math.max(0.05, Math.cos(lat0 * RAD)));
+  const lonNear = [lon0, lon0 - 360, lon0 + 360].some((l) => l >= minX - dLon && l <= maxX + dLon);
+  if (!lonNear || lat0 < minY - dLat || lat0 > maxY + dLat) return { km: Infinity, inside: false };
+  const rel = (x: number) => { let d = x - lon0; while (d > 180) d -= 360; while (d < -180) d += 360; return d; };
+  const kx = Math.cos(lat0 * RAD) * EARTH_KM * RAD, ky = EARTH_KM * RAD;
+  let best = Infinity, inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const xi = rel(ring[i][0]), yi = ring[i][1], xj = rel(ring[j][0]), yj = ring[j][1];
+    if (Math.abs(xi - xj) > 180) continue; // an edge along the 180th meridian, seen from the other side
+    if ((yi > lat0) !== (yj > lat0) && 0 < ((xj - xi) * (lat0 - yi)) / (yj - yi) + xi) inside = !inside;
+    const ax = xj * kx, ay = (yj - lat0) * ky, dx = (xi - xj) * kx, dy = (yi - yj) * ky, l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+    best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+  }
+  return { km: best, inside };
+}
+const shapeKm = (lat: number, lon: number, s: Shape, maxKm: number) => {
+  let best = Infinity;
+  for (const p of s.polys) {
+    const outer = ringKm(lat, lon, p[0] || [], maxKm);
+    const inHole = outer.inside && p.slice(1).some((h) => ringKm(lat, lon, h, maxKm).inside);
+    best = Math.min(best, outer.inside && !inHole ? 0 : outer.km, ...p.slice(1).map((h) => ringKm(lat, lon, h, maxKm).km));
+  }
+  return best;
+};
+const coastMemo = new Map<string, { ids: string[]; unnamed: string[] }>();
+/** The countries on a chokepoint's shores (entity ids, nearest first), and any shape near it that has no
+ *  country code. Worked out once per position. */
+export function coastalCountries(lat?: number, lon?: number): { ids: string[]; unnamed: string[] } {
+  if (!validLonLat(lon, lat)) return { ids: [], unnamed: [] };
+  const k = `${lat},${lon}`; const memo = coastMemo.get(k); if (memo) return memo;
+  const near = countryShapes().map((s) => ({ s, km: shapeKm(lat!, lon!, s, COAST_FAR_KM) })).filter((x) => x.km <= COAST_FAR_KM).sort((a, b) => a.km - b.km);
+  const shores = near.filter((x) => x.s.id && !x.s.landlocked);
+  const close = shores.filter((x) => x.km <= COAST_KM);
+  const picked = close.length === 1 && close[0].km > 1 ? shores.slice(0, 2) : close;
+  const out = { ids: [...new Set(picked.map((x) => x.s.id!))], unnamed: near.filter((x) => !x.s.id && x.km <= COAST_KM).map((x) => x.s.name) };
+  coastMemo.set(k, out);
+  return out;
+}
+const coastText = (ids: string[], unnamed: string[]) => ids.length
+  ? ` Countries on its shores, as the terminal reckons them from PortWatch’s position and Natural Earth borders: ${ids.map((id) => getEntity(id)?.name || id.slice(8)).join(', ')}.${unnamed.length ? ` ${unnamed.join(', ')} ${unnamed.length === 1 ? 'is' : 'are'} also near but ${unnamed.length === 1 ? 'has' : 'have'} no country code in that map.` : ''}`
+  : '';
+
 // ───────────────────────── Alerts: a chokepoint's traffic collapses ─────────────────────────
 registerChangeKind('shipping', 'Shipping disruptions', '🚢');
+export interface FallOptions {
+  /** Report a step reached in this many latest weeks (default ALERT_LOOKBACK; at most ALERT_EPISODE_WEEKS). */
+  lookback?: number;
+  /** After the terminal was off: steps reached before the latest week are marked as found late, since this time. */
+  lateSince?: number | string;
+}
 /** A change for each chokepoint whose traffic has just fallen. A fall is a run of weeks (Monday to
  *  Sunday), up to the latest complete week, each 30% or more below the same days a year earlier, after
  *  four weeks that were not. It is reported when it begins and once more if it deepens to half or
- *  more: each step in the week it is first reached, if that is the latest week or the one before (a
- *  refresh that was missed catches up). Only the deepest step reached so far is ever offered, so a
- *  fall that is already down by half in its first week is reported once. Keys carry the chokepoint and
- *  the ISO week the fall began (`shipping:fall30:…`, then `shipping:fall50:…`), whatever weekday
- *  PortWatch's latest day is, so nothing is repeated; both share a group, so views show the deeper.
- *  PortWatch names no countries for its chokepoints, so the change carries none and names the
- *  chokepoint in its title. */
-export function fallChanges(v: ChokepointView): Change[] {
+ *  more: each step in the week it is first reached, if that is within the lookback (the latest week or
+ *  the one before; after the terminal was off, every week since the last one it evaluated, marked as
+ *  found late). Only the deepest step reached so far is ever offered, so a fall that is already down by
+ *  half in its first week is reported once. Keys carry the chokepoint and the ISO week the fall began
+ *  (`shipping:fall30:…`, then `shipping:fall50:…`), whatever weekday PortWatch's latest day is, so
+ *  nothing is repeated; both share a group, so views show the deeper. The countries on the
+ *  chokepoint's shores are its entities (see coastalCountries); its name is in the title. */
+export function fallChanges(v: ChokepointView, o: FallOptions = {}): Change[] {
   const out: Change[] = [];
+  const lookback = Math.max(1, Math.min(ALERT_EPISODE_WEEKS, o.lookback ?? ALERT_LOOKBACK));
   const step = (p: number | null) => (p == null ? 0 : p <= ALERT_DEEP_PCT ? 2 : p <= ALERT_FALL_PCT ? 1 : 0);
   for (const c of v.computed) {
     const W = c.weeks; // the latest complete week first
@@ -495,20 +625,55 @@ export function fallChanges(v: ChokepointView): Change[] {
     // The deepest step so far, and the week it was first reached.
     let deepest = 0; let at = run - 1;
     for (let k = run - 1; k >= 0; k--) if (step(W[k].pct) > deepest) { deepest = step(W[k].pct); at = k; }
-    if (at >= ALERT_LOOKBACK) continue; // reported when it was reached
+    if (at >= lookback) continue; // reported when it was reached
     const w = W[at];
     if (w.avg == null || w.pct == null || w.before == null) continue;
     const began = isoWeek(first.to);
     const ev = c.events.filter((e) => e.noEnd || (e.to && e.to >= addDays(w.to, -60))).slice(0, 2);
-    out.push({
-      key: `shipping:${deepest === 2 ? 'fall50' : 'fall30'}:${c.id}:${began}`, grp: `shipping:fall:${c.id}:${began}`, kind: 'shipping', entityIds: [],
+    const coast = coastalCountries(c.lat, c.lon);
+    const change: Change = {
+      key: `shipping:${deepest === 2 ? 'fall50' : 'fall30'}:${c.id}:${began}`, grp: `shipping:fall:${c.id}:${began}`, kind: 'shipping', entityIds: coast.ids,
       title: `${c.name}: ships a day down ${Math.round(-w.pct)}% on a year earlier`,
-      detail: `${fmtShips(w.avg)} ships a day in the week to ${fmtDay(w.to)} (7-day average), against ${fmtShips(w.before)} in the same days of ${+w.to.slice(0, 4) - 1}.${at < run - 1 ? ` The fall began in the week to ${fmtDay(first.to)} (${fmtPct(first.pct!)}).` : ''} Ships are counted from their AIS signals; PortWatch revises the counts later.${ev.length ? ` PortWatch's disruption register lists ${ev.map(eventText).join('; ')}.` : ''} ${CITATION}.`,
+      detail: `${fmtShips(w.avg)} ships a day in the week to ${fmtDay(w.to)} (7-day average), against ${fmtShips(w.before)} in the same days of ${+w.to.slice(0, 4) - 1}.${at < run - 1 ? ` The fall began in the week to ${fmtDay(first.to)} (${fmtPct(first.pct!)}).` : ''} Ships are counted from their AIS signals; PortWatch revises the counts later.${ev.length ? ` PortWatch's disruption register lists ${ev.map(eventText).join('; ')}.` : ''}${coastText(coast.ids, coast.unnamed)} ${CITATION}.`,
       url: c.url, sourceId: SOURCE_ID, quality: 'estimate', importance: 7, magnitude: Math.round(-w.pct), at: `${w.to}T12:00:00Z`,
-    });
+    };
+    out.push(o.lateSince !== undefined && at >= 1 ? lateChange(change, o.lateSince) : change);
   }
   return out;
 }
+/** How many alert weeks to look back over: the default two, or, when the terminal last evaluated an
+ *  earlier week (kv shipping:lastWeek), every week since, up to ALERT_EPISODE_WEEKS. With no week kept
+ *  (the first run after this rule arrived) the default, so falls never announced before stay quiet. */
+export function lookbackSince(lastWeek: string | null, alertEnd: string) {
+  if (!lastWeek || !isDay(lastWeek)) return { lookback: ALERT_LOOKBACK, missed: 0 };
+  const weeks = Math.round(daysBetween(lastWeek, alertEnd) / 7);
+  return { lookback: Math.max(ALERT_LOOKBACK, Math.min(ALERT_EPISODE_WEEKS, weeks)), missed: Math.max(0, weeks - 1) };
+}
+
+// ───────────────────────── Alerts: PortWatch's disruption register ─────────────────────────
+/** A change for each register event worth announcing (see announcedEvent) when it appears, and once more
+ *  when PortWatch gives it an end date. Entities: the countries of the ports it names (from PortWatch's
+ *  port list), the countries on the shores of the chokepoints it names, and the places it names. */
+export function registerChanges(events: Disruption[], coastOf: (chokepointId: string) => string[] = () => []): Change[] {
+  const out: Change[] = [];
+  for (const e of events) {
+    if (!announcedEvent(e)) continue;
+    const named = (e.where || '').split(/[;,]\s*/).map((n) => countryIdByName(n.trim())).filter((id): id is string => !!id && id.startsWith('country:'));
+    const entityIds = [...new Set([...e.ports.map((p) => (p.iso3 ? `country:${p.iso3}` : '')).filter((id) => id && getEntity(id)), ...e.chokepoints.flatMap((id) => coastOf(id)), ...named])];
+    const where = [...new Set([...e.chokepoints.map((id) => chokepointName.get(id) || id), ...(e.ports.length ? [portsWords(e)] : []), ...(e.where ? [e.where] : [])])].filter(Boolean).join('; ');
+    const base = { kind: 'shipping', entityIds, sourceId: DISRUPTION_SOURCE_ID, quality: 'curated' as const, url: e.url || PW_SITE, grp: `shipping:register:${e.id}` };
+    out.push({ ...base, key: `shipping:register:${e.id}:${e.from}`, importance: e.type === 'OT' ? 7 : 6, at: `${e.from}T12:00:00Z`,
+      title: `PortWatch disruption register: ${e.title} (${e.alertLabel.toLowerCase()} alert)${where ? ` — ${where}` : ''}`.slice(0, 400),
+      detail: `${e.typeLabel}, from ${fmtDay(e.from!)}${e.noEnd ? ', no end date' : ` to ${fmtDay(e.to!)}`}, as PortWatch’s register lists it${e.severity ? ` (${e.severity})` : ''}. ${DISRUPTION_CITATION}.` });
+    if (e.to && !e.noEnd) out.push({ ...base, key: `shipping:register:${e.id}:end:${e.to}`, importance: 5, at: `${e.to}T12:00:00Z`,
+      title: `PortWatch disruption register: ${e.title} ended ${fmtDay(e.to)}${where ? ` — ${where}` : ''}`.slice(0, 400),
+      detail: `${e.typeLabel}, ${e.alertLabel.toLowerCase()} alert, from ${fmtDay(e.from!)} to ${fmtDay(e.to)}, as PortWatch’s register lists it. ${DISRUPTION_CITATION}.` });
+  }
+  return out;
+}
+/** Chokepoint names from the last copy of the chokepoint list, for the register's wording. */
+const chokepointName = new Map<string, string>();
+const portsWords = (e: Disruption) => { const n = e.ports.map((p) => p.name); return n.length <= 3 ? n.join(', ') : `${n.slice(0, 3).join(', ')} and ${n.length - 3} more ports`; };
 
 // ───────────────────────── Ports of a country ─────────────────────────
 export interface Measure { now: number | null; before: number | null; pct: number | null; }
@@ -613,28 +778,43 @@ export function portCallsLayer(bundle: any, fetchedAt?: string, stale?: boolean)
 
 // ───────────────────────── Views served to pages ─────────────────────────
 let memo: { key: string; view: ChokepointView } | null = null;
-async function loadDisruptions() {
+/** A layer that failed: what ArcGIS said, and since when (cleared when the layer answers again). */
+const trouble = new Map<string, { kind: LayerError['kind']; message: string; since: string }>();
+/** Wraps a fetcher so a layer's failures and recoveries are noted for the job (see noteMissingLayers). */
+const watched = <T>(layers: string[], f: (v?: Conditional) => Promise<T | NotModified>) => async (v?: Conditional) => {
+  try { const r = await f(v); for (const l of layers) trouble.delete(l); return r; } catch (e) {
+    if (e instanceof LayerError) trouble.set(e.layer, { kind: e.kind, message: e.message, since: trouble.get(e.layer)?.since || new Date().toISOString() });
+    throw e;
+  }
+};
+const chokepointFetcher = watched([PW_LAYERS.chokepointDays, PW_LAYERS.chokepoints], fetchChokepointsIfEdited);
+const registerFetcher = watched([PW_LAYERS.disruptions], fetchDisruptionsIfEdited);
+type ReadOpts = { grace?: number; maxAgeSec?: number };
+async function loadDisruptions(o: ReadOpts = {}) {
   try {
-    const d = await cached(KEYS.disruptions, TTL, fetchDisruptions);
+    const d = await cached(KEYS.disruptions, TTL, registerFetcher, { ...o, conditional: true });
     // The port list only names ports: if it cannot be had, the register still shows (with counts).
     const names = await cached(KEYS.portNames, PORT_NAMES_TTL, fetchPortNames).then((r) => parsePortNames(r.data), () => null);
     const events = parseDisruptions(d.data, names);
     return { events, status: { ...registerStatus(d.data, events), fetchedAt: d.fetchedAt, stale: d.stale, portsNamed: names != null } };
   } catch (e: any) { return { events: [] as Disruption[], status: { error: String(e?.message || e).slice(0, 300) } }; }
 }
-/** The chokepoints, built once per copy of the provider's answers. */
-export async function chokepointView(opts: { grace?: number } = {}) {
-  const r: Cached<ChokepointBundle> = await cached(KEYS.chokepoints, TTL, fetchChokepoints, opts);
-  const d = await loadDisruptions();
+/** The chokepoints, built once per copy of the provider's answers. A page reads the copy held (each
+ *  check of an unedited layer keeps it young); the job reads with its interval (`maxAgeSec`). */
+export async function chokepointView(opts: ReadOpts = {}) {
+  const r: Cached<ChokepointBundle> = await cached(KEYS.chokepoints, TTL, chokepointFetcher, { ...opts, conditional: true });
+  const d = await loadDisruptions(opts);
   const key = `${r.fetchedAt}|${'fetchedAt' in d.status ? `${d.status.fetchedAt}|${d.status.portsNamed}` : 'none'}`;
   if (!memo || memo.key !== key) memo = { key, view: buildChokepoints(r.data, d.events) };
+  for (const c of memo.view.chokepoints) chokepointName.set(c.id, c.name);
   return { view: memo.view, fetchedAt: r.fetchedAt, stale: r.stale, disruptions: d };
 }
 const dataAgeDays = (latest: string) => Math.max(0, Math.floor((Date.now() - t0(latest)) / DAY_MS));
-const METHOD = [
-  'Ships a day: the average of PortWatch’s daily counts over the 7 days to the latest date. A year earlier: the same calendar days one year before. Change: the difference between the two, in percent. These, the 2025 daily average and the one-year 7-day moving averages are the terminal’s own calculations from PortWatch’s counts.',
-  'Counts are ships detected from their AIS transponder signals as they pass each chokepoint; a ship with its transponder switched off is not counted. PortWatch updates the counts weekly, 2 to 8 days behind, and revises earlier days, so recent figures can change.',
-  `A shipping alert is recorded when a chokepoint’s average over a week (Monday to Sunday) falls ${-ALERT_FALL_PCT}% or more below the same days a year earlier for the first time after ${ALERT_QUIET_WEEKS} weeks that were not, and once more if that fall deepens to ${-ALERT_DEEP_PCT}% or more, at chokepoints that had at least ${ALERT_MIN_SHIPS} ships a day a year earlier.`,
+/** How the figures are made, naming the baseline year the copy was built with. */
+export const methodText = (baseYear: number) => [
+  `Ships a day: the average of PortWatch’s daily counts over the 7 days to the latest date. A year earlier: the same calendar days one year before. Change: the difference between the two, in percent. These, the ${baseYear} daily average (the last full calendar year before the latest date) and the one-year 7-day moving averages are the terminal’s own calculations from PortWatch’s counts.`,
+  'Counts are ships detected from their AIS transponder signals as they pass each chokepoint; a ship with its transponder switched off is not counted. PortWatch updates the counts weekly, 2 to 8 days behind, and revises earlier days, so recent figures can change. The terminal checks every hour whether PortWatch has updated them.',
+  `A shipping alert is recorded when a chokepoint’s average over a week (Monday to Sunday) falls ${-ALERT_FALL_PCT}% or more below the same days a year earlier for the first time after ${ALERT_QUIET_WEEKS} weeks that were not, and once more if that fall deepens to ${-ALERT_DEEP_PCT}% or more, at chokepoints that had at least ${ALERT_MIN_SHIPS} ships a day a year earlier. It goes to anyone who follows a country on the chokepoint’s shores (the terminal’s own reckoning from PortWatch’s position and Natural Earth borders). New events in PortWatch’s disruption register (closures, strikes, conflicts, and Red alerts at ports) are recorded too.`,
 ];
 export async function shippingOverview() {
   const { view: v, fetchedAt, stale, disruptions } = await chokepointView();
@@ -642,16 +822,17 @@ export async function shippingOverview() {
   return {
     latestDate: v.latestDate, dataUpdated: v.dataUpdated, dataAgeDays: age, overdue: age > OVERDUE_DAYS,
     window: { from: addDays(v.latestDate, -6), to: v.latestDate, yearEarlierFrom: shiftYears(addDays(v.latestDate, -6), -1), yearEarlierTo: shiftYears(v.latestDate, -1) },
-    baselineYear: BASELINE_YEAR, sparkDates: v.sparkDates, chokepoints: v.chokepoints, counts: v.counts, levels: LEVELS, vesselTypes: VESSEL_TYPES.map(({ key, label, short }) => ({ key, label, short })),
+    baselineYear: v.baseYear, sparkDates: v.sparkDates, chokepoints: v.chokepoints, counts: v.counts, levels: LEVELS, vesselTypes: VESSEL_TYPES.map(({ key, label, short }) => ({ key, label, short })),
     fewShipsBelow: ALERT_MIN_SHIPS,
     disruptions: { events: disruptions.events, ...disruptions.status },
-    citation: CITATION, disruptionCitation: DISRUPTION_CITATION, sourceIds: [SOURCE_ID, DISRUPTION_SOURCE_ID], fetchedAt, stale, method: METHOD,
+    citation: CITATION, disruptionCitation: DISRUPTION_CITATION, sourceIds: [SOURCE_ID, DISRUPTION_SOURCE_ID], fetchedAt, stale, method: methodText(v.baseYear),
+    ...(trouble.size ? { trouble: [...trouble.values()].map((t) => t.message) } : {}),
   };
 }
 export async function chokepointDetail(id: string) {
   const { view, fetchedAt, stale } = await chokepointView();
   const s = chokepointSeries(view, id);
-  return s && { ...s, baselineYear: BASELINE_YEAR, vesselTypes: VESSEL_TYPES.map(({ key, label, short }) => ({ key, label, short })), citation: CITATION, sourceIds: [SOURCE_ID], fetchedAt, stale };
+  return s && { ...s, baselineYear: view.baseYear, vesselTypes: VESSEL_TYPES.map(({ key, label, short }) => ({ key, label, short })), citation: CITATION, sourceIds: [SOURCE_ID], fetchedAt, stale };
 }
 export async function countryPorts(iso3: string) {
   const e = getEntity(`country:${iso3}`);
@@ -670,27 +851,116 @@ registerOverlay('chokepoints', async () => { const { view, fetchedAt, stale } = 
 registerLayer('portcalls', async () => { const r = await cached(KEYS.countries, TTL, fetchCountries); return portCallsLayer(r.data, r.fetchedAt, r.stale); });
 nameProvider('portwatch', 'IMF PortWatch (chokepoints, ports, disruptions)', SOURCE_ID);
 
-let lastLatest: string | null = null;
-/** The weekly refresh: fresh counts (not an expired copy), the alert rule, and a word to open pages. */
-export async function refreshShipping() {
-  const { view, stale, fetchedAt } = await chokepointView({ grace: 0 });
-  // No chokepoint down this week is a real state, so an empty list of falls is a baseline.
-  const res = stale ? { baseline: false, recorded: 0 } : emitNew('shipping', fallChanges(view), undefined, { minBaseline: 0 });
-  const changed = lastLatest !== null && lastLatest !== view.latestDate;
-  lastLatest = view.latestDate;
-  const published = publishRun('shipping', changed || res.recorded > 0);
-  return { latestDate: view.latestDate, stale, ...res, published, changed: changed || res.recorded > 0, fetchedAt };
+/** A pinned layer PortWatch no longer has: once per episode, a "source" change that says so and names
+ *  the layers with a similar name in PortWatch's services directory. None of them is used: a renamed
+ *  layer is not replaced by a guess (the last good copy stays, labelled with its date). */
+async function noteMissingLayers(now: number) {
+  const pinned = new Set<string>(Object.values(PW_LAYERS));
+  for (const layer of pinned) {
+    const t = trouble.get(layer); const k = `shipping:missing:${layer}`;
+    if (!t || t.kind !== 'missing') { if (!t && kvGet<unknown>(k, null)) kvSet(k, null); continue; }
+    if (kvGet<unknown>(k, null)) continue;
+    let candidates: string[] = []; let dir = '';
+    try {
+      const j = await fetchJson(`${PW_BASE}?f=json`, {}, 30_000);
+      const names: string[] = (Array.isArray(j?.services) ? j.services : []).map((x: any) => String(x?.name || '').split('/').pop()!).filter(Boolean);
+      const stem = layer.toLowerCase().replace(/^(daily_|portwatch_)/, '').replace(/(_database|_data)$/, '').replace(/_/g, '');
+      candidates = names.filter((n) => !pinned.has(n) && n.toLowerCase().replace(/_/g, '').includes(stem)).slice(0, 8);
+      dir = names.length ? '' : 'PortWatch’s services directory listed no services.';
+    } catch (e: any) { dir = `PortWatch’s services directory could not be read (${String(e?.message || e).slice(0, 120)}).`; }
+    kvSet(k, { since: t.since, candidates });
+    recordChange({ key: `source:portwatch-layer:${layer}:${t.since.slice(0, 10)}`, kind: 'source', entityIds: [], sourceId: layer === PW_LAYERS.disruptions ? DISRUPTION_SOURCE_ID : SOURCE_ID, quality: 'live', importance: 5, url: PW_SITE, at: new Date(now).toISOString(),
+      title: `PortWatch layer ${layer} is missing: shipping figures stay on the last good copy`,
+      detail: `${t.message}. ${candidates.length ? `Layers with a similar name in PortWatch’s services directory: ${candidates.join(', ')}. None is used until someone checks it: a renamed layer is not replaced by a guess.` : dir || 'No layer with a similar name is in PortWatch’s services directory.'} Importance 5: a source the terminal depends on stopped.` });
+  }
 }
+
+const LATEST_KV = 'shipping:lastLatest';
+/** One check: whether PortWatch edited its layers (the counts and the register are fetched again only
+ *  then), the alert rule over the weeks not yet evaluated, the register's new events, and a word to open
+ *  pages. Without a job context (the checks), it reads with the page's lifetime. */
+type ShipCtx = Partial<Pick<JobContext, 'maxAgeSec' | 'lastSuccessAt' | 'gapMs' | 'now'>>;
+/** The register's events as changes (the first read is a silent baseline). After the terminal was not
+ *  running, events PortWatch added or ended more than an interval ago (when a running terminal would
+ *  already have seen them) are marked as found late. */
+function registerRound(disruptions: Awaited<ReturnType<typeof loadDisruptions>>, coastOf: (id: string) => string[], ctx?: ShipCtx) {
+  const rs = disruptions.status;
+  if (!('fetchedAt' in rs) || rs.stale) return { baseline: false, recorded: 0 };
+  const now = ctx?.now ?? Date.now();
+  const lateBefore = ctx?.gapMs && ctx.lastSuccessAt ? now - HOUR_MS : undefined;
+  const edited = new Map(disruptions.events.map((e) => [e.id, e.edited ? Date.parse(e.edited) : NaN]));
+  const items = registerChanges(disruptions.events, coastOf).map((c) => {
+    const t = edited.get(c.grp!.split(':').pop()!);
+    return lateBefore !== undefined && t !== undefined && Number.isFinite(t) && t < lateBefore ? lateChange(c, ctx!.lastSuccessAt!) : c;
+  });
+  return emitNew('portwatch-register', items, undefined, { minBaseline: disruptions.events.length ? 0 : 1 });
+}
+/** Chokepoint positions from PortWatch's chokepoint list alone (a week's copy): what the register needs
+ *  to name a chokepoint's shores while the daily counts cannot be read. */
+const chokepointPositions = async () => {
+  const r = await cached('portwatch:chokepoint-list', 7 * 86400, () => query(PW_LAYERS.chokepoints, { where: '1=1', outFields: 'portid,portname,lat,lon,pageid', returnGeometry: 'false', orderByFields: 'portid ASC' }), { grace: 0 });
+  const meta = parseMeta(r.data);
+  for (const [id, m] of meta) if (!chokepointName.has(id)) chokepointName.set(id, m.name);
+  return meta;
+};
+export async function refreshShipping(ctx?: ShipCtx) {
+  let cv: Awaited<ReturnType<typeof chokepointView>>;
+  try { cv = await chokepointView({ grace: 0, maxAgeSec: ctx?.maxAgeSec }); } catch (e) {
+    // The daily counts cannot be read (and no copy is held): the register is read on its own, so a
+    // closure or a conflict it lists still reaches those who follow the countries concerned.
+    const d = await loadDisruptions({ grace: 0, maxAgeSec: ctx?.maxAgeSec });
+    const pos = await chokepointPositions().catch(() => new Map<string, { lat?: number; lon?: number }>());
+    const reg = registerRound(d, (id) => coastalCountries(pos.get(id)?.lat, pos.get(id)?.lon).ids, ctx);
+    await noteMissingLayers(ctx?.now ?? Date.now());
+    if (reg.recorded) publishRun('shipping', true);
+    lastRegisterOnly = { recorded: reg.recorded, error: 'error' in d.status ? d.status.error : undefined, count: d.events.length };
+    throw e;
+  }
+  lastRegisterOnly = null;
+  const { view, stale, fetchedAt, disruptions } = cv;
+  const alertEnd = weekEnd(view.latestDate);
+  const lastWeek = kvGet<string | null>(LAST_WEEK_KV, null);
+  const { lookback, missed } = lookbackSince(lastWeek, alertEnd);
+  // Weeks the terminal did not evaluate in time (it was off when PortWatch published them): their falls are marked as found late.
+  const lateSince = missed > 0 ? ctx?.lastSuccessAt ?? `${lastWeek}T23:59:59Z` : undefined;
+  // No chokepoint down this week is a real state, so an empty list of falls is a baseline.
+  const falls = stale ? { baseline: false, recorded: 0 } : emitNew('shipping', fallChanges(view, { lookback, lateSince }), undefined, { minBaseline: 0 });
+  if (!stale && (!lastWeek || alertEnd > lastWeek)) kvSet(LAST_WEEK_KV, alertEnd);
+  // The register: its events as changes (the first read is a silent baseline).
+  const rs = disruptions.status;
+  const reg = registerRound(disruptions, (id) => { const c = view.chokepoints.find((x) => x.id === id); return coastalCountries(c?.lat, c?.lon).ids; }, ctx);
+  await noteMissingLayers(ctx?.now ?? Date.now());
+  const recorded = falls.recorded + reg.recorded;
+  const last = kvGet<string | null>(LATEST_KV, null);
+  const changed = last !== null && last !== view.latestDate;
+  if (last !== view.latestDate) kvSet(LATEST_KV, view.latestDate);
+  const published = publishRun('shipping', changed || recorded > 0);
+  return { latestDate: view.latestDate, stale, baseline: falls.baseline, recorded, falls: falls.recorded, register: { ...reg, stale: !('fetchedAt' in rs) || !!rs.stale, error: 'error' in rs ? rs.error : undefined, lastEdited: 'lastEdited' in rs ? rs.lastEdited : undefined },
+    published, changed: changed || recorded > 0, fetchedAt, dataUpdated: view.dataUpdated, lookback, missed, trouble: [...trouble.values()].map((t) => t.message) };
+}
+/** What the last run that could not read the counts did with the register (for the job's error). */
+let lastRegisterOnly: { recorded: number; error?: string; count: number } | null = null;
 let started = false;
 function startRefresh() {
   if (started) return; started = true;
-  // PortWatch updates its counts weekly (Tuesdays); checked every 6 hours so a new week shows the same day.
+  // PortWatch updates its counts weekly (Tuesdays, about 11:20 UTC). The layer's edit date is checked
+  // every hour (about 10 KB) and the counts fetched again only when it changed, so a new week shows
+  // within the hour, and a failed check is tried again within minutes.
   registerJob({
-    id: 'shipping', label: 'Ships through sea chokepoints (IMF PortWatch)', group: 'world', everyMs: 6 * 3600_000, firstDelayMs: 90_000, sourceIds: [SOURCE_ID, DISRUPTION_SOURCE_ID],
-    rhythm: 'weekly, on Tuesdays, 2 to 8 days behind', expectNewestDays: OVERDUE_DAYS,
-    run: async () => {
-      const r = await refreshShipping();
-      return { detail: `Counts to ${r.latestDate}${r.stale ? ' (older copy: PortWatch did not answer)' : ''}${r.recorded ? `; ${r.recorded} new fall${r.recorded === 1 ? '' : 's'} recorded` : ''}`, fresh: !r.stale, fetchedAt: r.fetchedAt, newest: r.latestDate, recorded: r.recorded, changed: r.changed };
+    id: 'shipping', label: 'Ships through sea chokepoints (IMF PortWatch)', group: 'world', everyMs: HOUR_MS, firstDelayMs: 90_000, sourceIds: [SOURCE_ID, DISRUPTION_SOURCE_ID],
+    rhythm: 'weekly, on Tuesdays, 2 to 8 days behind; the register when events happen (edit dates checked hourly)', expectNewestDays: OVERDUE_DAYS,
+    run: async (ctx) => {
+      let r: Awaited<ReturnType<typeof refreshShipping>>;
+      try { r = await refreshShipping(ctx); } catch (e: any) {
+        const reg = lastRegisterOnly;
+        throw new Error(`${String(e?.message || e)}${reg ? `; the disruption register was read on its own (${reg.error ? `failed: ${reg.error.slice(0, 100)}` : `${reg.count} events${reg.recorded ? `, ${reg.recorded} new recorded` : ''}`})` : ''}`);
+      }
+      const reg = r.register.error ? `the register failed (${r.register.error.slice(0, 120)})` : `the register ${r.register.stale ? 'is an older copy' : 'is current'}${r.register.lastEdited ? ` (last edited ${r.register.lastEdited.slice(0, 10)}; it changes when events happen)` : ''}`;
+      return {
+        detail: `Counts to ${r.latestDate}${r.dataUpdated ? ` (PortWatch updated them ${r.dataUpdated.slice(0, 16).replace('T', ' ')} UTC)` : ''}${r.stale ? `; older copy: ${r.trouble[0] || 'PortWatch did not answer'}` : ''}; ${reg}${r.recorded ? `; ${r.recorded} new change${r.recorded === 1 ? '' : 's'} recorded` : ''}${r.missed ? `; caught up ${r.missed} week${r.missed === 1 ? '' : 's'} not evaluated while the terminal was off` : ''}`,
+        // The register is event-driven (months may pass without an edit), so `newest` is the counts' latest day only.
+        fresh: !r.stale && !r.register.stale, fetchedAt: r.fetchedAt, newest: r.latestDate, recorded: r.recorded, changed: r.changed,
+      };
     },
   });
 }
