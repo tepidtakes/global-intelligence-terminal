@@ -577,8 +577,11 @@ ok(R.editionsHeld().wgi.edition === '2028-09-23' && R.editionsHeld().vdem.editio
 Cache.retryFailedNow(); serveSource3('2028-09-23'); serveWgi('2028-09-23', { to2026: true, shift: 0.02 });
 served.set(R.VDEM_META_URL, () => ({ body: owidMeta('2028-05-02', { next: '2029-03-19', version: 'v17' }) })); served.set(R.VDEM_CSV_URL, () => ({ body: CSV_2026, type: 'text/csv' }));
 let t9 = Date.parse('2028-10-02T13:00:00Z'); const n14 = feed().length; let rec9 = 0;
+const asked9 = () => ({ src: times(WB_SRC_URL), meta: times(R.VDEM_META_URL), pv: times(pvLatest), csv: times(R.VDEM_CSV_URL) }); const a9 = asked9();
 for (let i = 0; i < 12; i++) { setNow(new Date(t9 += HOURS6).toISOString()); rec9 += (await R.riskRefresh()).recorded; }
 ok(rec9 === 0 && feed().length === n14 && R.riskStatus().fresh === true, 'twelve more rounds (three days) with nothing new: nothing recorded', rec9);
+const b9 = asked9();
+ok(b9.src - a9.src === 12 && b9.meta - a9.meta === 12 && b9.pv - a9.pv <= 1 && b9.csv - a9.csv <= 1, 'no round skips its reads: each of the 12 asks the World Bank and Our World in Data for the date of their latest edition, and the figures are downloaded only when due (at most once here)', { src: b9.src - a9.src, meta: b9.meta - a9.meta, pv: b9.pv - a9.pv, csv: b9.csv - a9.csv });
 serveSource3('2027-09-24');
 setNow(new Date(t9 += HOURS6).toISOString());
 const j15 = await R.riskRefresh();
