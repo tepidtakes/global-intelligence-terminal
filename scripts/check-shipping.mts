@@ -511,6 +511,7 @@ regRows = [...X.EVENT_ROWS,
 // PortWatch gives the strait event an end date minutes ago (its edit date moves with it).
 regRows = regRows.map((r: any) => (r.eventid === 9000001 && r.eventname === 'TEST-STRAIT-26' ? { ...r, todate: Date.UTC(2026, 10, 26), editdate: Date.now() - 600_000 } : r));
 regEdited = Date.now() - 300_000;
+Ch.kvSet('shipping:registerReadAt', Date.now() - 6 * 86400_000); // the register was last read six days ago: the terminal was off
 const rg = await S.refreshShipping({ maxAgeSec: 0, now: Date.now(), lastSuccessAt: Date.now() - 6 * 86400_000, gapMs: 6 * 86400_000 - 3600_000 });
 const got = (k: string) => Ch.getChange(k);
 ok(rg.register.recorded === 4 && got('shipping:register:9000010:2026-11-27')?.entityIds.join() === 'country:EGY' && got('shipping:register:9000011:2026-11-28')?.entityIds.join() === 'country:EGY', 'a new closure at the Suez Canal and a Red storm at an Egyptian port are recorded for Egypt (the canal’s shore; the port’s country)', { recorded: rg.register.recorded, keys: Ch.recentChanges({ kinds: ['shipping'] }).filter((c: any) => c.key.includes('register')).map((c: any) => c.key) });
@@ -558,6 +559,13 @@ let err = '';
 try { await S.refreshShipping(hourly); } catch (e: any) { err = String(e?.message || e); }
 const blocked = Ch.getChange('shipping:register:9000020:2026-11-29');
 ok(/Daily_Chokepoints_Data refused the query/.test(err) && blocked && blocked.entityIds.join() === 'country:EGY' && /Suez/.test(blocked.title), 'no counts and no copy: the run fails (retried within minutes), but a new closure in the register is still recorded for Egypt, the canal’s shore', { err, blocked: blocked && [blocked.title, blocked.entityIds] });
+// Two days into such an outage (the job not fresh since): the register was read a quarter of an hour ago, so an
+// event PortWatch dated two hours back (its edit date comes before the layer shows it) is news, not found late.
+regRows = [...regRows, { eventid: 9000021, eventtype: 'OT', eventname: 'TEST-PORT-27', htmlname: 'Test: port closed', alertlevel: 'RED', country: 'Egypt', fromdate: Date.UTC(2026, 10, 30), todate: null, severitytext: null, editdate: Date.now() - 2 * 3600_000, affectedports: 'port9003', n_affectedports: 1, pageid: null }];
+regEdited = Date.now() - 100_000; Ch.kvSet('shipping:registerReadAt', Date.now() - 15 * 60_000); Ca.retryFailedNow('portwatch');
+try { await S.refreshShipping({ maxAgeSec: 0, now: Date.now(), lastSuccessAt: Date.now() - 2 * 86400_000, gapMs: 2 * 86400_000 - 3600_000 }); } catch { /* the counts are still refused */ }
+const during = Ch.getChange('shipping:register:9000021:2026-11-30');
+ok(during && !/not running/.test(during.detail) && during.importance === 7 && Ch.kvGet('shipping:registerReadAt', 0) > Date.now() - 60_000, 'while the counts are refused for days, a register event found within the quarter hour is news (not “found late”), and the register’s read time moves', during && [during.detail, during.importance]);
 globalThis.fetch = pw; Ca.retryFailedNow('portwatch');
 }
 

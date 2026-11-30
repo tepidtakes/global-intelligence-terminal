@@ -881,20 +881,26 @@ const LATEST_KV = 'shipping:lastLatest';
  *  then), the alert rule over the weeks not yet evaluated, the register's new events, and a word to open
  *  pages. Without a job context (the checks), it reads with the page's lifetime. */
 type ShipCtx = Partial<Pick<JobContext, 'maxAgeSec' | 'lastSuccessAt' | 'gapMs' | 'now'>>;
-/** The register's events as changes (the first read is a silent baseline). After the terminal was not
- *  running, events PortWatch added or ended more than an interval ago (when a running terminal would
- *  already have seen them) are marked as found late. */
+/** When the register was last read afresh (ms, kv): it is read every run, the counts' failures included. */
+const REGISTER_READ_KV = 'shipping:registerReadAt';
+/** The register's events as changes (the first read is a silent baseline). After the register went unread
+ *  for over two hours (the terminal was not running or was asleep, or the register did not answer), events
+ *  PortWatch added or ended more than an hour ago (when a running terminal would already have seen them)
+ *  are marked as found late. The counts failing does not make them late: the register is read on its own. */
 function registerRound(disruptions: Awaited<ReturnType<typeof loadDisruptions>>, coastOf: (id: string) => string[], ctx?: ShipCtx) {
   const rs = disruptions.status;
   if (!('fetchedAt' in rs) || rs.stale) return { baseline: false, recorded: 0 };
   const now = ctx?.now ?? Date.now();
-  const lateBefore = ctx?.gapMs && ctx.lastSuccessAt ? now - HOUR_MS : undefined;
+  const lastRead = kvGet<number | null>(REGISTER_READ_KV, null);
+  const lateSince = lastRead !== null && now - lastRead > 2 * HOUR_MS ? lastRead : undefined;
   const edited = new Map(disruptions.events.map((e) => [e.id, e.edited ? Date.parse(e.edited) : NaN]));
   const items = registerChanges(disruptions.events, coastOf).map((c) => {
     const t = edited.get(c.grp!.split(':').pop()!);
-    return lateBefore !== undefined && t !== undefined && Number.isFinite(t) && t < lateBefore ? lateChange(c, ctx!.lastSuccessAt!) : c;
+    return lateSince !== undefined && t !== undefined && Number.isFinite(t) && t < now - HOUR_MS ? lateChange(c, lateSince) : c;
   });
-  return emitNew('portwatch-register', items, undefined, { minBaseline: disruptions.events.length ? 0 : 1 });
+  const r = emitNew('portwatch-register', items, undefined, { minBaseline: disruptions.events.length ? 0 : 1 });
+  kvSet(REGISTER_READ_KV, now);
+  return r;
 }
 /** Chokepoint positions from PortWatch's chokepoint list alone (a week's copy): what the register needs
  *  to name a chokepoint's shores while the daily counts cannot be read. */
