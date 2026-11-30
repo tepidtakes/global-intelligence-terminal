@@ -624,15 +624,20 @@ async function readWgi(now: number, check: ReadOpts, roundMs: number): Promise<R
   } catch (e) { out.problems.push(plain('The World Bank’s record of the governance indicators', e)); }
   const minAge = out.edition && P.waitingOn(out.edition, now) ? 0.9 * P.WAIT_RETRY_MS : roundMs;
   const dims = await Promise.allSettled(S.WGI.map((w) => wgiDim(w, jobRead(out.edition, now, minAge))));
-  const got: WgiDimData[] = [];
+  const got: WgiDimData[] = []; const unread: string[] = []; const older: WgiCopy[] = [];
   dims.forEach((r, i) => {
-    if (r.status === 'rejected') { out.problems.push(plain(`The World Bank’s ${S.WGI[i].label.toLowerCase()} estimates`, r.reason)); return; }
-    got.push(r.value); out.problems.push(...r.value.errors);
+    if (r.status === 'rejected') { unread.push(plain(`The World Bank’s ${S.WGI[i].label.toLowerCase()} estimates`, r.reason)); return; }
+    got.push(r.value); unread.push(...r.value.errors);
     for (const c of r.value.copies) {
-      if (c.stale) out.problems.push(`World Bank ${c.code}${c.year ? ` for ${c.year}` : ''}: ${olderCopy(c.fetchedAt, whyOlder('wb', now))}`);
+      if (c.stale) older.push(c);
       else out.copies.push(out.edition && out.checkedAt && c.lastUpdated === out.edition ? out.checkedAt : c.fetchedAt);
     }
   });
+  // One line for each kind of trouble, however many of the 24 series it concerns, so the reason fits
+  // where it is shown (the page's status line, and the Data page's detail once the scheduler runs this).
+  if (unread.length) out.problems.push(unread.length === 1 ? unread[0] : `${unread.length} World Bank governance series could not be read and no copy is held; the first: ${unread[0].slice(0, 220)}`);
+  if (older.length === 1) out.problems.push(`World Bank ${older[0].code}${older[0].year ? ` for ${older[0].year}` : ''}: ${olderCopy(older[0].fetchedAt, whyOlder('wb', now))}`);
+  else if (older.length) out.problems.push(`World Bank governance series: ${older.length} of ${got.reduce((n, d) => n + d.copies.length, 0)} not read afresh${whyOlder('wb', now)}; the oldest copy in use was read ${P.whenUtc(older.map((c) => c.fetchedAt).sort()[0])}`);
   const latest = got.flatMap((d) => d.copies.filter((c) => !c.year));
   out.copyEdition = latest.map((c) => c.lastUpdated).filter(Boolean).sort()[0] as string | undefined;
   out.year = got.map((d) => d.year).filter(Boolean).sort().at(-1);
@@ -751,13 +756,15 @@ export async function riskRefresh(ctx: RefreshContext = {}): Promise<RefreshResu
   const fresh = !problems.length;
   const newest = [held.wgi?.edition, held.vdem?.edition].filter(Boolean).sort()[0] as string | undefined;
   const w = held.wgi, v = held.vdem;
+  // What matters most comes first: why the round is not current, then what it found, then what is
+  // held (the Data page shows the first 600 characters once the scheduler runs this job).
   const detail = [
-    w ? `World Bank Worldwide Governance Indicators: the edition of ${P.dateWords(w.edition)}, estimates to ${w.year || '?'} for ${w.countries ?? '?'} economies${wgi.edition ? `, checked ${P.whenUtc(wgi.checkedAt)}` : ''}.` : '',
-    v ? `V-Dem’s Electoral Democracy Index through Our World in Data: the update of ${P.dateWords(v.edition)}${v.version ? ` (V-Dem ${v.version})` : ''}, figures to ${v.year || '?'} for ${v.countries ?? '?'} countries${v.next ? `, next update expected ${P.dateWords(v.next)}` : ''}${vdem.edition ? `, checked ${P.whenUtc(vdem.checkedAt)}` : ''}.` : '',
+    problems.length ? `Not current: ${problems.join('; ')}.` : '',
     ...sw.notes, ...sv.notes,
     recorded ? `${recorded} change${recorded === 1 ? '' : 's'} recorded.` : '',
+    w ? `World Bank Worldwide Governance Indicators: the edition of ${P.dateWords(w.edition)}, estimates to ${w.year || '?'} for ${w.countries ?? '?'} economies${wgi.edition ? `, checked ${P.whenUtc(wgi.checkedAt)}` : ''}.` : '',
+    v ? `V-Dem’s Electoral Democracy Index through Our World in Data: the update of ${P.dateWords(v.edition)}${v.version ? ` (V-Dem ${v.version})` : ''}, figures to ${v.year || '?'} for ${v.countries ?? '?'} countries${v.next ? `, next update expected ${P.dateWords(v.next)}` : ''}${vdem.edition ? `, checked ${P.whenUtc(vdem.checkedAt)}` : ''}.` : '',
     'Both publish once a year: checked every 6 hours by their edition dates, the figures downloaded only after a new edition (and once a week).',
-    problems.length ? `Not current: ${problems.join('; ')}.` : '',
   ].filter(Boolean).join(' ');
   saveStatus({ lastRunAt: isoAt(now), fresh, detail, error: problems.join('; ').slice(0, 600) || undefined, sources: { wgi: source(wgi, 'wgi'), vdem: source(vdem, 'vdem') },
     ...(fresh ? { lastSuccessAt: isoAt(now), failures: 0 } : { failures: (before.failures || 0) + 1 }), ...(changed ? { lastNewAt: isoAt(now) } : {}) });

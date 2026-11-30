@@ -553,7 +553,8 @@ setNow('2028-10-02T06:00:00Z'); // over a week since the series were read: the w
 serveSource3('', CHALLENGE); serveWgi('2028-09-23', { body: CHALLENGE });
 const n12 = feed().length;
 const j12 = await R.riskRefresh();
-ok(!j12.fresh && j12.recorded === 0 && feed().length === n12 && /Not current: /.test(j12.detail) && /edition check: not read afresh \(Non-JSON response from api\.worldbank\.org/.test(j12.detail) && /the copy read 23 September 2028, 09:1\d UTC is in use/.test(j12.detail), 'the run is not fresh, records nothing, and says why and which copy is in use', j12.detail);
+ok(!j12.fresh && j12.recorded === 0 && feed().length === n12 && /Not current: /.test(j12.detail) && /edition check: not read afresh \(Non-JSON response from api\.worldbank\.org/.test(j12.detail) && /World Bank governance series: \d+ of 24 not read afresh \(Non-JSON response from api\.worldbank\.org[^;]*; the oldest copy in use was read 23 September 2028, 09:1\d UTC/.test(j12.detail), 'the run is not fresh, records nothing, and says why and which copies are in use (the series that failed, in one line)', j12.detail);
+ok(j12.detail.startsWith('Not current: ') && /\d+ of 24 not read afresh/.test(j12.detail.slice(0, 600)) && j12.detail.length < 1500, 'the reason comes first and fits in the 600 characters the Data page shows of a run', { length: j12.detail.length, head: j12.detail.slice(0, 120) });
 ok(R.riskStatus().failures === 1 && R.riskStatus().lastSuccessAt.startsWith('2028-09-23') && R.riskStatus().sources.wgi.edition === '2028-09-23' && /Non-JSON/.test(R.riskStatus().sources.wgi.error), 'the failure is counted; the last fresh round and the edition last confirmed are kept', R.riskStatus());
 R._test.reset();
 const w12 = await R.riskWorld(); const st12 = w12.inputs['wgi:PV']; const ner12 = w12.rows.find((r: any) => r.iso3 === 'NER');
