@@ -422,6 +422,12 @@ const ck = K.keysStatus().filter((k: any) => k.env === 'CHECK_SCHED_KEY');
 ok(ck.length === 1 && ck[0].required === true && ck[0].unlocks === 'One thing. Another thing.' && ck[0].label === 'Check key' && ck[0].signup === 'https://example.org/a', 'a key registered by two modules is one entry: needed if either needs it, with both things it unlocks', ck);
 ok(ck[0].set === true && !JSON.stringify(K.keysStatus()).includes('secret-value-123'), 'the list says the key is set and never shows its value');
 delete process.env.CHECK_SCHED_KEY;
+// The status line reads the same states.
+const SL = await imp('src/components/StatusLine.tsx');
+const hw1 = SL.healthWords([], [{ label: 'Check A', state: 'ok' }, { label: 'Check B', state: 'ok', notRefreshed: true }]);
+ok(hw1.level === 'ok' && /Check B used a copy kept from an earlier read/.test(hw1.detail), 'status line: a source on a copy kept from an earlier read is not "retrying", and the detail names it', hw1);
+const hw2 = SL.healthWords([], [{ label: 'Check A', state: 'overdue' }, { label: 'Check B', state: 'stale copy' }]);
+ok(hw2.level === 'bad' && /^1 source stopped/.test(hw2.text), 'status line: an overdue source reads as stopped', hw2);
 
 // ───────────────────────── 14. The background service ─────────────────────────
 console.log('The background service');

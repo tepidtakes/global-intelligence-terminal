@@ -9,7 +9,7 @@ import { KEYS } from '../keys';
 
 interface ProviderRow { label: string; state: 'ok' | 'stale' | 'failing'; }
 /** A background job as /api/provenance/status lists it (server/schedule.ts). */
-interface JobRow { label: string; state: string; }
+interface JobRow { label: string; state: string; notRefreshed?: boolean; }
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** Data health in a few words: the background sources first (stopped, frozen, failing, catching up
@@ -27,7 +27,8 @@ export function healthWords(providers: ProviderRow[] | undefined, jobs?: JobRow[
   const failing = (providers || []).filter((p) => p.state === 'failing'); const stale = (providers || []).filter((p) => p.state === 'stale');
   if (failing.length) return { text: `${plural(failing.length, 'source', 'sources')} not answering${stale.length ? `, ${stale.length} on saved data` : ''}`, level: 'bad', detail: `Not answering: ${names(failing)}.${stale.length ? ` Showing saved data: ${names(stale)}.` : ''}` };
   if (stale.length) return { text: `${plural(stale.length, 'source', 'sources')} on saved data`, level: 'warn', detail: `Not answering now, so the last saved copy is shown: ${names(stale)}.` };
-  if (jobs?.length) return { text: `all ${jobs.length} sources current`, level: 'ok', detail: 'Every background source refreshed on time, and every data source asked answered the last time.' };
+  const kept = (jobs || []).filter((j) => j.notRefreshed);
+  if (jobs?.length) return { text: `all ${jobs.length} sources current`, level: 'ok', detail: `Every background source ran on time${kept.length ? `; ${names(kept)} used a copy kept from an earlier read, shown with its date` : ' and read its source afresh'}, and every data source asked answered the last time.` };
   if (!providers?.length) return { text: 'no source asked yet', level: 'none', detail: 'No data source has been asked for anything since the server started.' };
   return { text: `all ${providers.length} sources answering`, level: 'ok', detail: 'Every data source that was asked answered the last time.' };
 }

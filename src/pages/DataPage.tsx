@@ -294,7 +294,7 @@ const JOB_STATE: Record<Job['state'], { cls: string; label: string; help: string
   failed: { cls: 'failing', label: 'failed', help: 'No run has worked yet, so there is nothing to show from it. It is tried again soon.', rank: 1 },
   frozen: { cls: 'stale', label: 'frozen', help: 'The source answers, but its newest data is older than it normally is.', rank: 2 },
   retrying: { cls: 'stale', label: 'retrying', help: 'The last run failed. The last good copy is in use, labelled with its date, and the source is tried again soon.', rank: 3 },
-  'stale copy': { cls: 'stale', label: 'stale copy', help: 'The last run only had an older copy for part of it. That copy is shown with its date and the source is tried again soon.', rank: 4 },
+  'stale copy': { cls: 'stale', label: 'stale copy', help: 'Part of the last run failed or could only use an older copy. What is held is shown with its date, and the source is tried again soon.', rank: 4 },
   running: { cls: 'ok', label: 'running', help: 'A run is under way.', rank: 5 },
   waiting: { cls: '', label: 'not run yet', help: 'Its first run comes a few seconds to minutes after the terminal starts.', rank: 6 },
   ok: { cls: 'ok', label: 'ok', help: 'The last run read the source afresh.', rank: 7 },
@@ -360,7 +360,7 @@ function SourcesCard({ data, reload }: { data: any; reload: () => void }) {
               <td data-label="State" className="small" title={st.help}><span className={`health ${st.cls}`} aria-hidden />{st.label}{j.running && j.runningSince ? <div className="tiny muted">since {clock(j.runningSince)}</div> : null}
                 {j.overdueSince ? <div className="tiny muted">since {clock(j.overdueSince)}</div> : j.frozenSince ? <div className="tiny muted">since {clock(j.frozenSince)}</div> : null}</td>
               <td data-label="Last success" className="small">{j.lastFreshAt || j.lastOkAt ? <><span title={clock(j.lastFreshAt || j.lastOkAt)}>{ago(j.lastFreshAt || j.lastOkAt)}</span>{!j.lastFreshAt && j.lastOkAt ? <span className="tiny muted"> (older copy)</span> : null}
-                {j.fetchedAt ? <div className="tiny muted" title="When the data in use was retrieved from the source">data from {clock(j.fetchedAt)}{j.notRefreshed ? ' — did not refresh' : ''}</div> : null}</> : <span className="muted">{j.lastRunAt ? 'never' : '—'}</span>}</td>
+                {j.fetchedAt ? <div className="tiny muted" title="When the data in use was retrieved from the source">data from {clock(j.fetchedAt)}{j.notRefreshed ? <span title="The run used a copy kept from an earlier read, older than one interval: it is read again when that copy expires"> — did not refresh</span> : null}</div> : null}</> : <span className="muted">{j.lastRunAt ? 'never' : '—'}</span>}</td>
               <td data-label="Last new information" className="small">{j.lastNewAt ? <span title={clock(j.lastNewAt)}>{ago(j.lastNewAt)}</span> : <span className="muted">—</span>}</td>
               <td data-label="Next" className="small">{j.running ? <span className="muted">after this run</span> : j.nextAt ? <><span title={clock(j.nextAt)}>{j.nextKind === 'retry' ? `retrying ${until(j.nextAt)}` : until(j.nextAt)}</span><div className="tiny muted">{clock(j.nextAt)}{j.retries ? ` · try ${j.retries + 1}` : ''}</div></> : <span className="muted">—</span>}</td>
               <td data-label="Newest data" className="small">{j.newest ? <>{fmtDate(j.newest)}{j.expectNewestDays ? <div className="tiny muted">expected within {j.expectNewestDays} d</div> : null}</> : <span className="muted">—</span>}</td>
