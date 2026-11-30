@@ -75,21 +75,21 @@ fixed at the cause, and guarded by a check that fails without the fix.
 ## Build order
 
 The review's order, after its corrections. All sources are free; the few that need a free key
-are optional and marked. Status: **built**, **building**, or **planned**.
+are optional and marked. Status: **built**, **building**, or **planned** (as of 29 November 2026).
 
 | # | Code | What the reader gets | Main sources | Status |
 |---|---|---|---|---|
-| 1 | LANE | Ships through 28 maritime chokepoints each day, against a fixed pre-disruption baseline and the last year, by vessel type; each country's main ports. On the map and in alerts. | IMF PortWatch | building |
-| 2 | HAZ | Disasters with international alert levels (cyclones, floods, earthquakes, volcanoes, droughts, wildfires) and disease outbreaks, on the map, on profiles and in alerts. | GDACS, USGS (earthquakes: built), WHO outbreak news | building |
-| 3 | WARN | Official travel advice for every country from the US, Canada and the UK, each in its own words and with its date. | State Department, Global Affairs Canada, GOV.UK | planned |
-| 4 | LEAD | Who leads and since when: terms of office, time in power, term ends; a leader's departure becomes an alert. | Wikidata, Wikipedia | planned |
-| 5 | RISK | A country's risk inputs side by side, with no made-up score: governance, democracy, unrest and coups, conflict, sanctions, travel advice, finances. | World Bank WGI, V-Dem via Our World in Data, IMF | planned |
-| 6 | TODAY | A brief of what changed and what is due, every line with its source. | the change feed and calendar | planned |
-| 7 | CBANK | Central banks: who is hiking, holding or cutting, real policy rates, next meetings, and traders' odds where those markets are liquid (Fed, Bank of England, Bank of Japan). | BIS, IMF monthly inflation, Kalshi | planned |
+| 1 | LANE | Ships through 28 maritime chokepoints each day, against a fixed pre-disruption baseline and the last year, by vessel type; each country's main ports. On the map and in alerts. | IMF PortWatch | built; fixed baseline building |
+| 2 | HAZ | Disasters with international alert levels (cyclones, floods, earthquakes, volcanoes, droughts, wildfires) and disease outbreaks, on the map, on profiles and in alerts. | GDACS, USGS (earthquakes: built), WHO outbreak news | built; outbreaks building |
+| 3 | WARN | Official travel advice for every country from the US, Canada and the UK, each in its own words and with its date. | State Department, Global Affairs Canada, GOV.UK | built |
+| 4 | LEAD | Who leads and since when: terms of office, time in power, term ends; a leader's departure becomes an alert. | Wikidata, Wikipedia | built |
+| 5 | RISK | A country's risk inputs side by side, with no made-up score: governance, democracy, unrest and coups, conflict, sanctions, travel advice, finances. | World Bank WGI, V-Dem via Our World in Data, IMF | building |
+| 6 | TODAY | A brief of what changed and what is due, every line with its source. | the change feed and calendar | building |
+| 7 | CBANK | Central banks: who is hiking, holding or cutting, real policy rates, next meetings, and traders' odds where those markets are liquid (Fed, Bank of England, Bank of Japan). | BIS, IMF monthly inflation, Kalshi | building |
 | 8 | BLOC | A dated grid for any group of countries: G7, G20, BRICS, the EU, ASEAN, OPEC+, or a watchlist. | figures already loaded | planned |
-| 9 | DUE | Deadlines in the calendar: EU sanctions expiries, UN mandate renewals, treaty withdrawals, US emergency continuations. | EU Sanctions Map, UN Digital Library, Federal Register | planned |
+| 9 | DUE | Deadlines in the calendar: EU sanctions expiries, UN mandate renewals, treaty withdrawals, US emergency continuations. | EU Sanctions Map, UN Digital Library, Federal Register | building |
 | 10 | MIGR | Refugees, internal displacement and migration, by origin and host. | UNHCR, IDMC, World Bank | planned |
-| 11 | COUP | Unrest and coups: a monthly unrest index and every coup attempt since 1950. | IMF, Powell & Thyne | planned |
+| 11 | COUP | Unrest and coups: a monthly unrest index and every coup attempt since 1950. | IMF, Powell & Thyne | built |
 | 12 | CHAIN | Where a commodity comes from, what threatens supply, and who restricts its export. | UN Comtrade, OECD, IMF prices | planned |
 | 13 | FOOD | Food security: import dependence, stocks, prices and hunger phases. | USDA, FAO, FEWS NET; IPC with an optional free key | planned |
 | 14 | SIDES | Who fights whom in each listed conflict, with the article's revision date. | Wikipedia | planned |

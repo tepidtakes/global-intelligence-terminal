@@ -32,8 +32,13 @@ const POLICIES: Record<string, Partial<HostPolicy>> = {
   'api.elections.kalshi.com': { concurrency: 1, minGapMs: 1000 },
 };
 
+/** A shared slot counts against the host's limit; the reserved slot is one extra, for urgent
+ *  requests only. */
+type Slot = 'shared' | 'reserved';
 interface Gate {
-  host: string; policy: HostPolicy; active: number; queue: (() => void)[]; lastStart: number;
+  host: string; policy: HostPolicy; active: number; queue: ((slot: Slot) => void)[]; lastStart: number;
+  /** Urgent requests waiting (served before `queue`), and whether the reserved slot is in use. */
+  urgent: ((slot: Slot) => void)[]; reserved: number;
   failures: number; openUntil: number; openReason?: string; coolDown: number; trial: boolean;
   /** Raised each time the host starts being skipped. A request remembers the number it was sent
    *  under; if it has changed when the answer arrives, the answer is about an earlier state. */
@@ -44,7 +49,7 @@ const gates = new Map<string, Gate>();
 const policyFor = (host: string): HostPolicy => ({ ...DEFAULT, ...(POLICIES[host] || {}) });
 function gate(host: string) {
   let g = gates.get(host);
-  if (!g) { const policy = policyFor(host); g = { host, policy, active: 0, queue: [], lastStart: 0, failures: 0, openUntil: 0, coolDown: policy.coolDownMs, trial: false, gen: 0, stats: { requests: 0, ok: 0, failed: 0, retries: 0, fastFails: 0, totalMs: 0 } }; gates.set(host, g); }
+  if (!g) { const policy = policyFor(host); g = { host, policy, active: 0, queue: [], urgent: [], reserved: 0, lastStart: 0, failures: 0, openUntil: 0, coolDown: policy.coolDownMs, trial: false, gen: 0, stats: { requests: 0, ok: 0, failed: 0, retries: 0, fastFails: 0, totalMs: 0 } }; gates.set(host, g); }
   return g;
 }
 /** Change a host's policy (configuration and tests). */
@@ -55,18 +60,28 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Waits for a slot and for the host's minimum gap. `check` throws when the host is being skipped:
  *  it runs as soon as the slot is obtained, before a start time is reserved, so when the breaker
  *  opens everything in the queue fails at once instead of one request per gap. */
-async function acquire(g: Gate, check: () => void) {
+/*  An urgent request (one that other data waits on, such as the leaders load that conflicts and
+ *  elections follow) goes ahead of the queue and may use one extra slot kept for urgent requests,
+ *  so a slow bulk query already running never holds it up. The minimum gap still applies to it. */
+async function acquire(g: Gate, check: () => void, urgent = false): Promise<Slot> {
   // A released slot is handed straight to the next waiter, so the limit is never exceeded.
-  if (g.active < g.policy.concurrency) g.active++;
-  else await new Promise<void>((r) => g.queue.push(r));
+  let slot: Slot;
+  if (g.active < g.policy.concurrency) { g.active++; slot = 'shared'; }
+  else if (urgent && g.reserved < 1) { g.reserved++; slot = 'reserved'; }
+  else slot = await new Promise<Slot>((r) => (urgent ? g.urgent : g.queue).push(r));
   try {
     check();
     const now = Date.now(); const startAt = Math.max(now, g.lastStart + g.policy.minGapMs);
     g.lastStart = startAt;
     if (startAt > now) { await sleep(startAt - now); check(); } // it may have opened during the gap
-  } catch (e) { release(g); throw e; }
+  } catch (e) { release(g, slot); throw e; }
+  return slot;
 }
-function release(g: Gate) { const next = g.queue.shift(); if (next) next(); else g.active--; }
+/** Hands the slot to the next waiter: urgent ones first; the reserved slot only to an urgent one. */
+function release(g: Gate, slot: Slot = 'shared') {
+  if (slot === 'reserved') { const next = g.urgent.shift(); if (next) next('reserved'); else g.reserved--; return; }
+  const next = g.urgent.shift() || g.queue.shift(); if (next) next('shared'); else g.active--;
+}
 
 export class NetError extends Error {
   constructor(message: string, readonly kind: 'circuit' | 'timeout' | 'network' | 'http', readonly status?: number) { super(message); this.name = 'NetError'; }
@@ -130,9 +145,9 @@ const NO_BODY = new Set([101, 103, 204, 205, 304]); // statuses a Response may n
  *  and `timeoutMs` cover the whole answer, and a body that stalls or breaks off is a failure of the
  *  host like any other. The response handed back reads like the original: text(), json(),
  *  arrayBuffer(), ok, status, headers, url. */
-export async function netFetch(url: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<Response> {
+export async function netFetch(url: string, init: RequestInit & { timeoutMs?: number; urgent?: boolean } = {}): Promise<Response> {
   const host = new URL(url).host; const g = gate(host);
-  const { timeoutMs = 20000, ...rest } = init;
+  const { timeoutMs = 20000, urgent = false, ...rest } = init;
   let trial = false; // the trial request keeps its standing across its own retries…
   let gen = g.gen;
   // Fails at once while the host is skipped; otherwise notes the state this request is sent under.
@@ -144,14 +159,14 @@ export async function netFetch(url: string, init: RequestInit & { timeoutMs?: nu
   for (let attempt = 0; ; attempt++) {
     check();
     // The breaker may open while this request waits for a slot or for the gap: acquire checks again.
-    await acquire(g, check);
+    const slot = await acquire(g, check, urgent);
     const t0 = Date.now(); let res: Response | undefined; let err: any;
     try {
       const r = await fetch(url, { ...rest, signal: AbortSignal.timeout(timeoutMs) });
       const body = NO_BODY.has(r.status) ? null : await r.arrayBuffer(); // the same signal stops a stalled body
       res = new Response(body, { status: r.status, statusText: r.statusText, headers: r.headers });
       Object.defineProperty(res, 'url', { value: r.url }); // a copy has no address of its own
-    } catch (e) { err = e; res = undefined; } finally { release(g); }
+    } catch (e) { err = e; res = undefined; } finally { release(g, slot); }
     g.stats.requests++; g.stats.totalMs += Date.now() - t0;
     const current = gen === g.gen;
     if (res && !RETRY_STATUS.has(res.status)) {
@@ -181,7 +196,7 @@ export function hostHealth() {
     const open = !!g.openUntil && now < g.openUntil;
     return {
       host: g.host, state: open ? 'open' : g.openUntil ? 'trial' : g.failures ? 'degraded' : 'ok', reason: g.openUntil ? g.openReason : undefined,
-      active: g.active, queued: g.queue.length, requests: g.stats.requests, ok: g.stats.ok, failed: g.stats.failed, retries: g.stats.retries, fastFails: g.stats.fastFails,
+      active: g.active + g.reserved, queued: g.queue.length + g.urgent.length, requests: g.stats.requests, ok: g.stats.ok, failed: g.stats.failed, retries: g.stats.retries, fastFails: g.stats.fastFails,
       consecutiveFailures: g.failures, avgMs: g.stats.requests ? Math.round(g.stats.totalMs / g.stats.requests) : null,
       lastError: g.stats.lastError, lastErrorAt: g.stats.lastErrorAt, lastOkAt: g.stats.lastOkAt,
       openUntil: open ? new Date(g.openUntil).toISOString() : undefined, policy: { concurrency: g.policy.concurrency, minGapMs: g.policy.minGapMs },

@@ -95,6 +95,9 @@ export function gdacsDate(v: unknown): string | undefined {
 }
 const num = (v: unknown) => { const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN; return Number.isFinite(n) ? n : undefined; };
 const clean = (s: unknown) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim() : '');
+/** GDACS sometimes leaves empty places in a name's list ("Drought in Aruba, , Brazil, Costa Rica, ,
+ *  French Guiana"): the empty items are dropped; nothing else in the name changes. */
+export const tidyName = (s: string) => s.replace(/,(\s*,)+/g, ',').replace(/\bin\s*,\s*/g, 'in ').replace(/[\s,]+$/, '');
 const validPos = (lon: unknown, lat: unknown): lon is number => typeof lon === 'number' && typeof lat === 'number' && Number.isFinite(lon) && Number.isFinite(lat) && Math.abs(lon) <= 180 && Math.abs(lat) <= 90;
 const ISO3 = /^[A-Z]{3}$/;
 /** A GDACS report link, made https; anything that is not a GDACS page is dropped. */
@@ -156,7 +159,7 @@ export function parseApiFeature(f: any, retrievedAt?: string): HazardEvent | und
   const severity = severityText(type, clean(sev.severitytext));
   return {
     id: `${type}${eventId}`, type, eventId, episodeId: episodeId != null && episodeId > 0 ? episodeId : undefined,
-    name: clean(p.name) || `${TYPE_LABEL[type].one}${countryNames[0] ? ` in ${countryNames[0]}` : ''}`,
+    name: tidyName(clean(p.name)) || `${TYPE_LABEL[type].one}${countryNames[0] ? ` in ${countryNames[0]}` : ''}`,
     eventName: clean(p.eventname) || undefined,
     level, score: num(p.alertscore), episodeLevel: normLevel(p.episodealertlevel),
     countries, countryNames,

@@ -135,8 +135,8 @@ setInterval(() => {
   for (const [k, e] of mem) if (Date.parse(e.fetchedAt) < cutoff) mem.delete(k);
 }, 3600_000).unref();
 
-export async function fetchJson(url: string, headers: Record<string, string> = {}, timeoutMs = 20000) {
-  const res = await netFetch(url, { headers: { 'User-Agent': USER_AGENT, ...headers }, timeoutMs });
+export async function fetchJson(url: string, headers: Record<string, string> = {}, timeoutMs = 20000, o: { urgent?: boolean } = {}) {
+  const res = await netFetch(url, { headers: { 'User-Agent': USER_AGENT, ...headers }, timeoutMs, urgent: o.urgent });
   const text = await res.text();
   if (!res.ok) throw new Error(`${res.status} from ${new URL(url).host}: ${text.slice(0, 160)}`);
   try { return JSON.parse(text); } catch { throw new Error(`Non-JSON response from ${new URL(url).host}: ${text.slice(0, 160)}`); }

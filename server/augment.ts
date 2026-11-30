@@ -76,8 +76,10 @@ async function loadCongress(): Promise<LoadResult> {
 
 // ───────────────────────── Wikidata: leaders and US governors ─────────────────────────
 const qid = (uri: string) => uri.split('/').pop()!;
+// Urgent: the live-data chain (conflicts, elections) waits for this loader, so its queries go ahead
+// of the bulk Wikidata connectors (server/net.ts).
 async function sparql(q: string): Promise<any[]> {
-  const j = await fetchJson(`https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(q)}`, { Accept: 'application/sparql-results+json', 'User-Agent': USER_AGENT }, 90000);
+  const j = await fetchJson(`https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(q)}`, { Accept: 'application/sparql-results+json', 'User-Agent': USER_AGENT }, 90000, { urgent: true });
   return j?.results?.bindings || [];
 }
 interface Holder { key: string; qid: string; name: string; desc?: string; start?: string; preferred: boolean; }
@@ -93,9 +95,12 @@ async function wikidataLeaders() {
     // still load without them (then today's office names and generated summaries are used).
     let titled = false;
     try { applyTitles(hos, await sparql(titlesQuery('P35'))); applyTitles(hog, await sparql(titlesQuery('P6'))); titled = true; } catch (e: any) { console.warn(`[leaders] office names per term not loaded: ${e.message}`); }
+    // Descriptions only word the summaries of people the web does not otherwise describe: they get
+    // at most 90 seconds, so a slow Wikidata does not hold up conflicts and elections behind them.
     try {
-      const people = [...new Set([...hos, ...hog].map((t) => t.qid))];
-      for (let i = 0; i < people.length; i += 150) applyDescriptions([...hos, ...hog], await sparql(descQuery(people.slice(i, i + 150))));
+      const people = [...new Set([...hos, ...hog].map((t) => t.qid))]; const until = Date.now() + 90_000; let i = 0;
+      for (; i < people.length && Date.now() < until; i += 150) applyDescriptions([...hos, ...hog], await sparql(descQuery(people.slice(i, i + 150))));
+      if (i < people.length) console.warn(`[leaders] descriptions loaded for ${i} of ${people.length} people within the time allowed`);
     } catch (e: any) { console.warn(`[leaders] descriptions not loaded: ${e.message}`); }
     const governors = holderRows(await sparql(`SELECT ?code ?person ?name ?desc ?start ?rank WHERE { ?state wdt:P31 wd:Q35657; wdt:P300 ?code; p:P6 ?st . ?st ps:P6 ?person ; wikibase:rank ?rank . FILTER NOT EXISTS { ?st pq:P582 [] } FILTER(?rank != wikibase:DeprecatedRank) OPTIONAL { ?st pq:P580 ?start } ?person rdfs:label ?name . FILTER(LANG(?name)="en") OPTIONAL { ?person schema:description ?desc . FILTER(LANG(?desc) = "en") } }`), 'code');
     const offices = parseOffices(await sparql(officesQuery));
@@ -311,25 +316,51 @@ export function normalizeEventStatus() {
 
 // ───────────────────────── Orchestration ─────────────────────────
 let running: Promise<void> | null = null;
-export function refreshLiveData() {
+// A run in which a step failed, or could only use an older copy, is tried again after 5, 15 and 45
+// minutes, as connectors are (server/web/connectors.ts), instead of at the next regular run 12 hours
+// later: on a fresh start a source having a bad few minutes (Wikipedia's rate limit, a Wikidata
+// timeout) would otherwise leave conflicts or elections empty for half a day. A regular run starts
+// the series afresh; a fully fresh run ends it.
+let liveRetryDelaysMs = [5, 15, 45].map((m) => m * 60_000);
+const liveRetry: { retries: number; timer?: ReturnType<typeof setTimeout>; at?: string } = { retries: 0 };
+let stepsOverride: [string, string, () => Promise<LoadResult>][] | null = null;
+function scheduleLiveRetry(fresh: boolean) {
+  clearTimeout(liveRetry.timer); liveRetry.timer = undefined; liveRetry.at = undefined;
+  if (fresh) { liveRetry.retries = 0; return; }
+  const wait = liveRetryDelaysMs[liveRetry.retries];
+  if (wait === undefined) return; // the regular run tries again
+  liveRetry.retries++; liveRetry.at = new Date(Date.now() + wait).toISOString();
+  liveRetry.timer = setTimeout(() => { liveRetry.timer = undefined; void refreshLiveData(true); }, wait); liveRetry.timer.unref();
+}
+/** When the live-data chain will be tried again after a failed or stale run (undefined if not). */
+export const liveRetryAt = () => liveRetry.at;
+export function refreshLiveData(isRetry = false) {
   if (running) return running;
+  if (!isRetry) liveRetry.retries = 0;
   running = (async () => {
     const details = async (): Promise<LoadResult> => ({ detail: await refreshElectionDetails(), fetchedAt: new Date().toISOString(), stale: false });
-    const steps: [string, string, () => Promise<LoadResult>][] = [['congress', 'congress-legislators', loadCongress], ['leaders', 'wikidata', loadLeaders], ['mayors', 'wikidata-local', loadMayors],
+    const steps: [string, string, () => Promise<LoadResult>][] = stepsOverride || [['congress', 'congress-legislators', loadCongress], ['leaders', 'wikidata', loadLeaders], ['mayors', 'wikidata-local', loadMayors],
       ['conflicts', 'wikipedia-conflicts', loadConflicts], ['elections', 'wikipedia-elections', loadElections], ['local-elections', 'wikipedia-election-results', loadLocalElections], ['election-results', 'wikipedia-election-results', details]];
-    let ok = 0, failed = 0;
+    let ok = 0, failed = 0, stale = 0;
     for (const [name, sourceId, fn] of steps) {
       retrieved = '';
-      try { const r = await fn(); liveStatus[name] = { ok: true, at: new Date().toISOString(), ...r, sourceId }; ok++; }
+      try { const r = await fn(); liveStatus[name] = { ok: true, at: new Date().toISOString(), ...r, sourceId }; ok++; if (r.stale) stale++; }
       catch (e: any) { liveStatus[name] = { ok: false, at: new Date().toISOString(), detail: e.message, fetchedAt: liveStatus[name]?.fetchedAt, sourceId }; failed++; console.warn(`[live] ${name} failed: ${e.message}`); }
     }
     retrieved = '';
+    scheduleLiveRetry(failed === 0 && stale === 0);
+    if (liveRetry.at) console.warn(`[live] ${failed} step(s) failed and ${stale} used an older copy: trying again at ${liveRetry.at}`);
     normalizeEventStatus();
     console.log(`[live] ${Object.entries(liveStatus).map(([k, v]) => `${k}: ${v.ok ? v.detail + (v.stale ? ' (STALE copy)' : '') : 'FAILED'}`).join(' · ')}`);
     for (const fn of listeners) { try { fn({ ok, failed }); } catch (e: any) { console.warn('[live] listener failed:', e.message); } }
   })().finally(() => { running = null; });
   return running;
 }
+/** For tests: other retry delays (milliseconds), and steps that stand in for the real loaders. */
+export const _liveTest = {
+  retryDelaysMs: (ms: number[]) => { liveRetryDelaysMs = ms; },
+  steps: (s: [string, string, () => Promise<LoadResult>][] | null) => { stepsOverride = s; },
+};
 export function startLiveData() {
   normalizeEventStatus();
   setTimeout(() => { void refreshLiveData(); }, 300);
