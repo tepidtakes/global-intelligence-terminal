@@ -64,6 +64,7 @@ await tick(T0 + 10_000 + 6 * H);
 ok(six.length === 2 && six[1].reason === 'regular' && six[1].lastSuccessAt === T0 + 10_000, 'at 6 h: a regular run that knows the last success', six.map((r) => [r.reason, r.lastSuccessAt]));
 ok(six[1].maxAgeSec === 6 * 3600 - 600 && SC.maxAgeSecOf(15 * M) === 810, 'ctx.maxAgeSec is the interval less 10% (at most 10 minutes)', [six[1].maxAgeSec, SC.maxAgeSecOf(15 * M)]);
 ok(schedTimers === 0, 'with the clock pinned the scheduler set no timer at all', schedTimers);
+ok(status('six').fetchedAt === undefined, 'a run that does not say how old its data is shows no retrieval time (not its own run time)', status('six').fetchedAt);
 
 // ───────────────────────── 2. Sleep: one catch-up run, and a gap ─────────────────────────
 console.log('After sleep: one catch-up run and a recorded gap');

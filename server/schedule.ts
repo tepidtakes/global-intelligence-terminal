@@ -328,7 +328,9 @@ function finish(j: Job, t0: number, r: JobResult | undefined, err: unknown) {
     st.lastDetail = res.detail?.slice(0, 600); st.counts = res.counts;
     if (res.newest) st.newest = res.newest;
     const fetched = res.fetchedAt ? Date.parse(res.fetchedAt) : NaN;
-    if (Number.isFinite(fetched)) st.fetchedAt = new Date(fetched).toISOString(); else if (fresh) st.fetchedAt = iso(t0);
+    // Only what the run reports: a job that does not say how old its copy is shows no retrieval time,
+    // rather than its own run time (which would claim a freshness nobody measured).
+    st.fetchedAt = Number.isFinite(fetched) ? new Date(fetched).toISOString() : undefined;
     // An ok run that relied on a copy older than its interval did not refresh: a cache lifetime longer
     // than the interval, or a read without ctx.maxAgeSec. Shown, so it can be fixed.
     st.notRefreshed = Number.isFinite(fetched) && t0 - fetched > every + 10 * MIN;

@@ -395,13 +395,13 @@ export function startNews() {
     rhythm: 'publishers post all day', expectNewestDays: 1,
     run: async () => {
       await refreshNews();
-      const r = lastRun || { ok: 0, failed: 0, added: 0 };
+      const r = lastRun || { at: undefined, ok: 0, failed: 0, added: 0 }; // feeds are read afresh on every run (no cache)
       publishRun('news', r.added > 0);
       if (!r.ok) throw new Error(`none of the ${FEEDS.length} feeds could be read`);
       const soon = new Date(Date.now() + 3600_000).toISOString(); // a feed dated in the future is not the newest news
       let newest = ''; for (const a of articles.values()) if (a.published > newest && a.published <= soon) newest = a.published;
       const f = newsFreshness(r.ok, [...health.values()]);
-      return { detail: `${r.ok} of ${FEEDS.length} feeds read${f.dead ? ` (${f.dead} not read in the last week)` : ''}, ${r.added} new headlines, ${articles.size.toLocaleString('en-US')} stored`, fresh: f.fresh, newest: newest || undefined, changed: r.added > 0, counts: { feeds: r.ok, failed: r.failed, added: r.added, notReadForAWeek: f.dead } };
+      return { detail: `${r.ok} of ${FEEDS.length} feeds read${f.dead ? ` (${f.dead} not read in the last week)` : ''}, ${r.added} new headlines, ${articles.size.toLocaleString('en-US')} stored`, fresh: f.fresh, fetchedAt: r.at, newest: newest || undefined, changed: r.added > 0, counts: { feeds: r.ok, failed: r.failed, added: r.added, notReadForAWeek: f.dead } };
     },
   });
 }
