@@ -456,6 +456,14 @@ export function runJobSoon(id: string, ms = 1000) {
   wake(j.soonAt);
 }
 
+// ───────────────────────── Pauses that are not refreshes ─────────────────────────
+/** A pause for pacing requests or for a race against a slow answer, never a refresh (those are
+ *  jobs). The no-timer check (scripts/check-schedule.mts) allows timers only in this file and in the
+ *  plumbing it lists, so a module that needs a race uses these instead of a timer of its own. */
+export const sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms).unref?.(); });
+/** The answer of `p`, or `fallback()` once `ms` have passed without one. */
+export const raceTimeout = <T, F>(p: Promise<T>, ms: number, fallback: () => F): Promise<T | F> => Promise.race([p, sleep(ms).then(fallback)]);
+
 // ───────────────────────── Status ─────────────────────────
 function statusOf(j: Job): JobStatus {
   const st = j.st, s = j.spec;

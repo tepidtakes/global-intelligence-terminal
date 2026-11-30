@@ -39,7 +39,8 @@ this rule:
 1. **Register, never time it yourself.** Anything that reads a source that changes runs as a job:
    `registerJob({ id, label, group, everyMs, firstDelayMs, priority, sourceIds, expectNewestDays, run })`
    (a source of the knowledge web: `registerConnector`). Never call `setInterval` or `setTimeout` to
-   refresh data (`npm run check:schedule` fails if you do), and never rely on a page request, a
+   refresh data (`npm run check:schedule` fails if you do; a race against a slow answer or a pacing
+   pause uses `sleep` or `raceTimeout` from `server/schedule.ts`), and never rely on a page request, a
    restart or a person to fetch new information. Fetching only when a page is opened is allowed for
    reference data with no change kind, declared with `registerOnView({ id, label, sourceIds, why })`.
 2. **Cadence follows the source.** Set `everyMs` from how often the source publishes and say so in

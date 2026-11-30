@@ -26,7 +26,7 @@ const ok = (cond: unknown, label: string, detail?: unknown) => { console.log(`${
 // Count the timers the scheduler sets: with the clock pinned it must set none.
 let schedTimers = 0;
 const realSetTimeout = globalThis.setTimeout, realSetInterval = globalThis.setInterval;
-const fromScheduler = () => /server[\\/]schedule\.ts/.test(new Error().stack || '');
+const fromScheduler = () => { const st = new Error().stack || ''; return /server[\\/]schedule\.ts/.test(st) && !/\bat (sleep|raceTimeout)\b/.test(st); }; // its pause helpers are for modules
 globalThis.setTimeout = ((...a: Parameters<typeof setTimeout>) => { if (fromScheduler()) schedTimers++; return realSetTimeout(...a); }) as typeof setTimeout;
 globalThis.setInterval = ((...a: Parameters<typeof setInterval>) => { if (fromScheduler()) schedTimers++; return realSetInterval(...a); }) as typeof setInterval;
 
@@ -395,14 +395,13 @@ ok(SC.jobIds().includes('audit-to-feed') && !CO.audit(true).some((i: any) => i.c
 // ───────────────────────── 13. No timers outside the scheduler ─────────────────────────
 console.log('No refresh timers outside the scheduler');
 // Sub-minute plumbing that is not a refresh: live.ts merges events and pings streams, obsidian.ts syncs
-// vaults, net.ts and providers.ts pace requests, hazards.ts limits how long a build waits and debounces a
-// search that landed (the round it asks for goes through the scheduler).
+// vaults, net.ts and providers.ts pace requests. A module that races a slow answer or paces itself uses
+// sleep() or raceTimeout() from schedule.ts (hazards.ts does), so it needs no entry here.
 const EXEMPT: Record<string, RegExp[]> = {
   'server/live.ts': [/timer = setTimeout\(flush, MERGE_MS\)/, /setInterval\(\(\) => \{ for \(const c of clients\) send\(c, 'event: ping/],
   'server/obsidian.ts': [/const sleep = /, /debounce\.set\(userId, setTimeout/, /^setInterval\(\(\) => \{$/],
   'server/net.ts': [/const sleep = /],
   'server/providers.ts': [/await new Promise\(\(r\) => setTimeout\(r, (wait|2500)\)\)/],
-  'server/hazards.ts': [/^const sleep = /, /^const tracked = /],
 };
 const offenders: string[] = [];
 const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(path.join(dir, d.name)) : d.name.endsWith('.ts') ? [path.join(dir, d.name)] : []));

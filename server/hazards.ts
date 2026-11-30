@@ -24,7 +24,7 @@ import { USER_AGENT } from './config.js';
 import { registerOverlay, registerLayer, validLonLat, type MapPoint, type OverlayPayload } from './mapRegistry.js';
 import { registerChangeKind, emitNew, kvGet, kvSet, type Change } from './changes.js';
 import { publishRun } from './live.js';
-import { registerJob, runJobSoon, removeJob, type JobResult } from './schedule.js';
+import { registerJob, runJobSoon, removeJob, sleep, type JobResult } from './schedule.js';
 import { byIso3, countryIdByName, stub } from './graph.js';
 import * as P from './hazardParse.js';
 
@@ -304,13 +304,12 @@ async function get<T>(key: string, ttl: number, fetcher: () => Promise<T>, grace
 /** A copy that failed to refresh, or is older than three refreshes (real time: retrieval is real). */
 const old = (g: Got<unknown>) => !g.ok || g.stale || Date.now() - Date.parse(g.fetchedAt) > STALE_MS;
 const LOADING = 'still loading';
-const sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms).unref?.(); });
 /** A read that has not answered within `ms` counts as still loading for this build (it goes on). */
 const inTime = <T>(p: Promise<Got<T>>, ms: number | null): Promise<Got<T>> =>
   ms == null ? p : Promise.race([p, sleep(ms).then((): Got<T> => ({ ok: false, error: LOADING }))]);
 /** A search that lands after the list was built without it (or with an older copy of it): the list is
  *  rebuilt a moment later, and open pages are told if it changed. */
-const tracked = <T>(fetch: () => Promise<T>) => async () => { try { return await fetch(); } finally { setTimeout(landed, 50).unref?.(); } };
+const tracked = <T>(fetch: () => Promise<T>) => async () => { try { return await fetch(); } finally { void sleep(50).then(landed); } };
 const feedOf = (id: string, label: string, g: Got<unknown>, count?: number, note?: string): Feed =>
   g.ok ? { id, label, ok: true, fetchedAt: g.fetchedAt, stale: g.stale, count, note } : g.error === LOADING ? { id, label, ok: false, note: LOADING } : { id, label, ok: false, error: g.error, note };
 /** A search answer that holds every page (a copy saved before this flag existed counts as whole). */
