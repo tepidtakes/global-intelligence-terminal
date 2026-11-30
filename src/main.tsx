@@ -41,6 +41,7 @@ const WebPage = page(() => import('./pages/WebPage'), 'WebPage');
 const HelpPage = page(() => import('./pages/HelpPage'), 'HelpPage');
 const FindPage = page(() => import('./pages/FindPage'), 'FindPage');
 const BoardPage = page(() => import('./pages/BoardPage'), 'BoardPage');
+const CentralBanksPage = page(() => import('./pages/CentralBanksPage'), 'CentralBanksPage');
 const ShippingPage = page(() => import('./pages/ShippingPage'), 'ShippingPage');
 const HazardsPage = page(() => import('./pages/HazardsPage'), 'HazardsPage');
 const TravelPage = page(() => import('./pages/TravelPage'), 'TravelPage');
@@ -79,6 +80,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
             <Route path="/alerts" element={<AlertsPage />} />
             <Route path="/trade" element={<TradePage />} />
             <Route path="/web" element={<WebPage />} />
+            <Route path="/cbank" element={<CentralBanksPage />} />
             <Route path="/shipping" element={<ShippingPage />} />
             <Route path="/hazards" element={<HazardsPage />} />
             <Route path="/travel" element={<TravelPage />} />
