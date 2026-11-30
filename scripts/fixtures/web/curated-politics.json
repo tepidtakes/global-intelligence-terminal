@@ -1,0 +1,24 @@
+{
+  "_about": "Inputs of the curated-politics connector (server/web/curatedPolitics.ts) in the shape it caches. leaders: the Labour Party's (Q9630) last four chairperson (P488) statements, transcribed on 2026-11-29 from Wikidata's wbgetclaims answer (CC0): Keir Starmer 2020-04-04 to 2026-07-17, Andy Burnham preferred from 2026-07-17. positions: Rachel Reeves's (Q574896) position-held (P39) statements as Wikidata answered the connector's query on 2026-11-30: Chancellor of the Exchequer ending on 2026-07-20, an undated Shadow Chancellor of the Exchequer statement and Shadow Chancellor of the Duchy of Lancaster from 2020-04-05 (no end); the member-of-parliament row is written here. leadership: four current leadership_roles of the congress-legislators list (2026-11-30), cut to the fields the connector reads.",
+  "parties": { "party:uk-labour": "Q9630" },
+  "people": { "person:rachel-reeves": "Q574896" },
+  "leaders": [
+    { "party": "Q9630", "person": "Q234182", "name": "Harriet Harman", "start": "2015-05-08", "end": "2015-09-12", "preferred": false },
+    { "party": "Q9630", "person": "Q291169", "name": "Jeremy Corbyn", "start": "2015-09-12", "end": "2020-04-04", "preferred": false },
+    { "party": "Q9630", "person": "Q6383803", "name": "Keir Starmer", "start": "2020-04-04", "end": "2026-07-17", "preferred": false },
+    { "party": "Q9630", "person": "Q269909", "name": "Andy Burnham", "start": "2026-07-17", "preferred": true }
+  ],
+  "positions": [
+    { "person": "Q574896", "office": "Q531471", "label": "Chancellor of the Exchequer", "start": "2024-07-05", "end": "2026-07-20" },
+    { "person": "Q574896", "office": "Q11013932", "label": "Shadow Chancellor of the Exchequer" },
+    { "person": "Q574896", "office": "Q25906187", "label": "Shadow Chancellor of the Duchy of Lancaster", "start": "2020-04-05" },
+    { "person": "Q574896", "office": "Q900532", "label": "Member of the 59th Parliament of the United Kingdom", "start": "2024-07-04" }
+  ],
+  "holders": [],
+  "congress": [
+    { "id": { "bioguide": "J000299" }, "name": { "first": "Mike", "last": "Johnson", "official_full": "Mike Johnson" }, "terms": [{ "type": "rep", "state": "LA", "district": 4, "party": "Republican", "start": "2025-01-03" }], "leadership_roles": [{ "title": "Speaker of the House", "chamber": "house", "start": "2025-01-03" }] },
+    { "id": { "bioguide": "T000250" }, "name": { "first": "John", "last": "Thune", "official_full": "John Thune" }, "terms": [{ "type": "sen", "state": "SD", "party": "Republican", "start": "2023-01-03" }], "leadership_roles": [{ "title": "Senate Majority Leader", "chamber": "senate", "start": "2025-01-03" }] },
+    { "id": { "bioguide": "S000148" }, "name": { "first": "Charles", "last": "Schumer", "nickname": "Chuck", "official_full": "Charles E. Schumer" }, "terms": [{ "type": "sen", "state": "NY", "party": "Democrat", "start": "2023-01-03" }], "leadership_roles": [{ "title": "Senate Minority Leader", "chamber": "senate", "start": "2025-01-03" }] },
+    { "id": { "bioguide": "J000294" }, "name": { "first": "Hakeem", "last": "Jeffries", "official_full": "Hakeem S. Jeffries" }, "terms": [{ "type": "rep", "state": "NY", "district": 8, "party": "Democrat", "start": "2025-01-03" }], "leadership_roles": [{ "title": "House Minority Leader", "chamber": "house", "start": "2025-01-03" }] }
+  ]
+}

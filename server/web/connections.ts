@@ -10,6 +10,9 @@ const ORDER: RelType[] = ['head_of_state', 'head_of_government', 'leads', 'holds
   'consumes', 'competitor_of', 'trade_partner', 'affects', 'in_region'];
 const SYMMETRIC = new Set<RelType>(['borders', 'mentioned_with', 'trades_with', 'competitor_of']);
 const today = () => new Date().toISOString().slice(0, 10);
+/** In force today: begun (no start, or a start not after today; a year alone counts from its 1 January)
+ *  and not ended. A link entered ahead of its start (a membership from next month) is not current yet. */
+const inForceToday = (r: { validFrom?: string; validTo?: string }, t = today()) => (!r.validTo || r.validTo.slice(0, 10) > t) && (!r.validFrom || r.validFrom.slice(0, 10) <= t);
 
 export interface WebItem {
   other: EntityStub; role?: string; since?: string; until?: string; current: boolean;
@@ -19,7 +22,7 @@ export interface WebItem {
 export interface WebGroup { key: string; type: RelType; direction: 'out' | 'in' | 'both'; label: string; total: number; items: WebItem[]; }
 
 const itemOf = (rv: RelView): WebItem => ({
-  other: rv.other, role: rv.rel.role, since: rv.rel.validFrom, until: rv.rel.validTo, current: !rv.rel.validTo || rv.rel.validTo.slice(0, 10) > today(),
+  other: rv.other, role: rv.rel.role, since: rv.rel.validFrom, until: rv.rel.validTo, current: inForceToday(rv.rel),
   value: rv.rel.value, unit: rv.rel.unit, period: rv.rel.period, data: rv.rel.data, sources: [rv.rel.sourceId, ...(rv.rel.alsoIn || [])].filter((x): x is string => !!x),
   disputes: rv.rel.disputes, live: !!rv.rel.origin, retrievedAt: rv.rel.retrievedAt,
 });
@@ -115,7 +118,7 @@ export function neighborhood(id: string, o: { perGroup?: number; max?: number; t
   for (const n of nodes.keys()) for (const rv of relationshipsFor(n)) {
     const other = rv.other.id;
     if (other === n || !nodes.has(other) || NOISY.has(rv.rel.type) || (o.types?.length && !o.types.includes(rv.rel.type))) continue;
-    if (rv.rel.validTo && rv.rel.validTo.slice(0, 10) <= today()) continue;
+    if (!inForceToday(rv.rel)) continue;
     addLink({ source: rv.direction === 'out' ? n : other, target: rv.direction === 'out' ? other : n, type: rv.rel.type, label: rv.label, value: rv.rel.value, current: true });
   }
   return { focus: c.focus, nodes: [...nodes.values()], links, types: [...new Set(links.map((l) => l.type))] };

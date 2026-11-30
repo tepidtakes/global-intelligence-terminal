@@ -1,15 +1,21 @@
-// Armed conflicts and national elections, parsed from two continuously maintained
-// Wikipedia lists (CC BY-SA 4.0): "List of ongoing armed conflicts" (which itself cites
-// ACLED and UCDP for casualty figures) and "<year> national electoral calendar".
-// Parsing is defensive: a row we cannot read is skipped, never guessed at.
-import { cached, fetchJson } from './cache.js';
+// Armed conflicts and national elections, parsed from continuously maintained Wikipedia lists
+// (CC BY-SA 4.0): "List of ongoing armed conflicts" (which itself cites ACLED and UCDP for casualty
+// figures), "<year> national electoral calendar" and, for a year whose calendar page does not exist
+// yet, "List of next general elections". Parsing is defensive: a row we cannot read is skipped,
+// never guessed at.
+import { cached, fetchJson, requireRows, type CacheOpts } from './cache.js';
 import { countryIdByName } from './graph.js';
 import { USER_AGENT } from './config.js';
 
 const WP_UA = { 'User-Agent': USER_AGENT };
 
-async function wikitext(page: string) {
+/** The page does not exist (yet): Wikipedia answers HTTP 200 with error code "missingtitle". Not an
+ *  outage: a calendar for a year nobody has written up is "not published yet". */
+export class NotPublished extends Error { constructor(public page: string) { super(`Wikipedia has no page “${page}” yet`); } }
+
+export async function wikitext(page: string) {
   const json = await fetchJson(`https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(page)}&prop=wikitext|revid&format=json&formatversion=2&redirects=1`, WP_UA, 30000);
+  if (json?.error?.code === 'missingtitle') throw new NotPublished(page);
   if (!json?.parse?.wikitext) throw new Error(json?.error?.info || `Wikipedia page "${page}" unavailable`);
   return { text: json.parse.wikitext as string, revid: json.parse.revid as number, title: json.parse.title as string };
 }
@@ -97,13 +103,13 @@ export function parseConflicts(text: string): ConflictRow[] {
   return out;
 }
 
-export async function conflicts() {
+/** `opts`: the live-data job's age limit and no grace, so each 12-hour run reads the list afresh. */
+export async function conflicts(opts: CacheOpts = {}) {
   return cached('wp:conflicts', 12 * 3600, async () => {
     const page = await wikitext('List of ongoing armed conflicts');
-    const rows = parseConflicts(page.text);
-    if (rows.length < 10) throw new Error('Conflict list could not be parsed');
+    const rows = requireRows(parseConflicts(page.text), 10, 'List of ongoing armed conflicts');
     return { rows, revid: page.revid, url: 'https://en.wikipedia.org/wiki/List_of_ongoing_armed_conflicts', sourceId: 'wikipedia-conflicts' };
-  });
+  }, opts);
 }
 
 // ───────────────────────── National elections ─────────────────────────
@@ -147,9 +153,85 @@ export function parseElectionCalendar(text: string, year: string): ElectionRow[]
   return out;
 }
 
-export async function electionCalendar(year: number) {
+export const calendarUrl = (year: number | string) => `https://en.wikipedia.org/wiki/${year}_national_electoral_calendar`;
+/** One year's national electoral calendar. A year whose page does not exist yet answers with no rows
+ *  and `missing: true` (kept like any answer, so it is asked again at the next due run, not retried as
+ *  an outage); a page that exists but yields no row is a failure (the last good copy stays in use). */
+export async function electionCalendar(year: number, opts: CacheOpts = {}) {
   return cached(`wp:elections:${year}`, 12 * 3600, async () => {
-    const page = await wikitext(`${year} national electoral calendar`);
-    return { rows: parseElectionCalendar(page.text, String(year)), revid: page.revid, url: `https://en.wikipedia.org/wiki/${year}_national_electoral_calendar`, sourceId: 'wikipedia-elections' };
-  });
+    try {
+      const page = await wikitext(`${year} national electoral calendar`);
+      return { rows: requireRows(parseElectionCalendar(page.text, String(year)), 1, `${year} national electoral calendar`), revid: page.revid, url: calendarUrl(year), sourceId: 'wikipedia-elections', missing: false };
+    } catch (e) {
+      if (e instanceof NotPublished) return { rows: [] as ElectionRow[], revid: 0, url: calendarUrl(year), sourceId: 'wikipedia-elections', missing: true };
+      throw e;
+    }
+  }, opts);
+}
+
+// ───────────────────────── Next general elections (fallback for a year without a calendar) ─────────────────────────
+const NEXT_PAGE = 'List of next general elections';
+export const NEXT_URL = 'https://en.wikipedia.org/wiki/List_of_next_general_elections';
+const MON3 = MONTHS.map((m) => m.slice(0, 3));
+/** A full date from a {{dts}} template or a plain "2 July 2026" / "July 2, 2026", else nothing: an
+ *  election known only to the month or year ({{dts|Jul 2031}}) has no day to list, and none is made up. */
+export function fullDate(cell: string): string | undefined {
+  const dts = /\{\{dts\|([^}]*)\}\}/i.exec(cell);
+  if (dts) {
+    const parts = dts[1].split('|').map((x) => x.trim()).filter((x) => !/=/.test(x));
+    if (parts.length >= 3 && parts.every((x) => /^\d+$/.test(x))) return `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
+    return dayMonthYear(parts.join(' '));
+  }
+  return dayMonthYear(plain(cell));
+}
+function dayMonthYear(t: string) {
+  const m = /\b(\d{1,2})\s+([A-Z][a-z]{2,8})\.?\s+(\d{4})\b/.exec(t) || /\b([A-Z][a-z]{2,8})\.?\s+(\d{1,2}),?\s+(\d{4})\b/.exec(t);
+  if (!m) return undefined;
+  const [d, mon, y] = /^\d/.test(m[1]) ? [m[1], m[2], m[3]] : [m[2], m[1], m[3]];
+  const i = MON3.indexOf(mon.slice(0, 3)); if (i < 0) return undefined;
+  return `${y}-${String(i + 1).padStart(2, '0')}-${d.padStart(2, '0')}`;
+}
+/** The cells of one table row, a cell spanning several columns repeated ("colspan=3 {{n/a}}"). */
+function rowCells(row: string) {
+  const out: string[] = [];
+  for (const line of row.split('\n')) {
+    if (/^\|[-}+]/.test(line) || line.startsWith('!')) continue;
+    if (line.startsWith('|')) for (const part of line.slice(1).split('||')) {
+      const span = /^\s*colspan\s*=\s*"?(\d+)"?\s*/i.exec(part);
+      const text = part.replace(/^\s*(?:[a-z-]+\s*=\s*(?:"[^"]*"|[^\s|{]+)\s*)+\|(?!\|)/i, '').trim();
+      for (let i = 0; i < (span ? Number(span[1]) : 1); i++) out.push(text);
+    }
+    else if (out.length) out[out.length - 1] += `\n${line}`;
+  }
+  return out;
+}
+/** Rows of the "List of next general elections" tables (country, legislative term / last / next,
+ *  presidential term / last / next, …): each next legislative or presidential election with a full
+ *  date becomes a row, one row when both fall on the same day. Only rows of `year` (or every year when
+ *  absent) are returned. */
+export function parseNextElections(text: string, year?: number): ElectionRow[] {
+  const out: ElectionRow[] = [];
+  const tables = text.split(/\n\{\|/).slice(1).map((t) => t.split(/\n\|\}/)[0]).filter((t) => /Legislative election/i.test(t) && /Presidential election/i.test(t));
+  for (const table of tables) {
+    for (const row of table.split(/\n\|-[^\n]*/).slice(1)) {
+      const cells = rowCells(row);
+      if (cells.length < 7) continue;
+      const flag = /\{\{flag(?:country|u)?\|([^}|]+)/i.exec(cells[0]); const link = firstLink(cells[0]);
+      const country = plain(flag?.[1] || link || '').replace(/^'+|'+$/g, '').trim();
+      const countryId = country ? countryIdByName(country) : undefined;
+      if (!countryId) continue;
+      const leg = { date: fullDate(cells[3]), article: firstLink(cells[3]) }, pres = { date: fullDate(cells[6]), article: firstLink(cells[6]) };
+      const art = (a?: string) => (a && /\b\d{4}\b.*\belection\b/i.test(a) ? a : undefined);
+      const push = (date: string, office: string, article?: string) => { if (!year || date.startsWith(String(year))) out.push({ date, country, countryId, office, article: art(article), nonSovereign: /^\s*''/.test(cells[0]), year: date.slice(0, 4) }); };
+      if (leg.date && pres.date && leg.date === pres.date) push(leg.date, 'President and parliament', leg.article || pres.article);
+      else { if (leg.date) push(leg.date, 'Parliament', leg.article); if (pres.date) push(pres.date, 'President', pres.article); }
+    }
+  }
+  return out;
+}
+export async function nextElections(opts: CacheOpts = {}) {
+  return cached('wp:next-elections', 12 * 3600, async () => {
+    const page = await wikitext(NEXT_PAGE);
+    return { rows: requireRows(parseNextElections(page.text), 5, NEXT_PAGE), revid: page.revid, url: NEXT_URL, sourceId: 'wikipedia-next-elections' };
+  }, opts);
 }

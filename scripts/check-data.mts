@@ -10,6 +10,9 @@ process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-data-
 const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
 const { audit, summarize, coverage } = await imp('server/consistency.ts');
 const { normalizeEventStatus } = await imp('server/augment.ts');
+// The checks for hand-kept facts that expire (ratings, the list of curated events, hand-checked
+// politics against live sources) are registered by this module, as the running server loads it.
+await imp('server/web/curatedPolitics.ts');
 console.log(`Events past their date re-labelled "outcome not recorded": ${normalizeEventStatus()}`);
 const { PUBLISHERS } = await imp('shared/newsSources.ts');
 

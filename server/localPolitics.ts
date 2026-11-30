@@ -3,20 +3,22 @@
 // national capital, every US city over 250,000 people and every curated city. Cities the
 // terminal does not know yet are added with coordinates and population, so they appear on
 // the map. Curated mayors are reconciled the same way as national leaders: a successor who
-// took office after the June 2026 check closes the curated term; any other disagreement is
-// shown as a "verify" note.
-import { cached, fetchJson } from './cache.js';
+// took office after the month the curated records were checked closes the curated term; any other
+// disagreement is shown as a "verify" note. A term with an announced end stays until that day, a
+// successor named ahead waits for theirs, and a mayor who leaves becomes a change of its own.
+import { cached, fetchJson, type CacheOpts } from './cache.js';
 import { entities, getEntity, upsertEntity, setLiveRels, findPerson, relsOfType, normName, listByType } from './graph.js';
 import { findParty } from './augment.js';
-import { AS_OF } from './data/curated.js';
+import { AS_OF_TEXT, VERIFIED_THROUGH } from './data/curated.js';
 import { USER_AGENT } from './config.js';
 import type { Entity, Fact, Relationship } from '../shared/types.js';
-import { emitNew } from './changes.js';
+import { emitNew, kvGet, kvSet, type Change } from './changes.js';
+import type { JobContext } from './schedule.js';
 
 type NewRel = Omit<Relationship, 'id' | 'origin'>;
 const SRC = 'wikidata-local';
-const VERIFIED_THROUGH = `${AS_OF}-30`;
 const qid = (uri: string) => uri.split('/').pop()!;
+const today = () => new Date().toISOString().slice(0, 10);
 
 // Urgent, like the leaders load: conflicts and elections wait for this step (server/augment.ts).
 async function sparql(q: string): Promise<any[]> {
@@ -24,53 +26,56 @@ async function sparql(q: string): Promise<any[]> {
   return j?.results?.bindings || [];
 }
 
-const HOLDER = `?city p:P6 ?st . ?st ps:P6 ?person ; wikibase:rank ?rank . FILTER(?rank != wikibase:DeprecatedRank) FILTER NOT EXISTS { ?st pq:P582 ?end }
+// Statements not ended by the moment of asking (an end still ahead is a term announced to end then;
+// "unknown value" as the end counts as ended), with their dates: each load decides what is in force.
+const HOLDER = `?city p:P6 ?st . ?st ps:P6 ?person ; wikibase:rank ?rank . FILTER(?rank != wikibase:DeprecatedRank) OPTIONAL { ?st pq:P582 ?end } FILTER(!BOUND(?end) || (isLiteral(?end) && ?end > NOW()))
   OPTIONAL { ?st pq:P580 ?start } OPTIONAL { ?city wdt:P625 ?coord } OPTIONAL { ?city wdt:P1082 ?pop } OPTIONAL { ?city wdt:P1313 ?office }
   OPTIONAL { ?city wdt:P131/wdt:P131? ?adm . ?adm wdt:P31 wd:Q35657 ; wdt:P300 ?stateCode }
   SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }`;
 
-export interface MayorRow { city: string; cityLabel: string; iso: string; coord?: [number, number]; pop?: number; person: string; personLabel: string; start?: string; office?: string; stateCode?: string; capital: boolean; }
+export interface MayorRow { city: string; cityLabel: string; iso: string; coord?: [number, number]; pop?: number; person: string; personLabel: string; start?: string; end?: string; office?: string; stateCode?: string; capital: boolean; }
 export function mayorRows(bindings: any[], capital: boolean): MayorRow[] {
   return bindings.filter((b) => b.city && b.person && b.iso).map((b) => {
     const pt = /Point\(([-\d.]+) ([-\d.]+)\)/.exec(b.coord?.value || '');
     return {
       city: qid(b.city.value), cityLabel: b.cityLabel?.value, iso: b.iso.value, coord: pt ? [Number(pt[1]), Number(pt[2])] as [number, number] : undefined,
-      pop: b.pop ? Number(b.pop.value) : undefined, person: qid(b.person.value), personLabel: b.personLabel?.value, start: b.start?.value?.slice(0, 10),
+      pop: b.pop ? Number(b.pop.value) : undefined, person: qid(b.person.value), personLabel: b.personLabel?.value, start: b.start?.value?.slice(0, 10), ...(b.end?.value && /^\d{4}-\d{2}-\d{2}/.test(b.end.value) ? { end: b.end.value.slice(0, 10) } : {}),
       office: b.officeLabel?.value, stateCode: b.stateCode?.value, capital: capital || b.isCapital?.value === 'true',
     };
   }).filter((r) => r.cityLabel && r.personLabel && !/^Q\d+$/.test(r.personLabel));
 }
 
-async function wikidataMayors() {
-  return cached('wd:mayors:v1', 24 * 3600, async () => {
-    const capitals = mayorRows(await sparql(`SELECT ?city ?cityLabel ?iso ?coord ?pop ?person ?personLabel ?start ?officeLabel ?stateCode WHERE { ?country wdt:P36 ?city ; wdt:P298 ?iso . ${HOLDER} }`), true);
-    const us = mayorRows(await sparql(`SELECT ?city ?cityLabel ?iso ?coord ?pop ?person ?personLabel ?start ?officeLabel ?stateCode WHERE { ?city wdt:P31 wd:Q1093829 ; wdt:P1082 ?p0 . FILTER(?p0 >= 250000) BIND("USA" AS ?iso) ${HOLDER} }`), false);
+async function wikidataMayors(opts: CacheOpts = {}) {
+  return cached('wd:mayors:v2', 24 * 3600, async () => {
+    const capitals = mayorRows(await sparql(`SELECT ?city ?cityLabel ?iso ?coord ?pop ?person ?personLabel ?start ?end ?officeLabel ?stateCode WHERE { ?country wdt:P36 ?city ; wdt:P298 ?iso . ${HOLDER} }`), true);
+    const us = mayorRows(await sparql(`SELECT ?city ?cityLabel ?iso ?coord ?pop ?person ?personLabel ?start ?end ?officeLabel ?stateCode WHERE { ?city wdt:P31 wd:Q1093829 ; wdt:P1082 ?p0 . FILTER(?p0 >= 250000) BIND("USA" AS ?iso) ${HOLDER} }`), false);
     // Curated cities by English name and country.
     const curated = [...entities.values()].filter((e) => e.type === 'city' && e.depth === 'curated');
     const values = curated.map((c) => { let p = c.parentId ? getEntity(c.parentId) : undefined; while (p && p.type !== 'country') p = p.parentId ? getEntity(p.parentId) : undefined; return p?.iso3 ? `("${c.name.replace(/"/g, '')}"@en "${p.iso3}")` : ''; }).filter(Boolean).join(' ');
-    const named = values ? mayorRows(await sparql(`SELECT ?city ?cityLabel ?iso ?coord ?pop ?person ?personLabel ?start ?officeLabel ?stateCode WHERE { VALUES (?name ?iso) { ${values} } ?city rdfs:label ?name ; wdt:P17 ?c ; wdt:P1082 ?p1 . ?c wdt:P298 ?iso . FILTER(?p1 > 50000) ${HOLDER} }`), false) : [];
+    const named = values ? mayorRows(await sparql(`SELECT ?city ?cityLabel ?iso ?coord ?pop ?person ?personLabel ?start ?end ?officeLabel ?stateCode WHERE { VALUES (?name ?iso) { ${values} } ?city rdfs:label ?name ; wdt:P17 ?c ; wdt:P1082 ?p1 . ?c wdt:P298 ?iso . FILTER(?p1 > 50000) ${HOLDER} }`), false) : [];
     const people = [...new Set([...capitals, ...us, ...named].map((r) => r.person))];
     const parties: Record<string, string[]> = {};
     for (let i = 0; i < people.length; i += 150) {
       const vals = people.slice(i, i + 150).map((q) => `wd:${q}`).join(' ');
-      for (const r of await sparql(`SELECT ?person ?pname WHERE { VALUES ?person { ${vals} } ?person p:P102 ?pst . ?pst ps:P102 ?party . FILTER NOT EXISTS { ?pst pq:P582 [] } ?party rdfs:label ?pname . FILTER(LANG(?pname)="en") }`))
+      for (const r of await sparql(`SELECT ?person ?pname WHERE { VALUES ?person { ${vals} } ?person p:P102 ?pst . ?pst ps:P102 ?party . OPTIONAL { ?pst pq:P582 ?pend } FILTER(!BOUND(?pend) || (isLiteral(?pend) && ?pend > NOW())) ?party rdfs:label ?pname . FILTER(LANG(?pname)="en") }`))
         (parties[qid(r.person.value)] ||= []).push(r.pname.value);
     }
     return { rows: [...capitals, ...us, ...named], parties };
-  });
+  }, opts);
 }
 
-/** One row per city: the most recent open-ended holder wins; others are kept for a "verify" note. */
-export function bestPerCity(rows: MayorRow[]) {
+/** One row per city: of the holders in force on `day` (begun, not ended), the most recent wins; others
+ *  are kept for a "verify" note. A successor named ahead is not in force before the start. */
+export function bestPerCity(rows: MayorRow[], day = today()) {
   const by = new Map<string, MayorRow[]>();
-  for (const r of rows) { const l = by.get(r.city) || by.set(r.city, []).get(r.city)!; if (!l.some((x) => x.person === r.person)) l.push(r); else { const x = l.find((y) => y.person === r.person)!; x.pop = Math.max(x.pop || 0, r.pop || 0) || undefined; x.capital ||= r.capital; x.stateCode ||= r.stateCode; x.office ||= r.office; } }
+  for (const r of rows.filter((x) => (!x.start || x.start <= day) && (!x.end || x.end > day))) { const l = by.get(r.city) || by.set(r.city, []).get(r.city)!; if (!l.some((x) => x.person === r.person)) l.push(r); else { const x = l.find((y) => y.person === r.person)!; x.pop = Math.max(x.pop || 0, r.pop || 0) || undefined; x.capital ||= r.capital; x.stateCode ||= r.stateCode; x.office ||= r.office; } }
   return [...by.values()].map((l) => { const s = [...l].sort((a, b) => (b.start || '').localeCompare(a.start || '')); return { best: s[0], others: s.slice(1) }; });
 }
 
 const fmt = (d?: string) => d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
 
-export async function loadMayors() {
-  const r = await wikidataMayors();
+export async function loadMayors(ctx?: JobContext) {
+  const r = await wikidataMayors(ctx ? { maxAgeSec: ctx.maxAgeSec, grace: 0 } : {});
   const retrievedAt = r.fetchedAt;
   const fct = (label: string, value: string | number, o: Partial<Fact> = {}): Fact => ({ label, value, sourceId: SRC, quality: 'community', retrievedAt, ...o });
   // Known cities by name + country.
@@ -110,13 +115,13 @@ export async function loadMayors() {
     const same = (pid: string) => { const p = getEntity(pid); return !!p && [p.name, ...(p.aliases || [])].some((n) => normName(n) === normName(m.personLabel)); };
     if (curated.some((c) => same(c.from))) { matched++; if (notes.length) city.attrs = { ...city.attrs, leaderNotes: notes }; continue; }
     if (curated.length && (!m.start || m.start <= VERIFIED_THROUGH)) {
-      notes.push(`Wikidata lists ${m.personLabel}${m.start ? ` (since ${m.start})` : ''} as ${role}; the curated record (June 2026) lists ${curated.map((c) => getEntity(c.from)?.name).join(', ')}. Verify with the city’s official site.`);
+      notes.push(`Wikidata lists ${m.personLabel}${m.start ? ` (since ${m.start})` : ''} as ${role}; the curated record (${AS_OF_TEXT}) lists ${curated.map((c) => getEntity(c.from)?.name).join(', ')}. Verify with the city’s official site.`);
       city.attrs = { ...city.attrs, leaderNotes: notes };
       continue;
     }
     for (const c of curated) {
-      c.validTo = m.start; c.note = `Term end inferred from Wikidata, which records ${m.personLabel} taking office on ${m.start} — after this entry was verified (June 2026).`;
-      const p = getEntity(c.from); if (p) p.attrs = { ...(p.attrs || {}), staleNote: `Wikidata records ${m.personLabel} as ${role} since ${fmt(m.start)}. This profile was last verified in June 2026.` };
+      c.validTo = m.start; c.note = `Term end inferred from Wikidata, which records ${m.personLabel} taking office on ${m.start} — after this entry was verified (${AS_OF_TEXT}).`;
+      const p = getEntity(c.from); if (p) p.attrs = { ...(p.attrs || {}), staleNote: `Wikidata records ${m.personLabel} as ${role} since ${fmt(m.start)}. This profile was last verified in ${AS_OF_TEXT}.` };
       closed++;
     }
     city.attrs = { ...city.attrs, leaderNotes: notes.length ? notes : city.attrs?.leaderNotes };
@@ -141,7 +146,34 @@ export async function loadMayors() {
     detail: 'Per Wikidata (community-maintained).', sourceId: SRC, quality: 'community' as const, importance: getEntity(x.to)?.attrs?.capital ? 5 : 4, at: x.validFrom ? `${x.validFrom}T00:00:00Z` : new Date().toISOString(),
   })));
   setLiveRels('wikidata-mayor-parties', partyRels);
-  return { detail: `${added} mayors (${cities} cities added to the map), ${matched} matched curated records, ${closed} curated terms closed`, fetchedAt: r.fetchedAt, stale: r.stale };
+  const left = mayorDepartures(bestPerCity(r.data.rows).map(({ best }) => best), r.fetchedAt);
+  return { detail: `${added} mayors (${cities} cities added to the map), ${matched} matched curated records, ${closed} curated terms closed${left.recorded ? `, ${left.recorded} mayor${left.recorded === 1 ? '' : 's'} left office` : ''}`, fetchedAt: r.fetchedAt, stale: r.stale };
+}
+
+/** Who held each city's office at the last load (kept across restarts): one who is no longer the holder
+ *  becomes a change ("leader-exit"), once. The first load is a silent baseline, and a load that lists
+ *  far fewer cities than the last (a partial answer) records nothing and keeps the last state. */
+const MAYORS_KV = 'mayors:holders';
+type Held = { person: string; name: string; start?: string; cityLabel: string; iso: string; office?: string; capital: boolean };
+export function mayorDepartures(best: MayorRow[], fetchedAt: string) {
+  const next: Record<string, Held> = {};
+  for (const m of best) next[m.city] = { person: m.person, name: m.personLabel, ...(m.start ? { start: m.start } : {}), cityLabel: m.cityLabel, iso: m.iso, ...(m.office ? { office: m.office } : {}), capital: m.capital };
+  const prev = kvGet<Record<string, Held> | null>(MAYORS_KV, null);
+  if (prev && Object.keys(next).length < 0.8 * Object.keys(prev).length) return { recorded: 0, suspect: true };
+  const items: Change[] = [];
+  if (prev) for (const [city, h] of Object.entries(prev)) {
+    const now = next[city]; if (!now || now.person === h.person) continue; // a city no longer read is not a departure
+    const cityId = [...entities.values()].find((e) => e.type === 'city' && e.attrs?.wikidata === city)?.id;
+    const role = h.office || `Mayor of ${h.cityLabel}`;
+    const pid = [...entities.values()].find((e) => e.type === 'person' && e.attrs?.wikidata === h.person)?.id;
+    items.push({ key: `exit:mayor:${city}:${h.person}:${h.start || 'undated'}`, kind: 'leader-exit', entityIds: [...(cityId ? [cityId] : []), `country:${h.iso}`, ...(pid ? [pid] : [])],
+      title: `${h.cityLabel}: ${h.name} is no longer ${role}; ${now.name} ${now.start ? `holds the office since ${fmt(now.start)}` : 'now holds the office'}`,
+      detail: `Per Wikidata (community-maintained), read ${fetchedAt.slice(0, 16).replace('T', ' ')} UTC. Verify with the city’s official site.`, url: `https://www.wikidata.org/wiki/${city}`,
+      sourceId: SRC, quality: 'community', importance: h.capital ? 5 : 4, at: now.start && now.start >= new Date(Date.now() - 60 * 86400_000).toISOString().slice(0, 10) ? `${now.start}T00:00:00Z` : new Date().toISOString() });
+  }
+  const r = emitNew('mayor-exits', items, 5000, { minBaseline: 0 }); // no departure is a real first state
+  kvSet(MAYORS_KV, next);
+  return { recorded: r.recorded };
 }
 
 /** Current mayors of cities inside a place (state → its cities; country → its capital and cities). */

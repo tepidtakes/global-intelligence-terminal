@@ -26,14 +26,15 @@ export function ElectionsPage() {
         <button className="btn primary sm" onClick={() => { setMap({ fill: 'elections' }); select(null); nav('/'); }}>◎ Show on map</button>
       </div>
       <p className="small muted" style={{ maxWidth: 900, marginTop: 0 }}>
-        National elections from Wikipedia’s electoral calendars, plus US governor, Senate and big-city mayoral races and mayoral elections in major world cities. Results and candidates are read from each election’s Wikipedia article (every 30 minutes around polling day) and checked against trusted news. Market odds combine Polymarket and Kalshi prices — traders’ bets, not polls.
-        {data?.details && <> Articles last read {ago(data.details.at)}.</>}
+        National elections from Wikipedia’s electoral calendars, plus US governor, Senate and big-city mayoral races and mayoral elections in major world cities. Results and candidates are read from each election’s Wikipedia article: every 30 minutes the terminal asks which articles were edited and reads those again, every 5 to 10 minutes from the day before polling day to three days after it. They are checked against trusted news. Market odds combine Polymarket and Kalshi prices — traders’ bets, not polls — read every 15 minutes for elections within 120 days.
+        {data?.details && (!data.details.stale ? <> Articles last checked {ago(data.details.fetchedAt || data.details.at)}.</>
+          : <> <strong>The last check of the articles did not complete</strong> ({data.details.problem || 'Wikipedia did not answer'}); {data.details.fetchedAt ? <>results shown are from the check {ago(data.details.fetchedAt)}</> : <>results shown are from the articles as read before</>}. It is tried again within minutes.</>)}
       </p>
       <div className="toolbar">
         <div className="seg" role="group" aria-label="When">{[['upcoming', 'Upcoming'], ['recent', 'Recent results']].map(([k, l]) => <button key={k} className={when === k ? 'on' : ''} onClick={() => setWhen(k as any)}>{l}</button>)}</div>
         <div className="seg" role="group" aria-label="Level">{SCOPES.map(([k, l]) => <button key={k} className={scope === k ? 'on' : ''} onClick={() => setScope(k)}>{l}</button>)}</div>
         <input type="search" placeholder="Country, state, city…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Filter elections" />
-        <span className="tiny muted">{Object.entries<any>(ms).map(([k, v]) => `${k === 'polymarket' ? 'Polymarket' : 'Kalshi'}: ${v.ok ? `${v.count} markets` : 'unavailable'}`).join(' · ')}</span>
+        <span className="tiny muted">{Object.entries<any>(ms).map(([k, v]) => `${k === 'polymarket' ? 'Polymarket' : 'Kalshi'}: ${v.ok ? `${v.count} markets${v.truncated ? ' (list cut at its page cap)' : ''}${v.stale ? `, list of ${String(v.fetchedAt || '').slice(0, 10)}` : ''}` : 'unavailable'}`).join(' · ')}</span>
       </div>
       <Card title={`${when === 'upcoming' ? 'Upcoming' : 'Recent'} elections${data ? ` (${rows.length})` : ''}`}>
         {loading && !data ? <Loading lines={8} /> : error ? <Unavailable>{error.message}</Unavailable> : !rows.length ? <Unavailable>No elections match. The calendars load in the background a minute after start-up.</Unavailable> : (

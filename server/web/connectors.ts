@@ -6,7 +6,7 @@
 // caches built on the graph to reset when a run changed the web.
 import { liveStatus } from '../augment.js';
 import { graphChanged } from '../graph.js';
-import { registerJob, runJobNow, jobStatus, type JobResult } from '../schedule.js';
+import { registerJob, runJobNow, jobStatus, type JobResult, type JobContext } from '../schedule.js';
 
 export interface ConnectorRun {
   detail: string; fetchedAt?: string; stale?: boolean; counts?: Record<string, number>;
@@ -14,6 +14,8 @@ export interface ConnectorRun {
   changed?: boolean;
   /** The newest date the source itself carries (see JobResult.newest). */
   newest?: string;
+  /** Run again sooner than the interval (a dated statement takes effect then; see JobResult.nextInMs). */
+  nextInMs?: number;
 }
 export interface Connector {
   id: string;
@@ -26,7 +28,8 @@ export interface Connector {
   delaySec?: number;
   /** The newest date the source carries may be at most this many days old (else "frozen"). */
   expectNewestDays?: number;
-  run: () => Promise<ConnectorRun>;
+  /** `ctx` is the scheduler's: read with cached(…, { maxAgeSec: ctx.maxAgeSec, grace: 0 }). */
+  run: (ctx: JobContext) => Promise<ConnectorRun>;
 }
 
 const registry: Connector[] = [];
@@ -37,7 +40,7 @@ const afterRun: ((id: string, ok: boolean, changed: boolean) => void)[] = [];
 export function registerConnector(c: Connector) {
   if (registry.some((x) => x.id === c.id)) throw new Error(`Connector ${c.id} registered twice`);
   registry.push(c);
-  registerJob({ id: c.id, label: c.label, group: 'web', everyMs: c.everyHours * 3600_000, firstDelayMs: (c.delaySec ?? 20) * 1000, sourceIds: c.sourceIds, expectNewestDays: c.expectNewestDays, run: () => execute(c) });
+  registerJob({ id: c.id, label: c.label, group: 'web', everyMs: c.everyHours * 3600_000, firstDelayMs: (c.delaySec ?? 20) * 1000, sourceIds: c.sourceIds, expectNewestDays: c.expectNewestDays, run: (ctx) => execute(c, ctx) });
 }
 /** Called after any connector finishes. `ok` is false when the run failed; `changed` is true when it
  *  succeeded and may have altered the web (a failed run leaves the web as it was). */
@@ -51,11 +54,11 @@ export async function runConnector(id: string) {
   return liveStatus[id];
 }
 
-async function execute(c: Connector): Promise<JobResult> {
+async function execute(c: Connector, ctx: JobContext): Promise<JobResult> {
   let ok = false, changed = false;
   const kept = jobStatus(c.id); // its last run as the scheduler keeps it, across restarts
   try {
-    const r = await c.run();
+    const r = await c.run(ctx);
     const last = lastOk.get(c.id); const counts = JSON.stringify(r.counts ?? null);
     // The same copy read again with the same counts brings nothing: announcing it would make every open page fetch again.
     const same = !!r.fetchedAt && last?.fetchedAt === r.fetchedAt && last.counts === counts;
@@ -67,7 +70,7 @@ async function execute(c: Connector): Promise<JobResult> {
     // "Last new information" (Data page): judged against the last run kept across restarts, so the
     // first run after a start, which re-reads the same copy and must still rebuild the web, is not new.
     const keptSame = !!r.fetchedAt && !!kept?.fetchedAt && Date.parse(kept.fetchedAt) === Date.parse(r.fetchedAt) && JSON.stringify(kept.counts ?? null) === counts;
-    return { detail: r.detail, fresh: !r.stale, fetchedAt: r.fetchedAt, counts: r.counts, changed: changed && !keptSame, newest: r.newest };
+    return { detail: r.detail, fresh: !r.stale, fetchedAt: r.fetchedAt, counts: r.counts, changed: changed && !keptSame, newest: r.newest, nextInMs: r.nextInMs };
   } catch (e: any) {
     liveStatus[c.id] = { ok: false, at: new Date().toISOString(), detail: String(e?.message || e).slice(0, 300), sourceId: c.sourceIds[0] };
     throw e;

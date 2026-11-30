@@ -2,7 +2,7 @@
 //   • every partner of one country — exports, imports, balance, share of its trade (map layer, profiles);
 //   • one pair A ↔ B — six years of trade as reported by each side (the "mirror" check: A's exports to B
 //     against B's imports from A), what they trade by HS chapter, plus tariffs and sanctions between them.
-import { cached } from './cache.js';
+import { cached, type CacheOpts } from './cache.js';
 import { getEntity, byCcn3, relsOfType, stub, membersOf } from './graph.js';
 import { ctFetch, toComtrade, fromComtrade, HS_CHAPTERS, COMTRADE_AREAS } from './providers.js';
 import { sanctionsFor, LISTS, type ListId } from './sanctions.js';
@@ -31,8 +31,14 @@ export function parsePartners(rows: any[]) {
   if (!worldM) worldM = partners.reduce((s, p) => s + p.imports, 0);
   return { partners, world: { exports: worldX, imports: worldM } };
 }
-export async function tradePartners(iso3: string) {
-  const e = getEntity(`country:${iso3}`); if (!e?.ccn3) throw new Error('No trade reporter code for this country');
+/** The country has not reported its trade to UN Comtrade for the last three years (Russia since 2022,
+ *  Bangladesh for longer), or has no reporter code (Taiwan is not a Comtrade reporter): a state of the
+ *  source, shown as "not reported", not an outage to retry. */
+export class NotReported extends Error { constructor(message: string) { super(message); this.name = 'NotReported'; } }
+/** `opts`: the trade web's weekly job passes its age limit (and no grace), so each run reads every
+ *  reporter afresh; a page asking for one country takes the cache as it is. */
+export async function tradePartners(iso3: string, opts: CacheOpts = {}) {
+  const e = getEntity(`country:${iso3}`); if (!e?.ccn3) throw new NotReported('No trade reporter code for this country');
   const code = toComtrade(e.ccn3);
   return cached(`comtrade:partners:${code}:v1`, 7 * 86400, async () => {
     const thisYear = new Date().getFullYear();
@@ -42,8 +48,8 @@ export async function tradePartners(iso3: string) {
       if (rows.filter((r) => Number(r.partnerCode) !== 0).length < 10) continue; // this year not reported yet
       return { year: String(year), ...parsePartners(rows) };
     }
-    throw new Error('No recent trade data reported to UN Comtrade');
-  });
+    throw new NotReported(`No trade data reported to UN Comtrade for ${thisYear - 3}–${thisYear - 1}`);
+  }, opts);
 }
 const partnerView = (p: Partner) => {
   const id = byCcn3.get(p.ccn3);

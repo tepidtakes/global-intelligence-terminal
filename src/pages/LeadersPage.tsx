@@ -20,6 +20,8 @@ interface Holder {
   country: { id: string; name: string; flag?: string; iso3: string; independent: boolean }; office: OfficeKey; role: string; person: Person;
   since?: string; sincePrecision: DatePrecision; spellStart?: string; spellPrecision: DatePrecision; days: number | null; approx: boolean;
   acting?: string; sourceId: string; live: boolean; termEnds?: string; termEndsPrecision?: DatePrecision; several?: number;
+  /** A second source (Wikipedia's list of current leaders) does not name this holder: what it names instead. */
+  verify?: { names: string[]; checkedAt: string; sourceId: string };
 }
 interface Ending extends Holder { basis: 'wikidata-end' | 'election'; date: string; datePrecision: DatePrecision; election?: { id: string; name: string; office?: string; decides: 'presidential' | 'legislative' } }
 interface TermRow {
@@ -56,6 +58,11 @@ function Tenure({ days, approx, reversed }: { days: number | null; approx: boole
   return <span className="num">{tenureText(days, approx)}</span>;
 }
 const sinceText = (h: Holder) => (h.spellStart ? fmtPrecise(h.spellStart, h.spellPrecision) : '');
+/** "To verify": the second source names someone else for this office (text, not colour alone). */
+function Verify({ v }: { v?: Holder['verify'] }) {
+  if (!v) return null;
+  return <div className="leadNote warn tiny" style={{ margin: "4px 0 0" }} role="note">⚠ To verify: Wikipedia’s list of current leaders names {v.names.slice(0, 2).join(' and ') || 'someone else'} (read {ago(v.checkedAt)}).</div>;
+}
 function Since({ h }: { h: Holder }) {
   if (!h.spellStart) return <span className="muted" title="Wikidata has no start date for this term">no start date</span>;
   return (
@@ -122,7 +129,7 @@ function WorldLeaders() {
     <div className="page wide">
       <h1>Leaders and tenure</h1>
       <p className="small muted" style={{ maxWidth: 900, marginTop: 0 }}>
-        Who holds each country’s top offices and since when. The holders come from Wikidata’s head-of-state and head-of-government records, which anyone can edit, checked against the terminal’s hand-checked records (June 2026).
+        Who holds each country’s top offices and since when. The holders come from Wikidata’s head-of-state and head-of-government records, which anyone can edit, checked against the terminal’s hand-checked records{data?.verifiedAsOf ? ` (${data.verifiedAsOf})` : ''} and against Wikipedia’s list of current leaders; a holder the two sources disagree on is marked “to verify”.
         Time in office is the terminal’s own calculation from the start date to today; back-to-back terms of the same person count as one spell. Pick a country for its full history.
         {data?.fetchedAt && <> Wikidata read {ago(data.fetchedAt)}.</>}
       </p>
@@ -170,7 +177,7 @@ function WorldLeaders() {
                   <tr key={`${h.country.id}|${h.office}|${h.person.id}`}>
                     <td><Link to={`/leaders?country=${h.country.iso3}`}>{h.country.flag} {h.country.name}</Link>{!h.country.independent && <div className="tiny muted">territory</div>}</td>
                     <td className="small wideOnly">{cap(h.role)}<div className="tiny muted">{officeLabel(h.office)}{h.several ? ` · ${h.several} current records` : ''}</div></td>
-                    <td><Link to={profile(h.person.id)}><strong>{h.person.name}</strong></Link><Acting what={h.acting} />
+                    <td><Link to={profile(h.person.id)}><strong>{h.person.name}</strong></Link><Acting what={h.acting} /><Verify v={h.verify} />
                       <Folded lines={[cap(h.role), h.spellStart ? `since ${sinceText(h)}` : 'no start date', srcName(h.sourceId)]} /></td>
                     <td className="small wideOnly"><Since h={h} /></td>
                     <td className="small"><Tenure days={h.days} approx={h.approx} /></td>
@@ -182,7 +189,7 @@ function WorldLeaders() {
           </Card>
         </>
       )}
-      <div><SourceRef id="wikidata" /> <SourceRef id="wikipedia-elections" prefix="· Elections: " /></div>
+      <div><SourceRef id="wikidata" /> <SourceRef id="wikipedia-heads" prefix="· Cross-check: " /> <SourceRef id="wikipedia-elections" prefix="· Elections: " /></div>
     </div>
   );
 }
@@ -207,7 +214,7 @@ function CountryLeaders({ iso3 }: { iso3: string }) {
         <Link className="btn ghost sm" to="/leaders">All countries ›</Link>
       </div>
       <p className="small muted" style={{ maxWidth: 900, marginTop: 0 }}>
-        Heads of state and government of {c.name} as Wikidata records them on the country’s own item, which anyone can edit, with the terminal’s hand-checked records (June 2026) where it has them.
+        Heads of state and government of {c.name} as Wikidata records them on the country’s own item, which anyone can edit, with the terminal’s hand-checked records{data.verifiedAsOf ? ` (${data.verifiedAsOf})` : ''} where it has them, checked against Wikipedia’s list of current leaders.
         {data.earliest ? <> {data.rows.length} terms, the earliest from {data.earliest.slice(0, 4)}; holders before that are not on the item.</> : null}
         {data.fetchedAt && <> Wikidata read {ago(data.fetchedAt)}.</>}
       </p>
@@ -219,7 +226,7 @@ function CountryLeaders({ iso3 }: { iso3: string }) {
             <thead><tr><th className="wideOnly">Office</th><th>Holder</th><th className="wideOnly">In office since</th><th>Time in office</th><th className="wideOnly">Source</th></tr></thead>
             <tbody>{current.map((h) => (
               <tr key={`${h.office}|${h.person.id}`}><td className="small wideOnly">{cap(h.role)}<div className="tiny muted">{officeLabel(h.office)}</div></td>
-                <td><Link to={profile(h.person.id)}><strong>{h.person.name}</strong></Link><Acting what={h.acting} />
+                <td><Link to={profile(h.person.id)}><strong>{h.person.name}</strong></Link><Acting what={h.acting} /><Verify v={h.verify} />
                   <Folded lines={[cap(h.role), h.spellStart ? `since ${sinceText(h)}` : 'no start date', srcName(h.sourceId)]} /></td>
                 <td className="small wideOnly"><Since h={h} /></td><td className="small"><Tenure days={h.days} approx={h.approx} /></td><td className="wideOnly"><Src id={h.sourceId} /></td></tr>
             ))}</tbody>
@@ -265,7 +272,7 @@ function CountryLeaders({ iso3 }: { iso3: string }) {
           ))}</tbody></table>
         </Card>
       )}
-      <div><SourceRef id="wikidata" /> <SourceRef id="wikipedia-elections" prefix="· Elections: " /></div>
+      <div><SourceRef id="wikidata" /> <SourceRef id="wikipedia-heads" prefix="· Cross-check: " /> <SourceRef id="wikipedia-elections" prefix="· Elections: " /></div>
     </div>
   );
 }

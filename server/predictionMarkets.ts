@@ -3,10 +3,19 @@
 // it as the market-implied probability, not as a poll or a forecast by this terminal.
 // Markets are matched to election profiles by place (country / US state / city), office,
 // timing and candidate names; anything that does not match clearly is left out.
-import { cached, fetchJson } from './cache.js';
-import { getEntity, relsOfType, normName } from './graph.js';
+// Kept current by two jobs: 'market-lists' reads both platforms' open election and politics markets
+// every 6 hours, page after page to the end (with a cap, said when reached); 'prediction-markets'
+// reads again, every 15 minutes, the prices of the markets matched to elections within 120 days, and
+// records an 'odds' change when the favourite changes or a candidate moves by 10 points or more.
+import { cached, fetchJson, nameProvider, requireRows, type CacheOpts } from './cache.js';
+import { getEntity, relsOfType, normName, listByType } from './graph.js';
 import { getTagger } from './newsroom.js';
 import type { Entity } from '../shared/types.js';
+import { registerJob, type JobContext } from './schedule.js';
+import { kvGet, kvSet, recordChange, registerChangeKind, lateChange } from './changes.js';
+
+nameProvider('pm', 'Prediction markets (Polymarket, Kalshi)');
+registerChangeKind('odds', 'Election odds shifts (prediction markets)', '🎲');
 
 export interface MarketOutcome { name: string; probability: number; volume?: number; }
 export interface PredictionMarket {
@@ -69,39 +78,80 @@ export function normalizeKalshi(events: any[]): PredictionMarket[] {
 }
 
 // ───────────────────────── Fetching ─────────────────────────
-async function polymarket() {
-  return cached('pm:polymarket:elections', 900, async () => {
-    const all: any[] = [];
-    for (const tag of ['elections', 'world-elections', 'us-elections']) {
-      for (let offset = 0; offset < 600; offset += 200) {
-        const page = await fetchJson(`https://gamma-api.polymarket.com/events?closed=false&active=true&tag_slug=${tag}&limit=200&offset=${offset}&order=volume&ascending=false`, BROWSER, 30000).catch((e) => { if (tag === 'elections' && offset === 0) throw e; return []; });
-        if (!Array.isArray(page) || !page.length) break;
-        all.push(...page);
-        if (page.length < 200) break;
-      }
+// Polymarket's Gamma API serves at most 100 events a page (a page asked for 200 has 100), so a page
+// of 100 means more may follow; Kalshi pages by cursor. Each list is read to the end, up to a cap.
+export const PM_LIMIT = 100, PM_MAX_PAGES = 20, KALSHI_MAX_PAGES = 40;
+const PM_TAGS = ['elections', 'world-elections', 'politics'];
+const LIST_TTL = 6 * 3600;
+export interface MarketList { markets: PredictionMarket[]; truncated: boolean; pages: number; events: number; }
+type Get = (url: string) => Promise<any>;
+const get: Get = (url) => fetchJson(url, BROWSER, 30000);
+/** Every open Polymarket event under the election and politics tags, page after page until a page has
+ *  fewer than 100, at most 20 pages a tag (`truncated` when a tag reached it). */
+export async function readPolymarket(fetchPage: Get = get): Promise<MarketList> {
+  // Each page is reduced to its markets as it arrives: a page of 100 events is about 13 MB of JSON.
+  const markets: PredictionMarket[] = []; const seen = new Set<string>(); let truncated = false, pages = 0;
+  for (const tag of PM_TAGS) {
+    for (let i = 0; ; i++) {
+      if (i >= PM_MAX_PAGES) { truncated = true; break; }
+      const page = await fetchPage(`https://gamma-api.polymarket.com/events?closed=false&active=true&tag_slug=${tag}&limit=${PM_LIMIT}&offset=${i * PM_LIMIT}&order=volume&ascending=false`);
+      pages++;
+      if (!Array.isArray(page) || !page.length) break;
+      const fresh = page.filter((e: any) => !seen.has(String(e.id)) && seen.add(String(e.id)));
+      markets.push(...normalizePolymarket(fresh));
+      if (page.length < PM_LIMIT) break;
     }
-    const seen = new Set<string>();
-    return normalizePolymarket(all.filter((e) => !seen.has(String(e.id)) && seen.add(String(e.id))));
-  });
+  }
+  return { markets: requireRows(markets, 1, 'Polymarket election markets'), truncated, pages, events: seen.size };
 }
-async function kalshi() {
-  return cached('pm:kalshi:elections', 900, async () => {
-    const all: any[] = []; let cursor = '';
-    for (let page = 0; page < 8; page++) {
-      const j = await fetchJson(`https://api.elections.kalshi.com/trade-api/v2/events?status=open&with_nested_markets=true&limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, BROWSER, 30000);
-      all.push(...(j?.events || []));
-      cursor = j?.cursor || ''; if (!cursor) break;
-    }
-    return normalizeKalshi(all);
-  });
+/** Every open Kalshi event with its markets, cursor after cursor until none is left, at most 40 pages
+ *  (`truncated` when reached). Election and politics events only are kept. */
+export async function readKalshi(fetchPage: Get = get): Promise<MarketList> {
+  const markets: PredictionMarket[] = []; let cursor = '', pages = 0, truncated = false, events = 0;
+  do {
+    if (pages >= KALSHI_MAX_PAGES) { truncated = true; break; }
+    const j = await fetchPage(`https://api.elections.kalshi.com/trade-api/v2/events?status=open&with_nested_markets=true&limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+    pages++;
+    events += (j?.events || []).length;
+    markets.push(...normalizeKalshi(j?.events || []));
+    cursor = j?.cursor || '';
+  } while (cursor);
+  return { markets: requireRows(markets, 1, 'Kalshi election markets'), truncated, pages, events };
 }
+async function polymarket(opts: CacheOpts = {}, ttl = LIST_TTL) { return cached('pm:polymarket:lists:v2', ttl, () => readPolymarket(), opts); }
+async function kalshi(opts: CacheOpts = {}, ttl = LIST_TTL) { return cached('pm:kalshi:lists:v2', ttl, () => readKalshi(), opts); }
 
-export async function allMarkets() {
-  const [p, k] = await Promise.allSettled([polymarket(), kalshi()]);
-  const markets: PredictionMarket[] = []; const status: Record<string, { ok: boolean; count?: number; fetchedAt?: string; stale?: boolean; error?: string }> = {};
+/** Prices read again by id for the markets that matter now (elections within 120 days). */
+export async function pricesById(list: { platform: PredictionMarket['platform']; id: string }[], fetchPage: Get = get) {
+  const out: PredictionMarket[] = [];
+  const poly = list.filter((m) => m.platform === 'polymarket').map((m) => m.id), kal = list.filter((m) => m.platform === 'kalshi').map((m) => m.id);
+  for (let i = 0; i < poly.length; i += 20) {
+    const page = await fetchPage(`https://gamma-api.polymarket.com/events?${poly.slice(i, i + 20).map((id) => `id=${encodeURIComponent(id)}`).join('&')}`);
+    out.push(...normalizePolymarket(Array.isArray(page) ? page : []));
+  }
+  for (const t of kal) {
+    const j = await fetchPage(`https://api.elections.kalshi.com/trade-api/v2/events/${encodeURIComponent(t)}?with_nested_markets=true`);
+    if (j?.event) out.push(...normalizeKalshi([{ ...j.event, markets: j.event.markets || j.markets || [] }]));
+  }
+  return out;
+}
+/** The latest prices of watched markets (by platform and id), and when they were read. */
+const fresh = new Map<string, PredictionMarket>(); let pricesAt: string | undefined;
+const mkey = (m: { platform: string; id: string }) => `${m.platform}:${m.id}`;
+
+export type MarketStatus = Record<string, { ok: boolean; count?: number; fetchedAt?: string; stale?: boolean; error?: string; truncated?: boolean; pages?: number; pricesAt?: string; watched?: number }>;
+/** Both lists as last read, with the watched markets' newer prices. `opts`/`ttl` from the jobs; a page
+ *  takes what is held (served at once while a refresh runs). */
+export async function allMarkets(opts: CacheOpts = {}, ttl = LIST_TTL) {
+  const [p, k] = await Promise.allSettled([polymarket(opts, ttl), kalshi(opts, ttl)]);
+  const markets: PredictionMarket[] = []; const status: MarketStatus = {};
   for (const [name, r] of [['polymarket', p], ['kalshi', k]] as const) {
-    if (r.status === 'fulfilled') { markets.push(...r.value.data); status[name] = { ok: true, count: r.value.data.length, fetchedAt: r.value.fetchedAt, stale: r.value.stale }; }
-    else status[name] = { ok: false, error: String(r.reason?.message || r.reason).slice(0, 160) };
+    if (r.status === 'fulfilled') {
+      const list = r.value.data.markets.map((m) => fresh.get(mkey(m)) || m);
+      markets.push(...list);
+      const watched = list.filter((m) => fresh.has(mkey(m))).length;
+      status[name] = { ok: true, count: list.length, fetchedAt: r.value.fetchedAt, stale: r.value.stale, truncated: r.value.data.truncated, pages: r.value.data.pages, ...(watched ? { pricesAt, watched } : {}) };
+    } else status[name] = { ok: false, error: String(r.reason?.message || r.reason).slice(0, 160) };
   }
   return { markets, status };
 }
@@ -202,4 +252,97 @@ export function marketsForElection(e: Entity, markets: PredictionMarket[]) {
   }).filter((r) => r.combined >= 0.005).sort((a, b) => b.combined - a.combined).slice(0, 12);
   // Thin: under 25,000 traded (dollars on Polymarket; contracts on Kalshi, $1 of notional each).
   return { markets: matched.map(({ m, score }) => ({ ...m, score, thin: (m.volume || 0) < 25_000 })), candidates };
+}
+
+// ───────────────────────── Odds changes ─────────────────────────
+// Per election, the odds last announced (or first seen) are kept: a new favourite leading by at least
+// 2 points, or a candidate 10 points or more away from that state, is recorded once and becomes the
+// new reference. The first sight of an election is a silent baseline.
+const ODDS_KV = 'odds:state';
+const WINDOW_DAYS = 120;
+export interface OddsState { fav: string; favName: string; probs: Record<string, number>; names: Record<string, string>; at: string; }
+type Cand = { name: string; combined: number; personId?: string; prices: { platform: string; url: string; market: string }[] };
+const pct = (p: number) => `${Math.round(p * 100)}%`;
+const slug = (s: string) => normName(s).replace(/\s+/g, '-').slice(0, 40);
+export function oddsChange(e: Entity, cands: Cand[], prev: OddsState | undefined, at: string): { change?: import('./changes.js').Change; next: OddsState } {
+  const now: OddsState = { fav: cands[0] ? normName(cands[0].name) : '', favName: cands[0]?.name || '', probs: Object.fromEntries(cands.map((c) => [normName(c.name), c.combined])), names: Object.fromEntries(cands.map((c) => [normName(c.name), c.name])), at };
+  if (!prev || !cands.length) return { next: prev && !cands.length ? prev : now };
+  const lead = cands[0]; const k = normName(lead.name);
+  const oldNow = now.probs[prev.fav] ?? 0;
+  const favChanged = k !== prev.fav && lead.combined - oldNow >= 0.02;
+  const moves = cands.map((c) => ({ c, from: prev.probs[normName(c.name)] })).filter((x) => x.from != null && Math.abs(x.c.combined - x.from) >= 0.10).sort((a, b) => Math.abs(b.c.combined - b.from!) - Math.abs(a.c.combined - a.from!));
+  if (!favChanged && !moves.length) {
+    // Nothing to announce: the reference stays, and candidates seen for the first time join it.
+    const add = cands.filter((c) => prev.probs[normName(c.name)] == null);
+    return { next: add.length ? { ...prev, probs: { ...prev.probs, ...Object.fromEntries(add.map((c) => [normName(c.name), c.combined])) }, names: { ...prev.names, ...Object.fromEntries(add.map((c) => [normName(c.name), c.name])) } } : prev };
+  }
+  const place = relsOfType(e.id, 'affects', 'out').map((r) => r.to)[0];
+  const main = (favChanged ? lead : moves[0].c).prices[0];
+  const platforms = [...new Set(cands.flatMap((c) => c.prices.map((p) => p.platform)))].map((p) => PLATFORM[p as PredictionMarket['platform']]?.name || p).join(' and ');
+  const others = moves.filter((m) => !favChanged || m.c !== lead).slice(0, 3).map((m) => `${m.c.name} ${pct(m.from!)} → ${pct(m.c.combined)}`);
+  const who = favChanged ? lead : moves[0].c; const day = at.slice(0, 10);
+  const title = favChanged
+    ? `${e.name}: ${lead.name} now the prediction-market favourite (${pct(lead.combined)}, ahead of ${prev.names[prev.fav] || prev.favName} at ${pct(oldNow)})`
+    : `${e.name}: ${who.name} moved from ${pct(moves[0].from!)} to ${pct(who.combined)} on prediction markets`;
+  const change = {
+    key: `odds:${e.id}:${favChanged ? 'fav' : 'move'}:${slug(who.name)}:${day}`, kind: 'odds', grp: `odds:${e.id}`, magnitude: Math.round(Math.abs(who.combined - (favChanged ? (prev.probs[k] ?? 0) : moves[0].from!)) * 100),
+    entityIds: [e.id, ...(place ? [place] : []), ...(who.personId ? [who.personId] : [])], title,
+    detail: `Traders’ prices on ${platforms}, volume-weighted across platforms, read ${at.slice(0, 16).replace('T', ' ')} UTC; compared with ${prev.at.slice(0, 16).replace('T', ' ')} UTC.${others.length ? ` Also: ${others.join('; ')}.` : ''} Prices are bets, not polls or forecasts.`,
+    url: main?.url, sourceId: (main?.platform as string) || 'polymarket', quality: 'live' as const, importance: 5, at,
+  };
+  return { change, next: now };
+}
+
+/** Elections within 120 days (not over yet). */
+export function electionsAhead(day = new Date().toISOString().slice(0, 10)) {
+  const until = new Date(Date.parse(`${day}T00:00:00Z`) + WINDOW_DAYS * 86400_000).toISOString().slice(0, 10);
+  return listByType('event').filter((e) => e.attrs?.category === 'election' && String(e.attrs?.endDate || e.attrs?.date || '') >= day && String(e.attrs?.date || '') <= until);
+}
+/** The 15-minute run: read again the prices of markets matched to elections within 120 days, then
+ *  compare each election's odds with its reference. */
+export async function refreshOdds(ctx?: JobContext, read: Get = get) {
+  const lists = await allMarkets({}, 7 * 86400); // the lists as held: the market-lists job refreshes them
+  const ahead = electionsAhead();
+  const watched = new Map<string, { platform: PredictionMarket['platform']; id: string }>();
+  for (const e of ahead) for (const m of marketsForElection(e, lists.markets).markets) watched.set(mkey(m), { platform: m.platform, id: m.id });
+  let problem: string | undefined; const at = new Date().toISOString();
+  if (watched.size) {
+    try { const got = await pricesById([...watched.values()], read); for (const m of got) fresh.set(mkey(m), { ...m, updatedAt: at }); pricesAt = at; }
+    catch (e: any) { problem = `prices not read: ${String(e?.message || e).slice(0, 120)}`; }
+  }
+  for (const k of [...fresh.keys()]) if (!watched.has(k)) fresh.delete(k);
+  const markets = lists.markets.map((m) => fresh.get(mkey(m)) || m);
+  const state = kvGet<Record<string, OddsState>>(ODDS_KV, {});
+  let recorded = 0; const next: Record<string, OddsState> = {};
+  for (const e of ahead) {
+    const r = marketsForElection(e, markets);
+    if (!r.candidates.length) { if (state[e.id]) next[e.id] = state[e.id]; continue; }
+    if (problem && !pricesAt) { if (state[e.id]) next[e.id] = state[e.id]; continue; } // never compare against prices not read
+    const o = oddsChange(e, r.candidates as Cand[], state[e.id], pricesAt || at);
+    next[e.id] = o.next;
+    if (o.change && recordChange(ctx && (ctx.reason === 'catch-up' || ctx.gapMs > 0) && ctx.lastSuccessAt ? lateChange(o.change, ctx.lastSuccessAt) : o.change)) recorded++;
+  }
+  kvSet(ODDS_KV, next);
+  const listNote = Object.entries(lists.status).map(([k, s]) => `${PLATFORM[k as PredictionMarket['platform']].name} ${s.ok ? `${s.count} markets${s.truncated ? ' (list cut at its page cap)' : ''}${s.stale ? ' (older list)' : ''}` : 'list unavailable'}`).join(', ');
+  return { detail: `${ahead.length} elections within ${WINDOW_DAYS} days, ${watched.size} matched markets${pricesAt === at ? ' re-read' : ''}; ${listNote}${recorded ? `; ${recorded} odds change${recorded === 1 ? '' : 's'} recorded` : ''}${problem ? `; ${problem}` : ''}`,
+    fresh: !problem, fetchedAt: watched.size ? pricesAt : Object.values(lists.status).map((s) => s.fetchedAt).filter((x): x is string => !!x).sort()[0], recorded, changed: recorded > 0, counts: { elections: ahead.length, watched: watched.size } };
+}
+
+export function startPredictionMarkets() {
+  registerJob({
+    id: 'market-lists', label: 'Prediction-market lists (Polymarket, Kalshi)', group: 'politics', everyMs: 6 * 3600_000, firstDelayMs: 90_000, sourceIds: ['polymarket', 'kalshi'],
+    rhythm: 'markets open and close any day: every open election and politics market, read every 6 hours',
+    run: async (ctx) => {
+      const r = await allMarkets({ maxAgeSec: ctx.maxAgeSec, grace: 0 });
+      const st = Object.entries(r.status);
+      const bad = st.filter(([, s]) => !s.ok || s.stale).map(([k, s]) => `${PLATFORM[k as PredictionMarket['platform']].name} ${s.ok ? `on its copy of ${s.fetchedAt?.slice(0, 16).replace('T', ' ')} UTC` : `unavailable (${s.error})`}`);
+      return { detail: `${st.map(([k, s]) => `${PLATFORM[k as PredictionMarket['platform']].name}: ${s.ok ? `${s.count} markets from ${s.pages} page${s.pages === 1 ? '' : 's'}${s.truncated ? `, cut at the cap of ${k === 'kalshi' ? KALSHI_MAX_PAGES : PM_MAX_PAGES} pages${k === 'kalshi' ? '' : ' a tag'}` : ''}` : 'unavailable'}`).join('; ')}${bad.length ? ` — ${bad.join('; ')}` : ''}`,
+        fresh: !bad.length, fetchedAt: st.map(([, s]) => s.fetchedAt).filter((x): x is string => !!x).sort()[0], counts: Object.fromEntries(st.map(([k, s]) => [k, s.count || 0])) };
+    },
+  });
+  registerJob({
+    id: 'prediction-markets', label: 'Election odds (prediction markets within 120 days)', group: 'politics', everyMs: 15 * 60_000, firstDelayMs: 4 * 60_000, sourceIds: ['polymarket', 'kalshi'],
+    rhythm: 'traded continuously: prices of markets matched to elections within 120 days, every 15 minutes',
+    run: (ctx) => refreshOdds(ctx),
+  });
 }

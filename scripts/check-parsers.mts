@@ -103,7 +103,7 @@ ok(!PM.marketsForElection(frEl, poly.filter((m: any) => m.id === '9002')).market
 console.log('\nLocal politics (Wikidata mayors)');
 const rows = LP.mayorRows(JSON.parse(fx('markets', 'wd-mayors.json')).results.bindings, false);
 ok(rows.length === 4 && rows[0].coord?.[0] === 2.3514 && rows[1].stateCode === 'US-PA', 'rows: coordinates, population, state code');
-seed('wd:mayors:v1', { rows, parties: { Q7182474: ['Democratic Party'] } });
+seed('wd:mayors:v2', { rows, parties: { Q7182474: ['Democratic Party'] } });
 const res = await LP.loadMayors();
 ok(/^3 mayors .*1 matched curated/.test(res.detail), 'loader: 3 mayors added, 1 matched to the curated record', res.detail);
 const philly = G.relsOfType('city:philadelphia', 'leads', 'in');

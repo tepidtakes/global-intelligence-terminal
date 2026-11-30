@@ -1,6 +1,8 @@
 // Election details from Wikipedia (CC BY-SA), kept current:
-//   • results, status and turnout from each election article's infobox — refreshed every
-//     30 minutes for elections within days of polling day, every 12 hours otherwise;
+//   • results, status and turnout from each election article's infobox. Every run asks Wikipedia for
+//     the latest revision of every article in the window (ids and times only, 50 per request) and
+//     reads the content of revised articles alone. Runs come every 30 minutes, every 5 to 10 minutes
+//     from the day before polling day to three days after it (election night);
 //   • candidates (linked to person and party profiles);
 //   • local races: US governor, US Senate and big-city mayoral elections, plus mayoral
 //     elections in curated world cities;
@@ -9,30 +11,32 @@
 // Everything is labelled community (Wikipedia) and cross-checked with trusted-news reports.
 import { publish } from './live.js';
 import crypto from 'node:crypto';
-import { cached, fetchJson } from './cache.js';
+import { cached, fetchJson, nameProvider, type CacheOpts } from './cache.js';
 import { entities, getEntity, upsertEntity, setLiveRels, relsOfType, findPerson, stub } from './graph.js';
-import { findParty, liveStatus } from './augment.js';
+import { findParty, liveStatus, normalizeEventStatus } from './augment.js';
 import { parseElectionInfobox, electionOutcome, parsePartyInfobox, sentences, type ElectionInfo, type Contender } from './electionParse.js';
 import { plain } from './worldEvents.js';
 import { USER_AGENT } from './config.js';
 import type { Entity, Fact, Relationship } from '../shared/types.js';
-import { emitNew, type Change } from './changes.js';
-import { registerJob } from './schedule.js';
+import { emitNew, lateChange, kvGet, kvSet, type Change } from './changes.js';
+import { registerJob, type JobContext } from './schedule.js';
 
 const WP = 'https://en.wikipedia.org/w/api.php';
 const WP_UA = { 'User-Agent': USER_AGENT };
 const SRC = 'wikipedia-election-results';
+nameProvider('wpb', 'Wikipedia election articles', SRC);
 const today = () => new Date().toISOString().slice(0, 10);
 const dayOffset = (n: number) => new Date(Date.now() + n * 86400_000).toISOString().slice(0, 10);
+const addDaysIso = (d: string, n: number) => new Date(Date.parse(`${d.slice(0, 10)}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
 const slugify = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const wikiUrl = (t: string) => `https://en.wikipedia.org/wiki/${encodeURIComponent(t.replace(/ /g, '_'))}`;
 const hash = (s: string) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 16);
 
 // ───────────────────────── Wikipedia batch API ─────────────────────────
-export interface WikiPage { requested: string; title: string; content?: string; extract?: string; revTimestamp?: string; missing?: boolean; }
+export interface WikiPage { requested: string; title: string; content?: string; extract?: string; revTimestamp?: string; revid?: number; missing?: boolean; }
 
 /** Resolve requested titles through the API's "normalized" and "redirects" lists. */
-export function mapPages(requested: string[], q: any, field: 'content' | 'extract'): WikiPage[] {
+export function mapPages(requested: string[], q: any, field: 'content' | 'extract' | 'revision'): WikiPage[] {
   const norm = new Map<string, string>((q?.normalized || []).map((n: any) => [n.from, n.to]));
   const redir = new Map<string, string>((q?.redirects || []).map((n: any) => [n.from, n.to]));
   const pages = new Map<string, any>((q?.pages || []).map((p: any) => [p.title, p]));
@@ -40,29 +44,79 @@ export function mapPages(requested: string[], q: any, field: 'content' | 'extrac
     let t = norm.get(r) || r; t = redir.get(t) || t;
     const p = pages.get(t);
     if (!p || p.missing || p.invalid) return { requested: r, title: t, missing: true };
-    return field === 'content'
-      ? { requested: r, title: p.title, content: p.revisions?.[0]?.slots?.main?.content ?? p.revisions?.[0]?.content, revTimestamp: p.revisions?.[0]?.timestamp }
-      : { requested: r, title: p.title, extract: p.extract };
+    const rev = p.revisions?.[0];
+    if (field === 'extract') return { requested: r, title: p.title, extract: p.extract };
+    return { requested: r, title: p.title, ...(field === 'content' ? { content: rev?.slots?.main?.content ?? rev?.content } : {}), revTimestamp: rev?.timestamp, ...(rev?.revid ? { revid: Number(rev.revid) } : {}) };
   });
 }
 
-async function wikiBatch(titles: string[], field: 'content' | 'extract', ttlSec: number) {
+async function wikiBatch(titles: string[], field: 'content' | 'extract', ttlSec: number, opts: CacheOpts = {}) {
   const out: WikiPage[] = []; let fetchedAt = new Date().toISOString(); let stale = false;
   const size = field === 'content' ? 50 : 20;
   for (let i = 0; i < titles.length; i += size) {
     const chunk = titles.slice(i, i + size);
     const r = await cached(`wpb:${field}:${hash(chunk.join('|'))}`, ttlSec, async () => {
       const params = field === 'content'
-        ? 'prop=revisions&rvprop=content|timestamp&rvslots=main'
+        ? 'prop=revisions&rvprop=content|timestamp|ids&rvslots=main'
         : 'prop=extracts&exintro=1&explaintext=1&exlimit=20';
       const j = await fetchJson(`${WP}?action=query&${params}&format=json&formatversion=2&redirects=1&titles=${encodeURIComponent(chunk.join('|'))}`, WP_UA, 40000);
       if (j?.error) throw new Error(j.error.info || 'Wikipedia API error');
       return mapPages(chunk, j?.query, field);
-    });
+    }, opts);
     out.push(...r.data);
     if (r.fetchedAt < fetchedAt) fetchedAt = r.fetchedAt; stale ||= r.stale;
   }
   return { pages: out, fetchedAt, stale };
+}
+
+/** A failure in a few plain words for the Data and Elections pages, not the provider's whole answer. */
+export const plainProblem = (e: any) => {
+  const m = String(e?.message || e);
+  if (/^429\b|rate limit|too many requests/i.test(m)) return 'Wikipedia asked the terminal to wait (too many requests)';
+  return m.split(/(?<=[.!?])\s/)[0].slice(0, 120);
+};
+/** The latest revision of each title (ids and times only, 50 titles a request): the cheap question
+ *  asked every run, so that only articles edited since they were last read are downloaded again. */
+export async function latestRevisions(titles: string[], urgent = false) {
+  const out = new Map<string, WikiPage>();
+  for (let i = 0; i < titles.length; i += 50) {
+    const chunk = titles.slice(i, i + 50);
+    const j = await fetchJson(`${WP}?action=query&prop=revisions&rvprop=ids|timestamp&format=json&formatversion=2&redirects=1&titles=${encodeURIComponent(chunk.join('|'))}`, WP_UA, 30000, { urgent });
+    if (j?.error) throw new Error(j.error.info || 'Wikipedia API error');
+    for (const p of mapPages(chunk, j?.query, 'revision')) out.set(p.requested, p);
+  }
+  return out;
+}
+/** Content of exact revisions, each kept on disk under its own title and revision id (a revision never
+ *  changes): after a restart, or while Wikipedia does not answer, a revision read before is there
+ *  without asking again. Revisions not held are fetched by id, 50 to a request. Returns the pages
+ *  (with when each was downloaded), how many were downloaded now, and the articles not read. */
+async function revisionContents(list: { title: string; revid: number }[], urgent = false) {
+  const pages = new Map<string, WikiPage & { fetchedAt: string }>(); const failed: string[] = []; let problem: string | undefined; let downloaded = 0;
+  for (let i = 0; i < list.length; i += 50) {
+    const chunk = list.slice(i, i + 50);
+    // The first revision not held fetches the chunk's revisions in one request; the others take theirs from it.
+    let batch: Promise<Map<number, WikiPage>> | undefined;
+    const fetchChunk = () => (batch ||= (async () => {
+      const j = await fetchJson(`${WP}?action=query&prop=revisions&rvprop=content|timestamp|ids&rvslots=main&format=json&formatversion=2&revids=${chunk.map((x) => x.revid).join('|')}`, WP_UA, 40000, { urgent });
+      if (j?.error) throw new Error(j.error.info || 'Wikipedia API error');
+      const m = new Map<number, WikiPage>();
+      for (const p of j?.query?.pages || []) for (const rev of p.revisions || []) m.set(Number(rev.revid), { requested: p.title, title: p.title, content: rev.slots?.main?.content ?? rev.content, revTimestamp: rev.timestamp, revid: Number(rev.revid) });
+      return m;
+    })());
+    for (const x of chunk) {
+      try {
+        const r = await cached(`wpb:rev1:${hash(`${x.title}@${x.revid}`)}`, 60 * 86400, async () => {
+          const p = (await fetchChunk()).get(x.revid);
+          if (!p?.content) throw new Error(`Wikipedia returned no text for revision ${x.revid} of “${x.title}”`);
+          downloaded++;
+          return { ...p, requested: x.title };
+        }, { grace: 0 });
+        pages.set(x.title, { ...r.data, fetchedAt: r.fetchedAt });
+      } catch (e: any) { failed.push(x.title); problem ||= plainProblem(e); }
+    }
+  }
+  return { pages, downloaded, failed, problem };
 }
 
 // ───────────────────────── Which article describes an election ─────────────────────────
@@ -145,10 +199,13 @@ export function applyElectionInfo(e: Entity, article: string, info: ElectionInfo
   return out;
 }
 
-function flushCandidateRels() { setLiveRels('election-candidates', [...candidateRels.values()].flat()); emitElectionChanges(); }
+/** Candidate links of every election, as one live batch (no change is recorded here: see refreshElectionDetails). */
+function flushCandidateRels() { setLiveRels('election-candidates', [...candidateRels.values()].flat()); }
 
-/** Change feed: polls closing (counting) and results declared, national and local. */
-function emitElectionChanges() {
+/** Change feed: polls closing (counting) and results declared, national and local. Recorded once per
+ *  run, after the articles are read; `partial`: some articles could not be read, so a first run does
+ *  not take this as its baseline (results found later would otherwise be announced as news). */
+function emitElectionChanges(partial = false, ctx?: JobContext) {
   const items: Change[] = [];
   for (const e of entities.values()) {
     const el = e.attrs?.election;
@@ -156,45 +213,107 @@ function emitElectionChanges() {
     const local = (e.attrs?.scope || 'national') !== 'national';
     const place = placeOf(e);
     const winnerId = el.winner?.name ? findPerson([el.winner.name, ...(el.winner.link ? [el.winner.link.replace(/\s*\(.*\)$/, '')] : [])]) : undefined;
-    items.push({
+    const c: Change = {
       key: `election:${e.id}:${el.status}${el.winner?.name ? `:${slugify(el.winner.name)}` : ''}`, kind: 'election', entityIds: [e.id, ...(place ? [place.id] : []), ...(winnerId ? [winnerId] : [])],
       title: el.status === 'completed' && el.winner?.name ? `${e.name}: won by ${el.winner.name}${el.winner.party ? ` (${el.winner.party})` : ''}` : `${e.name}: polls closed, counting under way`,
-      detail: 'From the election’s Wikipedia article; official results come from the electoral authority.', url: el.url, sourceId: SRC, quality: 'community',
-      importance: el.status === 'completed' ? (local ? 6 : 9) : (local ? 4 : 6), at: el.fetchedAt || new Date().toISOString(),
-    });
+      detail: `From the election’s Wikipedia article (revision of ${el.revTimestamp ? `${el.revTimestamp.slice(0, 16).replace('T', ' ')} UTC` : 'unknown time'}); official results come from the electoral authority.`, url: el.url, sourceId: SRC, quality: 'community',
+      importance: el.status === 'completed' ? (local ? 6 : 9) : (local ? 4 : 6), at: el.revTimestamp || el.fetchedAt || new Date().toISOString(),
+    };
+    items.push(ctx && (ctx.reason === 'catch-up' || ctx.gapMs > 0) && ctx.lastSuccessAt ? lateChange(c, ctx.lastSuccessAt) : c);
   }
-  emitNew('elections', items);
+  return emitNew('elections', items, undefined, { minBaseline: partial ? Infinity : 1 });
 }
 
-// ───────────────────────── Refresh loop ─────────────────────────
-let lastDetails: { at: string; hot: number; cold: number; updated: number; changed: boolean; stale?: boolean; fetchedAt?: string } | null = null;
-let lastRevs = '';
-export async function refreshElectionDetails() {
-  const hotFrom = dayOffset(-10), hotTo = dayOffset(2);
+// ───────────────────────── Refresh: revision checks, then revised articles ─────────────────────────
+/** Election night: from the day before polling day to three days after its last day. */
+export function electionPhase(date: string, endDate: string | undefined, day = today()): 'night' | 'polling' | 'hot' | 'cold' {
+  const end = (endDate || date).slice(0, 10), start = date.slice(0, 10);
+  if (day >= start && day <= addDaysIso(end, 1)) return 'polling';
+  if (day >= addDaysIso(start, -1) && day <= addDaysIso(end, 3)) return 'night';
+  if (end >= addDaysIso(day, -10) && end <= addDaysIso(day, 2)) return 'hot';
+  return 'cold';
+}
+/** How soon to look again: 5 minutes while polls are open or results come in, 10 around them. */
+export const nightCadence = (phases: string[]) => (phases.includes('polling') ? 5 * 60_000 : phases.includes('night') ? 10 * 60_000 : undefined);
+
+export interface DetailsRun { at: string; window: number; night: number; checked: number; read: number; updated: number; changed: boolean; stale: boolean; fetchedAt?: string; nextInMs?: number; recorded: number; detail: string; problem?: string;
+  /** The latest edit of any article checked (Wikipedia's own revision time). */ newest?: string; }
+let lastDetails: DetailsRun | null = null;
+/** Which revision of each article is applied to its election in this process (a restart re-applies). */
+const applied = new Map<string, number>();
+const REVS_KV = 'elections:revs';
+/** Per election in the window: the revision last applied and when a check last found it the latest
+ *  (kept across restarts). When the revisions cannot be checked, that revision is applied again from
+ *  its stored copy, labelled with that time, rather than showing no result at all. */
+const APPLIED_KV = 'elections:applied';
+type Kept = Record<string, { title: string; revid: number; checkedAt?: string }>;
+const LAST_CHECK_KV = 'elections:last-check';
+export async function refreshElectionDetails(ctx?: JobContext): Promise<DetailsRun> {
+  const day = today();
   const from = dayOffset(-150), to = dayOffset(430);
-  const items = [...entities.values()].filter(isElection).map((e) => ({ e, article: articleOf(e), date: String(e.attrs?.endDate || e.attrs?.date || '') }))
-    .filter((x) => x.article && x.date >= from && x.date <= to);
-  const hot = items.filter((x) => x.date >= hotFrom && x.date <= hotTo), cold = items.filter((x) => !hot.includes(x));
-  let updated = 0; const revs: string[] = []; let stale = false; let oldest: string | undefined;
-  for (const [list, ttl] of [[hot, 1800], [cold, 12 * 3600]] as const) {
-    if (!list.length) continue;
-    const r = await wikiBatch([...new Set(list.map((x) => x.article!))], 'content', ttl);
-    stale ||= r.stale; if (!oldest || r.fetchedAt < oldest) oldest = r.fetchedAt;
-    const byReq = new Map(r.pages.map((p) => [p.requested, p]));
-    for (const x of list) {
-      const p = byReq.get(x.article!);
-      if (!p?.content) continue;
-      const info = parseElectionInfobox(p.content);
-      if (!info) continue;
-      applyElectionInfo(x.e, p.title, info, { fetchedAt: r.fetchedAt, revTimestamp: p.revTimestamp, stale: r.stale });
-      updated++; revs.push(`${x.e.id}@${p.revTimestamp || ''}`);
-    }
+  const items = [...entities.values()].filter(isElection).map((e) => ({ e, article: articleOf(e), date: String(e.attrs?.date || ''), end: String(e.attrs?.endDate || e.attrs?.date || '') }))
+    .filter((x) => x.article && x.end >= from && x.date <= to).map((x) => ({ ...x, phase: electionPhase(x.date, x.end, day) }));
+  const nightTitles = new Set(items.filter((x) => x.phase === 'night' || x.phase === 'polling').map((x) => x.article!));
+  const titles = [...new Set(items.map((x) => x.article!))];
+  // Night articles first, as urgent requests (they go ahead of bulk loads to Wikipedia).
+  const ordered = [...titles.filter((t) => nightTitles.has(t)), ...titles.filter((t) => !nightTitles.has(t))];
+  const checkedAt = new Date().toISOString();
+  const kept = kvGet<Kept>(APPLIED_KV, {});
+  let revs = new Map<string, WikiPage>(); let problem: string | undefined;
+  try {
+    const night = ordered.filter((t) => nightTitles.has(t)), rest = ordered.filter((t) => !nightTitles.has(t));
+    revs = new Map([...(night.length ? await latestRevisions(night, true) : []), ...(await latestRevisions(rest))]);
+  } catch (e: any) { problem = `revisions not checked: ${plainProblem(e)}`; }
+  // The revision to apply: the latest when the check worked; else the one applied last (kept).
+  const target = (x: (typeof items)[number]) => {
+    const r = revs.get(x.article!); if (r) return r.revid && !r.missing ? r.revid : undefined;
+    const k = kept[x.e.id]; return problem && k?.title === x.article ? k.revid : undefined;
+  };
+  // Content only of articles revised since they were applied here.
+  const want = items.filter((x) => { const rv = target(x); return rv && applied.get(x.e.id) !== rv; });
+  let pages = new Map<string, WikiPage & { fetchedAt: string }>(); let read = 0;
+  if (want.length) {
+    const uniq = [...new Map(want.map((x) => [x.article!, { title: x.article!, revid: target(x)! }])).values()];
+    const got = await revisionContents(uniq, want.some((x) => nightTitles.has(x.article!)));
+    pages = got.pages; read = got.downloaded;
+    if (got.failed.length) problem = `${problem ? `${problem}; ` : ''}${got.failed.length} article${got.failed.length === 1 ? '' : 's'} not read: ${got.problem}`;
   }
+  let updated = 0, fromKept = 0;
+  for (const x of want) {
+    const p = pages.get(x.article!); if (!p?.content) continue;
+    const info = parseElectionInfobox(p.content); if (!info) continue;
+    // From an answer of this run: current as of the check. From a stored copy while the check failed:
+    // labelled as an older read, with the last time a check found that revision the latest.
+    const checked = revs.has(x.article!);
+    applyElectionInfo(x.e, p.title, info, { fetchedAt: checked ? checkedAt : kept[x.e.id]?.checkedAt || p.fetchedAt, revTimestamp: p.revTimestamp, stale: !checked });
+    applied.set(x.e.id, p.revid || target(x)!); updated++; if (!checked) fromKept++;
+  }
+  // Every article checked is current as of the check, revised or not.
+  for (const x of items) if (revs.get(x.article!)?.revid === applied.get(x.e.id) && x.e.attrs?.election) { x.e.attrs.election.checkedAt = checkedAt; x.e.attrs.election.stale = false; }
+  const next: Kept = {};
+  for (const x of items) {
+    const a = applied.get(x.e.id); if (!a) continue;
+    const at = revs.get(x.article!)?.revid === a ? checkedAt : kept[x.e.id]?.revid === a ? kept[x.e.id].checkedAt : undefined;
+    next[x.e.id] = { title: x.article!, revid: a, ...(at ? { checkedAt: at } : {}) };
+  }
+  kvSet(APPLIED_KV, next);
   flushCandidateRels();
-  // Changed = an article was revised (or an election entered or left the window) since the last run.
-  const sig = revs.sort().join('|'); const changed = sig !== lastRevs; lastRevs = sig;
-  lastDetails = { at: new Date().toISOString(), hot: hot.length, cold: cold.length, updated, changed, stale, fetchedAt: oldest };
-  return `${updated} election articles read (${hot.length} near polling day, refreshed every 30 min)`;
+  const stale = !!problem;
+  if (!stale) kvSet(LAST_CHECK_KV, checkedAt);
+  const rec = emitElectionChanges(stale, ctx);
+  normalizeEventStatus();
+  // Changed = an article was revised (or an election entered or left the window) since the last run,
+  // judged against the last run kept across restarts.
+  const sig = hash([...applied.entries()].filter(([id]) => items.some((x) => x.e.id === id)).map(([id, r]) => `${id}@${r}`).sort().join('|'));
+  const changed = !stale && sig !== kvGet<string | null>(REVS_KV, null);
+  if (!stale) kvSet(REVS_KV, sig);
+  const phases = items.map((x) => x.phase);
+  const night = phases.filter((p) => p === 'night' || p === 'polling').length;
+  const nextInMs = nightCadence(phases);
+  const detail = `${items.length} election articles ${revs.size ? 'checked for revisions' : 'in the window'}${read ? `, ${read} revised read` : ''}${night ? `; ${night} near polling day, checked every ${Math.round((nextInMs || 0) / 60_000)} minutes` : ''}${rec.recorded ? `; ${rec.recorded} result${rec.recorded === 1 ? '' : 's'} recorded` : ''}${problem ? `; ${problem}` : ''}${fromKept ? `; ${fromKept} shown from the revision read before` : ''}`;
+  const newest = [...revs.values()].map((p) => p.revTimestamp).filter((x): x is string => !!x).sort().at(-1);
+  lastDetails = { at: checkedAt, window: items.length, night, checked: revs.size, read, updated, changed, stale, fetchedAt: stale ? lastDetails?.fetchedAt || kvGet<string | undefined>(LAST_CHECK_KV, undefined) : checkedAt, nextInMs, recorded: rec.recorded, detail, problem, newest };
+  return lastDetails;
 }
 
 // ───────────────────────── Local elections ─────────────────────────
@@ -215,7 +334,9 @@ export function localElectionTitles(years: number[], states: string[], cities: {
   return out;
 }
 
-export async function loadLocalElections() {
+/** US state and big-city races, read with the live-data job's age limit. Candidate links only: the
+ *  results are recorded once per run by refreshElectionDetails, after every article is read. */
+export async function loadLocalElections(ctx?: JobContext) {
   const y = new Date().getFullYear();
   const states = [...entities.values()].filter((e) => e.type === 'state' && e.parentId === 'country:USA' && !/Puerto Rico|Guam|Virgin|Samoa|Mariana|District of Columbia/.test(e.name));
   // Curated cities everywhere, plus US cities with a mayor on Wikidata (≥ 250,000 people).
@@ -224,7 +345,7 @@ export async function loadLocalElections() {
   const wanted = localElectionTitles([y - 1, y, y + 1], states.map((s) => s.name), cities.map((c) => ({ name: c.name, us: usCity(c) })));
   // Elections already described elsewhere (national calendar, curated) are not duplicated as local ones.
   const known = new Set([...entities.values()].filter((e) => isElection(e) && e.attrs?.origin !== 'wikipedia-local').map((e) => articleOf(e)).filter(Boolean));
-  const r = await wikiBatch(wanted.map((w) => w.title), 'content', 12 * 3600);
+  const r = await wikiBatch(wanted.map((w) => w.title), 'content', 12 * 3600, ctx ? { maxAgeSec: ctx.maxAgeSec, grace: 0 } : {});
   const from = dayOffset(-150), to = dayOffset(430);
   const rels: NewRel[] = []; let n = 0;
   const seen = new Set<string>();
@@ -249,6 +370,7 @@ export async function loadLocalElections() {
     rels.push({ from: id, to: place.id, type: 'affects', sourceId: SRC });
     if (w.scope === 'city' && place.parentId?.startsWith('state:')) rels.push({ from: id, to: place.parentId, type: 'affects', sourceId: SRC });
     applyElectionInfo(e, p.title, info, { fetchedAt: r.fetchedAt, revTimestamp: p.revTimestamp, stale: r.stale }, place);
+    if (p.revid) applied.set(id, p.revid);
     n++;
   }
   setLiveRels('wp-local-elections', rels);
@@ -312,22 +434,27 @@ export async function electionCandidates(id: string) {
 }
 
 export function electionDetailsStatus() { return lastDetails; }
+/** For tests: forget what this process applied, as a restart does (the key-value store is kept). */
+export const _electionsTest = { restart: () => { applied.clear(); lastDetails = null; } };
 
 export function startElectionDetails() {
-  const run = async () => {
-    try { liveStatus['election-results'] = { ok: true, at: new Date().toISOString(), detail: await refreshElectionDetails(), sourceId: SRC }; }
-    catch (e: any) { liveStatus['election-results'] = { ok: false, at: new Date().toISOString(), detail: e.message, sourceId: SRC }; throw e; }
+  const run = async (ctx?: JobContext) => {
+    try { const d = await refreshElectionDetails(ctx); liveStatus['election-results'] = { ok: true, at: d.at, detail: d.detail, fetchedAt: d.fetchedAt, stale: d.stale, sourceId: SRC }; return d; }
+    catch (e: any) { liveStatus['election-results'] = { ok: false, at: new Date().toISOString(), detail: e.message, fetchedAt: liveStatus['election-results']?.fetchedAt, sourceId: SRC }; throw e; }
   };
   // The first reading is part of the start-up refresh (announced as "live-data"), so this job's first
   // run is 30 minutes after start; afterwards open pages are told only when an article was revised.
-  // Articles near polling day are read every 30 minutes, the others every 12 hours (their cache life).
+  // Every run asks for the latest revision of each article (cheap) and reads revised ones; around
+  // polling day it asks to run again within 5 to 10 minutes.
   registerJob({
     id: 'election-results', label: 'Election results and candidates (Wikipedia articles)', group: 'politics', everyMs: 30 * 60_000, firstDelayMs: 30 * 60_000, sourceIds: [SRC],
-    rhythm: 'edited as results come in',
-    run: async () => {
-      await run();
-      if (lastDetails?.changed) publish('elections');
-      return { detail: liveStatus['election-results']?.detail, fresh: !lastDetails?.stale, fetchedAt: lastDetails?.fetchedAt, changed: !!lastDetails?.changed, counts: lastDetails ? { read: lastDetails.updated, nearPollingDay: lastDetails.hot } : undefined };
+    // Some of the sixty-odd articles in the window are edited every week: none in a week means the answers stopped changing.
+    expectNewestDays: 7,
+    rhythm: 'edited as results come in: checked every 30 minutes, every 5 to 10 minutes around polling day',
+    run: async (ctx) => {
+      const d = await run(ctx);
+      if (d.changed) publish('elections');
+      return { detail: d.detail, fresh: !d.stale, fetchedAt: d.fetchedAt, newest: d.newest, changed: d.changed, recorded: d.recorded, nextInMs: d.nextInMs, counts: { checked: d.checked, read: d.read, nearPollingDay: d.night } };
     },
   });
   return () => run().catch(() => undefined);

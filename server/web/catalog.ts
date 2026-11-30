@@ -2,7 +2,7 @@
 // them can be a map layer or a profile chart — instead of a fixed list chosen in code.
 //   • World Bank World Development Indicators (~1,500 series: economy, people, environment, …)
 //   • IMF DataMapper (World Economic Outlook, Fiscal Monitor and other datasets)
-import { cached, fetchJson } from '../cache.js';
+import { cached, fetchJson, type CacheOpts } from '../cache.js';
 import { WB_INDICATORS, unitFromName, wbKey } from '../providers.js';
 import { IMF_INDICATORS } from '../markets.js';
 import { normName } from '../graph.js';
@@ -27,21 +27,21 @@ export function parseImfCatalog(json: any): Metric[] {
   }));
 }
 /** The series of one World Bank database (`source`; the catalog loads World Development Indicators). */
-async function wbCatalog(source = 2) {
+async function wbCatalog(source = 2, opts: CacheOpts = {}) {
   return cached(wbKey('catalog:wb:v1', source), 7 * 86400, async () => {
     let json: any;
     try { json = await fetchJson(`https://api.worldbank.org/v2/indicator?format=json&per_page=20000&source=${source}`, {}, 60000); } catch { json = null; }
     if (!json?.[1]?.length) json = await fetchJson(`https://api.worldbank.org/v2/source/${source}/indicator?format=json&per_page=20000`, {}, 60000);
     const list = parseWbCatalog(json); if (list.length < (source === 2 ? 100 : 10)) throw new Error('World Bank catalog came back nearly empty');
     return list;
-  });
+  }, opts);
 }
-async function imfCatalog() {
+async function imfCatalog(opts: CacheOpts = {}) {
   return cached('catalog:imf:v1', 7 * 86400, async () => {
     const list = parseImfCatalog(await fetchJson('https://www.imf.org/external/datamapper/api/v1/indicators', {}, 40000));
     if (list.length < 10) throw new Error('IMF catalog came back nearly empty');
     return list;
-  });
+  }, opts);
 }
 // The hand-labelled series are always present, even before (or without) the catalogs.
 const BUILT_IN: Metric[] = [
@@ -58,11 +58,15 @@ function index(list: Metric[]) {
   words = all.map((m) => ({ m, text: ` ${normName(`${m.label} ${m.code} ${m.topics.join(' ')} ${m.dataset || ''}`)} ` }));
 }
 index([]);
-export async function loadCatalog() {
-  const [wb, imf] = await Promise.allSettled([wbCatalog(), imfCatalog()]);
+/** Both catalogs; `opts` from the connector's job (its age limit, no grace). `stale`: one of them failed
+ *  or only had an older copy; `fetchedAt`: the older of the two copies used. */
+export async function loadCatalog(opts: CacheOpts = {}) {
+  const [wb, imf] = await Promise.allSettled([wbCatalog(2, opts), imfCatalog(opts)]);
   const list = [...(wb.status === 'fulfilled' ? wb.value.data : []), ...(imf.status === 'fulfilled' ? imf.value.data : [])];
   index(list); loadedAt = new Date().toISOString();
-  return { wb: wb.status === 'fulfilled' ? wb.value.data.length : 0, imf: imf.status === 'fulfilled' ? imf.value.data.length : 0, errors: [wb, imf].filter((r) => r.status === 'rejected').map((r: any) => String(r.reason?.message || r.reason)) };
+  const ok = [wb, imf].flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+  return { wb: wb.status === 'fulfilled' ? wb.value.data.length : 0, imf: imf.status === 'fulfilled' ? imf.value.data.length : 0, errors: [wb, imf].filter((r) => r.status === 'rejected').map((r: any) => String(r.reason?.message || r.reason)),
+    stale: ok.length < 2 || ok.some((r) => r.stale), fetchedAt: ok.map((r) => r.fetchedAt).sort()[0] };
 }
 /** Search by words in the name, code or topic; featured series and shorter names first. */
 export function searchMetrics(q: string, o: { provider?: 'wb' | 'imf'; limit?: number } = {}) {
@@ -87,9 +91,10 @@ export function catalogStatus() { return { metrics: all.length, wb: all.filter((
 registerConnector({
   id: 'indicator-catalog', label: 'Indicator catalog (World Bank, IMF)', sourceIds: ['world-bank-wdi', 'imf-weo'], everyHours: 72, delaySec: 15,
   provides: 'Every series the World Bank (World Development Indicators) and the IMF (DataMapper) publish, searchable as map layers and profile charts',
-  run: async () => {
-    const r = await loadCatalog();
+  run: async (ctx) => {
+    const r = await loadCatalog({ maxAgeSec: ctx.maxAgeSec, grace: 0 });
     if (!r.wb && !r.imf) throw new Error(`Catalogs unavailable: ${r.errors.join('; ')}`);
-    return { detail: `${r.wb.toLocaleString('en-US')} World Bank and ${r.imf} IMF series${r.errors.length ? ` (${r.errors.length} failed)` : ''}`, fetchedAt: loadedAt, counts: { wb: r.wb, imf: r.imf } };
+    // One catalog failed or only had an older copy: stale, so it is tried again soon.
+    return { detail: `${r.wb.toLocaleString('en-US')} World Bank and ${r.imf} IMF series${r.errors.length ? ` (${r.errors.length} failed: ${r.errors.map((e) => e.slice(0, 80)).join('; ')})` : ''}`, fetchedAt: r.fetchedAt, stale: r.stale, counts: { wb: r.wb, imf: r.imf } };
   },
 });
