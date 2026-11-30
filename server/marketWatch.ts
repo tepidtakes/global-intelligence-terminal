@@ -103,8 +103,9 @@ export function startMarketWatch() {
   // Nothing is published here: a move that crosses a threshold enters the change feed, and changed
   // quotes are announced by the cache, each when it happens. Delayed quotes move all trading day.
   registerJob({
-    id: 'market-watch', label: 'Price, currency, yield and policy-rate moves', group: 'markets', everyMs: 10 * 60_000, firstDelayMs: 60_000, sourceIds: ['yahoo-finance', 'bis-policy'],
-    rhythm: 'delayed quotes through each trading day; policy rates when banks decide',
+    id: 'market-watch', label: 'Price, currency and yield moves; latest policy rates for the calendar', group: 'markets', everyMs: 10 * 60_000, firstDelayMs: 60_000, sourceIds: ['yahoo-finance', 'bis-policy'],
+    // Each policy-rate move itself is recorded by the central-bank job (server/centralBanks.ts).
+    rhythm: 'delayed quotes through each trading day; the BIS’s latest policy rates, for the calendar’s decision results',
     run: async () => {
       const recorded = await checkMarkets();
       const t = tally;
