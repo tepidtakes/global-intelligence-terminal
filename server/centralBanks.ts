@@ -259,7 +259,7 @@ const isoAt = (ms: number) => new Date(ms).toISOString();
 /** The background job, as server/schedule.ts registers it: registerJob({ ...CBANK_JOB, run: cbankRefresh }). */
 export const CBANK_JOB = {
   id: 'cbank', label: 'Central banks (CBANK): BIS policy rates and moves, IMF and BIS inflation, Kalshi decision markets', group: 'markets' as const,
-  everyMs: 3 * HOUR, firstDelayMs: 45_000, priority: 2, sourceIds: ['bis-policy', 'imf-cpi', 'bis-cpi', 'kalshi-cb'],
+  everyMs: 3 * HOUR, firstDelayMs: 45_000, priority: 2 as const, sourceIds: ['bis-policy', 'imf-cpi', 'bis-cpi', 'kalshi-cb'],
   /** How often the sources publish (the scheduler's Sources table shows it). */ rhythm: 'BIS policy rates about weekly, days after the decisions; IMF and BIS inflation monthly; Kalshi prices all day',
   /** The BIS's newest day is normally one to two weeks old: it publishes once a week, days behind. */ expectNewestDays: 21,
 };
