@@ -482,7 +482,9 @@ export function afterRefresh(s: HazardState) {
     if (fresh) news.push(toChange(c, now)); else quiet.add(c.key);
   }
   kvSet('hazards:quiet', [...quiet].slice(-5000));
-  return emitNew('gdacs-alerts', news);
+  // No alert changed in the last three days is a real first state once the alert list was read
+  // (often so); with no alert read at all it is not one.
+  return emitNew('gdacs-alerts', news, undefined, { minBaseline: s.events.length ? 0 : 1 });
 }
 
 registerChangeKind('hazard', 'Disaster alerts', '🌋');
