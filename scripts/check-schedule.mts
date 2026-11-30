@@ -422,6 +422,14 @@ const ck = K.keysStatus().filter((k: any) => k.env === 'CHECK_SCHED_KEY');
 ok(ck.length === 1 && ck[0].required === true && ck[0].unlocks === 'One thing. Another thing.' && ck[0].label === 'Check key' && ck[0].signup === 'https://example.org/a', 'a key registered by two modules is one entry: needed if either needs it, with both things it unlocks', ck);
 ok(ck[0].set === true && !JSON.stringify(K.keysStatus()).includes('secret-value-123'), 'the list says the key is set and never shows its value');
 delete process.env.CHECK_SCHED_KEY;
+// News: feeds that are down for good must not keep the job from ever being fresh.
+const NR = await imp('server/newsroom.ts');
+const nowN = Date.parse('2026-11-30T12:00:00Z'); const daysAgo = (n: number) => new Date(nowN - n * D).toISOString();
+const fill = (n: number, h: { ok?: boolean; lastOk?: string }) => Array.from({ length: n }, () => ({ ...h }));
+const nf1 = NR.newsFreshness(60, [...fill(60, { ok: true, lastOk: daysAgo(0) }), ...fill(1, { ok: false, lastOk: daysAgo(2) }), ...fill(6, { ok: false })], nowN);
+ok(nf1.fresh && nf1.dead === 6 && nf1.alive === 61, 'news: 60 of 67 feeds read, with 6 that never answered, is fresh (judged on the 61 that answered this week)', nf1);
+const nf2 = NR.newsFreshness(54, [...fill(54, { ok: true, lastOk: daysAgo(0) }), ...fill(7, { ok: false, lastOk: daysAgo(1) }), ...fill(6, { ok: false, lastOk: daysAgo(30) })], nowN);
+ok(!nf2.fresh && nf2.alive === 61, 'news: 7 of the 61 live feeds failing at once is not fresh, so it is tried again soon', nf2);
 // The status line reads the same states.
 const SL = await imp('src/components/StatusLine.tsx');
 const hw1 = SL.healthWords([], [{ label: 'Check A', state: 'ok' }, { label: 'Check B', state: 'ok', notRefreshed: true }]);
