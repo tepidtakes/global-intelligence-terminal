@@ -687,7 +687,7 @@ function landed() {
 export function startHazards() {
   if (started) return; started = true;
   registerJob({
-    id: 'hazards', label: 'Disaster alerts (GDACS, Copernicus mapping)', group: 'world', everyMs: REFRESH_MS, firstDelayMs: 8000, priority: 1, sourceIds: ['gdacs', 'cems-rapid-mapping', 'usgs-earthquakes'],
+    id: 'hazards', label: 'Disaster alerts (GDACS, Copernicus mapping)', group: 'world', everyMs: REFRESH_MS, firstDelayMs: 8000, priority: 1, sourceIds: ['gdacs', 'cems-rapid-mapping'],
     rhythm: 'GDACS updates alerts as events develop, many times a day',
     run: async (ctx) => {
       if (ctx.reason === 'soon' && building) await building.then(() => undefined, () => undefined);
