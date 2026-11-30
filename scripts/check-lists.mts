@@ -287,6 +287,11 @@ forget('tariffs:federal-register:v2');
 const fr6 = await T._test.refreshActions({ maxAgeSec: 0, now: NOW, lastSuccessAt: NOW - 5 * 86400_000, gapMs: 4 * 86400_000 });
 const vessels = CH.getChange('tariff:2026-30006'); const backlog = CH.recentChanges({ kinds: ['tariff'] }).filter((c: any) => c.key.startsWith('tariff:backlog:'));
 ok(fr6 === 2 && vessels && /Found after the terminal was not running/.test(vessels.detail) && vessels.importance === 6 && backlog.length === 1 && /1 more US tariff action in the Federal Register not seen before/.test(backlog[0].title), 'after five days off: the week’s new document once with the late note (one point less); a 45-day-old one only in a summary', { fr6, vessels: vessels?.detail, backlog: backlog.map((c: any) => c.title) });
+// Later the same day another old document appears: its own summary, not lost under the first one's key.
+frDocs = [frDoc('2026-30008', dayAt(-60), 'Tariff-Rate Quota for Refined Sugar'), ...frDocs]; forget('tariffs:federal-register:v2');
+await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
+const backlog2 = CH.recentChanges({ kinds: ['tariff'] }).filter((c: any) => c.key.startsWith('tariff:backlog:'));
+ok(backlog2.length === 2 && backlog2.some((c: any) => /Refined Sugar/.test(c.detail)), 'a second summary of the same size on the same day is recorded too (each is keyed by its documents)', backlog2.map((c: any) => c.key));
 // A failed hourly read keeps the list and is not fresh (retried within minutes).
 const keepFetch = globalThis.fetch;
 globalThis.fetch = (async (input: unknown) => { const u = new URL(String(input)); if (/documents\.json|current\.json/.test(u.pathname)) throw new Error('offline check: the Federal Register did not answer'); return keepFetch(input as any); }) as typeof fetch;

@@ -285,7 +285,9 @@ async function refreshActions(ctx?: Partial<Pick<JobContext, 'maxAgeSec' | 'last
   }
   if (rest.length) {
     const dates = rest.map((a) => a.date).sort();
-    const c: Change = { key: `tariff:backlog:${today}:${rest.length}`, kind: 'tariff', entityIds: ['country:USA', ...new Set(rest.flatMap((a) => a.places))].slice(0, 30), sourceId: 'federal-register', quality: 'official', importance: 5,
+    // Keyed by its documents too: a second summary of the same size on the same day is not lost under the first's key.
+    const ids = rest.map((a) => a.id).sort();
+    const c: Change = { key: `tariff:backlog:${today}:${rest.length}:${ids[0]}${ids.length > 1 ? `..${ids.at(-1)}` : ''}`, kind: 'tariff', entityIds: ['country:USA', ...new Set(rest.flatMap((a) => a.places))].slice(0, 30), sourceId: 'federal-register', quality: 'official', importance: 5,
       url: 'https://www.federalregister.gov/', at: `${dates.at(-1)}T12:00:00Z`,
       title: `${rest.length} more US tariff action${rest.length === 1 ? '' : 's'} in the Federal Register not seen before, published ${fmtDay(dates[0])}${dates.length > 1 && dates[0] !== dates.at(-1) ? ` to ${fmtDay(dates.at(-1)!)}` : ''}`,
       detail: `Listed on the United States profile and on each country they name, not announced one by one: ${rest.slice(0, 4).map((a) => a.title.slice(0, 90)).join('; ')}${rest.length > 4 ? '…' : ''}.` };
