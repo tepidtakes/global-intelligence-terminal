@@ -346,7 +346,9 @@ function finish(j: Job, t0: number, r: JobResult | undefined, err: unknown) {
     if (next >= regularAt) { j.dueAt = Math.max(regularAt, end + MIN); j.dueReason = 'regular'; } else { j.dueAt = Math.max(next, end + MIN); j.dueReason = 'retry'; }
   }
   st.nextDueAt = j.dueAt; st.nextKind = j.dueReason;
-  if (err === undefined) evaluateFrozen(j, t0);
+  // Frozen means the source answered but its newest data is old: judged on fresh runs only (an older
+  // copy's dates say nothing about whether the source still updates; a run that keeps failing is overdue).
+  if (fresh) evaluateFrozen(j, t0);
   if (fresh && st.overdueSince !== undefined) {
     queueSource({ state: 'overdue-ended', id: j.spec.id, label: j.spec.label, at: end, since: st.overdueSince, sourceIds: j.spec.sourceIds,
       title: `Data source back: ${j.spec.label} refreshed again`, detail: `Marked as stopped at ${fmtWhen(st.overdueSince)}; read afresh at ${fmtWhen(t0)}. Importance 3: a recovery.` });
@@ -459,8 +461,10 @@ function statusOf(j: Job): JobStatus {
   const st = j.st, s = j.spec;
   const nextAt = started || j.soonAt !== undefined ? dueTime(j) : st.nextDueAt;
   const nextKind = j.soonAt !== undefined && j.soonAt <= (j.dueAt ?? Infinity) ? 'soon' : started ? j.dueReason : st.nextKind;
+  // "Did not refresh" (an ok run on a copy older than the interval) is a note beside the state, not a
+  // state: such a run is not tried again soon, so it must not read as "stale copy" or "retrying".
   const state: JobStatus['state'] = j.running ? 'running' : st.overdueSince !== undefined ? 'overdue' : st.frozenSince !== undefined ? 'frozen' : !st.lastRunAt || !st.lastOutcome ? 'waiting'
-    : st.lastOutcome === 'failed' ? (st.lastOkAt ? 'retrying' : 'failed') : st.lastOutcome === 'stale' || st.notRefreshed ? 'stale copy' : 'ok';
+    : st.lastOutcome === 'failed' ? (st.lastOkAt ? 'retrying' : 'failed') : st.lastOutcome === 'stale' ? 'stale copy' : 'ok';
   return {
     id: s.id, label: s.label, group: s.group, everyMs: s.everyMs, rhythm: s.rhythm, sourceIds: s.sourceIds, priority: s.priority ?? 2, light: !!s.light,
     expectNewestDays: s.expectNewestDays, overdueMs: overdueMsOf(s), state, running: !!j.running, runningSince: iso(j.runStartedAt),

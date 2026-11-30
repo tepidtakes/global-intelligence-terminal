@@ -236,6 +236,16 @@ SC.startScheduler();
 for (let t = T5; t <= T5 + 70 * M; t += 5 * M) await tick(t);
 const flood = sourceChanges().filter((c: any) => /Flood/.test(c.title));
 ok(flood.length === 1 && /^5 data sources froze within the same hour: Flood 0/.test(flood[0].title) && flood[0].key.startsWith('source:frozen:summary:'), 'five sources freezing within one hour: one summary change, not five', flood.map((c: any) => c.title));
+// Only an older copy, with old dates: the source did not answer, so that says nothing about it updating.
+SC._test.reset(); SC._test.pin(T5 + 2 * H);
+job('frz-old', { everyMs: H, firstDelayMs: 0, expectNewestDays: 7, label: 'Check source frz-old', behave: () => ({ fresh: false, newest: '2026-11-20', detail: 'older copy' }) });
+SC.startScheduler(); await tick(T5 + 2 * H);
+ok(status('frz-old').state === 'stale copy' && !status('frz-old').frozenSince, 'a run on an older copy with old dates is a stale copy, not "frozen" (frozen means the source answered)', status('frz-old'));
+// A run that worked on a copy older than its interval: "ok", marked as not refreshed, and not retried early.
+job('old-copy', { everyMs: H, firstDelayMs: 0, label: 'Check source old-copy', behave: (ctx) => ({ fresh: true, fetchedAt: new Date(ctx.now - 3 * H).toISOString() }) });
+await tick(T5 + 2 * H + 5000);
+const oc = status('old-copy');
+ok(oc.state === 'ok' && oc.notRefreshed && oc.nextKind === 'regular' && Date.parse(oc.nextAt!) - Date.parse(oc.lastRunAt!) === H, 'an ok run on a copy older than its interval stays "ok", is marked "did not refresh", and is not retried early', oc);
 
 // ───────────────────────── 8. Never twice at once ─────────────────────────
 console.log('A run longer than its interval');
@@ -400,6 +410,18 @@ ok(!offenders.length, 'no setInterval or setTimeout in server/ outside schedule.
 const idx = fs.readFileSync('server/index.ts', 'utf8');
 ok(/process\.on\('unhandledRejection'/.test(idx) && /process\.on\('uncaughtException'[^\n]*process\.exit\(1\)/.test(idx) && idx.indexOf('startScheduler();') > idx.indexOf('startConnectors();'), 'the server logs stray rejections, exits on an uncaught exception (the service restarts it), and starts the scheduler after every module registered');
 ok(/api\.post\('\/jobs\/:id\/run'[\s\S]{0,200}if \(!req\.userId\) return res\.status\(401\)/.test(idx), '"Run now" asks for a signed-in user, as the connector route does');
+
+// ───────────────────────── Keys ─────────────────────────
+console.log('Keys: one entry per variable, never its value');
+const K = await imp('server/keys.ts');
+process.env.CHECK_SCHED_KEY = 'secret-value-123';
+K.registerKey({ env: 'CHECK_SCHED_KEY', label: 'Check key', required: false, unlocks: 'One thing.', signup: 'https://example.org/a' });
+K.registerKey({ env: 'CHECK_SCHED_KEY', label: 'Another label', required: true, unlocks: 'Another thing.', signup: 'https://example.org/b' });
+K.registerKey({ env: 'CHECK_SCHED_KEY', label: 'Another label', required: false, unlocks: 'One thing.', signup: 'https://example.org/b' });
+const ck = K.keysStatus().filter((k: any) => k.env === 'CHECK_SCHED_KEY');
+ok(ck.length === 1 && ck[0].required === true && ck[0].unlocks === 'One thing. Another thing.' && ck[0].label === 'Check key' && ck[0].signup === 'https://example.org/a', 'a key registered by two modules is one entry: needed if either needs it, with both things it unlocks', ck);
+ok(ck[0].set === true && !JSON.stringify(K.keysStatus()).includes('secret-value-123'), 'the list says the key is set and never shows its value');
+delete process.env.CHECK_SCHED_KEY;
 
 // ───────────────────────── 14. The background service ─────────────────────────
 console.log('The background service');

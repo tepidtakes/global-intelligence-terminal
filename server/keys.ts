@@ -17,7 +17,15 @@ export interface KeySpec {
   kind?: 'key' | 'terms';
 }
 const keys = new Map<string, KeySpec>();
-export function registerKey(k: KeySpec) { keys.set(k.env, k); }
+/** Each module registers the keys it reads. Registering a variable again (a second module that reads
+ *  it) keeps one entry: the first label and sign-up page, required if either needs it, and both
+ *  sentences of what it unlocks. */
+export function registerKey(k: KeySpec) {
+  const had = keys.get(k.env);
+  if (!had) { keys.set(k.env, { ...k }); return; }
+  const unlocks = had.unlocks.includes(k.unlocks.trim()) ? had.unlocks : `${had.unlocks} ${k.unlocks.trim()}`;
+  keys.set(k.env, { ...had, required: had.required || k.required, unlocks });
+}
 export const keySet = (env: string) => !!String(process.env[env] ?? '').trim();
 /** The sentence a feature shows where data that needs a key would be. */
 export function needsKey(env: string) {
