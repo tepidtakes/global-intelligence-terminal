@@ -33,6 +33,7 @@ const A = await imp('server/augment.ts'); A.startLiveData();
 (await imp('server/hazards.ts')).startHazards();
 (await imp('server/travelAdvice.ts')).startTravelAdvice();
 (await imp('server/unrest.ts')).startUnrest();
+(await imp('server/centralBanks.ts')).startCentralBanks();
 (await imp('server/shipping.ts')).registerShippingRoutes({ get: () => undefined } as any);
 await imp('server/alerts.ts'); await imp('server/consistency.ts');
 await imp('server/web/wikidata.ts'); await imp('server/web/links.ts'); await imp('server/web/weights.ts'); await imp('server/web/catalog.ts'); await imp('server/web/events.ts'); await imp('server/agreement.ts');

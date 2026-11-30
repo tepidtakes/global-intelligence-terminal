@@ -7,8 +7,10 @@
 // looking (a pinned, movable clock and stubbed answers): a run with no page request records a new
 // move by the day it took effect; nothing is announced twice; after weeks off the first run catches
 // up once, within its cap and marked late; a correction of published days becomes one change; an
-// empty or failing source keeps its last good copy, labelled stale, and is retried within minutes; a
-// window that moves with the calendar keeps the old copy until the new one downloads.
+// empty or failing source keeps its last good copy, labelled stale; a window that moves with the
+// calendar keeps the old copy until the new one downloads; and on the scheduler's pinned clock
+// (server/schedule.ts), the job runs with nobody calling anything, is tried again after 5 and 15
+// minutes while a source fails, and runs once to catch up after the computer slept.
 // Run: npm run check:cbank
 //
 // Fixtures in scripts/fixtures/cbank/ are trimmed from real answers retrieved on 29 November 2026:
@@ -330,7 +332,11 @@ for (const s of SERIES) Cache._test.forget(`kalshi-cb:${s}`);
 pinned += 3600_000; // past the markets’ 15 minutes
 let release!: () => void; hold = new Promise<void>((r) => { release = r; });
 CB.MARKET_WAIT.ms = 200;
+// In the server the open request keeps the process running while the page waits; here a timer does
+// (the wait is the scheduler's raceTimeout, whose timer does not hold a process open by itself).
+const alive = setInterval(() => undefined, 50);
 const slow = await CB.monitor();
+clearInterval(alive);
 ok(slow.markets.loading === true && slow.banks.every((b: any) => !b.market), 'a slow exchange does not hold the page: the bets say they are still loading', slow.markets);
 release(); hold = null;
 await new Promise((r) => setTimeout(r, 300));
@@ -487,9 +493,6 @@ ok(jf.changed === false && (Live.flush()?.sources || []).includes('cbank'), 'a f
 const mf = await CB.monitor({ markets: false });
 ok(mf.sources.daily.stale === true && mf.sources.daily.fetchedAt === goodAt && /too few/.test(mf.sources.daily.failure) && mf.banks.length === 14, 'the last good copy stays in use, labelled stale with its retrieval time and why (the page reads it too)', mf.sources.daily);
 ok(job().failures === 1 && job().fresh === false && job().lastSuccessAt === okBefore && /BIS daily policy rates/.test(job().error), 'the job’s state counts the failure and keeps its last success', job());
-const H = 3600_000;
-ok(P.nextRoundMs(false, 1, 3 * H) === 5 * 60_000 && P.nextRoundMs(false, 2, 3 * H) === 15 * 60_000 && P.nextRoundMs(false, 3, 3 * H) === 45 * 60_000 && P.nextRoundMs(false, 7, 3 * H) === 45 * 60_000 && P.nextRoundMs(false, 7, 48 * H) === 6 * H, 'it tries again after 5, 15 and 45 minutes, then every quarter of its interval (at most 6 hours)');
-ok(P.nextRoundMs(true, 0, 3 * H) === 3 * H && P.nextRoundMs(true, 0, 3 * H, 20 * 60_000) === 20 * 60_000 && P.nextRoundMs(true, 0, 3 * H, 10 * H) === 3 * H, 'after a fresh run, at its interval, or sooner when it asks (a market settling)');
 served.set(URL_DAILY, () => bisNow);
 served.set(URL_K('KXFEDDECISION'), () => '{"events":[],"cursor":""}');
 served.set(URL_K('KXCBDECISIONENGLAND'), () => '{"events":[],"cursor":""}');
@@ -588,24 +591,44 @@ const fedAskedJob = asked.get(URL_K('KXFEDDECISION')) || 0;
 const mar = (await CB.monitor()).banks.find((b: any) => b.area === 'US');
 ok(js2.fresh && fedAskedJob === fedAsked + 1 && (asked.get(URL_K('KXFEDDECISION')) || 0) === fedAskedJob && mar.market?.shown && mar.market.market.event === 'KXFEDDECISION-27MAR' && mar.next?.id === 'cb:USA:2027-03-17' && mar.market.meetingMatch?.hours === 0, 'the run it asked for reads Kalshi again by itself: the March market takes the January one’s place, on the calendar’s next meeting (the page then reads the copy, asking nothing)', [mar.market?.market?.event, mar.next?.id, fedAskedJob - fedAsked]);
 
-// ───────────────────────── It starts by itself ─────────────────────────
-console.log('The job starts by itself');
+// ───────────────────────── It runs by itself, on the scheduler ─────────────────────────
+console.log('The job runs by itself, on the scheduler');
+const H = 3600_000;
 const src = fs.readFileSync('server/centralBanks.ts', 'utf8');
-ok(src.includes('// converted to registerJob when server/schedule.ts lands') && !/setInterval\(/.test(src) && (src.match(/setTimeout\(/g) || []).length === 2, 'one start function on one timer (marked for the scheduler); the only other timer is the page’s wait for a slow exchange', (src.match(/setTimeout\(/g) || []).length);
-// The real timer, with nobody calling anything: the first run is due 45 s after start, lowered here to
-// a second so that it fires within the check. The exchange fails, so the timer must book the retry.
-CB.CBANK_JOB.firstDelayMs = 1200;
+ok(!/\bset(Interval|Timeout)\s*\(/.test(src) && /registerJob\(\{\s*\.\.\.CBANK_JOB,/.test(src) && /raceTimeout\(p, MARKET_WAIT\.ms/.test(src), 'no timer of its own: the job is registered with the scheduler, and the page’s wait for a slow exchange is the scheduler’s raceTimeout');
+ok(/^registerOnView\(CBANK_ON_VIEW\);/m.test(fs.readFileSync('server/index.ts', 'utf8')), 'the server declares Kalshi’s prices as read on view too (an open page re-reads them), so the Data page lists them');
+const SC = await imp('server/schedule.ts');
+SC._test.reset();
+// The exchange fails for the Bank of Japan's series: the scheduler has to book the retries.
 served.set(URL_K('KXCBDECISIONJAPAN'), () => ({ status: 500, body: '{"error":{"code":"internal_error"}}' }));
 after(30); Cache.retryFailedNow();
-const ranBefore = CB.cbankStatus().lastRunAt; const t0 = Date.now();
-CB.startCentralBanks();
-const js = CB.cbankStatus();
-ok(Math.abs(Date.parse(js.nextAt) - (t0 + 1200)) < 1000 && CB._test.refreshView().nextAt === js.nextAt, 'started, it plans its first run (45 seconds on; a second here), and the page says when', js.nextAt);
-for (let i = 0; i < 300 && CB.cbankStatus().lastRunAt === ranBefore; i++) await new Promise((r) => setTimeout(r, 100));
-await new Promise((r) => setTimeout(r, 100));
-const jt = CB.cbankStatus();
-ok(jt.lastRunAt !== ranBefore && Date.parse(jt.lastRunAt) >= t0, 'the timer runs the job by itself when it is due', [ranBefore, jt.lastRunAt]);
-ok(jt.fresh === false && /KXCBDECISIONJAPAN/.test(jt.error || '') && Math.abs(Date.parse(jt.nextAt) - Date.parse(jt.lastRunAt) - 5 * 60_000) < 60_000 && CB._test.refreshView().nextAt === jt.nextAt, 'a run with a source failing books its next try 5 minutes on, and the page says when', [jt.lastRunAt, jt.nextAt, jt.error]);
+const ranBefore = CB.cbankStatus().lastRunAt;
+const tStart = Date.now(); SC._test.pin(tStart); // the scheduler's clock, moved with this file's clock below
+CB.startCentralBanks(); SC._test.only(['cbank']); SC.startScheduler();
+// Move both clocks and tick; a round with every answer at hand can end before the tick returns, so
+// what ran is read from the job's count of runs.
+const step = async (ms: number, monoMs?: number) => { pinned += ms; await SC._test.tick(Date.now(), monoMs === undefined ? undefined : SC._test.mono() + monoMs); await SC._test.idle(); return SC.jobStatus('cbank'); };
+const st0 = SC.jobStatus('cbank');
+ok(st0 && st0.label === CB.CBANK_JOB.label && st0.group === 'markets' && st0.everyMs === 3 * H && st0.sourceIds.join() === 'bis-policy,imf-cpi,bis-cpi,kalshi-cb' && st0.expectNewestDays === 21 && st0.rhythm === CB.CBANK_JOB.rhythm, 'started, it is a job of the scheduler: every 3 hours, its sources and their rhythm, newest data expected within 21 days', st0);
+ok(st0?.nextAt === new Date(tStart + 45_000).toISOString() && st0.nextKind === 'start' && CB._test.refreshView().nextAt === st0.nextAt, 'its first run is planned 45 seconds on, and the page’s next check is the scheduler’s', [st0?.nextAt, CB._test.refreshView().nextAt]);
+ok((await step(30_000)).runs === 0 && CB.cbankStatus().lastRunAt === ranBefore, 'nothing runs before it is due');
+const s1 = await step(15_000); const k1 = CB.cbankStatus();
+ok(s1.runs === 1 && s1.lastReason === 'start' && k1.lastRunAt !== ranBefore && Math.abs(Date.parse(k1.lastRunAt) - Date.parse(s1.lastRunAt)) < 5000, 'with nobody calling anything, the scheduler runs it when it is due', [s1.runs, s1.lastReason]);
+ok(s1.lastOutcome === 'stale' && s1.state === 'stale copy' && /Kalshi KXCBDECISIONJAPAN/.test(s1.detail || '') && k1.fresh === false && /KXCBDECISIONJAPAN/.test(k1.error || '') && !!s1.newest && !!s1.fetchedAt, 'a round with a source failing is not fresh: the Data page shows why, with the newest data and the oldest copy used', [s1.lastOutcome, s1.state, s1.newest, s1.fetchedAt]);
+ok(s1.nextKind === 'retry' && Date.parse(s1.nextAt) - Date.parse(s1.lastRunAt) === 5 * 60_000 && CB._test.refreshView().nextAt === s1.nextAt, 'the scheduler tries it again 5 minutes on, and the page says when', [s1.nextKind, s1.nextAt]);
+const s2 = await step(5 * 60_000);
+ok(s2.runs === 2 && s2.lastReason === 'retry' && s2.nextKind === 'retry' && Date.parse(s2.nextAt) - Date.parse(s2.lastRunAt) === 15 * 60_000, 'still failing then: again after 15 minutes (then 45, then every 45 minutes until a round reads every source)', [s2.lastReason, s2.nextKind, s2.nextAt]);
+served.set(URL_K('KXCBDECISIONJAPAN'), () => fx('kalshi-KXCBDECISIONJAPAN.json'));
+const s3 = await step(15 * 60_000);
+ok(s3.runs === 3 && s3.lastOutcome === 'fresh' && s3.lastFreshAt === s3.lastRunAt && CB.cbankStatus().fresh === true && CB.cbankStatus().failures === 0, 'once every source answers the round is fresh, on the Data page and on the page', [s3.runs, s3.lastOutcome, CB.cbankStatus().fresh]);
+ok(s3.state === 'frozen' && s3.frozenSince === s3.lastRunAt && s3.newest === fixtureNewest, 'on this clock (January 2027) the fixtures’ newest day (November 2026) is over 21 days old: the Data page flags the source as frozen', [s3.state, s3.newest]);
+ok(s3.nextKind === 'regular' && Date.parse(s3.nextAt) - Date.parse(s3.lastRunAt) === 3 * H && CB._test.refreshView().nextAt === s3.nextAt, 'and the next round is 3 hours on (no market settles before then)', [s3.nextKind, s3.nextAt]);
+// The computer sleeps for 30 hours: the round that fell due meanwhile runs once on waking, as a catch-up.
+const runsAwake = s3.runs;
+const s4 = await step(30 * H, 60_000); const g4 = SC.gaps()[0];
+ok(s4.runs === runsAwake + 1 && s4.lastReason === 'catch-up' && g4?.kind === 'asleep' && g4.due.join() === 'cbank' && !!g4.caughtUpAt, 'after 30 hours asleep the scheduler records the gap and runs the round that fell due, as a catch-up', [s4.runs, s4.lastReason, g4]);
+ok((await step(60_000)).runs === runsAwake + 1, 'once');
+SC._test.reset();
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll central-bank checks passed');
 process.exit(failures ? 1 : 0);
