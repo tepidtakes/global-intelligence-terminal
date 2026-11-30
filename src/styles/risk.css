@@ -1,0 +1,115 @@
+/* Risk inputs (page /risk, profile section "risk"). Rises and falls carry ▲ / ▼ and a sign as well
+   as --up / --down; the travel steps carry their words beside the swatch (the same colours as the
+   "Travel advice" map layer); flags carry ⚑ and the word "flagged". Colour is never alone. */
+:root {
+  --rk-step4: #7f1710; --rk-step3: #d9542e; --rk-step2: #f0b54a; --rk-step1: #cfe8d6;
+  --rk-flag: #9a3412;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    --rk-step4: #ff7a63; --rk-step3: #d0603a; --rk-step2: #8c6a1f; --rk-step1: #2f5a44;
+    --rk-flag: #fdba74;
+  }
+}
+:root[data-theme="dark"] {
+  --rk-step4: #ff7a63; --rk-step3: #d0603a; --rk-step2: #8c6a1f; --rk-step1: #2f5a44;
+  --rk-flag: #fdba74;
+}
+
+.rkIntro { max-width: 78ch; margin: 0 0 10px; line-height: 1.5; }
+.rkPage .rkIntro { max-width: 920px; margin-top: 2px; }
+.rkNote { margin-top: 6px; max-width: 90ch; line-height: 1.45; }
+.rkWarn { color: var(--warn); }
+.rkMissing { color: var(--muted); font-size: 12px; }
+.rkEst { font-weight: 600; }
+.rkUp { color: var(--up, var(--good)); }
+.rkDown { color: var(--down, var(--bad)); }
+.rkFlat { color: var(--text-2); }
+.rkSub { display: block; margin-top: 1px; }
+.rkH { font-size: 13px; margin: 4px 0 6px; }
+.rkH .tiny { font-weight: 400; margin-left: 4px; }
+
+/* The governance table on a profile */
+table.data.rkGov td { vertical-align: baseline; }
+table.data.rkGov td:first-child { min-width: 9em; }
+
+/* The other inputs on a profile: label, value, and where it comes from */
+.rkInputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; margin-top: 14px; }
+.rkInput { min-width: 0; border-top: 1px solid var(--border); padding-top: 8px; }
+.rkLabel { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; font-size: 13px; }
+.rkLinks { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12px; }
+.rkGo { white-space: nowrap; }
+.rkValue { margin-top: 3px; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.rkMeta { margin-top: 3px; line-height: 1.4; overflow-wrap: anywhere; }
+.rkList { margin: 2px 0 0; padding-left: 18px; }
+.rkList li { margin: 1px 0; }
+@media (max-width: 900px) { .rkInputs { grid-template-columns: minmax(0, 1fr); } }
+
+/* Travel steps: a swatch with the step's words */
+.rkStep { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+.rkStep .sw { width: 10px; height: 10px; border-radius: 2px; flex: none; border: 1px solid var(--border-strong); }
+.rkStep.s4 .sw { background: var(--rk-step4); } .rkStep.s3 .sw { background: var(--rk-step3); }
+.rkStep.s2 .sw { background: var(--rk-step2); } .rkStep.s1 .sw { background: var(--rk-step1); }
+
+/* The flags toggle, the count and its rules */
+.rkToggle { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; white-space: nowrap; cursor: pointer; }
+.rkToggle input { margin: 0; }
+.rkFlags { border: 1px solid var(--border-strong); border-left: 3px solid var(--rk-flag); border-radius: 6px; padding: 8px 10px; margin: 0 0 12px; background: var(--surface-2); }
+.rkRules { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+.rkRules li { display: grid; grid-template-columns: 1.4em minmax(0, 1fr); gap: 4px; font-size: 12.5px; line-height: 1.4; }
+.rkRules li.on { color: var(--text); }
+.rkRules li.on .rkMark { color: var(--rk-flag); font-weight: 700; }
+.rkRules li.off, .rkRules li.never, .rkRules li.missing { color: var(--text-2); }
+.rkMark { text-align: center; }
+.rkRulesBox { margin: 4px 0 8px; }
+.rkRulesBox summary { cursor: pointer; color: var(--accent); width: fit-content; }
+
+/* The world table */
+.rkBanner { border-left: 3px solid var(--warn); padding: 4px 10px; margin: 0 0 10px; font-size: 12.5px; color: var(--text-2); background: var(--surface-2); border-radius: 0 6px 6px 0; }
+.rkTools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 8px; }
+.rkTools input[type="search"] { min-width: 0; flex: 0 1 220px; }
+.rkTools select { margin-left: 4px; max-width: 16em; }
+table.data.rkTable th { vertical-align: bottom; white-space: normal; min-width: 6.5em; }
+table.data.rkTable th:first-child { min-width: 9em; }
+.rkThLabel { white-space: nowrap; }
+.rkThSrc { font-size: 10.5px; font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--muted); margin-top: 2px; line-height: 1.25; }
+.rkThMap { font-size: 11px; font-weight: 500; text-transform: none; letter-spacing: 0; }
+table.data.rkTable td { line-height: 1.35; }
+.rkCell { display: inline-block; }
+.rkCountry a { color: var(--text); }
+.rkTable .thBtn { border: 0; background: none; padding: 0 2px; margin-left: 4px; font: inherit; color: var(--muted); cursor: pointer; line-height: 1; }
+.rkTable .thBtn:hover, .rkTable .thBtn:focus-visible { color: var(--text); }
+.rkTable .thBtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.rkTable th[aria-sort="ascending"] .thBtn, .rkTable th[aria-sort="descending"] .thBtn { color: var(--text); }
+table.data.rkSources td:first-child { min-width: 11em; }
+
+/* Phones: each country (and each source) becomes a card of labelled lines; sorting is by the select. */
+@media (max-width: 760px) {
+  .card .bd > table.data.rkTable, .card .bd > table.data.rkSources { display: table; width: 100%; overflow: visible; }
+  table.data.rkTable, table.data.rkTable tbody, table.data.rkTable tr, table.data.rkTable td,
+  table.data.rkSources, table.data.rkSources tbody, table.data.rkSources tr, table.data.rkSources td { display: block; width: 100%; }
+  table.data.rkTable thead, table.data.rkSources thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  table.data.rkTable tr, table.data.rkSources tr { border-bottom: 1px solid var(--border-strong); padding: 6px 0; }
+  table.data.rkTable td, table.data.rkSources td { border: 0; padding: 2px 2px; }
+  table.data.rkTable td[data-label]:not(.rkCountry)::before, table.data.rkSources td[data-label]::before { content: attr(data-label); display: block; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+  table.data.rkTable tr:hover td, table.data.rkSources tr:hover td { background: transparent; }
+  .rkSub { display: inline; margin-left: 6px; }
+  /* The governance table: one block per dimension, its name on a line of its own, then the estimate
+     with its margin and the change, each under a small label (the headings are hidden) */
+  .card .bd > table.data.rkGov { display: block; width: 100%; overflow: visible; }
+  table.data.rkGov tbody { display: block; width: 100%; }
+  table.data.rkGov thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  table.data.rkGov tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto; gap: 2px 12px; align-items: start; padding: 7px 0; border-bottom: 1px solid var(--border); }
+  table.data.rkGov td { display: block; border: 0; padding: 0; text-align: left; min-width: 0; overflow-wrap: anywhere; }
+  table.data.rkGov td:first-child { grid-column: 1 / -1; min-width: 0; font-weight: 600; }
+  table.data.rkGov td[data-label]::before { content: attr(data-label); display: block; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); }
+  table.data.rkGov tr:hover td { background: transparent; }
+  .rkTools input[type="search"] { flex: 1 1 100%; }
+}
+
+/* How the inputs keep current: one line, the rhythm in full behind it */
+.rkKept { margin: 0 0 10px; max-width: 920px; }
+.rkKept > summary { cursor: pointer; line-height: 1.5; }
+.rkKept > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.rkKeptBody { margin: 4px 0 0 16px; line-height: 1.5; max-width: 90ch; }
+.rkKeptBody p { margin: 4px 0; }

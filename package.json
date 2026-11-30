@@ -31,6 +31,7 @@
     "check:travel": "tsx scripts/check-travel.mts",
     "check:unrest": "tsx scripts/check-unrest.mts",
     "check:leaders": "tsx scripts/check-leaders.mts",
+    "check:risk": "tsx scripts/check-risk.mts",
     "check:alerts": "tsx scripts/check-alerts.mts",
     "check:lists": "tsx scripts/check-lists.mts",
     "check:economy": "tsx scripts/check-economy.mts",

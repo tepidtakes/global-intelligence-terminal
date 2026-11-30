@@ -29,6 +29,7 @@ const POLICIES: Record<string, Partial<HostPolicy>> = {
   'www.gdacs.org': { concurrency: 2, minGapMs: 500 }, 'mapping.emergency.copernicus.eu': { concurrency: 2, minGapMs: 250 },
   'www.gov.uk': { concurrency: 2, minGapMs: 250 },
   'api.imf.org': { concurrency: 2 }, 'jonathanmpowell.com': { concurrency: 1, minGapMs: 1000 },
+  'ourworldindata.org': { concurrency: 2 }, 'api.ourworldindata.org': { concurrency: 2 },
   'api.elections.kalshi.com': { concurrency: 1, minGapMs: 1000 },
 };
 

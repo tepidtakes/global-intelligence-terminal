@@ -27,6 +27,7 @@ import { HazardsSection } from './profile/HazardsSection';
 import { TravelSection } from './profile/TravelSection';
 import { UnrestSection } from './profile/UnrestSection';
 import { fmtPrecise } from './profile/PreviousHolders';
+import { RiskSection } from './profile/RiskSection';
 import { CentralBankSection } from './profile/CentralBankSection';
 
 // Organisations that run sanctions lists (their profiles list the regimes they impose), and
@@ -81,6 +82,7 @@ export function ProfilePage() {
   const sections: [string, string][] = [['overview', 'Overview']];
   if (t === 'country' || t === 'state' || t === 'city') sections.push(['government', 'Government']);
   if (t === 'country' || t === 'state') sections.push(['conflicts', 'Conflicts']);
+  if (t === 'country' && e.iso3) sections.push(['risk', 'Risk inputs']);
   if (t === 'country' && e.iso3) sections.push(['hazards', 'Disasters'], ['travel', 'Travel advice'], ['unrest', 'Unrest & coups']);
   if (t === 'country') sections.push(['macro', 'Macro'], ['outlook', 'Outlook'], ['yields', 'Rates'], ['currency', 'Currency'], ['budget', 'Budget'], ['reserves', 'Reserves'], ['trade', 'Trade'], ...(e.iso3 ? [['ports', 'Ports'] as [string, string]] : []), ['sanctions', 'Sanctions & tariffs']);
   if (t === 'company' || (t === 'commodity' && e.attrs?.quoteSymbol)) sections.push(['market', 'Market data']);
@@ -136,6 +138,7 @@ export function ProfilePage() {
         {(t === 'country' || t === 'state' || t === 'city') && <GovernmentSection e={e} rels={rels} events={data.events} partyOf={data.partyOf} mayors={data.mayors} />}
         {isElection && <ElectionSection id={e.id} />}
         {(t === 'country' || t === 'state') && <ConflictsSection id={e.id} name={e.name} />}
+        {t === 'country' && e.iso3 && <RiskSection iso3={e.iso3} name={e.name} />}
         {t === 'country' && e.iso3 && <HazardsSection iso3={e.iso3} name={e.name} />}
         {t === 'country' && e.iso3 && <TravelSection id={e.id} name={e.name} />}
         {t === 'country' && e.iso3 && <UnrestSection iso3={e.iso3} name={e.name} />}

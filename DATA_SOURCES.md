@@ -43,6 +43,8 @@ Missing values are shown as "—" or "no data", never as 0.
 | Reported unrest by country and month (`COUP`, map layer, country profiles) | IMF Reported Social Unrest Index through the IMF's SDMX API (dataflow `IMF.WHD:RSUI`, no key): each country's index and the months the IMF codes as major unrest, about 130 countries. It counts press reports, not events, and runs about three months behind ([details below](#unrest-and-coups)). | 24 h | IMF terms for statistical data: free reuse with attribution, figures unaltered; commercial reuse by request to the IMF |
 | Coup attempts since 1950, successful and failed (`COUP`, map layer, profiles, alerts) | Powell & Thyne, *Global Instances of Coups*: the newest CSV linked from the authors' dataset page (the file name changes with each version, so the page is read first) | 7 days | Free download, no licence stated; cite Powell & Thyne (2011) |
 | Leaders and tenure: who held each country's top offices when, acting holders, how terms ended, leaders leaving office ([details below](#leaders-and-tenure)) | Wikidata: head of state (P35) and head of government (P6) statements on each country's item, current and ended, with start (P580) and end (P582) dates and their precision; each term's office name from the holder's own positions held (P39). Time in office is the terminal's own calculation from those dates. Whose term ends within 12 months also uses the election calendar above (Wikipedia) | Every 12 h, a background job (*Sources* on the Data page shows when it last refreshed) | CC0; community-edited, so verify with an official source |
+| Governance estimates: voice and accountability, political stability, government effectiveness, regulatory quality, rule of law, control of corruption, each with its standard error (`RISK`, the Governance map group, country profiles) | World Bank Worldwide Governance Indicators through the World Bank API (source 3): every economy's latest estimate and the one five years before. Perception-based estimates combining many surveys and expert assessments, each with a margin of error ([details below](#country-risk-inputs)) | The edition date is checked every 6 h by a background job, and the figures are downloaded after a new edition (and weekly); *Sources* on the Data page shows when it last refreshed | CC BY 4.0 |
+| Electoral democracy index (`RISK`, the Governance map group, country profiles) | V-Dem (Varieties of Democracy) Electoral Democracy Index as Our World in Data's grapher chart publishes it (CSV and metadata, no key), with V-Dem's version as OWID states it. The chart carries the central estimate only, without V-Dem's interval | The update date is checked every 6 h by the same job, and the figures are downloaded after a new update (and weekly) | V-Dem's data: CC BY-SA 4.0, share-alike (what is built from them is shared under the same licence); Our World in Data's processing: CC BY 4.0. Cited as "V-Dem (year) – processed by Our World in Data" |
 | Fed projections (FOMC medians) | Federal Reserve, via FRED | 24 h | Public domain |
 | Company financials (US filers) | SEC EDGAR | 24 h | Public domain |
 | Share prices, FX, commodity futures, fed funds futures | Yahoo Finance (unofficial endpoints) | 5–15 min | **Personal use only** — see below |
@@ -652,6 +654,101 @@ last check, and any older ones in one alert. A change to days the BIS had alread
 move re-dated, a gap filled in) is one correction per bank, up to five, the rest in one. The
 calendar posts each decision's result separately. (Before this, the market watch recorded these
 moves by the day it first saw them; it now only keeps the readings the calendar compares.)
+
+## Country risk inputs
+
+**What it is.** `RISK` (the page `/risk` and the *Risk inputs* card on country profiles) lays
+out, for every country, the inputs a country-risk assessment starts from. It reads most of them
+from the modules that already load them, never fetching them a second time: reported unrest and
+coup attempts, ongoing armed conflicts, sanctions programmes, travel advice, disaster alerts,
+national elections, leaders and the IMF's figures. Two sources are its own: the World Bank's
+Worldwide Governance Indicators and V-Dem's Electoral Democracy Index. Each input keeps its own
+source, date and scale. Nothing is combined into a score or a ranking of countries.
+
+**Governance (WGI).** Six estimates per economy, from about −2.5 (weak) to +2.5 (strong). They
+are perceptions, combined from many surveys and expert assessments, so each has a standard
+error: the terminal shows a 90% margin of error (1.645 standard errors, its own calculation) and
+the change from the estimate five years earlier, and calls a change clear only when the two
+years' 90% intervals do not overlap (the World Bank's own test). A few economies' latest
+estimate is older than the rest: each figure shows its year, and the map leaves blank an
+estimate more than six years old. Each edition revises earlier years, so compare figures from
+one edition. The World Bank's all-country answer gives some economies without a country code,
+and on 29 November 2026 it coded "Taiwan, China" as Syria (SYR) and the Netherlands Antilles as
+the Netherlands (NLD): those rows are matched by their names (Taiwan, Anguilla, the Cook
+Islands, French Guiana, Jersey, Martinique, Niue, Réunion) or left out (the Netherlands
+Antilles), so Syria and the Netherlands keep their own figures. Kosovo comes as XKX. An answer
+with fewer than 150 economies (the WGI cover about 214, and 189 even in 1996) is refused and the
+last good copy stays, whoever asked for it: the map's year picker and the standard-error layers
+read the same copies as the background job. A year before the indicators began (the map offers
+1990) is simply empty.
+
+**Democracy (V-Dem).** V-Dem's Electoral Democracy Index, from 0 to 1 (most democratic), read
+from Our World in Data's grapher CSV of the chart *Electoral Democracy Index* (every year, every
+country) with the chart's metadata: the citation, the date of OWID's last update, the next update
+it expects, and V-Dem's version as OWID's long citation states it (v16 in November 2026; read
+from OWID's full metadata when the citation leaves it out). The chart carries only V-Dem's
+central estimate, so no margin is shown, and small differences may lie within V-Dem's own
+interval. V-Dem rates some parts of countries on their own: the West Bank and Gaza are shown
+apart under Palestine, never combined into one figure; Somaliland and Zanzibar are shown beside
+Somalia's and Tanzania's own figures. Regional averages are left out. A file with fewer than
+150 countries is refused and the last good copy stays. V-Dem's data are CC BY-SA 4.0: what is
+built from them must be shared under the same licence, and that is said wherever the figures
+appear.
+
+**Read from the other modules.** Reported unrest (the IMF's index for its latest month, and the
+months it flags as major unrest in the last 12 it has published); coup attempts since 2000,
+successful and failed counted apart; ongoing armed conflicts on the country's territory, with
+their intensity; sanctions programmes aimed at it, by imposer (US, EU, UK, UN; global programmes
+such as counter-terrorism lists are not counted against a country); travel advice by government,
+with the highest level and whether any government advises against all travel to the whole
+country; Orange and Red GDACS alerts going on now; the next national election within 12 months,
+labelled scheduled (an event, not a risk; referendums are votes, not elections, and are left out); the head of government and the time in office (the
+terminal's own calculation); and the IMF's gross government debt, inflation and current-account
+balance for this year (projections from the World Economic Outlook). The rows are rebuilt from
+those modules at most every 30 seconds and as soon as any of them reports new data, so they are
+never a second copy that falls behind.
+
+**Missing is missing.** A country the WGI do not cover (Western Sahara), one for which no
+government read gives advice, a territory that the coup list (independent states only) or the
+IMF's unrest index does not cover: each shows its reason, never 0. A list that covers every
+country (conflicts, sanctions) says "none" for a country with none, a known zero. An input
+whose module has not loaded yet says "still loading".
+
+**Flagged inputs (off by default).** An optional count of the inputs that cross a rule the
+terminal states in full, one rule per input: a political stability estimate below −1 (saying
+when −1 lies within its margin); a month of major unrest in the IMF's last 12 published months;
+a successful coup since 1 January of the year five years before this one (2021 in 2026,
+computed from the clock); an ongoing armed conflict on its territory; a UN Security Council
+programme aimed at it; a government advising against all travel to the whole country; a Red
+disaster alert going on now. The democracy index, the election, the time in office and the IMF
+figures never flag. Each flag names its input and the date it rests on. It is a count, not a
+score: the inputs are not comparable and are never weighted.
+
+**Keeping current with nobody looking.** Both sources publish once a year (the editions in use
+in November 2026 were the World Bank's of 25 September 2026 and Our World in Data's of 17 March
+2026, which announces its next for 17 March 2027). Every 6 hours a background job asks the World
+Bank for its record of source 3 (a few hundred bytes, with the date of its last update) and Our
+World in Data for the chart's metadata (about 6 KB), and downloads the figures only when that
+date moves, and once a week in any case. Its first round takes the editions in use as its
+starting point and announces nothing. A later date whose figures are read in full is recorded
+once, as a change of kind *Governance & democracy index updates*, dated by the source's own date
+(importance 5, concerning every country it covers, and the World Bank for the WGI); one found
+more than two days after its date, when the terminal had not run since before it, is marked as
+found late (importance 4). A new date with the same figures (and the same V-Dem version) is
+taken in without an announcement; figures that change under the same date are recorded as a
+revision, once per distinct set of figures (importance 3); a date earlier than the one held is
+ignored. While a source lists an edition its figures do not carry yet, the job looks again every
+hour for three days. A failed, empty or implausibly short answer is a failure: the last good
+copy stays in use, labelled with its date and the reason (as an older copy when the source
+lists a newer edition, as not confirmed when the source could not be asked), and the job tries
+again after 5, 15 and 45 minutes, then every 90 minutes until it reads everything. A round missed while the
+computer slept or was off runs soon after it wakes or the terminal starts. The page `/risk`
+says when the job last checked, whether everything answered and when it checks next; each
+column of its source table gives the edition in use and when it was last confirmed. The
+scheduler runs the job, so *Sources* on the Data page lists it with its last and next run, and
+flags it as frozen when the older of the two editions in use is more than 400 days old. The IMF
+figures are read when a page shows them (the terminal's IMF loader keeps them a day); no change
+is recorded from them here.
 
 ## How the live updating works
 

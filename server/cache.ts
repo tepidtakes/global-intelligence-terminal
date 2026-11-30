@@ -97,6 +97,7 @@ const GRACE: Record<string, number> = {
   curve: 1, imf: 1, consensus: 1, pm: 1, 'wp:positions': 1, usgs: 1,
   portwatch: 1,
   'imf-rsui': 1, coups: 1,
+  owid: 1,
   'imf-cpi': 1, 'bis-cpi': 1, 'kalshi-cb': 1,
 };
 const graceFor = (key: string) => GRACE[key.split(':').slice(0, 2).join(':')] ?? GRACE[key.split(':')[0]] ?? 0;

@@ -304,6 +304,23 @@ its premise, and the order in which they are being closed, is in
   own ("Leaders leaving office"), not only the arrival of a successor. From Wikidata's head of
   state and head of government statements (community-edited, CC0), checked against the
   hand-checked records.
+- **Country risk inputs** (`RISK`, page `/risk`; `VEN RISK` opens Venezuela's profile at its
+  *Risk inputs* card): for every country, the inputs a country-risk assessment starts from, side
+  by side, each with its own source, date and scale, and never added into a score: the six World
+  Bank Worldwide Governance Indicators with their 90% margins of error and their change over five
+  years (called clear only when the two years' margins do not overlap), V-Dem's Electoral
+  Democracy Index (through Our World in Data; CC BY-SA 4.0, shown wherever it appears), reported
+  unrest and coup attempts, ongoing armed conflicts, sanctions programmes aimed at it by imposer,
+  travel advice by government, Orange and Red disaster alerts going on now, a national election
+  within 12 months (labelled scheduled: an event, not a risk), the head of government's time in
+  office and the IMF's debt, inflation and current-account figures for this year. Each input
+  links to its own section or page. The world table sorts by any column (missing values last),
+  filters by region, puts any numeric column on the map, and offers an optional count of
+  "flagged inputs" whose rule is stated in full, one line per input. A **Governance** group on
+  the map holds the six estimates (the indicator catalog's own layers, with each country's
+  margin) and V-Dem's index. Both annual sources are checked by their edition dates every six
+  hours with nobody looking, and each new edition is recorded once as a *Governance & democracy
+  index updates* change. Tested offline by `npm run check:risk`.
 - **One profile template** for 12 entity types (country, state, county, city, region,
   IGO, person, party, company, commodity, industry, event) with facts, relationships
   (bidirectional), timeline, events, news, your notes and sources.

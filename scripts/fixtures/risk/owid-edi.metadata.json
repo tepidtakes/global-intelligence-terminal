@@ -1,0 +1,50 @@
+{
+ "chart": {
+  "title": "Electoral Democracy Index",
+  "subtitle": "Data by V-Dem. Expert estimates of the extent to which political leaders are elected under comprehensive voting rights in free and fair elections, and freedoms of association and expression are guaranteed. The index ranges from 0 to 1 (most democratic).",
+  "citation": "V-Dem (2026)",
+  "originalChartUrl": "https://ourworldindata.org/grapher/electoral-democracy-index?v=1&csvType=full&useColumnShortNames=true",
+  "selection": [
+   "World",
+   "Argentina",
+   "Australia",
+   "Botswana",
+   "China"
+  ]
+ },
+ "columns": {
+  "electdem_vdem__estimate_best": {
+   "titleShort": "Electoral democracy index",
+   "titleLong": "Electoral democracy index - V-Dem",
+   "descriptionShort": "Central estimate of the extent to which political leaders are elected under comprehensive suffrage in free and fair elections, and freedoms of association and expression are guaranteed.",
+   "descriptionKey": "- This index, produced by Varieties of Democracy (V-Dem), is useful if you are interested in big and small differences in democracy, want scores for almost all countries, and prefer a narrow understanding of democracy. For data that focuses on big differences in political systems or has a broad unde […trimmed for the check]",
+   "descriptionProcessing": "### Region aggregates\nThe default regional aggregates (including values for the World) are averages of the country values. For each continent, we take the countries we have data for in 1900 as a reference, and only estimate an average when enough of them have data (usually two-thirds).\n\nIn addition, […trimmed for the check]",
+   "unit": "",
+   "timespan": "1789-2025",
+   "type": "Numeric",
+   "owidVariableId": 1209753,
+   "shortName": "electdem_vdem__estimate_best",
+   "lastUpdated": "2026-03-17",
+   "nextUpdate": "2027-03-17",
+   "citationShort": "V-Dem (2026) – processed by Our World in Data",
+   "citationLong": "V-Dem (2026) – processed by Our World in Data. “Electoral democracy index – V-Dem” [dataset]. V-Dem, “Democracy report v16” [original data].",
+   "fullMetadata": "https://api.ourworldindata.org/v1/indicators/1209753.metadata.json"
+  },
+  "owid_region": {
+   "titleShort": "World region according to OWID",
+   "titleLong": "World region according to OWID",
+   "descriptionShort": "Regions defined by Our World in Data, which are used in OWID charts and maps.",
+   "unit": "",
+   "timespan": "2023-2023",
+   "type": "Continent",
+   "owidVariableId": 900801,
+   "shortName": "owid_region",
+   "lastUpdated": "2023-01-01",
+   "citationShort": "Our World in Data",
+   "citationLong": "Our World in Data. “World region according to OWID” [dataset]. Our World in Data, “Regions” [original data].",
+   "fullMetadata": "https://api.ourworldindata.org/v1/indicators/900801.metadata.json"
+  }
+ },
+ "dateDownloaded": "2026-11-29",
+ "activeFilters": {}
+}

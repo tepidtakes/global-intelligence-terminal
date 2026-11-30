@@ -7,6 +7,7 @@ import { WB_INDICATORS, unitFromName, wbKey } from '../providers.js';
 import { IMF_INDICATORS } from '../markets.js';
 import { normName } from '../graph.js';
 import { registerConnector } from './connectors.js';
+import { WGI_METRICS } from '../../shared/risk.js';
 
 export interface Metric { id: string; provider: 'wb' | 'imf'; code: string; label: string; unit?: string; description?: string; source?: string; topics: string[]; dataset?: string;
   /** A World Bank series: the database it is read from (the API's source id, see WB_SOURCES). */
@@ -46,6 +47,7 @@ async function imfCatalog() {
 const BUILT_IN: Metric[] = [
   ...Object.entries(WB_INDICATORS).map(([code, m]) => ({ id: `wb:${code}`, provider: 'wb' as const, code, label: m.label, unit: m.unit, source: 'World Bank', topics: ['Featured'] })),
   ...Object.entries(IMF_INDICATORS).map(([code, m]) => ({ id: `imf:${code}`, provider: 'imf' as const, code, label: m.label, unit: m.unit, source: 'IMF World Economic Outlook', topics: ['Featured'] })),
+  ...WGI_METRICS,
 ];
 let all: Metric[] = BUILT_IN; let byId = new Map(all.map((m) => [m.id, m])); let loadedAt: string | undefined;
 let words: { m: Metric; text: string }[] = [];

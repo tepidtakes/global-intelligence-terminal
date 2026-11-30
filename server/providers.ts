@@ -112,12 +112,29 @@ export function wbMeta(code: string, name?: string) {
   return { label, unit: unitFromName(label), short: label.replace(/\s*\([^)]*\)\s*$/, '') };
 }
 
+/** Economies the World Bank's all-country answer gives without a country id (the governance
+ *  indicators do): matched by the name on the row, since its ISO field cannot be trusted for them.
+ *  On 29 Nov 2026 it coded "Taiwan, China" as SYR and the Netherlands Antilles as NLD. */
+export const WB_NAMED: Record<string, string> = { 'Taiwan, China': 'TWN', Anguilla: 'AIA', 'Cook Islands': 'COK', 'French Guiana': 'GUF', Jersey: 'JEY', Martinique: 'MTQ', Niue: 'NIU', Reunion: 'REU' };
+export const wbRowIso3 = (r: { countryiso3code?: string; country?: { id?: string; value?: string } }): string | undefined =>
+  (r.country && !r.country.id ? WB_NAMED[String(r.country.value || '')] : r.countryiso3code) || undefined;
+/** How a background job reads a series: `ttlSec` replaces the day a copy is kept (longer while the
+ *  database's edition is unchanged, 0 to read a new edition at once), `grace` 0 waits for the answer
+ *  instead of serving the expired copy, and an answer with fewer than `minValues` economies is
+ *  refused, so the last good copy stays (marked stale). */
+export interface WbReadOpts { ttlSec?: number; grace?: number; minValues?: number }
+/** The fewest economies an all-country answer of a database must hold, whoever asks for it: a page or
+ *  map layer reads the same cache key as a background job, so an answer cut short (a first page of
+ *  rows, say) must not replace the last good copy there either. The governance indicators cover
+ *  about 214 economies, 189 even in 1996. A year the database has no figures for is an empty answer,
+ *  not a cut-short one, unless the reader sets `minValues` itself. */
+export const WB_MIN_VALUES: Record<number, number> = { 3: 150 };
 /** `source`: the World Bank database (WB_SOURCES; 2, World Development Indicators, by default). */
-export async function wbIndicatorAll(code: string, year?: string, source = 2) {
+export async function wbIndicatorAll(code: string, year?: string, source = 2, opts: WbReadOpts = {}) {
   if (!WB_CODE.test(code)) throw new Error('Unknown indicator');
   const { sourceId, name } = wbSource(source);
   const q = year ? `date=${encodeURIComponent(year)}` : 'mrnev=1';
-  const r = await cached(wbKey(`wb:all:${code}:${year || 'latest'}`, source), 86400, async () => {
+  const r = await cached(wbKey(`wb:all:${code}:${year || 'latest'}`, source), opts.ttlSec ?? 86400, async () => {
     let rows: any[]; let lastUpdated: string | undefined;
     if (source === 6) {
       if (year && !/^\d{4}$/.test(year)) throw new Error('Unknown year');
@@ -130,13 +147,30 @@ export async function wbIndicatorAll(code: string, year?: string, source = 2) {
     }
     const values: Record<string, { value: number; period: string }> = {};
     for (const r of rows) {
-      if (r.value == null || !r.countryiso3code) continue;
-      if (!values[r.countryiso3code] || r.date > values[r.countryiso3code].period) values[r.countryiso3code] = { value: r.value, period: r.date };
+      const iso = wbRowIso3(r);
+      if (r.value == null || !iso) continue;
+      if (!values[iso] || r.date > values[iso].period) values[iso] = { value: r.value, period: r.date };
     }
     if (!rows.length && !WB_INDICATORS[code]) throw new Error(`The World Bank has no data for indicator ${code} in ${name}`);
+    const n = Object.keys(values).length; const floor = opts.minValues ?? WB_MIN_VALUES[source] ?? 0;
+    if (floor && n < floor && (n > 0 || !year || opts.minValues != null)) throw new Error(`The World Bank’s answer for ${code}${year ? ` in ${year}` : ''} held ${n} economies with a value: too few to be the whole series (${floor} or more expected), so it is not used`);
     return { code, ...wbMeta(code, rows[0]?.indicator?.value), values, lastUpdated };
-  });
+  }, { grace: opts.grace });
   return { ...r, data: { ...r.data, sourceId } };
+}
+
+/** A World Bank database's own record (`/v2/sources/{id}`): its name and the date it was last
+ *  updated, which changes with each new edition. A few hundred bytes: background jobs ask it each
+ *  round and download a database's series only when the date moves. */
+export async function wbSourceInfo(source: number, opts: { ttlSec?: number; grace?: number } = {}) {
+  const { sourceId } = wbSource(source);
+  return cached(`wb:sources:${source}`, opts.ttlSec ?? 6 * 3600, async () => {
+    const json = await fetchJson(`${WB}/sources/${source}?format=json`);
+    const rec = (Array.isArray(json?.[1]) ? json[1] : []).find((x: any) => String(x?.id) === String(source));
+    const lastUpdated = typeof rec?.lastupdated === 'string' && /^\d{4}-\d{2}-\d{2}/.test(rec.lastupdated) ? rec.lastupdated.slice(0, 10) : undefined;
+    if (!lastUpdated) throw new Error(`The World Bank’s record of source ${source} gives no update date (${JSON.stringify(json)?.slice(0, 120)})`);
+    return { source, sourceId, name: String(rec.name || WB_SOURCES[source].name), code: rec.code ? String(rec.code) : undefined, lastUpdated };
+  }, { grace: opts.grace });
 }
 
 /** Time series for one country across many indicators (profile Macro section), from one World Bank

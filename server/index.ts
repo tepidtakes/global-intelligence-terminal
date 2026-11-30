@@ -53,6 +53,7 @@ import { resolveCommandEntities } from './command.js';
 import { indexBoard, fxMatrix } from './marketBoards.js';
 import { overlaysData, overlayIds, registeredLayer } from './mapRegistry.js';
 import './hazards.js';
+import { registerRiskRoutes, RISK_ON_VIEW } from './risk.js';
 import { registerCentralBankRoutes, CBANK_ON_VIEW } from './centralBanks.js';
 import { registerShippingRoutes } from './shipping.js';
 import { registerHazardRoutes } from './hazards.js';
@@ -811,6 +812,7 @@ registerOnView({ id: 'curve', label: 'Yield curves and 10-year yields (Treasury,
 registerOnView({ id: 'eurostat', label: 'Spending by function (Eurostat COFOG)', sourceIds: ['eurostat-cofog'], why: 'Annual figures for one country’s budget card, read when it opens, kept a week.' });
 registerOnView({ id: 'usgs', label: 'Earthquakes of the past week (USGS)', sourceIds: ['usgs-earthquakes'], why: 'The earthquake points on the map and the strongest quakes on the disasters page: read when shown, kept 10 minutes. Strong earthquakes also come as GDACS alerts, which the disaster-alerts job reads every 15 minutes.' });
 registerOnView(CBANK_ON_VIEW); // Kalshi's central-bank decision markets: an open CBANK page re-reads them after 15 minutes
+registerOnView(RISK_ON_VIEW); // the IMF's Outlook figures in the risk inputs, read through the IMF loader when a page shows them
 api.get('/provenance/status', (_req, res) => {
   res.json({ jobs: jobsStatus(), gaps: gaps(), keys: keysStatus(), onView: onViewList(), scheduler: schedulerStatus(), providers: providerRows(), live: liveStatus, news: newsStatus(), calendar: calendarStatus(), sanctions: sanctionsStatus(), tariffs: tariffsStatus(), reserves: reservesStatus(), web: { connectors: connectorsStatus(), stats: webStats(), catalog: catalogStatus(), weights: weightsStatus() }, net: hostHealth(), stream: streamStatus(), agreement: agreementStatus(), coverage: coverage(), generatedAt: new Date().toISOString() });
 });
@@ -940,6 +942,7 @@ registerObsidianRoutes(priv);
 registerAlertRoutes(priv);
 api.use(priv);
 app.use('/api', api);
+registerRiskRoutes(api);
 registerCentralBankRoutes(api);
 registerTravelRoutes(api);
 registerUnrestRoutes(api);
