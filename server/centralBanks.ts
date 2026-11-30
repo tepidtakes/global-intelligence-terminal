@@ -391,7 +391,7 @@ export function recordRateMoves(series: Record<string, DailyRates>, info: BankIn
  *  (kv cbank:rates, with its time), which also covers the BIS's lag of days. */
 export interface RefreshContext { lastSuccessAt?: number; maxAgeSec?: number; reason?: string }
 export interface RefreshResult { detail: string; fresh: boolean; fetchedAt?: string; newest?: string; changed: boolean; recorded: number; nextInMs?: number }
-let lastSig: string | undefined;
+let lastSig: string | undefined, lastDataSig: string | undefined;
 /** One round, with nobody looking: every source read when its copy is due (each round for the BIS and
  *  Kalshi, once a day for inflation), each new policy-rate move recorded, open pages told when what they
  *  show changed. `fresh` is false when any part failed or only an older copy was served (that copy stays
@@ -425,13 +425,16 @@ export async function cbankRefresh(ctx: RefreshContext = {}): Promise<RefreshRes
   const info: BankInfo = {};
   for (const rec of Object.values((settledValue(latestR)?.data || {}) as Record<string, PolicyRate>)) info[rec.area] ||= { bank: rec.bank, basis: rec.basis };
   const moves = dailyR.status === 'fulfilled' && !dailyR.value.stale ? recordRateMoves(dailyR.value.data.series, info, now) : undefined;
-  // The rows the page shows, from the copies just read (no new requests): open pages are told when they changed.
+  // The rows the page shows, from the copies just read (no new requests): open pages are told when they
+  // changed, labels included (a copy turning stale); only a change in the figures is new information.
   let m: Monitor | undefined;
   try { m = await monitor({ now }); } catch (e: any) { problems.push(String(e?.message || e).slice(0, 200)); }
-  const sig = m ? JSON.stringify([m.counts, m.banks.map((b) => [b.area, b.rate, b.state?.lastMove?.date, b.real.ok ? [b.real.value, b.real.inflation.period] : b.real.why, b.next?.id,
-    b.market?.shown ? b.market.market.outcomes.map((o) => [o.name, o.probability]) : b.market?.reason]), [m.sources.daily, m.sources.imf, m.sources.bis].map((x: any) => [x.stale, x.error, x.newest])]) : '';
-  const changed = !!m && sig !== lastSig; if (m) lastSig = sig;
-  publishRun('cbank', changed || !!moves?.recorded);
+  const dataSig = m ? JSON.stringify([m.counts, m.banks.map((b) => [b.area, b.rate, b.state?.lastMove?.date, b.real.ok ? [b.real.value, b.real.inflation.period] : b.real.why, b.next?.id,
+    b.market?.shown ? b.market.market.outcomes.map((o) => [o.name, o.probability]) : b.market?.reason]), [m.sources.daily, m.sources.imf, m.sources.bis].map((x: any) => x.newest)]) : '';
+  const sig = m ? JSON.stringify([dataSig, [m.sources.latest, m.sources.daily, m.sources.imf, m.sources.bis].map((x: any) => [x.stale, x.error]), (m.markets as { series?: { stale?: boolean; error?: string }[] }).series?.map((s) => [s.stale, s.error]) ?? 'loading']) : '';
+  const changed = !!m && dataSig !== lastDataSig; if (m) lastDataSig = dataSig;
+  const shown = !!m && sig !== lastSig; if (m) lastSig = sig;
+  publishRun('cbank', shown || !!moves?.recorded);
   // The next market to settle: read again about 15 minutes after, so the next meeting's market takes its place.
   const settles = DECISION_SERIES.map((s) => { const r = markets[s.area]; const t = r?.ok ? P.nextDecision(r.markets, now)?.settles : undefined; return t ? Date.parse(t) : NaN; }).filter((t) => t > now);
   const soon = settles.length ? Math.min(...settles) + 15 * 60_000 - now : Infinity;
@@ -453,7 +456,7 @@ export async function cbankRefresh(ctx: RefreshContext = {}): Promise<RefreshRes
   ].filter(Boolean).join(' ');
   saveStatus({ lastRunAt: isoAt(now), fresh, detail, error: problems.join('; ') || undefined,
     ...(fresh ? { lastSuccessAt: isoAt(now), failures: 0 } : { failures: (cbankStatus().failures || 0) + 1 }), ...(moves?.recorded ? { lastNewAt: isoAt(now) } : {}) });
-  return { detail, fresh, fetchedAt: copies.sort()[0], newest, changed, recorded: moves?.recorded || 0, ...(soon < CBANK_JOB.everyMs ? { nextInMs: Math.max(5 * 60_000, soon) } : {}) };
+  return { detail, fresh, fetchedAt: copies.sort()[0], newest, changed: changed || !!moves?.recorded, recorded: moves?.recorded || 0, ...(soon < CBANK_JOB.everyMs ? { nextInMs: Math.max(5 * 60_000, soon) } : {}) };
 }
 
 let started = false;
@@ -508,4 +511,4 @@ export function registerCentralBankRoutes(api: express.Router, opts: { start?: b
   });
   if (opts.start !== false) startCentralBanks();
 }
-export const _test = { upTo, meetingPrefixes, seenFromWatch, refreshView, RATES_KV, JOB_KV, forgetSig: () => { lastSig = undefined; } };
+export const _test = { upTo, meetingPrefixes, seenFromWatch, refreshView, RATES_KV, JOB_KV, forgetSig: () => { lastSig = undefined; lastDataSig = undefined; } };

@@ -168,6 +168,14 @@ const young = { first: { t: '2026-08-01', v: 1 }, last: { t: '2026-11-24', v: 1.
 const ys = P.bankState(young, NOW);
 ok(ys.cycle === 'nodata' && /less than 6 months to compare/.test(ys.why) && ys.lastMove.bp === 50, 'a series shorter than six months has no cycle, but its moves are listed (built here)', ys);
 ok(P.rateOn(daily.US, '2026-09-16').v === 3.625 && P.rateOn(daily.US, '2026-09-17').v === 3.875 && P.rateOn(daily.US, '2023-12-31') === undefined, 'the rate in force on a day: the change applies from its own day; nothing before the series starts');
+// The edge of the six months (built here; the latest reading 24 November, so the window starts 24 May):
+// a hike six months and a day before is outside it, one on 24 May is already in force on its first
+// day, one a day later is inside it.
+const dayBefore = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) - 86400_000).toISOString().slice(0, 10);
+const edge = (day: string) => P.bankState({ first: { t: '2026-01-02', v: 2 }, last: { t: '2026-11-24', v: 2.25 }, steps: [{ t: day, v: 2.25, from: 2, prevT: dayBefore(day) }], gaps: [], days: 300 }, NOW);
+const [e1, e0, e2] = ['2026-05-23', '2026-05-24', '2026-05-25'].map(edge);
+ok(e1.cycle === 'holding' && e1.window.netBp === 0 && e1.window.moves === 0 && e1.lastMove.date === '2026-05-23' && e1.lastMove.monthsAgo === 6, 'a move six months and a day before the latest reading is outside the six months: holding, and still the last move (built here)', [e1.cycle, e1.window, e1.lastMove]);
+ok(e0.cycle === 'holding' && e0.window.moves === 0 && e2.cycle === 'hiking' && e2.window.netBp === 25 && e2.window.moves === 1, 'a move on the window’s first day is already in force there (holding); one a day later counts (hiking +25 bp)', [e0.cycle, e2.cycle, e2.window]);
 ok(P.addMonths('2026-08-31', -6) === '2026-02-28' && P.addMonths('2026-11-24', -6) === '2026-05-24' && P.monthsBetween('2026-09-17', '2026-11-29') === 2 && P.monthsBetween('2026-09-30', '2026-11-29') === 1, 'months back and months since, at month ends too');
 ok(/net change in the policy rate over the 6 months/.test(P.CYCLE_RULE) && /moves that cancel out count as holding/.test(P.CYCLE_RULE), 'the rule is stated in words');
 // A newer latest reading than the daily copy: the series is brought level (one figure everywhere).
@@ -353,6 +361,7 @@ console.log('Keeping itself current (the background job, with no page request)')
 const Ch = await imp('server/changes.ts');
 const DB = await imp('server/db.ts');
 const MW = await imp('server/marketWatch.ts');
+const Live = await imp('server/live.ts');
 const setNow = (iso: string) => { pinned = RealDate.parse(iso) - (RealDate.now() - startedReal); };
 const after = (min: number) => { pinned += min * 60_000; };
 const rateChanges = (): any[] => Ch.recentChanges({ kinds: ['rate'], limit: 500 });
@@ -470,8 +479,10 @@ const goodAt = (await M.policyRateDaily()).fetchedAt;
 served.set(URL_DAILY, () => 'FREQ,REF_AREA,TIME_PERIOD,OBS_VALUE\nD,US,2026-11-24,3.875\nD,GB,2026-11-23,4\nD,JP,2026-11-24,1.25\n');
 after(3); Cache.retryFailedNow();
 const nBefore = rateChanges().length; const okBefore = job().lastSuccessAt;
+Live.flush();
 const jf = await CB.cbankRefresh({ maxAgeSec: 60 });
 ok(!jf.fresh && /Not current: .*BIS daily policy rates: The BIS answer held 3 policy-rate series: too few to be the whole set \(about 40\), so it is not used; the copy read/.test(jf.detail) && /Moves not checked/.test(jf.detail) && rateChanges().length === nBefore, 'an implausibly short BIS answer (3 series) is a failure: the run is not fresh, and no move is read from it', jf.detail);
+ok(jf.changed === false && (Live.flush()?.sources || []).includes('cbank'), 'a failure is not new information (changed: false), but open pages are told, so they label the copy they show', [jf.changed]);
 const mf = await CB.monitor({ markets: false });
 ok(mf.sources.daily.stale === true && mf.sources.daily.fetchedAt === goodAt && /too few/.test(mf.sources.daily.failure) && mf.banks.length === 14, 'the last good copy stays in use, labelled stale with its retrieval time and why (the page reads it too)', mf.sources.daily);
 ok(job().failures === 1 && job().fresh === false && job().lastSuccessAt === okBefore && /BIS daily policy rates/.test(job().error), 'the job’s state counts the failure and keeps its last success', job());
@@ -532,14 +543,54 @@ ok(dOld.stale === true && dOld.data.start === '2023-01-01' && asked.get(URL_DAIL
 served.set(URL_DAILY_2027, () => bisNow);
 pinned += 61_000;
 ok((await M.policyRateDaily()).data.start === '2024-01-01', 'then the new window is used');
+// When the window moves, the days the copy held before the new start are not corrections (built here:
+// the copy held starts in January 2024, the next one a year later).
+const from2025 = bisNow.split('\n').filter((l) => !/^D,[A-Z]{2},2024-/.test(l)).join('\n');
+const nWindow = rateChanges().length;
+const wm = CB.recordRateMoves(M.parseBisDaily(from2025), {}, Date.now());
+ok(wm.found === 0 && wm.revised === 0 && wm.recorded === 0 && rateChanges().length === nWindow && held().first.US >= '2025-01-01' && !held().steps.US.some((k: string) => k < '2025'), 'a window that moves a year on reports no correction for the days it no longer covers, and the job keeps the new start', wm);
+
+// ───────────────────────── A market that settles gives way to the next ─────────────────────────
+console.log('A settled market gives way to the next, with nobody acting');
+// Late on 27 January 2027 the Fed's January market settles at 19:00 UTC. The job asks to run again
+// about 15 minutes after; by then Kalshi lists the March meeting (built here from the January event).
+for (const u of [URL_IMF, URL_BISCPI]) served.set(u.replace('startPeriod=2025-10', 'startPeriod=2025-12'), () => fx(u === URL_IMF ? 'imf-cpi.csv' : 'bis-cpi.csv'));
+served.set(URL_DAILY_2027, () => bisNow);
+for (const x of SERIES) served.set(URL_K(x), () => fx(`kalshi-${x}.json`));
+setNow('2027-01-27T17:30:00Z'); Cache.retryFailedNow();
+const js1 = await CB.cbankRefresh();
+const jan = (await CB.monitor()).banks.find((b: any) => b.area === 'US');
+ok(js1.fresh && jan.market?.shown && jan.market.market.event === 'KXFEDDECISION-27JAN' && jan.next?.id === 'cb:USA:2027-01-27' && Math.abs(js1.nextInMs - (105 * 60_000)) < 60_000, 'before the decision: the January market, on the January meeting; the job asks to run again 15 minutes after it settles (19:15 UTC)', [js1.nextInMs, jan.market?.market?.event]);
+const fedJson = JSON.parse(fx('kalshi-KXFEDDECISION.json'));
+const janEv = fedJson.events.find((e: any) => e.event_ticker === 'KXFEDDECISION-27JAN');
+const marEv = { ...janEv, event_ticker: 'KXFEDDECISION-27MAR', title: 'Fed decision in Mar 2027?', sub_title: 'On Mar 17, 2027', strike_date: '2027-03-17T18:00:00Z',
+  markets: janEv.markets.map((m: any) => ({ ...m, ticker: String(m.ticker).replace('27JAN', '27MAR'), close_time: '2027-03-17T17:59:00Z', expected_expiration_time: '2027-03-17T18:05:00Z', volume_fp: '30000.00' })) };
+served.set(URL_K('KXFEDDECISION'), () => JSON.stringify({ events: [marEv], cursor: '' }));
+const fedAsked = asked.get(URL_K('KXFEDDECISION')) || 0;
+setNow(new Date(Date.parse('2027-01-27T17:30:00Z') + js1.nextInMs).toISOString());
+const js2 = await CB.cbankRefresh();
+const fedAskedJob = asked.get(URL_K('KXFEDDECISION')) || 0;
+const mar = (await CB.monitor()).banks.find((b: any) => b.area === 'US');
+ok(js2.fresh && fedAskedJob === fedAsked + 1 && (asked.get(URL_K('KXFEDDECISION')) || 0) === fedAskedJob && mar.market?.shown && mar.market.market.event === 'KXFEDDECISION-27MAR' && mar.next?.id === 'cb:USA:2027-03-17' && mar.market.meetingMatch?.hours === 0, 'the run it asked for reads Kalshi again by itself: the March market takes the January one’s place, on the calendar’s next meeting (the page then reads the copy, asking nothing)', [mar.market?.market?.event, mar.next?.id, fedAskedJob - fedAsked]);
 
 // ───────────────────────── It starts by itself ─────────────────────────
 console.log('The job starts by itself');
 const src = fs.readFileSync('server/centralBanks.ts', 'utf8');
 ok(src.includes('// converted to registerJob when server/schedule.ts lands') && !/setInterval\(/.test(src) && (src.match(/setTimeout\(/g) || []).length === 2, 'one start function on one timer (marked for the scheduler); the only other timer is the page’s wait for a slow exchange', (src.match(/setTimeout\(/g) || []).length);
+// The real timer, with nobody calling anything: the first run is due 45 s after start, lowered here to
+// a second so that it fires within the check. The exchange fails, so the timer must book the retry.
+CB.CBANK_JOB.firstDelayMs = 1200;
+served.set(URL_K('KXCBDECISIONJAPAN'), () => ({ status: 500, body: '{"error":{"code":"internal_error"}}' }));
+after(30); Cache.retryFailedNow();
+const ranBefore = CB.cbankStatus().lastRunAt; const t0 = Date.now();
 CB.startCentralBanks();
 const js = CB.cbankStatus();
-ok(Math.abs(Date.parse(js.nextAt) - (Date.now() + 45_000)) < 5000 && CB._test.refreshView().nextAt === js.nextAt, 'started, it plans its first run 45 seconds on, and the page says when', js.nextAt);
+ok(Math.abs(Date.parse(js.nextAt) - (t0 + 1200)) < 1000 && CB._test.refreshView().nextAt === js.nextAt, 'started, it plans its first run (45 seconds on; a second here), and the page says when', js.nextAt);
+for (let i = 0; i < 300 && CB.cbankStatus().lastRunAt === ranBefore; i++) await new Promise((r) => setTimeout(r, 100));
+await new Promise((r) => setTimeout(r, 100));
+const jt = CB.cbankStatus();
+ok(jt.lastRunAt !== ranBefore && Date.parse(jt.lastRunAt) >= t0, 'the timer runs the job by itself when it is due', [ranBefore, jt.lastRunAt]);
+ok(jt.fresh === false && /KXCBDECISIONJAPAN/.test(jt.error || '') && Math.abs(Date.parse(jt.nextAt) - Date.parse(jt.lastRunAt) - 5 * 60_000) < 60_000 && CB._test.refreshView().nextAt === jt.nextAt, 'a run with a source failing books its next try 5 minutes on, and the page says when', [jt.lastRunAt, jt.nextAt, jt.error]);
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll central-bank checks passed');
 process.exit(failures ? 1 : 0);
