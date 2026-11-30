@@ -1,0 +1,26 @@
+{
+ "id": 1209753,
+ "name": "Electoral democracy index (central estimate)",
+ "unit": "",
+ "shortName": "electdem_vdem__estimate_best",
+ "catalogPath": "grapher/democracy/2026-03-17/vdem/vdem_multi_with_regions#electdem_vdem__estimate_best",
+ "datasetVersion": "2026-03-17",
+ "updatePeriodDays": 365,
+ "nonRedistributable": false,
+ "timespan": "1789-2025",
+ "origins": [
+  {
+   "id": 14200,
+   "title": "Democracy report",
+   "producer": "V-Dem",
+   "versionProducer": "v16",
+   "urlMain": "https://v-dem.net/data/the-v-dem-dataset/",
+   "dateAccessed": "2026-03-17",
+   "datePublished": "2026-03-17",
+   "license": {
+    "url": "https://creativecommons.org/licenses/by/4.0/",
+    "name": "CC BY 4.0"
+   }
+  }
+ ]
+}
