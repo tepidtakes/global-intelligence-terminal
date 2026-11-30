@@ -48,6 +48,8 @@ export const STALE_AFTER_MS = 5 * 3600_000;
 const DE_KV = 'travel:germany';
 /** The Office's open-data page, with its terms of use. */
 export const DE_TERMS = 'https://www.auswaertiges-amt.de/de/open-data-schnittstelle/736118';
+/** Where the terms ask each user to write to the Office: its contact page (www.diplo.de/kontakt leads there). */
+export const DE_CONTACT = 'https://www.auswaertiges-amt.de/kontakt';
 const envGermany = () => /^(1|yes|true|on)$/i.test(String(process.env.TRAVEL_ADVICE_GERMANY || '').trim());
 /** Whether the German Federal Foreign Office's warnings are read (see the header): read at every run. */
 export const germanyEnabled = () => envGermany() || kvGet<{ on?: boolean } | null>(DE_KV, null)?.on === true;
@@ -666,7 +668,7 @@ export function govStatus(now = Date.now()) {
     const old = !!r?.fetchedAt && now - Date.parse(r.fetchedAt) > STALE_AFTER_MS;
     // Not read yet while a run is under way (the UK's first read takes about a minute): loading, not failed.
     return { id: g, ...GOVS[g], plain: PLAIN[g], enabled, ...(r || ({ ok: false, count: 0, unmatched: [], unread: 0, loading: enabled && !!running } as GovRun)), stale: !!r && (!!r.stale || old || (!r.ok && !!r.fetchedAt)),
-      ...(g === 'DE' ? { switchable: !envGermany(), switchedBy: envGermany() ? 'environment' : kvGet<{ on?: boolean } | null>(DE_KV, null)?.on ? 'app' : undefined, terms: DE_TERMS } : {}),
+      ...(g === 'DE' ? { switchable: !envGermany(), switchedBy: envGermany() ? 'environment' : kvGet<{ on?: boolean } | null>(DE_KV, null)?.on ? 'app' : undefined, terms: DE_TERMS, contact: DE_CONTACT } : {}),
       ...(enabled ? {} : { why: 'Off. The Federal Foreign Office’s terms ask each user to write to it (www.diplo.de/kontakt), say where the data is shown, and confirm that they accept its terms. Once you have, switch it on on this page (or set TRAVEL_ADVICE_GERMANY=1): the next run reads it, with no restart.' }) };
   });
 }

@@ -131,7 +131,7 @@ function GermanySwitch({ g, onChange }: { g: any; onChange: () => void }) {
   };
   return (
     <div style={{ marginTop: 6, display: 'grid', gap: 4, justifyItems: 'start' }}>
-      <div className="tiny"><a href={g.terms} target="_blank" rel="noreferrer">The Office’s open-data terms ↗</a></div>
+      <div className="tiny"><a href={g.terms} target="_blank" rel="noreferrer">The Office’s open-data terms ↗</a>{g.contact && <> · <a href={g.contact} target="_blank" rel="noreferrer">Write to the Office (its contact page) ↗</a></>}</div>
       {!user ? <div className="tiny muted">Sign in to switch it on once you have accepted them.</div>
         : g.enabled ? <button className="btn sm" disabled={busy} onClick={() => flip(false)}>Stop reading Germany’s warnings</button>
           : <button className="btn sm" disabled={busy} onClick={() => flip(true)}>I have accepted the terms: read Germany’s warnings</button>}

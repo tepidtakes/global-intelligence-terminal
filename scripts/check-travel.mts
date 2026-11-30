@@ -365,6 +365,8 @@ ok(Ch.recentChanges({ kinds: ['travel'], limit: 500 }).length === before6 && T.g
 // Germany: off by default; switched on in the app, the next run reads it, with no restart.
 const keyRow = () => K.keysStatus().find((k: any) => k.env === 'TRAVEL_ADVICE_GERMANY');
 ok(!T.germanyEnabled() && keyRow()?.set === false && !asked.some((a) => a.url === T.DE_URL), 'Germany off: not read, and the keys card says it is not switched on');
+{ const de = T.govStatus().find((g: any) => g.id === 'DE');
+  ok(de && !de.enabled && de.switchable === true && /^https:\/\/www\.auswaertiges-amt\.de\//.test(de.terms) && de.contact === 'https://www.auswaertiges-amt.de/kontakt' && /write to it/.test(de.why), 'the WARN page’s Germany row links the Office’s terms and the contact page its terms ask users to write to', de && { terms: de.terms, contact: de.contact }); }
 const out: any = {}; const resStub = { status(c: number) { out.status = c; return this; }, json(b: any) { out.body = b; return this; } };
 const handler = (() => { const routes: any[] = []; T.travelRoutes({ get: () => undefined, post: (p: string, h: any) => routes.push([p, h]) } as any); return routes.find(([p]) => p === '/travel/germany')[1]; })();
 handler({ body: { on: true } }, resStub);
