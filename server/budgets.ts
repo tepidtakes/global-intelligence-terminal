@@ -162,8 +162,8 @@ export async function usFiscal() {
   const d = ok(debt), i = ok(interest), a = ok(rates), def = ok(deficit), rec = ok(receipts), out = ok(outlays);
   const result = {
     debt: d?.data ? { ...d.data, fetchedAt: d.fetchedAt, stale: d.stale } : null, debtError: err(debt),
-    interest: i?.data ? { ...i.data, fetchedAt: i.fetchedAt } : null, rates: a?.data ? { ...a.data, fetchedAt: a.fetchedAt } : null,
-    mts: def?.data?.length ? { deficit: fiscalTotals(def.data), receipts: rec ? fiscalTotals(rec.data) : null, outlays: out ? fiscalTotals(out.data) : null, fetchedAt: def.fetchedAt, series: def.data.slice(-25),
+    interest: i?.data ? { ...i.data, fetchedAt: i.fetchedAt, stale: i.stale } : null, rates: a?.data ? { ...a.data, fetchedAt: a.fetchedAt, stale: a.stale } : null,
+    mts: def?.data?.length ? { deficit: fiscalTotals(def.data), receipts: rec ? fiscalTotals(rec.data) : null, outlays: out ? fiscalTotals(out.data) : null, fetchedAt: def.fetchedAt, stale: def.stale || !!rec?.stale || !!out?.stale, series: def.data.slice(-25),
       receiptsByMonth: Object.fromEntries((rec?.data || []).slice(-25).map((p) => [p.t, p.v])), outlaysByMonth: Object.fromEntries((out?.data || []).slice(-25).map((p) => [p.t, p.v])) } : null, mtsError: err(deficit),
   };
   // Alert when gross federal debt crosses another whole trillion dollars.
@@ -208,9 +208,10 @@ export function startBudgets() {
       publishRun('budgets', true);
       if (!r.debt && !r.mts && !r.interest && !r.rates) throw new Error(`nothing could be read: ${r.debtError || r.mtsError || 'Fiscal Data and FRED did not answer'}`.slice(0, 300));
       const missing = [!r.debt && 'debt', !r.interest && 'interest', !r.rates && 'average rates', !r.mts && 'monthly statement'].filter(Boolean) as string[];
+      const older = [r.interest?.stale && 'interest', r.rates?.stale && 'average rates', r.mts?.stale && 'monthly statement'].filter(Boolean) as string[];
       const fetched = [r.debt?.fetchedAt, r.interest?.fetchedAt, r.rates?.fetchedAt, r.mts?.fetchedAt].filter(Boolean).sort() as string[];
-      return { detail: `${r.debt?.latest ? `Debt $${(r.debt.latest.total / 1e12).toFixed(2)} trn on ${r.debt.latest.date}${r.debt.stale ? ' (older copy)' : ''}` : `Debt not read${r.debtError ? ` (${r.debtError.slice(0, 80)})` : ''}`}${missing.length ? `; not read: ${missing.join(', ')}` : ''}`,
-        fresh: !missing.length && !r.debt?.stale, fetchedAt: fetched[0], newest: r.debt?.latest?.date };
+      return { detail: `${r.debt?.latest ? `Debt $${(r.debt.latest.total / 1e12).toFixed(2)} trn on ${r.debt.latest.date}${r.debt.stale ? ' (older copy)' : ''}` : `Debt not read${r.debtError ? ` (${r.debtError.slice(0, 80)})` : ''}`}${missing.length ? `; not read: ${missing.join(', ')}` : ''}${older.length ? `; older copy: ${older.join(', ')}` : ''}`,
+        fresh: !missing.length && ![r.debt, r.interest, r.rates, r.mts].some((x) => x?.stale), fetchedAt: fetched[0], newest: r.debt?.latest?.date };
     },
   });
 }

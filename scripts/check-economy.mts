@@ -66,6 +66,11 @@ ok(usb.us.debt.latest.total > 38e12 && usb.us.mts.deficit.lastFyTotal === 200000
 ok(CH.recentChanges({ kinds: ['data'] }).some((c: any) => /US federal debt passed \$38 trillion/.test(c.title)), 'crossing another trillion of federal debt becomes a change');
 ok(usb.cofog === null && (await B.cofogFor('country:JPN')) === null, 'spending by function only for EU and EFTA members (and the EU)');
 seed('eurostat:cofog:DE:v1', { year: '2024', items: Object.keys(B.COFOG).map((c) => ({ code: c, label: B.COFOG[c], value: cof.find((r: any) => r.dims.cofog99 === c)?.value })).filter((x: any) => x.value != null) });
+// The US fiscal job: an older copy of any part (here the interest figures) is not fresh, and the detail says which.
+const CAe = await imp('server/cache.ts'); const SCe = await imp('server/schedule.ts');
+seed('budget:us-interest:v1', intr, new Date(Date.now() - 3 * 86400_000).toISOString()); CAe._test.forget('budget:us-interest:v1');
+B.startBudgets(); const fj = await SCe.runJobNow('us-fiscal');
+ok(fj.lastOutcome === 'stale' && /older copy: interest/.test(fj.detail || '') && !/older copy: .*average rates/.test(fj.detail || ''), 'US fiscal job: an older copy of the interest figures makes the run not fresh, and the detail names that part', { outcome: fj.lastOutcome, detail: fj.detail });
 const de = await B.cofogFor('country:DEU');
 ok(de.year === '2024' && de.items.find((x: any) => x.code === 'GF10')?.label === 'Social protection' && !de.items.some((x: any) => x.code === 'GF02'), 'Germany: COFOG divisions with labels (Eurostat geo code from ISO2)', de);
 
