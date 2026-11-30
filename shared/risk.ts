@@ -175,7 +175,10 @@ export interface RiskRow {
 /** How one input stands: read (when, how fresh), still loading, or not available (why). For the two
  *  annual sources the job checks, `edition` is the source's own update date of the figures in use and
  *  `checkedAt` when the job last confirmed it is the latest. */
-export interface InputStatus { id: string; ok: boolean; loading?: boolean; error?: string; fetchedAt?: string; stale?: boolean; period?: string; note?: string; edition?: string; checkedAt?: string; sourceIds: string[] }
+export interface InputStatus { id: string; ok: boolean; loading?: boolean; error?: string; fetchedAt?: string; stale?: boolean; period?: string; note?: string; edition?: string; checkedAt?: string; sourceIds: string[];
+  /** The copy in use is the one read before, but the job's last check could not reach the source to
+   *  confirm it is still the latest edition: labelled as not confirmed, not as an older copy. */
+  unconfirmed?: boolean }
 
 /** The sort value of a column for a row: a number, or null when the value is missing (sorted last). */
 export function sortValue(r: RiskRow, col: string): number | string | null {

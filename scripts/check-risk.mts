@@ -500,7 +500,7 @@ const j4 = await R.riskRefresh({ lastSuccessAt: Date.parse('2027-09-24T06:00:00Z
 const c4 = Ch.getChange('governance:wgi:2027-09-24');
 ok(j4.fresh && j4.recorded === 1 && j4.changed && c4, 'a new World Bank edition (24 September 2027), with no page open: read and recorded once', j4);
 ok(c4 && c4.kind === 'governance' && c4.sourceId === 'world-bank-wgi' && c4.at === '2027-09-24T00:00:00Z' && c4.importance === 5 && c4.quality === 'estimate' && /worldbank\.org/.test(c4.url) && /Importance 5/.test(c4.detail), 'the change: its kind, its source, the edition’s own date, importance 5 with its reason, a link', c4);
-ok(c4 && /Worldwide Governance Indicators updated \(24 September 2027\)/.test(c4.title) && /now run to 2026/.test(c4.detail) && /edition before, of 25 September 2026, ran to 2025/.test(c4.detail) && !/Found late/.test(c4.detail), 'it names the edition, the year its estimates reach and the edition before; found within hours, it is not late', c4);
+ok(c4 && /Worldwide Governance Indicators updated \(24 September 2027\)/.test(c4.title) && /now run to 2026/.test(c4.detail) && /edition held before, of 25 September 2026, ran to 2025/.test(c4.detail) && !/Found late/.test(c4.detail), 'it names the edition, the year its estimates reach and the edition before; found within hours, it is not late', c4);
 ok(c4 && c4.entityIds.includes('igo:world-bank') && ['country:NER', 'country:TWN', 'country:UNK', 'country:SYR'].every((id) => c4.entityIds.includes(id)), 'it concerns the World Bank and each country the edition covers (Taiwan and Kosovo included)', c4?.entityIds);
 ok(times(pvLatest) === pv3 + 1 && times(wbUrl('GOV_WGI_PV.EST', 'date=2021')) === 1, 'the copies of the edition before were read again, once; the year five years before the new one (2021) was read', [times(pvLatest) - pv3]);
 const ner4 = (await R.riskCountry('NER')).row;
@@ -517,7 +517,7 @@ served.set(R.VDEM_CSV_URL, () => ({ body: CSV_2026, type: 'text/csv' }));
 const j6 = await R.riskRefresh();
 const c6 = Ch.getChange('governance:vdem:2028-03-20');
 ok(j6.fresh && j6.recorded === 1 && c6 && /Found late: the terminal had not read Our World in Data since 24 September 2027/.test(c6.detail) && c6.importance === 4, 'after seven months off, the first round finds OWID’s update of 20 March 2028 and records it once, marked late (importance 4)', c6);
-ok(c6 && /V-Dem v17/.test(c6.title) && /now runs to 2026/.test(c6.detail) && /update before, of 17 March 2026 \(V-Dem v16\), ran to 2025/.test(c6.detail) && /next update on 19 March 2029/.test(c6.detail) && /CC BY-SA 4\.0/.test(c6.detail) && c6.at === '2028-03-20T00:00:00Z' && c6.sourceId === 'vdem-owid' && c6.entityIds.includes('country:VEN') && c6.entityIds.includes('country:PSE'), 'it names V-Dem’s version, the years, the update before, the next update and the share-alike licence, dated by OWID’s own date', c6);
+ok(c6 && /V-Dem v17/.test(c6.title) && /now runs to 2026/.test(c6.detail) && /update held before, of 17 March 2026 \(V-Dem v16\), ran to 2025/.test(c6.detail) && /next update on 19 March 2029/.test(c6.detail) && /CC BY-SA 4\.0/.test(c6.detail) && c6.at === '2028-03-20T00:00:00Z' && c6.sourceId === 'vdem-owid' && c6.entityIds.includes('country:VEN') && c6.entityIds.includes('country:PSE'), 'it names V-Dem’s version, the years, the update before, the next update and the share-alike licence, dated by OWID’s own date', c6);
 ok(feedKeys().join() === 'governance:vdem:2028-03-20,governance:wgi:2027-09-24', 'the World Bank’s edition, read again after its week, is not recorded again', feedKeys());
 const j7 = await R.riskRefresh();
 ok(j7.recorded === 0 && feed().length === 2, 'a second round at once records nothing');
@@ -538,7 +538,7 @@ ok(j9.fresh && j9.recorded === 0 && j9.nextInMs === 3600_000 && /lists an update
 ok(times(pvLatest) === pv6 + 1, 'the copies were asked for again once (they were read before that date)', times(pvLatest) - pv6);
 R._test.reset();
 const st9 = (await R.riskWorld()).inputs['wgi:PV'];
-ok(st9.stale === true && /lists an update of 23 September 2028; the copy in use is the edition of 24 September 2027/.test(st9.note) && !st9.checkedAt, 'the page labels the copy in use as the edition before (and does not call it confirmed)', st9);
+ok(st9.stale === true && /lists an update of 23 September 2028; the copy in use is the edition of 24 September 2027/.test(st9.note) && !st9.checkedAt && !st9.unconfirmed, 'the page labels the copy in use as the edition before (and does not call it confirmed)', st9);
 setNow('2028-09-23T08:20:00Z');
 const j10 = await R.riskRefresh();
 ok(j10.recorded === 0 && times(pvLatest) === pv6 + 1 && j10.nextInMs === 3600_000, 'twenty minutes later: not asked again (no loop)', times(pvLatest) - pv6);
@@ -557,7 +557,7 @@ ok(!j12.fresh && j12.recorded === 0 && feed().length === n12 && /Not current: /.
 ok(R.riskStatus().failures === 1 && R.riskStatus().lastSuccessAt.startsWith('2028-09-23') && R.riskStatus().sources.wgi.edition === '2028-09-23' && /Non-JSON/.test(R.riskStatus().sources.wgi.error), 'the failure is counted; the last fresh round and the edition last confirmed are kept', R.riskStatus());
 R._test.reset();
 const w12 = await R.riskWorld(); const st12 = w12.inputs['wgi:PV']; const ner12 = w12.rows.find((r: any) => r.iso3 === 'NER');
-ok(ner12.wgi.PV?.y === '2026' && st12.ok && st12.stale === true && st12.fetchedAt.startsWith('2028-09-23') && /could not reach the World Bank to confirm/.test(st12.note) && st12.checkedAt?.startsWith('2028-09-23'), 'the last good copy stays in use, labelled: its retrieval date, when it was last confirmed, and why it is not confirmed now', st12);
+ok(ner12.wgi.PV?.y === '2026' && st12.ok && st12.stale === true && st12.fetchedAt.startsWith('2028-09-23') && /could not reach the World Bank to confirm/.test(st12.note) && st12.checkedAt?.startsWith('2028-09-23') && st12.unconfirmed === true, 'the last good copy stays in use, labelled: its retrieval date, when it was last confirmed, and why it is not confirmed now', st12);
 ok([1, 2, 3, 4, 9].map((f) => P.nextRoundMs(false, f, R.RISK_JOB.everyMs) / 60_000).join() === '5,15,45,90,90' && P.nextRoundMs(true, 0, R.RISK_JOB.everyMs) === HOURS6 && P.nextRoundMs(true, 0, R.RISK_JOB.everyMs, 3600_000) === 3600_000, 'tried again after 5, 15 and 45 minutes, then every 90 minutes (a quarter of the interval) until a round is fresh; 6 hours after a fresh one');
 
 // 8. Empty or short answers are failures: nothing is recorded from them, the copy held stays.

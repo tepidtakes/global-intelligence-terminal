@@ -258,7 +258,7 @@ const WGI_URL = 'https://www.worldbank.org/en/publication/worldwide-governance-i
  *  own update date, naming the edition and the years its estimates reach. `entityIds`: the World Bank
  *  and the countries the edition gives figures for (every one of them is revised). */
 export function wgiEditionChange(o: { edition: string; held?: EditionSeen; year?: string; countries?: number; entityIds: string[] }): EditionChange {
-  const before = o.held ? ` The edition before, of ${dateWords(o.held.edition)}, ran to ${o.held.year || 'an unrecorded year'}${o.held.year && o.year && o.held.year === o.year ? ': this one revises the same years' : ''}.` : '';
+  const before = o.held ? ` The edition held before, of ${dateWords(o.held.edition)}, ran to ${o.held.year || 'an unrecorded year'}${o.held.year && o.year && o.held.year === o.year ? ': this one revises the same years' : ''}.` : '';
   return {
     key: `governance:wgi:${o.edition}`, kind: EDITION_KIND, entityIds: o.entityIds,
     title: `World Bank: Worldwide Governance Indicators updated (${dateWords(o.edition)})`,
@@ -270,7 +270,7 @@ export function wgiEditionChange(o: { edition: string; held?: EditionSeen; year?
  *  own update date, naming V-Dem's version and the next update OWID announces. `entityIds`: the
  *  countries the update gives figures for. */
 export function vdemEditionChange(o: { edition: string; held?: EditionSeen; version?: string; year?: string; countries?: number; next?: string; chartUrl: string; entityIds: string[] }): EditionChange {
-  const before = o.held ? ` The update before, of ${dateWords(o.held.edition)}${o.held.version ? ` (V-Dem ${o.held.version})` : ''}, ran to ${o.held.year || 'an unrecorded year'}.` : '';
+  const before = o.held ? ` The update held before, of ${dateWords(o.held.edition)}${o.held.version ? ` (V-Dem ${o.held.version})` : ''}, ran to ${o.held.year || 'an unrecorded year'}.` : '';
   return {
     key: `governance:vdem:${o.edition}`, kind: EDITION_KIND, entityIds: o.entityIds,
     title: `V-Dem’s Electoral Democracy Index updated by Our World in Data (${dateWords(o.edition)}${o.version ? `, V-Dem ${o.version}` : ''})`,

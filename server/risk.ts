@@ -429,24 +429,24 @@ export function inputStatus(w: World): Record<string, S.InputStatus> {
   // edition (the copy is the one before), or the check could not reach the source (the copy cannot be
   // confirmed current); otherwise the copy is the latest edition, confirmed at that check.
   const job = riskStatus(); const checks = job.sources || {};
-  const verdict = (src: SourceCheck | undefined, copyEdition: string | undefined, who: string): { stale?: true; checkedAt?: string; note?: string } => {
+  const verdict = (src: SourceCheck | undefined, copyEdition: string | undefined, who: string): { stale?: true; unconfirmed?: true; checkedAt?: string; note?: string } => {
     const Who = who[0].toUpperCase() + who.slice(1);
     if (src?.edition && copyEdition && copyEdition < src.edition) return { stale: true, note: `${Who} lists an update of ${P.dateWords(src.edition)}; the copy in use is the edition of ${P.dateWords(copyEdition)}, and the terminal is reading the new one.` };
     const confirmed = src?.checkedAt && src.edition && src.edition === copyEdition ? { checkedAt: src.checkedAt } : {};
-    if (src?.error) return { ...confirmed, stale: true, note: `At its last check (${P.whenUtc(job.lastRunAt)}) the terminal could not reach ${who} to confirm that this is still the latest edition, and tries again soon: ${src.error.slice(0, 200)}` };
+    if (src?.error) return { ...confirmed, stale: true, unconfirmed: true, note: `At its last check (${P.whenUtc(job.lastRunAt)}) the terminal could not reach ${who} to confirm that this is still the latest edition, and tries again soon: ${src.error.slice(0, 200)}` };
     return confirmed;
   };
   for (const d of S.WGI) {
     const p = w.wgi[d.key];
     if (!p.ok) { put(`wgi:${d.key}`, p); continue; }
     const v = verdict(checks.wgi, p.data.lastUpdated, 'the World Bank');
-    put(`wgi:${d.key}`, p, { period: p.data.year, edition: p.data.lastUpdated, ...(v.checkedAt ? { checkedAt: v.checkedAt } : {}), ...(v.stale ? { stale: true } : {}),
+    put(`wgi:${d.key}`, p, { period: p.data.year, edition: p.data.lastUpdated, ...(v.checkedAt ? { checkedAt: v.checkedAt } : {}), ...(v.stale ? { stale: true } : {}), ...(v.unconfirmed && !p.stale ? { unconfirmed: true } : {}),
       note: [v.note, p.data.seError, p.data.prevError].filter(Boolean).join(' ') || undefined });
   }
   if (w.vdem.ok) {
     const m = w.vdem.data.meta; const v = verdict(checks.vdem, m.lastUpdated, 'Our World in Data'); const next = checks.vdem?.next || m.nextUpdate;
     put('vdem', w.vdem, {
-      period: w.vdem.data.latest, edition: m.lastUpdated, ...(v.checkedAt ? { checkedAt: v.checkedAt } : {}), ...(v.stale ? { stale: true } : {}),
+      period: w.vdem.data.latest, edition: m.lastUpdated, ...(v.checkedAt ? { checkedAt: v.checkedAt } : {}), ...(v.stale ? { stale: true } : {}), ...(v.unconfirmed && !w.vdem.stale ? { unconfirmed: true } : {}),
       note: `${m.citation || S.VDEM.citation}${m.version ? `, V-Dem ${m.version}` : ''}${m.lastUpdated ? `; updated by Our World in Data on ${P.dateWords(m.lastUpdated)}${next ? `, next update expected ${P.dateWords(next)}` : ''}` : ''}.${v.note ? ` ${v.note}` : ''}`,
     });
   } else put('vdem', w.vdem);

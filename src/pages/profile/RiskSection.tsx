@@ -104,7 +104,7 @@ export function InputMeta({ st, extra }: { st?: InputStatus; extra?: React.React
   if (!st) return null;
   return (
     <div className="tiny muted rkMeta">
-      {st.ok ? <>{st.stale ? <span className="rkWarn">{st.fetchedAt ? <>⚠ older copy, read {fmtDate(st.fetchedAt, true)} ({ago(st.fetchedAt)}): a newer one could not be read yet · </> : <>⚠ not read afresh (why below) · </>}</span> : st.fetchedAt ? <>read {ago(st.fetchedAt)} · </> : null}{st.checkedAt ? <>edition confirmed the latest {ago(st.checkedAt)} · </> : null}</>
+      {st.ok ? <>{st.stale ? <span className="rkWarn">{st.fetchedAt ? (st.unconfirmed ? <>⚠ read {fmtDate(st.fetchedAt, true)} ({ago(st.fetchedAt)}), not confirmed as the latest edition (why below) · </> : <>⚠ older copy, read {fmtDate(st.fetchedAt, true)} ({ago(st.fetchedAt)}): a newer one could not be read yet · </>) : <>⚠ not read afresh (why below) · </>}</span> : st.fetchedAt ? <>read {ago(st.fetchedAt)} · </> : null}{st.checkedAt ? <>edition confirmed the latest {ago(st.checkedAt)} · </> : null}</>
         : <span className={st.loading ? '' : 'rkWarn'}>{st.loading ? '' : '⚠ '}{st.error} · </span>}
       {extra}{extra ? ' · ' : ''}{st.sourceIds.map((id, i) => <span key={id}>{i ? ' · ' : ''}<SourceRef id={id} prefix="" /></span>)}
       {st.note && <div>{st.note}</div>}

@@ -25,10 +25,11 @@ function sourceLine(c: RiskColumn, st: InputStatus | undefined, d: any): string 
   if (c.id === 'coups') return `Powell & Thyne ${st?.period || ''}`.trim();
   if (c.id === 'conflicts') return `Wikipedia list${st?.fetchedAt ? `, read ${ago(st.fetchedAt)}` : ''}`;
   if (c.id === 'sanctions') return `US, EU, UK, UN lists${st?.fetchedAt ? `, read ${ago(st.fetchedAt)}` : ''}`;
-  if (c.id === 'travel') return st?.note ? st.note.split(';')[0] : 'Governments’ advice';
+  const read = st?.fetchedAt ? `, read ${ago(st.fetchedAt)}` : '';
+  if (c.id === 'travel') return `${st?.note ? `${st.note.split(';')[0]} advice` : 'Governments’ advice'}${read}`;
   if (c.id === 'hazards') return `GDACS, now${st?.fetchedAt ? ` (read ${ago(st.fetchedAt)})` : ''}`;
-  if (c.id === 'election') return 'Election calendar (scheduled)';
-  if (c.id === 'tenure') return 'Wikidata and hand-checked records';
+  if (c.id === 'election') return `Election calendar (scheduled)${read}`;
+  if (c.id === 'tenure') return `Wikidata and hand-checked records${read}`;
   if (c.id.startsWith('imf:')) return `IMF ${d.imfEdition ? d.imfEdition.replace('World Economic Outlook', 'WEO') : 'WEO'}, projection`;
   return '';
 }
@@ -131,7 +132,7 @@ export function RiskPage() {
                 <td data-label="Column"><strong>{label}</strong>{c.layer && <div className="tiny"><Link to={`/?fill=${encodeURIComponent(c.layer)}`}>◎ show on the map</Link></div>}</td>
                 <td data-label="What it shows" className="small">{c.id === 'wgi:VA' ? `${WGI.map((w) => w.label).join(', ')}: estimates from about −2.5 (weak) to +2.5 (strong), each with its 90% margin of error (1.645 standard errors, the terminal’s calculation) and its change over five years, marked “clear” only when the two years’ margins do not overlap.` : c.note}</td>
                 <td data-label="Source and date" className="small">
-                  {st ? (st.ok ? <>{st.period && <div>Figures for {/^\d{4}-\d{2}$/.test(st.period) ? monthLabel(st.period) : st.period}</div>}{st.edition && <div>Edition of {fmtDate(st.edition)}{st.checkedAt ? <span className="muted">, confirmed the latest {ago(st.checkedAt)}</span> : null}</div>}{st.fetchedAt && <div className={st.stale ? 'rkWarn' : 'muted'}>{st.stale ? '⚠ older copy, ' : ''}read {fmtDate(st.fetchedAt, true)} ({ago(st.fetchedAt)})</div>}{st.note && <div className="tiny muted">{st.note}</div>}</> : <div className={st.loading ? 'muted' : 'rkWarn'}>{st.error}</div>) : null}
+                  {st ? (st.ok ? <>{st.period && <div>Figures for {/^\d{4}-\d{2}$/.test(st.period) ? monthLabel(st.period) : st.period}</div>}{st.edition && <div>Edition of {fmtDate(st.edition)}{st.checkedAt ? <span className="muted">, confirmed the latest {ago(st.checkedAt)}</span> : null}</div>}{st.fetchedAt && <div className={st.stale ? 'rkWarn' : 'muted'}>{st.stale ? (st.unconfirmed ? '⚠ not confirmed as the latest edition, ' : '⚠ older copy, ') : ''}read {fmtDate(st.fetchedAt, true)} ({ago(st.fetchedAt)})</div>}{st.note && <div className="tiny muted">{st.note}</div>}</> : <div className={st.loading ? 'muted' : 'rkWarn'}>{st.error}</div>) : null}
                   {c.sourceIds.map((id) => <div key={id}><SourceRef id={id} prefix="" /></div>)}
                 </td>
               </tr>
