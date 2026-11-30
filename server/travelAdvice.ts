@@ -6,18 +6,22 @@
 //   UK — FCDO foreign travel advice through the GOV.UK Content API. The index lists every country
 //        with the time it was last updated; a country's own document (which holds its alert
 //        status) is read again only when that time changed. Open Government Licence v3.0.
-//   DE — Auswärtiges Amt (Federal Foreign Office) open-data travel warnings (JSON). Off unless
-//        TRAVEL_ADVICE_GERMANY=1: its terms ask each user to write to the Office and accept them.
+//   DE — Auswärtiges Amt (Federal Foreign Office) open-data travel warnings (JSON). Off until switched
+//        on, in the app (WARN page) or with TRAVEL_ADVICE_GERMANY=1: its terms ask each user to write
+//        to the Office and accept them. The switch is read at every run, so no restart is needed.
+// The job 'travel-advice' runs every hour: Canada's file and the GOV.UK index are asked with their
+// ETag and Last-Modified (an unchanged answer is a 304 of a few hundred bytes), the US list (no
+// validators, about 490 KB) and Germany's every two hours.
 // The governments' levels are never merged into one number. The map colours each country by the
 // highest step any of them gives, where the steps are the terminal's own grouping of their wording
 // (labelled as such); each government's own words stay next to it. A government raising or
 // lowering its advice for a country becomes a change in the feed (kind "travel").
 import type { Router } from 'express';
-import { cached, fetchJson, nameProvider } from './cache.js';
+import { cached, fetchJson, fetchConditional, nameProvider, NOT_MODIFIED, type Conditional } from './cache.js';
 import { registerLayer } from './mapRegistry.js';
-import { registerChangeKind, emitNew, kvGet, kvSet, type Change } from './changes.js';
+import { registerChangeKind, emitNew, lateChange, kvGet, kvSet, type Change } from './changes.js';
 import { publishRun } from './live.js';
-import { registerJob } from './schedule.js';
+import { registerJob, runJobSoon, type JobContext } from './schedule.js';
 import { registerKey } from './keys.js';
 import { byIso3, getEntity, countryIdByName } from './graph.js';
 
@@ -31,14 +35,22 @@ export const UK_INDEX_URL = 'https://www.gov.uk/api/content/foreign-travel-advic
 export const ukDocUrl = (slug: string) => `${UK_INDEX_URL}/${encodeURIComponent(slug)}`;
 export const DE_URL = 'https://www.auswaertiges-amt.de/opendata/travelwarning';
 export const CACHE_KEYS: Record<Gov, string> = { US: 'advice-us:list', CA: 'advice-ca:index', UK: 'advice-uk:index', DE: 'advice-de:list' };
-export const REFRESH_MS = 6 * 3600_000;
-/** A little under the refresh interval, so every six-hourly run reads a fresh copy. */
+/** The job's interval: Canada and the UK are asked this often (conditional requests). */
+export const REFRESH_MS = 3600_000;
+/** The longest a copy is used: the ceiling for Canada and the UK index (the job asks them every hour). */
 export const TTL_SEC = 6 * 3600 - 600;
-/** A copy older than two missed runs is stale: the provider has not answered since. */
-export const STALE_AFTER_MS = 13 * 3600_000;
+/** The US list and Germany's, which give nothing to compare: fetched every two hours. */
+export const TTL_FULL_SEC = 2 * 3600 - 600;
+/** A copy older than this is stale: its provider has not answered for several hours. */
+export const STALE_AFTER_MS = 5 * 3600_000;
 
-/** Whether the German Federal Foreign Office's warnings are read (see the header). */
-export const germanyEnabled = () => /^(1|yes|true|on)$/i.test(String(process.env.TRAVEL_ADVICE_GERMANY || '').trim());
+/** Germany's switch, set in the app (POST /api/travel/germany) once its terms are accepted. */
+const DE_KV = 'travel:germany';
+/** The Office's open-data page, with its terms of use. */
+export const DE_TERMS = 'https://www.auswaertiges-amt.de/de/open-data-schnittstelle/736118';
+const envGermany = () => /^(1|yes|true|on)$/i.test(String(process.env.TRAVEL_ADVICE_GERMANY || '').trim());
+/** Whether the German Federal Foreign Office's warnings are read (see the header): read at every run. */
+export const germanyEnabled = () => envGermany() || kvGet<{ on?: boolean } | null>(DE_KV, null)?.on === true;
 
 export const GOVS: Record<Gov, { name: string; short: string; office: string; flag: string; sourceId: string; scale: string; home: string }> = {
   US: { name: 'United States', short: 'US', office: 'U.S. Department of State', flag: '🇺🇸', sourceId: 'us-travel-advisories', home: 'https://travel.state.gov/content/travel/en/traveladvisories/traveladvisories.html',
@@ -172,7 +184,9 @@ const US_TITLE = /^(.*?)\s*[-–]\s*Level\s*([1-4])\s*:\s*(.+)$/i;
 /** The advisory's date. The API writes a date at midnight UTC in US Eastern time ("2026-11-23T19:00:00-05:00"
  *  is the advisory of 24 November, as the State Department's own feed dates it): the UTC calendar date. */
 export const usDate = (v: string) => isoUtc(v)?.slice(0, 10);
-export interface ParsedGov { advice: Map<string, Advice>; unmatched: string[]; unread: number }
+/** A country whose advice a government gives but the terminal could not read (an unknown status). */
+export interface NotRead { iso3: string; name: string; why: string; url?: string }
+export interface ParsedGov { advice: Map<string, Advice>; unmatched: string[]; unread: number; notRead?: NotRead[] }
 export function parseUs(list: UsLight[]): ParsedGov {
   const unmatched: string[] = []; let unread = 0;
   type One = { iso3: string; bySlug: boolean; slug?: string; name: string; level: Tier; words: string; e: UsLight };
@@ -271,7 +285,18 @@ export function parseCa(light: { entries: CaLight[] }): ParsedGov {
 
 // ───────────────────────── United Kingdom ─────────────────────────
 export interface UkIndexEntry { slug: string; name: string; updatedAt: string; change: string; webUrl: string }
-export interface UkDoc { slug: string; title: string; updatedAt: string; reviewedAt?: string; statuses: string[]; change: string; webUrl: string }
+export interface UkDoc {
+  slug: string; title: string; updatedAt: string; reviewedAt?: string; statuses: string[]; change: string; webUrl: string;
+  /** The reader that read it (2: reads the FCDO's own words about where it advises against travel). */
+  reader?: number;
+  /** The FCDO's text about where it advises against travel was found and read. */
+  textRead?: boolean;
+  /** That text advises against travel to the whole country except some areas (Sudan, Libya, Somalia…),
+   *  which a status for parts cannot say: the step, and the FCDO's own sentence. */
+  wholeTier?: 3 | 4; wholeWords?: string;
+}
+/** Documents read before this reader are read once more when their status is for parts of a country. */
+export const UK_READER = 2;
 /** A stored UK document: what was read, when, and the index time it was read for. */
 export interface UkStored extends UkDoc { name: string; indexAt: string; fetchedAt: string }
 export function lightUkIndex(raw: any): UkIndexEntry[] {
@@ -284,11 +309,43 @@ export function lightUkIndex(raw: any): UkIndexEntry[] {
 export function lightUkDoc(raw: any): UkDoc {
   const d = raw?.details;
   if (!d || !Array.isArray(d.alert_status) || !d.country?.slug) throw new Error('GOV.UK travel advice: no alert status in the document');
-  return { slug: str(d.country.slug), title: str(raw.title), updatedAt: isoUtc(raw.public_updated_at) || '', reviewedAt: isoUtc(d.reviewed_at), statuses: d.alert_status.map(str).filter(Boolean), change: str(d.change_description), webUrl: str(raw.web_url) || `https://www.gov.uk${str(raw.base_path)}` };
+  const text = ukAgainstText(d);
+  const whole = text ? wholeCountryAdvice(text, str(d.country.name) || str(raw.title)) : undefined;
+  return { slug: str(d.country.slug), title: str(raw.title), updatedAt: isoUtc(raw.public_updated_at) || '', reviewedAt: isoUtc(d.reviewed_at), statuses: d.alert_status.map(str).filter(Boolean), change: str(d.change_description), webUrl: str(raw.web_url) || `https://www.gov.uk${str(raw.base_path)}`,
+    reader: UK_READER, ...(text ? { textRead: true } : {}), ...(whole ? { wholeTier: whole.tier, wholeWords: whole.words } : {}) };
+}
+/** The FCDO's own words about where it advises against travel: the part of the advice that says so
+ *  ("warnings-and-insurance" first), as plain text. Undefined when no part says it. */
+export function ukAgainstText(details: any): string | undefined {
+  const parts: any[] = Array.isArray(details?.parts) ? details.parts : [];
+  const bodyOf = (p: any) => (Array.isArray(p?.body) ? p.body.map((x: any) => str(x?.content)).join(' ') : str(p?.body));
+  const ordered = [...parts.filter((p) => p?.slug === 'warnings-and-insurance'), ...parts.filter((p) => p?.slug !== 'warnings-and-insurance')];
+  for (const p of ordered) { const t = htmlText(bodyOf(p)).replace(/\n/g, ' '); if (/advises against/i.test(t)) return t; }
+  return undefined;
+}
+/** Whether the FCDO's text advises against travel to the whole country (but for some areas): "against
+ *  all travel to Sudan", "to the whole of the Central African Republic", "to all other regions of
+ *  Ukraine", "all but essential travel to the rest of Eritrea". Not "to parts of", "within 10km of",
+ *  "to Sudan's border", "to the Djibouti-Eritrea border" or the remainder of a region. The strongest
+ *  such sentence wins. */
+export function wholeCountryAdvice(text: string, country: string): { tier: 3 | 4; words: string } | undefined {
+  const names = [...new Set([country, country.replace(/\s*\(.*?\)\s*/g, ' ').trim()].filter(Boolean))].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const re = new RegExp(`\\b(all but essential|all) travel to (?:the whole of |all of |all other (?:areas|regions|parts) of |the rest of |the remainder of )?(?:the )?(?:${names.join('|')})\\b(?![-‐–]|\\s*(?:’|')s\\b|\\s+(?:borders?|border areas?|regions?|provinces?|states?|side|coast|frontier)\\b)`, 'gi');
+  let best: { tier: 3 | 4; words: string } | undefined;
+  for (const m of text.matchAll(re)) {
+    const tier = m[1].toLowerCase() === 'all' ? 4 : 3;
+    if (best && best.tier >= tier) continue;
+    // The FCDO's sentence, as written (the advice it is in is linked).
+    const start = Math.max(text.lastIndexOf('. ', m.index!) + 2, text.toLowerCase().lastIndexOf('fcdo', m.index!), 0);
+    const end = text.indexOf('.', m.index! + m[0].length);
+    best = { tier, words: clip(text.slice(start, end > 0 ? end + 1 : undefined).trim(), 260) };
+  }
+  return best;
 }
 /** The countries whose document must be read: new in the index, or updated since it was last read. */
 export function ukToRead(index: UkIndexEntry[], stored: Record<string, UkStored>): string[] {
-  return index.filter((c) => !stored[c.slug] || stored[c.slug].indexAt !== c.updatedAt).map((c) => c.slug);
+  const reread = (d: UkStored) => (d.reader ?? 1) < UK_READER && d.statuses.some((x) => /_to_parts$/.test(x));
+  return index.filter((c) => !stored[c.slug] || stored[c.slug].indexAt !== c.updatedAt || reread(stored[c.slug])).map((c) => c.slug);
 }
 // Pages that cover several places, and names the country matcher does not know.
 const UK_SLUGS: Record<string, string[]> = {
@@ -302,26 +359,41 @@ const UK_PHRASE: Record<string, { tier: Tier; parts: boolean; words: string }> =
   avoid_all_travel_to_parts: { tier: 4, parts: true, words: 'Advises against all travel to parts of the country' },
   avoid_all_but_essential_travel_to_parts: { tier: 3, parts: true, words: 'Advises against all but essential travel to parts of the country' },
 };
+/** Statuses the terminal does not know: that advice is "not read" (missing), never guessed. */
+export const ukUnknown = (doc: UkDoc) => doc.statuses.filter((s) => !UK_PHRASE[s]);
 export function ukAdviceOf(doc: UkDoc): Advice {
   const known = doc.statuses.filter((s) => UK_PHRASE[s]);
-  const whole = known.map((s) => UK_PHRASE[s]).filter((p) => !p.parts).sort((a, b) => b.tier - a.tier)[0];
-  const parts = known.map((s) => UK_PHRASE[s]).filter((p) => p.parts && p.tier > (whole?.tier || 1)).sort((a, b) => b.tier - a.tier);
-  const a: Advice = { gov: 'UK', code: known.length ? [...known].sort().join('+') : 'none', words: whole?.words || (parts.length ? 'No advice against travel to the whole country' : 'No advice against travel'), tier: whole?.tier || 1,
-    updated: doc.updatedAt || undefined, updateNote: doc.change || undefined, title: doc.title || undefined, url: ownLink(doc.webUrl, UK_SITE, `${GOVS.UK.home}/${encodeURIComponent(doc.slug)}`), sourceId: GOVS.UK.sourceId };
+  const statusWhole = known.map((s) => UK_PHRASE[s]).filter((p) => !p.parts).sort((a, b) => b.tier - a.tier)[0];
+  const forParts = known.map((s) => UK_PHRASE[s]).filter((p) => p.parts).sort((a, b) => b.tier - a.tier);
+  // A status for parts only, while the FCDO's own text advises against travel to the whole country
+  // except some areas (Sudan): the text decides the step for the whole country.
+  const textWhole = !statusWhole && forParts.length && doc.wholeTier
+    ? { tier: doc.wholeTier as Tier, words: `Advises against ${doc.wholeTier === 4 ? 'all' : 'all but essential'} travel to the whole country, except areas its advice names` } : undefined;
+  const whole = statusWhole || textWhole;
+  const parts = forParts.filter((p) => p.tier > (whole?.tier || 1));
+  // Never "no advice against travel to the whole country" from a status for parts: with the FCDO's
+  // text read, the rest of the country; without it, only what the status says.
+  const words = whole?.words || (forParts.length ? (doc.textRead ? 'No advice against travel to the rest of the country' : 'No whole-country status') : 'No advice against travel');
+  const a: Advice = { gov: 'UK', code: known.length ? [...known].sort().join('+') : 'none', words, tier: whole?.tier || 1,
+    updated: doc.updatedAt || undefined, updateNote: doc.change || undefined, title: doc.title || undefined, url: ownLink(doc.webUrl, UK_SITE, `${GOVS.UK.home}/${encodeURIComponent(doc.slug)}`), sourceId: GOVS.UK.sourceId,
+    ...(textWhole && doc.wholeWords ? { reasons: doc.wholeWords } : {}) };
   if (parts.length) a.parts = { tier: parts[0].tier, words: parts.length > 1 ? 'Advises against all travel to parts of the country, and against all but essential travel to other parts' : parts[0].words };
   return a;
 }
 export function parseUk(index: UkIndexEntry[], stored: Record<string, UkStored>): ParsedGov & { missing: string[] } {
-  const unmatched: string[] = []; const missing: string[] = [];
+  const unmatched: string[] = []; const missing: string[] = []; const notRead: NotRead[] = [];
   const advice = new Map<string, Advice>();
   for (const c of index) {
     const doc = stored[c.slug];
     if (!doc) { missing.push(c.name || c.slug); continue; }
     const isos = UK_SLUGS[c.slug] || [nameIso3(c.name)].filter(Boolean) as string[];
     if (!isos.length) { unmatched.push(c.name || c.slug); continue; }
+    // A status the terminal does not know: shown as not read (missing), with the status, never as "no advice".
+    const unknown = ukUnknown(doc);
+    if (unknown.length) { for (const iso3 of isos) notRead.push({ iso3, name: c.name || c.slug, why: `not read: unknown status ${unknown.join(', ')}`, url: ownLink(doc.webUrl, UK_SITE, GOVS.UK.home) }); continue; }
     for (const iso3 of isos) advice.set(iso3, ukAdviceOf(doc));
   }
-  return { advice, unmatched, unread: 0, missing };
+  return { advice, unmatched, unread: notRead.length, missing, notRead };
 }
 
 // ───────────────────────── Germany ─────────────────────────
@@ -367,22 +439,31 @@ export function parseDe(list: DeLight[]): ParsedGov {
 interface Load { ok: boolean; parsed?: ParsedGov & { missing?: string[] }; fetchedAt?: string; stale?: boolean; error?: string; extra?: { read: number; failed: string[]; wanted: number; generated?: string } }
 const errText = (e: any) => String(e?.message || e).slice(0, 200);
 
+type ReadOpts = { maxAgeSec?: number };
+/** JSON from a conditional answer (NOT_MODIFIED passes through: the copy held stays, with a new retrieval time). */
+const jsonOf = (t: string, what: string) => { try { return JSON.parse(t); } catch { throw new Error(`${what}: the answer is not JSON (${t.slice(0, 80)})`); } };
 async function loadUs(): Promise<Load> {
+  // No ETag or Last-Modified, and HEAD is refused: the whole list (about 490 KB) every two hours.
   try {
-    const r = await cached(CACHE_KEYS.US, TTL_SEC, async () => enough(lightUs(await fetchJson(US_URL, {}, 30000)), MIN_ENTRIES, 'US travel advisories'));
+    const r = await cached(CACHE_KEYS.US, TTL_FULL_SEC, async () => enough(lightUs(await fetchJson(US_URL, {}, 30000)), MIN_ENTRIES, 'US travel advisories'), { grace: 0 });
     return { ok: true, parsed: parseUs(r.data), fetchedAt: r.fetchedAt, stale: r.stale };
   } catch (e) { return { ok: false, error: errText(e) }; }
 }
-async function loadCa(): Promise<Load> {
+async function loadCa(o: ReadOpts = {}): Promise<Load> {
+  // Canada's file has an ETag and a Last-Modified: asked every hour, it answers 304 when unchanged.
   try {
-    const r = await cached(CACHE_KEYS.CA, TTL_SEC, async () => { const l = lightCa(await fetchJson(CA_URL, {}, 30000)); enough(l.entries, MIN_ENTRIES, 'Canada travel advice'); return l; });
+    const r = await cached(CACHE_KEYS.CA, TTL_SEC, async (v?: Conditional) => {
+      const t = await fetchConditional(CA_URL, v, {}, 30000);
+      if (t === NOT_MODIFIED) return t;
+      const l = lightCa(jsonOf(t, 'Canada travel advice')); enough(l.entries, MIN_ENTRIES, 'Canada travel advice'); return l;
+    }, { grace: 0, maxAgeSec: o.maxAgeSec, conditional: true });
     return { ok: true, parsed: parseCa(r.data), fetchedAt: r.fetchedAt, stale: r.stale, extra: { read: 0, failed: [], wanted: 0, generated: r.data.generated } };
   } catch (e) { return { ok: false, error: errText(e) }; }
 }
 async function loadDe(): Promise<Load> {
   if (!germanyEnabled()) return { ok: false };
   try {
-    const r = await cached(CACHE_KEYS.DE, TTL_SEC, async () => enough(lightDe(await fetchJson(DE_URL, {}, 30000)), MIN_ENTRIES, 'Auswärtiges Amt travel warnings'));
+    const r = await cached(CACHE_KEYS.DE, TTL_FULL_SEC, async () => enough(lightDe(await fetchJson(DE_URL, {}, 30000)), MIN_ENTRIES, 'Auswärtiges Amt travel warnings'), { grace: 0 });
     return { ok: true, parsed: parseDe(r.data), fetchedAt: r.fetchedAt, stale: r.stale };
   } catch (e) { return { ok: false, error: errText(e) }; }
 }
@@ -392,10 +473,17 @@ async function pool<T>(items: T[], n: number, fn: (x: T) => Promise<void>) {
   let i = 0;
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) await fn(items[i++]); }));
 }
-async function loadUk(): Promise<Load> {
+async function loadUk(o: ReadOpts = {}): Promise<Load> {
   const stored = kvGet<Record<string, UkStored>>(UK_STORE, {});
   let idx: { data: UkIndexEntry[]; fetchedAt: string; stale: boolean };
-  try { idx = await cached(CACHE_KEYS.UK, TTL_SEC, async () => enough(lightUkIndex(await fetchJson(UK_INDEX_URL, {}, 30000)), MIN_ENTRIES, 'GOV.UK travel advice index')); }
+  // The index has a (weak) ETag: asked every hour, it answers 304 when no country's advice changed.
+  try {
+    idx = await cached(CACHE_KEYS.UK, TTL_SEC, async (v?: Conditional) => {
+      const t = await fetchConditional(UK_INDEX_URL, v, {}, 30000);
+      if (t === NOT_MODIFIED) return t;
+      return enough(lightUkIndex(jsonOf(t, 'GOV.UK travel advice index')), MIN_ENTRIES, 'GOV.UK travel advice index');
+    }, { grace: 0, maxAgeSec: o.maxAgeSec, conditional: true });
+  }
   catch (e) {
     // No index and no copy of it: the documents read before still say what the FCDO last advised.
     const docs = Object.values(stored);
@@ -420,7 +508,9 @@ async function loadUk(): Promise<Load> {
 }
 
 // ───────────────────────── State, changes and history ─────────────────────────
-export interface GovRun { ok: boolean; /** Not read yet, and a run is under way. */ loading?: boolean; at?: string; fetchedAt?: string; stale?: boolean; error?: string; count: number; unmatched: string[]; unread: number; missing?: string[]; read?: number; failed?: string[]; wanted?: number; generated?: string }
+export interface GovRun { ok: boolean; /** Not read yet, and a run is under way. */ loading?: boolean; at?: string; fetchedAt?: string; stale?: boolean; error?: string; count: number; unmatched: string[]; unread: number; missing?: string[]; read?: number; failed?: string[]; wanted?: number; generated?: string;
+  /** Countries it gives advice for that the terminal could not read (an unknown status): missing, never "no advice". */ notRead?: NotRead[];
+  /** The newest of its own dates (when it last updated any country's advice). */ newest?: string }
 export interface ObservedChange { key: string; gov: Gov; iso3: string; dir: 'raised' | 'lowered' | 'changed'; from: string; to: string; fromTier: Tier; toTier: Tier; at?: string; seenAt: string; importance: number }
 interface Snap { code: string; words: string; tier: Tier; partsTier?: Tier; partsWords?: string; parts?: boolean; updated?: string; updateNote?: string; url: string }
 const LAST = 'travel:last'; const HISTORY = 'travel:history'; const FIRST = 'travel:firstRun';
@@ -482,19 +572,22 @@ function applyLoad(gov: Gov, l: Load, last: Partial<Record<Gov, Record<string, S
     last[gov] = Object.fromEntries([...p.advice].map(([iso3, a]) => [iso3, snap(a)]));
   }
   current[gov] = p.advice;
-  runs[gov] = { ok: true, at: new Date().toISOString(), fetchedAt: l.fetchedAt, stale: !!l.stale, error: l.error, count: p.advice.size, unmatched: p.unmatched, unread: p.unread, missing: p.missing, ...(l.extra || {}) };
+  runs[gov] = { ok: true, at: new Date().toISOString(), fetchedAt: l.fetchedAt, stale: !!l.stale, error: l.error, count: p.advice.size, unmatched: p.unmatched, unread: p.unread, missing: p.missing, notRead: p.notRead, ...(l.extra || {}),
+    newest: [...p.advice.values()].map((a) => a.updated).filter(Boolean).sort().at(-1) };
 }
 
 let running: Promise<void> | null = null;
-/** One run: read every government (the UK only for countries that changed), record changes, tell open pages. */
-export function refreshTravelAdvice(): Promise<void> {
+/** One run: read every government (the UK only for countries that changed), record changes, tell open
+ *  pages. With the job's context, Canada and the UK index are asked again every run (conditionally). */
+export function refreshTravelAdvice(ctx?: Partial<Pick<JobContext, 'maxAgeSec' | 'lastSuccessAt' | 'gapMs'>>): Promise<void> {
   if (running) return running;
   running = (async () => {
     const last = kvGet<Partial<Record<Gov, Record<string, Snap>>>>(LAST, {});
     const out = { changes: [] as Change[], observed: [] as ObservedChange[] };
     const first = !builtAt;
-    const ukP = loadUk();
-    const [us, ca, de] = await Promise.all([loadUs(), loadCa(), loadDe()]);
+    const o = { maxAgeSec: ctx?.maxAgeSec };
+    const ukP = loadUk(o);
+    const [us, ca, de] = await Promise.all([loadUs(), loadCa(o), loadDe()]);
     applyLoad('US', us, last, out); applyLoad('CA', ca, last, out);
     // Germany off: its last advice is forgotten too, so switching it on again later starts from a fresh
     // baseline instead of reporting, as new, every change it made while the terminal was not reading it.
@@ -504,7 +597,12 @@ export function refreshTravelAdvice(): Promise<void> {
     applyLoad('UK', await ukP, last, out);
     kvSet(LAST, last);
     if (!kvGet<string | null>(FIRST, null) && GOV_IDS.some((g) => runs[g]?.ok)) kvSet(FIRST, new Date().toISOString());
-    const r = emitNew('travel', out.changes, undefined, { minBaseline: 0 }); // the changes found this run (often none): the module keeps its own baseline
+    // After the terminal was off for six hours or more, advice a government changed meanwhile says it was found late.
+    const lateSince = ctx?.lastSuccessAt && (ctx.gapMs ?? 0) >= 6 * 3600_000 ? ctx.lastSuccessAt : undefined;
+    // The government's own date for each change (a date alone for the US and Canada's day).
+    const dated = new Map(out.observed.map((o) => [o.key, Date.parse(o.at || o.seenAt)]));
+    const found = lateSince === undefined ? out.changes : out.changes.map((c) => ((dated.get(c.key) ?? Date.now()) < Date.now() - 2 * 3600_000 ? lateChange(c, lateSince) : c));
+    const r = emitNew('travel', found, undefined, { minBaseline: 0 }); // the changes found this run (often none): the module keeps its own baseline
     if (out.observed.length) {
       const hist = kvGet<ObservedChange[]>(HISTORY, []);
       const have = new Set(hist.map((h) => h.key));
@@ -562,7 +660,8 @@ export function govStatus(now = Date.now()) {
     const old = !!r?.fetchedAt && now - Date.parse(r.fetchedAt) > STALE_AFTER_MS;
     // Not read yet while a run is under way (the UK's first read takes about a minute): loading, not failed.
     return { id: g, ...GOVS[g], plain: PLAIN[g], enabled, ...(r || ({ ok: false, count: 0, unmatched: [], unread: 0, loading: enabled && !!running } as GovRun)), stale: !!r && (!!r.stale || old || (!r.ok && !!r.fetchedAt)),
-      ...(enabled ? {} : { why: 'Off. The Federal Foreign Office’s terms ask each user to write to it (www.diplo.de/kontakt), say where the data is shown, and confirm that they accept its terms. Once you have, set TRAVEL_ADVICE_GERMANY=1 and restart.' }) };
+      ...(g === 'DE' ? { switchable: !envGermany(), switchedBy: envGermany() ? 'environment' : kvGet<{ on?: boolean } | null>(DE_KV, null)?.on ? 'app' : undefined, terms: DE_TERMS } : {}),
+      ...(enabled ? {} : { why: 'Off. The Federal Foreign Office’s terms ask each user to write to it (www.diplo.de/kontakt), say where the data is shown, and confirm that they accept its terms. Once you have, switch it on on this page (or set TRAVEL_ADVICE_GERMANY=1): the next run reads it, with no restart.' }) };
   });
 }
 export const observedChanges = (o: { iso3?: string; days?: number } = {}) => {
@@ -572,7 +671,9 @@ export const observedChanges = (o: { iso3?: string; days?: number } = {}) => {
 };
 const lean = (a: Advice) => ({ gov: a.gov, code: a.code, words: a.words, tier: a.tier, parts: a.parts ? { tier: a.parts.tier, words: a.parts.words } : undefined, updated: a.updated, url: a.url, sourceId: a.sourceId });
 const LOADING = 'Travel advice is still loading: the terminal reads the governments’ advice a few seconds after it starts (the first time, the UK’s takes about a minute).';
-const meta = () => ({ governments: govStatus(), tiers: TIERS, caveat: CAVEAT, firstSeenAt: kvGet<string | null>(FIRST, null), builtAt });
+/** Countries a government gives advice for that could not be read, by government (missing, with why). */
+const notReadOf = () => Object.fromEntries(activeGovs().map((g) => [g, runs[g]?.notRead || []]));
+const meta = () => ({ governments: govStatus(), tiers: TIERS, caveat: CAVEAT, firstSeenAt: kvGet<string | null>(FIRST, null), builtAt, notRead: notReadOf() });
 
 // ───────────────────────── Map layer ─────────────────────────
 const PLAIN: Record<Gov, string> = { US: 'the US State Department', CA: 'Global Affairs Canada', UK: 'the UK’s Foreign, Commonwealth & Development Office', DE: 'Germany’s Federal Foreign Office' };
@@ -618,7 +719,7 @@ export async function travelLayer(layer: string) {
     return { kind: 'categorical', label: 'Travel advice raised or lowered in the last 30 days (seen by the terminal)',
       categories: [{ key: 'raised', label: '▲ Raised by at least one government' }, { key: 'lowered', label: '▼ Lowered (none raised)' }, { key: 'changed', label: '• Changed, neither raised nor lowered' }, { key: 'same', label: 'No change seen' }],
       values, detail, sourceIds, fetchedAt: fetched[0], stale,
-      note: `Changes the terminal saw between its six-hourly checks of ${names}${first ? `, watching since ${fmtDay(first)}` : ''}. The date shown is the government’s own. ${recent.length ? '' : 'No change seen in the last 30 days. '}A government lowering its advice is not a statement that a place is safe.${read}${notRead}` };
+      note: `Changes the terminal saw between its hourly checks of ${names}${first ? `, watching since ${fmtDay(first)}` : ''}. The date shown is the government’s own. ${recent.length ? '' : 'No change seen in the last 30 days. '}A government lowering its advice is not a statement that a place is safe.${read}${notRead}` };
   }
   for (const v of allViews()) {
     const h = mode === 'parts' ? v.highestAny : v.highest; if (!h) continue;
@@ -633,8 +734,24 @@ export async function travelLayer(layer: string) {
 }
 
 // ───────────────────────── Routes and start ─────────────────────────
-/** GET /api/travel (every country) and /api/travel/place/:id (one). */
+/** Switch Germany on or off (kept in the key-value store, read at every run: no restart). The environment
+ *  variable, when set, wins. */
+export function setGermany(on: boolean, by?: string) {
+  if (envGermany()) return { on: true, by: 'environment' as const };
+  kvSet(DE_KV, { on, at: new Date().toISOString(), ...(by ? { by } : {}) });
+  if (started) runJobSoon('travel-advice', 1000);
+  return { on, by: 'app' as const };
+}
+/** GET /api/travel (every country) and /api/travel/place/:id (one); POST /api/travel/germany (signed in). */
 export function travelRoutes(api: Router) {
+  api.post('/travel/germany', (req, res) => {
+    const userId = (req as any).userId as string | undefined;
+    if (!userId) return res.status(401).json({ error: 'Sign in to switch Germany’s travel warnings on or off' });
+    const on = (req.body as any)?.on;
+    if (typeof on !== 'boolean') return res.status(400).json({ error: 'Send { "on": true } or { "on": false }' });
+    if (envGermany() && !on) return res.status(409).json({ error: 'TRAVEL_ADVICE_GERMANY is set for this server, so Germany stays on until it is removed' });
+    res.json({ ...setGermany(on, userId), governments: govStatus() });
+  });
   api.get('/travel', (_req, res) => {
     if (!builtAt) return res.status(503).json({ error: LOADING, ...meta() });
     res.json({ ...meta(), countries: allViews().map((v) => ({ ...v, advice: Object.fromEntries(Object.entries(v.advice).map(([g, a]) => [g, lean(a!)])) })), changes: observedChanges({ days: 90 }).slice(0, 200) });
@@ -646,33 +763,33 @@ export function travelRoutes(api: Router) {
     res.json({ ...meta(), iso3, name: countryName(iso3), view: viewOf(iso3) || null, changes: observedChanges({ iso3, days: 400 }) });
   });
 }
-/** What server/index.ts calls: the routes, and the refresh a few seconds after start and every six hours. */
+/** What server/index.ts calls: the routes, and the job (a few seconds after start, then every hour). */
 export function registerTravelRoutes(api: Router) { travelRoutes(api); startTravelAdvice(); }
-/** Early retries, in minutes after a run, while a government could not be read afresh. */
-const RETRY_MIN = [15, 45];
-/** When to try again after a run: undefined when every government switched on was read afresh (a UK document
- *  that failed counts as not), or when the early retries are used up; the six-hourly run follows anyway. */
-export function retryDelayMs(govs: { enabled: boolean; ok: boolean; stale: boolean; failed?: string[] }[], retriesUsed: number) {
-  const short = govs.some((g) => g.enabled && (!g.ok || g.stale || (g.failed?.length ?? 0) > 0));
-  return short && retriesUsed < RETRY_MIN.length ? RETRY_MIN[retriesUsed] * 60_000 : undefined;
-}
+/** Whether every government switched on was read afresh (a UK document that failed counts as not). */
+const allFresh = (govs: { enabled: boolean; ok: boolean; stale: boolean; failed?: string[] }[]) => !govs.some((g) => g.enabled && (!g.ok || g.stale || (g.failed?.length ?? 0) > 0));
 let started = false;
-registerKey({ env: 'TRAVEL_ADVICE_GERMANY', label: 'German Federal Foreign Office travel warnings (terms)', required: false, kind: 'terms',
-  unlocks: 'Germany as a fourth government in travel advice. Its open-data terms ask each user to write to the Office and accept them; set this to 1 once you have.', signup: 'https://www.auswaertiges-amt.de/de/open-data-schnittstelle/736118' });
+registerKey({ env: 'TRAVEL_ADVICE_GERMANY', label: 'German Federal Foreign Office travel warnings (terms)', required: false, kind: 'terms', isOn: germanyEnabled,
+  unlocks: 'Germany as a fourth government in travel advice. Its open-data terms ask each user to write to the Office and accept them; once you have, switch it on on the travel advice page (or set this to 1).', signup: DE_TERMS });
 export function startTravelAdvice() {
   if (started) return; started = true;
-  // Governments update their advice any day. A run in which a government could not be read afresh is
-  // not fresh: the scheduler tries again after 5, 15 and 45 minutes instead of only six hours later.
+  // Governments update their advice any day. Canada and the UK are asked every hour with their own
+  // validators (a 304 when nothing changed); the US list every two hours. A run in which a government
+  // could not be read afresh is not fresh: the scheduler tries again after 5, 15 and 45 minutes.
   registerJob({
     id: 'travel-advice', label: 'Travel advice (US, Canada, UK, Germany)', group: 'world', everyMs: REFRESH_MS, firstDelayMs: 5000, sourceIds: GOV_IDS.map((g) => GOVS[g].sourceId),
-    rhythm: 'each government updates its advice any day',
-    run: async () => {
-      await refreshTravelAdvice();
+    rhythm: 'each government updates its advice any day (Canada and the UK checked hourly, the US every two hours)', expectNewestDays: 14,
+    run: async (ctx) => {
+      await refreshTravelAdvice(ctx);
       const govs = govStatus().filter((g) => g.enabled);
       if (govs.every((g) => !g.ok)) throw new Error(`no government could be read: ${govs.map((g) => `${g.short} ${g.error || 'not read'}`).join('; ')}`.slice(0, 300));
       const fetched = govs.map((g) => g.fetchedAt).filter(Boolean).sort() as string[];
-      return { detail: govs.map((g) => `${g.short} ${g.ok ? `${g.count} countries${g.stale ? ' (older copy)' : ''}` : `failed${g.error ? ` (${g.error.slice(0, 60)})` : ''}`}`).join(' · '),
-        fresh: retryDelayMs(govStatus(), 0) === undefined, fetchedAt: fetched[0] };
+      // The newest date is the oldest of the governments' own newest dates, so one that stopped updating shows.
+      const dated = govs.filter((g) => g.newest).sort((a, b) => a.newest!.localeCompare(b.newest!));
+      return {
+        detail: govs.map((g) => `${g.short} ${g.ok ? `${g.count} countries${g.stale ? ' (older copy)' : ''}${g.unmatched?.length ? `, ${g.unmatched.length} not matched (${g.unmatched.slice(0, 3).join(', ')})` : ''}${g.notRead?.length ? `, ${g.notRead.length} not read (${g.notRead.slice(0, 2).map((x) => `${x.name}: ${x.why.replace(/^not read: /, '')}`).join('; ')})` : ''}${g.failed?.length ? `, ${g.failed.length} UK page${g.failed.length === 1 ? '' : 's'} not read` : ''}` : `failed${g.error ? ` (${g.error.slice(0, 60)})` : ''}`}`).join(' · ')
+          + (dated.length ? `; latest updates: ${dated.map((g) => `${g.short} ${g.newest!.slice(0, 10)}`).join(', ')}` : ''),
+        fresh: allFresh(govStatus()), fetchedAt: fetched[0], newest: dated[0]?.newest,
+      };
     },
   });
 }
@@ -687,6 +804,7 @@ nameProvider('advice-de', 'German Federal Foreign Office travel warnings', GOVS.
 export const _test = {
   setMinEntries: (n: number) => { MIN_ENTRIES = n; },
   reset: () => { for (const g of GOV_IDS) current[g] = new Map(); for (const g of GOV_IDS) delete runs[g]; builtAt = null; iso2Index = null; },
+  allFresh,
   /** As if a run had finished without reading anything (every government failing on a first start). */
   markBuilt: () => { builtAt = new Date().toISOString(); },
   runs: () => runs,

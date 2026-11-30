@@ -1,0 +1,24 @@
+{
+ "base_path": "/foreign-travel-advice/djibouti",
+ "title": "Djibouti travel advice",
+ "public_updated_at": "2026-07-27T15:03:02+01:00",
+ "details": {
+  "alert_status": [
+   "avoid_all_travel_to_parts"
+  ],
+  "change_description": "New information about military activity in the Red Sea area ('Regional risks’ page). ",
+  "country": {
+   "name": "Djibouti",
+   "slug": "djibouti",
+   "synonyms": []
+  },
+  "reviewed_at": "2026-07-27T14:03:02Z",
+  "parts": [
+   {
+    "slug": "warnings-and-insurance",
+    "title": "Warnings and insurance",
+    "body": "<h2 id=\"areas-where-fcdo-advises-against-travel\">Areas where <abbr title=\"Foreign, Commonwealth &amp; Development Office\">FCDO</abbr> advises against travel</h2>\n\n<h3 id=\"djibouti-eritrea-border\">Djibouti-Eritrea border</h3>\n\n<p><abbr title=\"Foreign, Commonwealth &amp; Development Office\">FCDO</abbr> advises against all travel to the Djibouti-Eritrea border.</p>\n\n<h2 id=\"before-you-travel\">Before you travel</h2>\n\n<p>No travel can be guaranteed safe. Read all the advice in this guide. You may also find it helpful to: </p>"
+   }
+  ]
+ }
+}

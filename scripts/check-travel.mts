@@ -105,12 +105,24 @@ const uk = T.parseUk(ukIdx, docs);
 const ukA = (iso: string) => uk.advice.get(iso);
 ok(ukIdx.length === 10 && ukIdx.every((c: any) => /^\d{4}-\d\d-\d\dT.*Z$/.test(c.updatedAt)), 'the index lists each country with its update time (in UTC)');
 ok(ukA('MLI')?.code === 'avoid_all_travel_to_whole_country' && ukA('MLI').words === 'Advises against all travel to the whole country' && ukA('MLI').tier === 4, 'against all travel to the whole country', ukA('MLI'));
-ok(ukA('COL')?.tier === 1 && ukA('COL').parts?.tier === 3 && ukA('COL').words === 'No advice against travel to the whole country' && ukA('COL').parts.words === 'Advises against all but essential travel to parts of the country', 'against all but essential travel to parts only: parts of the country, the whole country unchanged', ukA('COL'));
+ok(ukA('COL')?.tier === 1 && ukA('COL').parts?.tier === 3 && ukA('COL').words === 'No whole-country status' && ukA('COL').parts.words === 'Advises against all but essential travel to parts of the country', 'against all but essential travel to parts only, with its text not read: what the status says (no whole-country status), never “no advice against travel to the whole country”', ukA('COL'));
+// The FCDO's own words decide the whole country when its status is for parts only (live documents of 30 Nov 2026, trimmed).
+const sdn = T.lightUkDoc(FX('uk-docs/sudan.json')); const sdnA = T.ukAdviceOf(sdn);
+ok(sdn.textRead && sdn.wholeTier === 4 && sdnA.tier === 4 && sdnA.words === 'Advises against all travel to the whole country, except areas its advice names' && !sdnA.parts && /^FCDO advises against all travel to Sudan because of the ongoing military conflict/.test(sdnA.reasons || '') && sdnA.code === 'avoid_all_travel_to_parts', 'Sudan (status “all travel to parts”): the FCDO advises against all travel to Sudan except the Hala’ib Triangle and Bir Tawil, so all travel to the whole country, in its words', sdnA);
+const tha = T.ukAdviceOf(T.lightUkDoc(FX('uk-docs/thailand.json')));
+ok(tha.tier === 1 && tha.words === 'No advice against travel to the rest of the country' && tha.parts?.tier === 3, 'Thailand (parts of the south only, text read): no advice against travel to the rest of the country', tha);
+const dji = T.ukAdviceOf(T.lightUkDoc(FX('uk-docs/djibouti.json')));
+ok(dji.tier === 1 && dji.parts?.tier === 4 && !T.lightUkDoc(FX('uk-docs/djibouti.json')).wholeTier, '“all travel to the Djibouti-Eritrea border” is a part, not the whole of Djibouti', dji);
+ok(T.wholeCountryAdvice('FCDO advises against all but essential travel to the rest of Eritrea.', 'Eritrea')?.tier === 3 && T.wholeCountryAdvice('FCDO advises against all travel to all other regions of Ukraine (with the exception of some Western regions).', 'Ukraine')?.tier === 4
+  && T.wholeCountryAdvice('FCDO advises against all travel to the whole of the Central African Republic, except to the capital, Bangui.', 'Central African Republic')?.tier === 4
+  && !T.wholeCountryAdvice('FCDO advises against all travel to within 25km of Eritrea’s land borders.', 'Eritrea') && !T.wholeCountryAdvice('FCDO advises against all but essential travel to parts of Tanzania.', 'Tanzania')
+  && !T.wholeCountryAdvice('FCDO also advises against all but essential travel to the remainder of Mindanao.', 'Philippines'), 'the whole-country reading: “the rest of”, “all other regions of”, “the whole of”; never “within 25km of”, “parts of” or another place’s remainder');
 ok(ukA('UKR')?.parts?.tier === 4 && /against all travel to parts of the country, and against all but essential travel to other parts/.test(ukA('UKR').parts.words), 'both statuses for parts, in one sentence', ukA('UKR')?.parts);
 ok(ukA('FRA')?.code === 'none' && ukA('FRA').words === 'No advice against travel' && ukA('FRA').tier === 1 && !ukA('FRA').parts, 'no alert status: no advice against travel');
 ok(ukA('MAF') && ukA('BLM') && ukA('MAF').url === ukA('BLM').url && ukA('MMR') && ukA('USA') && ukA('PSE') && ukA('UNK') && !uk.unmatched.length, 'a page for two places (St Martin and St Barthélemy) gives both; Myanmar (Burma), USA, Palestine and Kosovo are found', uk.unmatched);
-const odd = T.ukAdviceOf({ ...T.lightUkDoc(FX('uk-docs/france.json')), statuses: ['something_new'] });
-ok(odd.code === 'none' && odd.tier === 1, 'an alert status the terminal does not know is left out rather than guessed');
+const oddDoc = { ...T.lightUkDoc(FX('uk-docs/france.json')), statuses: ['something_new'] };
+const oddUk = T.parseUk(ukIdx.filter((c: any) => c.slug === 'france'), { france: { ...oddDoc, name: 'France', indexAt: ukIdx.find((c: any) => c.slug === 'france').updatedAt, fetchedAt: new Date().toISOString() } });
+ok(T.ukUnknown(oddDoc).join() === 'something_new' && !oddUk.advice.get('FRA') && oddUk.notRead?.[0]?.iso3 === 'FRA' && oddUk.notRead[0].why === 'not read: unknown status something_new' && oddUk.unread === 1, 'an alert status the terminal does not know: “not read: unknown status …”, shown as missing (no step), never as “no advice”', oddUk.notRead);
 ok(throws(() => T.lightUkDoc({ details: { country: { slug: 'x' } } })) && T.lightUkIndex({ links: { children: [{ details: { country: { slug: 'Bad Slug!' } } }] } }).length === 0, 'a document without an alert status fails; an index entry with a malformed address is dropped');
 ok(T.ukToRead(ukIdx, {}).length === 10 && T.ukToRead(ukIdx, docs).length === 0, 'nothing stored: every country is read; all stored and unchanged: none');
 { const raw = FX('uk-index.json'); raw.links.children[0] = { ...raw.links.children[0], withdrawn: true };
@@ -176,7 +188,7 @@ console.log('The map layer: highest of the governments’ advice');
 const lay = await R.registeredLayer('travel', {});
 ok(lay.kind === 'ordinal' && /highest of the governments’ advice/.test(lay.label) && lay.categories.map((c: any) => c.key).join() === 'all,essential,caution,normal', 'ordinal, labelled “highest of the governments’ advice”, strongest step first', lay.label);
 ok(lay.values.MLI === 'all' && lay.values.COL === 'essential' && lay.values.FRA === 'normal' && lay.values.THA === 'caution' && !('ATL' in lay.values), 'values by ISO3: the strongest step any government gives', lay.values);
-ok(/US: Level 3: Reconsider Travel \(some areas: Level 4\)/.test(lay.detail.COL) && /Canada: Exercise a high degree of caution \(with regional advisories\)/.test(lay.detail.COL) && /UK: No advice against travel to the whole country; against all but essential travel to parts/.test(lay.detail.COL) && /Germany: Teilreisewarnung \(partial travel warning\)/.test(lay.detail.COL), 'the detail line gives each government’s own words', lay.detail.COL);
+ok(/US: Level 3: Reconsider Travel \(some areas: Level 4\)/.test(lay.detail.COL) && /Canada: Exercise a high degree of caution \(with regional advisories\)/.test(lay.detail.COL) && /UK: No whole-country status; against all but essential travel to parts/.test(lay.detail.COL) && /Germany: Teilreisewarnung \(partial travel warning\)/.test(lay.detail.COL), 'the detail line gives each government’s own words', lay.detail.COL);
 ok(/not comparable across governments/.test(lay.note) && /terminal’s own/.test(lay.note) && /not an objective measure of risk/.test(lay.note), 'the note says the grouping is the terminal’s and the levels are not comparable');
 const stamp = (iso: string) => `${new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })}, ${iso.slice(11, 16)} UTC`;
 const day = (iso: string) => new Date(iso.length === 10 ? `${iso}T12:00:00Z` : iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
@@ -273,7 +285,7 @@ ok(st3.US.stale && st3.US.ok && st3.US.fetchedAt === sevenHoursAgo && T.viewOf('
 const layStale = await R.registeredLayer('travel', {});
 ok(layStale.stale === true && /at least one is an older copy, as its government did not answer/.test(layStale.note) && layStale.note.includes(stamp(sevenHoursAgo)), 'the map layer is marked stale, and its note says which copy is older', layStale.note.slice(-160));
 const later = Object.fromEntries(T.govStatus(Date.now() + 14 * 3600_000).map((g: any) => [g.id, g]));
-ok(later.CA.stale && later.UK.stale && !st3.CA.stale, 'a copy older than two missed runs (13 h) is stale too');
+ok(later.CA.stale && later.UK.stale && !st3.CA.stale, 'a copy several hours old (over 5 h) is stale too');
 await settle(); Cache._test.forget(T.CACHE_KEYS.DE); fs.rmSync(cacheFile(T.CACHE_KEYS.DE)); served.delete(T.DE_URL); Cache.retryFailedNow('advice-');
 await T.refreshTravelAdvice();
 const st4 = Object.fromEntries(T.govStatus().map((g: any) => [g.id, g]));
@@ -314,12 +326,73 @@ ok(T.viewOf('MLI') && !T.viewOf('MLI').advice.CA && T.viewOf('MLI').advice.US, '
 T._test.reset(); T._test.markBuilt();
 ok(await R.registeredLayer('travel', {}).then(() => false, (e: any) => /^No government’s travel advice has been read yet \(US: no answer; Canada: no answer; UK: no answer; Germany: no answer\)\.$/.test(e.message)), 'nothing read at all: the layer says so in a plain sentence, instead of an empty map');
 ok((await call('/travel')).body.countries.length === 0 && (await call('/travel/place/country:MLI')).body.view === null, 'the list is empty and a country has no view: the page and profile say which governments were not read');
-// After a run in which a government could not be read afresh, the next try is in 15, then 45 minutes, not six hours.
+// A run is fresh only when every government switched on was read afresh (the scheduler retries the others within minutes).
 { const fine = { enabled: true, ok: true, stale: false, failed: [] as string[] };
   const down = [fine, { ...fine, ok: false }], old = [fine, { ...fine, stale: true }], doc = [fine, { ...fine, failed: ['mali'] }], off = [fine, { ...fine, enabled: false, ok: false }];
-  ok(T.retryDelayMs([fine, fine], 0) === undefined && T.retryDelayMs(down, 0) === 15 * 60_000 && T.retryDelayMs(down, 1) === 45 * 60_000 && T.retryDelayMs(down, 2) === undefined
-    && T.retryDelayMs(old, 0) === 15 * 60_000 && T.retryDelayMs(doc, 0) === 15 * 60_000 && T.retryDelayMs(off, 0) === undefined,
-  'a government not answering, served stale or with a UK document unread is tried again after 15 then 45 minutes; all read, or only a switched-off one down: the six-hourly run'); }
+  ok(T._test.allFresh([fine, fine]) && !T._test.allFresh(down) && !T._test.allFresh(old) && !T._test.allFresh(doc) && T._test.allFresh(off),
+  'a government not answering, served stale or with a UK document unread makes the run not fresh (tried again in 5, 15, 45 minutes); only a switched-off one down does not'); }
+
+// ───────────────────────── Every hour: conditional requests, and Germany's switch ─────────────────────────
+console.log('Every hour: Canada and the UK asked with their validators; Germany switched on in the app');
+{
+const SC = await imp('server/schedule.ts');
+const K = await imp('server/keys.ts');
+await settle();
+T._test.reset();
+for (const k of Object.values(T.CACHE_KEYS) as string[]) { Cache._test.forget(k); fs.rmSync(cacheFile(k), { force: true }); }
+Cache.retryFailedNow('advice-');
+process.env.TRAVEL_ADVICE_GERMANY = ''; Ch.kvSet('travel:germany', null);
+const ukDocs = Object.fromEntries(ukIdx.map((c: any) => [T.ukDocUrl(c.slug), FX(`uk-docs/${c.slug}.json`)]));
+const etags: Record<string, string> = { [T.CA_URL]: '"ca-1"', [T.UK_INDEX_URL]: 'W/"uk-1"' };
+const bodies: Record<string, unknown> = { [T.CA_URL]: FX('ca-index.json'), [T.UK_INDEX_URL]: FX('uk-index.json'), [T.US_URL]: FX('us-advisories.json'), [T.DE_URL]: FX('de-travelwarning.json'), ...ukDocs };
+const asked: { url: string; inm?: string; status: number }[] = [];
+globalThis.fetch = (async (u: any, init: any = {}) => {
+  const url = String(u); const inm = new Headers(init.headers || {}).get('if-none-match') || undefined;
+  if (!(url in bodies)) { asked.push({ url, inm, status: 0 }); throw new Error(`network call in an offline check: ${url}`); }
+  if (etags[url] && inm === etags[url]) { asked.push({ url, inm, status: 304 }); return new Response(null, { status: 304, headers: { etag: etags[url] } }); }
+  asked.push({ url, inm, status: 200 });
+  return new Response(JSON.stringify(bodies[url]), { status: 200, headers: { 'content-type': 'application/json', ...(etags[url] ? { etag: etags[url] } : {}) } });
+}) as any;
+const job = { maxAgeSec: 0 };
+await T.refreshTravelAdvice(job);
+ok(T.govStatus().filter((g: any) => g.enabled).every((g: any) => g.ok) && asked.filter((a) => a.url === T.CA_URL || a.url === T.UK_INDEX_URL).every((a) => a.status === 200 && !a.inm), 'the first run reads Canada and the UK index in full (nothing held to compare)');
+const before6 = Ch.recentChanges({ kinds: ['travel'], limit: 500 }).length; const caAt = T.govStatus().find((g: any) => g.id === 'CA').fetchedAt;
+asked.length = 0; await settle();
+await T.refreshTravelAdvice(job);
+const caAsk = asked.filter((a) => a.url === T.CA_URL), ukAsk = asked.filter((a) => a.url === T.UK_INDEX_URL);
+ok(caAsk.length === 1 && caAsk[0].status === 304 && caAsk[0].inm === '"ca-1"' && ukAsk.length === 1 && ukAsk[0].status === 304 && ukAsk[0].inm === 'W/"uk-1"' && !asked.some((a) => a.url.startsWith(`${T.UK_INDEX_URL}/`)), 'an hour later: one request each to Canada and the UK index, with the ETag held; both answer 304, and no UK page is read', asked.map((a) => `${a.status} ${a.url.slice(8, 50)}`));
+ok(Ch.recentChanges({ kinds: ['travel'], limit: 500 }).length === before6 && T.govStatus().find((g: any) => g.id === 'CA').fetchedAt >= caAt && !asked.some((a) => a.url === T.US_URL), 'a 304 changes nothing (no change recorded), moves the retrieval time, and the US list waits for its two hours', asked.map((a) => a.url.slice(8, 40)));
+// Germany: off by default; switched on in the app, the next run reads it, with no restart.
+const keyRow = () => K.keysStatus().find((k: any) => k.env === 'TRAVEL_ADVICE_GERMANY');
+ok(!T.germanyEnabled() && keyRow()?.set === false && !asked.some((a) => a.url === T.DE_URL), 'Germany off: not read, and the keys card says it is not switched on');
+const out: any = {}; const resStub = { status(c: number) { out.status = c; return this; }, json(b: any) { out.body = b; return this; } };
+const handler = (() => { const routes: any[] = []; T.travelRoutes({ get: () => undefined, post: (p: string, h: any) => routes.push([p, h]) } as any); return routes.find(([p]) => p === '/travel/germany')[1]; })();
+handler({ body: { on: true } }, resStub);
+ok(out.status === 401 && !T.germanyEnabled(), 'switching it on needs a signed-in user', out);
+handler({ body: { on: true }, userId: 'u-check' }, resStub);
+ok(T.germanyEnabled() && keyRow()?.set === true && out.body?.on === true, 'a signed-in user switches it on: kept in the terminal’s store, and the keys card shows it on', out.body);
+asked.length = 0;
+await T.refreshTravelAdvice(job);
+ok(asked.some((a) => a.url === T.DE_URL && a.status === 200) && T.govStatus().find((g: any) => g.id === 'DE')?.ok && T.viewOf('MLI')?.advice.DE, 'the next run reads Germany’s warnings: no restart, no environment variable');
+handler({ body: { on: false }, userId: 'u-check' }, resStub);
+asked.length = 0; await T.refreshTravelAdvice(job);
+ok(!T.germanyEnabled() && !asked.some((a) => a.url === T.DE_URL) && !T.viewOf('MLI')?.advice.DE, 'switched off again: not read, and its advice is no longer shown');
+// After two days off: a change a government made meanwhile is recorded once, marked as found late.
+// (A synthetic earlier snapshot: Mexico at a lower level than the fixture's.)
+{ const last = Ch.kvGet('travel:last', {}); const fra = last.US?.MEX; const now = T.viewOf('MEX')?.advice.US;
+  last.US.MEX = { ...fra, code: 'x-before', words: 'Level 1: Exercise Normal Precautions', tier: 1, parts: false, partsTier: undefined, partsWords: undefined }; Ch.kvSet('travel:last', last);
+  const before = Ch.recentChanges({ kinds: ['travel'], limit: 500 }).length;
+  await T.refreshTravelAdvice({ maxAgeSec: 0, lastSuccessAt: Date.now() - 2 * 86400_000, gapMs: 2 * 86400_000 - 3600_000 });
+  const lateFra = Ch.recentChanges({ kinds: ['travel'], limit: 500 }).find((c: any) => c.key.startsWith(`travel:US:MEX:${now?.code}:`));
+  ok(now && now.tier >= 2 && lateFra && /raised its travel advice for Mexico/.test(lateFra.title) && /Found after the terminal was not running/.test(lateFra.detail) && lateFra.importance === T.importanceOf(now) - 1 && Ch.recentChanges({ kinds: ['travel'], limit: 500 }).length === before + 1, 'after two days off, the change the State Department made meanwhile is recorded once, marked as found late (one point less)', { now: now && [now.code, now.tier], lateFra }); }
+// The job: hourly, with the newest of each government's own dates.
+SC._test.reset(); const T0 = Date.now(); SC._test.pin(T0); SC._test.only(['travel-advice']); T.startTravelAdvice(); SC.startScheduler();
+await SC._test.tick(T0 + 5_000); await SC._test.idle();
+const js = SC.jobStatus('travel-advice');
+ok(js.everyMs === 3600_000 && js.state === 'ok' && js.newest && /latest updates: /.test(js.detail) && js.expectNewestDays === 14, 'the job runs every hour by itself, and its newest date is the oldest of the governments’ own latest updates', { state: js.state, newest: js.newest, detail: js.detail });
+SC._test.reset();
+process.env.TRAVEL_ADVICE_GERMANY = '1';
+}
 
 // ───────────────────────── Registry, sources, function ─────────────────────────
 console.log('Function, sources and registry');
