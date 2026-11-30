@@ -113,13 +113,13 @@ export interface Inflation {
 export type CrossCheck = { bis: number; imf: number; period: string; diff: number; differs: boolean } | { missing: string };
 export type RealRate =
   | { ok: true; value: number; policy: { value: number; date: string }; inflation: Inflation; check?: CrossCheck }
-  | { ok: false; why: string };
+  | { ok: false; why: string; /** The reason in a few words, for a table cell. */ short: string };
 const round1 = (v: number) => Math.round(v * 10) / 10;
 /** The policy rate minus the latest year-on-year inflation: the terminal's own calculation, backward
  *  looking (last month's or quarter's inflation, not what is expected). The IMF figure is used when it
  *  is at most six months old, else the BIS's; the BIS figure for the same period is the cross-check. */
 export function realRate(policy: { value: number; date: string; stale?: boolean }, imf: InflationSeries | undefined, bis: InflationPoint[] | undefined, now: number): RealRate {
-  if (policy.stale) return { ok: false, why: `No current policy rate: the BIS last reported one on ${dateWords(policy.date)}.` };
+  if (policy.stale) return { ok: false, why: `No current policy rate: the BIS last reported one on ${dateWords(policy.date)}.`, short: 'no current policy rate' };
   const oldest = addMonths(`${isoDay(now).slice(0, 7)}-01`, -INFLATION_MAX_MONTHS).slice(0, 7);
   const imfOk = !!imf && periodEnd(imf.latest.period) >= oldest;
   const bisLast = bis?.at(-1);
@@ -136,7 +136,8 @@ export function realRate(policy: { value: number; date: string; stale?: boolean 
       fallback: imf ? `The IMF’s latest figure is for ${dateWords(imf.latest.period)}, more than ${INFLATION_MAX_MONTHS} months old, so the BIS’s is used.` : 'The IMF’s CPI dataset has no recent figure for this economy, so the BIS’s is used.' };
   } else {
     const latest = [imf && `the IMF’s is for ${dateWords(imf.latest.period)}`, bisLast && `the BIS’s for ${dateWords(bisLast.period)}`].filter(Boolean).join(', ');
-    return { ok: false, why: latest ? `No inflation figure from the last ${INFLATION_MAX_MONTHS} months: ${latest}.` : 'Neither the IMF nor the BIS publishes year-on-year inflation for this economy.' };
+    return latest ? { ok: false, why: `No inflation figure from the last ${INFLATION_MAX_MONTHS} months: ${latest}.`, short: `no inflation figure in ${INFLATION_MAX_MONTHS} months` }
+      : { ok: false, why: 'Neither the IMF nor the BIS publishes year-on-year inflation for this economy.', short: 'no inflation figure published' };
   }
   // Exact against the figures as shown: the rate as the BIS gives it, inflation to one decimal.
   const value = Math.round((policy.value - inflation.value) * 1000) / 1000;

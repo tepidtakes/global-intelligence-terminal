@@ -153,7 +153,7 @@ function BankLine({ b, onPick }: { b: BankRow; onPick: () => void }) {
       <td className="r num">{fmtRate(b.rate.value)}%<div className="tiny muted">{fmtDate(b.rate.date)}</div>{b.rate.stale && <div className="tiny cbWarn"><span aria-hidden>⚠ </span>not current</div>}</td>
       <td className="wideOnly">{s?.lastMove ? <><MoveText bp={s.lastMove.bp} /><div className="tiny muted">{moveWhen(s.lastMove)} · {monthsText(s.lastMove.monthsAgo)}</div></> : <span className="muted small">none since {s ? fmtDate(s.since) : '—'}</span>}</td>
       <td className="wideOnly"><CycleBadge c={c} title={s ? cycleSentence(s) : b.stateWhy} />{s?.window ? <div className="tiny muted">{s.window.netBp ? signedBp(s.window.netBp) : 'no net change'} since {fmtDate(s.window.from)}</div> : <div className="tiny muted">{s?.stale ? `last reading ${fmtDate(s.asOf)}` : b.stateWhy || ''}</div>}</td>
-      <td className="r num">{b.real.ok ? <>{fmtReal(b.real.value)}<div className="tiny muted">inflation {b.real.inflation.value.toFixed(1)}% · {periodWords(b.real.inflation.period)}</div>{(b.real.inflation.fallback || (b.real.check && 'differs' in b.real.check && b.real.check.differs)) && <div className="tiny cbWarn" title={b.real.inflation.fallback || 'The IMF and BIS figures differ by more than half a point'}><span aria-hidden>⚠ </span>{b.real.inflation.fallback ? 'BIS figure' : 'IMF and BIS differ'}</div>}</> : <span className="muted small" title={b.real.why}>not available</span>}</td>
+      <td className="r num">{b.real.ok ? <>{fmtReal(b.real.value)}<div className="tiny muted">inflation {b.real.inflation.value.toFixed(1)}% · {periodWords(b.real.inflation.period)}</div>{(b.real.inflation.fallback || (b.real.check && 'differs' in b.real.check && b.real.check.differs)) && <div className="tiny cbWarn" title={b.real.inflation.fallback || 'The IMF and BIS figures differ by more than half a point'}><span aria-hidden>⚠ </span>{b.real.inflation.fallback ? 'BIS figure' : 'IMF and BIS differ'}</div>}</> : <><span className="muted small" title={b.real.why}>not available</span>{b.real.short && <div className="tiny muted">{b.real.short}</div>}</>}</td>
       <td className="wideOnly">{next}{b.next && <div className="tiny muted">{basisText(b.next.basis)}</div>}{bet && <div className="tiny cbBet"><a href="#cbank-markets">Traders’ bets: {bet.name} {pctFmt(bet.probability)}</a></div>}</td>
     </tr>
   );
@@ -164,7 +164,8 @@ function Selected({ sel, one, clear, kalshiRead }: { sel: string; one: { data?: 
   const d = one.data; const b: BankRow | undefined = d?.bank;
   const close = <button className="btn ghost sm" onClick={clear} aria-label="Close this bank and show only the table">✕ Close</button>;
   if (one.loading && !d) return <Card title="Central bank" id="bank" actions={close}><Loading lines={5} /></Card>;
-  if (one.error && !d) return <Card title="Central bank" id="bank" actions={close}><Unavailable>{one.error.status === 404 ? `Nothing in the terminal matches “${sel}”.` : one.error.message}</Unavailable></Card>;
+  // The server says why in words ("Apple Inc. is not a country or a central bank…", "Nothing in the terminal has the id…").
+  if (one.error && !d) return <Card title="Central bank" id="bank" actions={close}><Unavailable>{one.error.message || `Nothing in the terminal matches “${sel}”.`}</Unavailable></Card>;
   if (!b) return <Card title={d?.place?.name || d?.institution?.name || 'Central bank'} id="bank" actions={close}><Unavailable>{d?.error || d?.note || 'The BIS publishes no policy-rate series for this one.'}</Unavailable></Card>;
   const moves = b.state?.moves || [];
   return (

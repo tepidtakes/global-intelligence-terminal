@@ -206,6 +206,7 @@ const none = P.realRate({ value: 3, date: '2026-11-24' }, undefined, undefined, 
 ok(!none.ok && /Neither the IMF nor the BIS/.test(none.why), 'no inflation figure: said plainly, never 0', none);
 const old = P.realRate({ value: 3, date: '2026-11-24' }, { index: 'CPI', frequency: 'monthly', points: [], latest: { period: '2025-12', value: 2.7 } }, undefined, NOW);
 ok(!old.ok && /Dec 2025/.test(old.why), 'inflation older than six months is not used, and its month is named', old);
+ok(rAR.short === 'no current policy rate' && none.short === 'no inflation figure published' && old.short === 'no inflation figure in 6 months', 'each missing real rate also gives its reason in a few words, for the table', [rAR.short, none.short, old.short]);
 
 // ───────────────────────── Next meeting ─────────────────────────
 console.log('Next meeting from the calendar');

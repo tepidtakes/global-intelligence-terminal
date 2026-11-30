@@ -20,7 +20,7 @@ export interface BankState {
 }
 export interface Inflation { value: number; period: string; frequency: 'monthly' | 'quarterly'; index: 'CPI' | 'HICP'; sourceId: string; fallback?: string }
 export type CrossCheck = { bis: number; imf: number; period: string; diff: number; differs: boolean } | { missing: string };
-export type RealRate = { ok: true; value: number; policy: { value: number; date: string }; inflation: Inflation; check?: CrossCheck } | { ok: false; why: string };
+export type RealRate = { ok: true; value: number; policy: { value: number; date: string }; inflation: Inflation; check?: CrossCheck } | { ok: false; why: string; short?: string };
 export interface Outcome { name: string; probability?: number; bid?: number; ask?: number; last?: number; volume?: number }
 export interface DecisionMarket { series: string; event: string; title: string; meeting?: string; settles?: string; outcomes: Outcome[]; volume: number; url: string }
 export type MarketView = { shown: true; market: DecisionMarket; meetingMatch: { hours: number; meeting: string } | null }
