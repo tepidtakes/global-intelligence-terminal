@@ -15,6 +15,9 @@ import { loadMayors } from './localPolitics.js';
 import { loadLocalElections, refreshElectionDetails } from './elections.js';
 import { emitNew, type Change } from './changes.js';
 import { registerJob, jobStatus } from './schedule.js';
+import { allRels, listByType } from './graph.js';
+import { kvGet, kvSet } from './changes.js';
+import crypto from 'node:crypto';
 import { termsQuery, titlesQuery, descQuery, officesQuery, parseOffices, parseTerms, applyTitles, applyDescriptions, isEnded, termData, historyLinks, recordDepartures, openTerms, pickHolders, titleOf, type Term } from './leaders.js';
 
 type NewRel = Omit<Relationship, 'id' | 'origin'>;
@@ -353,6 +356,19 @@ export function refreshLiveData(): Promise<LiveRun> {
 export const _liveTest = {
   steps: (s: [string, string, () => Promise<LoadResult>][] | null) => { stepsOverride = s; },
 };
+/** The links the chain writes (officeholders, Congress, mayors, parties, conflicts, elections and
+ *  their candidates), the curated links it closes, corroborates or disputes, and each election's
+ *  status and winner, as one fingerprint: a run that leaves it as it was brought nothing new, also
+ *  after a restart (the last one is kept in the key-value store). Links of the knowledge web's
+ *  connectors are theirs, not this job's. */
+const LIVE_ORIGINS = new Set(['congress', 'wikidata-leaders', 'wikidata-parties', 'wp-conflicts', 'wp-elections', 'wikidata-mayors', 'wikidata-mayor-parties', 'election-candidates', 'wp-local-elections']);
+export function liveSignature() {
+  const rows = allRels().filter((r) => !r.origin || LIVE_ORIGINS.has(r.origin))
+    .map((r) => `${r.origin || ''}|${r.from}|${r.type}|${r.to}|${r.role || ''}|${r.validFrom || ''}|${r.validTo || ''}|${(r.alsoIn || []).join(',')}|${(r.disputes || []).map((d) => d.detail).join(';')}`);
+  for (const type of ['election', 'conflict']) for (const e of listByType(type)) rows.push(`${type}|${e.id}|${e.name}|${e.attrs?.election?.status || ''}|${e.attrs?.election?.winner?.name || ''}`);
+  const h = crypto.createHash('sha1'); for (const r of rows.sort()) h.update(`${r}\n`);
+  return h.digest('hex');
+}
 export function startLiveData() {
   normalizeEventStatus();
   // Wikidata and Wikipedia change all the time; the lists it reads are re-read every 12 hours. A step
@@ -361,6 +377,10 @@ export function startLiveData() {
     id: 'live-data', label: 'Leaders, Congress, mayors, conflicts and elections', group: 'politics', everyMs: 12 * 3600_000, firstDelayMs: 300, priority: 1,
     sourceIds: ['congress-legislators', 'wikidata', 'wikidata-local', 'wikipedia-conflicts', 'wikipedia-elections', 'wikipedia-election-results'],
     rhythm: 'community-edited lists that change any day',
-    run: async () => { const r = await refreshLiveData(); return { detail: r.detail, fresh: r.failed === 0 && r.stale === 0, fetchedAt: r.fetchedAt, changed: r.ok > 0 }; },
+    run: async () => {
+      const r = await refreshLiveData();
+      const sig = liveSignature(); const changed = sig !== kvGet<string | null>('live:signature', null); kvSet('live:signature', sig);
+      return { detail: r.detail, fresh: r.failed === 0 && r.stale === 0, fetchedAt: r.fetchedAt, changed };
+    },
   });
 }

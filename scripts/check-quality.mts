@@ -83,6 +83,15 @@ console.log('Live data: a failed run is tried again');
   A._liveTest.steps([['test-step', 'wikipedia-conflicts', async () => ({ detail: 'fresh', fetchedAt: new Date().toISOString(), stale: false })]]);
   await SC.runJobNow('live-data');
   ok(!A.liveRetryAt() && Date.parse(SC.jobStatus('live-data').nextAt) - SC._test.now() === 12 * 3600_000, 'a fresh run cancels the pending retry: next run 12 hours later', SC.jobStatus('live-data').nextAt);
+  // "Last new information": a run that leaves the web as it was brings nothing new; a changed link does.
+  const newAt = SC.jobStatus('live-data').lastNewAt;
+  SC._test.pin(SC._test.now() + 60_000); await SC.runJobNow('live-data');
+  ok(newAt && SC.jobStatus('live-data').lastNewAt === newAt, 'a run that leaves every live link and election as it was is not new information', [newAt, SC.jobStatus('live-data').lastNewAt]);
+  const Gq = await imp('server/graph.ts');
+  Gq.setLiveRels('wp-conflicts', [{ from: 'country:USA', to: 'country:CAN', type: 'borders', sourceId: 'wikipedia-conflicts' }]);
+  SC._test.pin(SC._test.now() + 60_000); await SC.runJobNow('live-data');
+  ok(SC.jobStatus('live-data').lastNewAt === new Date(SC._test.now()).toISOString(), 'a run after which a live link differs is', SC.jobStatus('live-data').lastNewAt);
+  Gq.setLiveRels('wp-conflicts', []);
   A._liveTest.steps(null);
   SC._test.only(null); SC._test.unpin();
 }
