@@ -628,6 +628,17 @@ const runsAwake = s3.runs;
 const s4 = await step(30 * H, 60_000); const g4 = SC.gaps()[0];
 ok(s4.runs === runsAwake + 1 && s4.lastReason === 'catch-up' && g4?.kind === 'asleep' && g4.due.join() === 'cbank' && !!g4.caughtUpAt, 'after 30 hours asleep the scheduler records the gap and runs the round that fell due, as a catch-up', [s4.runs, s4.lastReason, g4]);
 ok((await step(60_000)).runs === runsAwake + 1, 'once');
+// A market that settles before the next regular round (built here: two hours after it): the round asks
+// to run again 15 minutes after it settles, and the scheduler books that run, sooner than 3 hours on.
+const due5 = Date.parse(SC.jobStatus('cbank').nextAt); const settleAt = due5 + 2 * H;
+const soonEv = { ...marEv, event_ticker: 'KXFEDDECISION-SOON', strike_date: new Date(settleAt).toISOString(),
+  markets: marEv.markets.map((m: any) => ({ ...m, ticker: String(m.ticker).replace('27MAR', 'SOON'), close_time: new Date(settleAt - 60_000).toISOString(), expected_expiration_time: new Date(settleAt + 5 * 60_000).toISOString() })) };
+served.set(URL_K('KXFEDDECISION'), () => JSON.stringify({ events: [soonEv, marEv], cursor: '' }));
+const s5 = await step(due5 - Date.now());
+ok(s5.runs === runsAwake + 2 && s5.lastOutcome === 'fresh' && s5.nextKind === 'regular' && Math.abs(Date.parse(s5.nextAt) - (settleAt + 15 * 60_000)) < 5000 && Date.parse(s5.nextAt) - Date.parse(s5.lastRunAt) < 3 * H && CB._test.refreshView().nextAt === s5.nextAt, 'a market that settles before the next round: the scheduler books the run the job asks for, 15 minutes after it settles, not 3 hours on (the page says when)', [s5.runs - runsAwake, s5.lastOutcome, s5.nextKind, s5.nextAt, new Date(settleAt + 15 * 60_000).toISOString()]);
+const fedAsked5 = asked.get(URL_K('KXFEDDECISION')) || 0;
+const s6 = await step(Date.parse(s5.nextAt) - Date.now());
+ok(s6.runs === s5.runs + 1 && s6.lastReason === 'regular' && (asked.get(URL_K('KXFEDDECISION')) || 0) === fedAsked5 + 1, 'and makes that run by itself, reading Kalshi again', [s6.runs - s5.runs, s6.lastReason]);
 SC._test.reset();
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll central-bank checks passed');
