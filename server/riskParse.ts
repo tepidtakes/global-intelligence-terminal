@@ -222,10 +222,13 @@ export const WAIT_DAYS = 3;
 export const waitingOn = (edition: string, now: number) => now - Date.parse(`${edition}T00:00:00Z`) < WAIT_DAYS * 86400_000;
 /** A change found late (the terminal was not running, or could not read its sources, when the edition
  *  appeared): the detail says since when, and it matters one point less. The rule of lateChange in
- *  server/changes.ts when the platform package lands. */
+ *  server/changes.ts when the platform package lands; the importance the detail states is restated
+ *  here too, so the text never names another importance than the change has. */
 export function lateChange<T extends { detail?: string; importance: number }>(c: T, since: string | number, what: string): T {
   const day = dateWords(new Date(typeof since === 'number' ? since : Date.parse(since)).toISOString().slice(0, 10));
-  return { ...c, detail: `${c.detail ? `${c.detail} ` : ''}Found late: the terminal had not read ${what} since ${day}.`, importance: Math.max(1, c.importance - 1) };
+  const importance = Math.max(1, c.importance - 1);
+  const detail = (c.detail || '').replace(/\bImportance \d+: /, `Importance ${importance} (one lower, as it was found late): `);
+  return { ...c, detail: `${detail ? `${detail} ` : ''}Found late: the terminal had not read ${what} since ${day}.`, importance };
 }
 /** An edition is found late when the job's last fresh round was before the edition's date and it is
  *  found more than this long after that date (the dates are days, in the publisher's time zone). */

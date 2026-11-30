@@ -516,7 +516,7 @@ served.set(R.VDEM_META_URL, () => ({ body: owidMeta('2028-03-20', { next: '2029-
 served.set(R.VDEM_CSV_URL, () => ({ body: CSV_2026, type: 'text/csv' }));
 const j6 = await R.riskRefresh();
 const c6 = Ch.getChange('governance:vdem:2028-03-20');
-ok(j6.fresh && j6.recorded === 1 && c6 && /Found late: the terminal had not read Our World in Data since 24 September 2027/.test(c6.detail) && c6.importance === 4, 'after seven months off, the first round finds OWID’s update of 20 March 2028 and records it once, marked late (importance 4)', c6);
+ok(j6.fresh && j6.recorded === 1 && c6 && /Found late: the terminal had not read Our World in Data since 24 September 2027/.test(c6.detail) && c6.importance === 4 && /Importance 4 \(one lower, as it was found late\): /.test(c6.detail) && !/Importance 5/.test(c6.detail), 'after seven months off, the first round finds OWID’s update of 20 March 2028 and records it once, marked late (importance 4)', c6);
 ok(c6 && /V-Dem v17/.test(c6.title) && /now runs to 2026/.test(c6.detail) && /update held before, of 17 March 2026 \(V-Dem v16\), ran to 2025/.test(c6.detail) && /next update on 19 March 2029/.test(c6.detail) && /CC BY-SA 4\.0/.test(c6.detail) && c6.at === '2028-03-20T00:00:00Z' && c6.sourceId === 'vdem-owid' && c6.entityIds.includes('country:VEN') && c6.entityIds.includes('country:PSE'), 'it names V-Dem’s version, the years, the update before, the next update and the share-alike licence, dated by OWID’s own date', c6);
 ok(feedKeys().join() === 'governance:vdem:2028-03-20,governance:wgi:2027-09-24', 'the World Bank’s edition, read again after its week, is not recorded again', feedKeys());
 const j7 = await R.riskRefresh();
