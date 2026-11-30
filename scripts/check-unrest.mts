@@ -398,7 +398,14 @@ const srv = http.createServer(app); await new Promise<void>((r) => srv.listen(0,
 const port = (srv.address() as any).port;
 const get = (p: string) => new Promise<{ status: number; body: any }>((resolve, reject) => http.get({ host: '127.0.0.1', port, path: p }, (res) => { let s = ''; res.on('data', (x) => (s += x)); res.on('end', () => resolve({ status: res.statusCode!, body: JSON.parse(s) })); }).on('error', reject));
 const g1 = await get('/api/unrest'); const g2 = await get('/api/unrest/country/ner'); const g3 = await get('/api/unrest/country/XX1'); const g4 = await get('/api/unrest/country/QQQ');
+// A newer version that was not read: the page and the profile are told which file and why (the words they
+// show), never that spreadsheets are not read, since they are.
+const heldCoups = (await U.coupData()).data;
+resetCoups(); seed(U.COUP_KEY, { ...heldCoups, newerNotRead: { file: 'pt_20261120.xlsx', ext: 'xlsx', date: '2026-11-20', url: 'https://jonathanmpowell.com/wp-content/uploads/2026/11/pt_20261120.xlsx', reason: 'could not be downloaded this time (503 from jonathanmpowell.com)' } });
+const g5 = await get('/api/unrest/country/ner'); const g6 = await get('/api/unrest');
+resetCoups(); seed(U.COUP_KEY, heldCoups);
 srv.close();
+ok([g5.body.coups, g6.body.coups].every((c: any) => c.newerNotRead?.file === 'pt_20261120.xlsx' && /^could not be downloaded this time \(503/.test(c.newerNotRead?.reason || '') && /pt_20261120\.xlsx$/.test(c.newerNotRead?.url || '')), 'a newer version not read reaches the profile and the page with its file, its link and why it was not read', [g5.body.coups?.newerNotRead, g6.body.coups?.newerNotRead]);
 ok(g1.status === 200 && g1.body.rsui.ok && g1.body.coups.ok, 'GET /api/unrest answers with both halves');
 ok(g2.status === 200 && g2.body.iso3 === 'NER' && g2.body.name === 'Niger' && g2.body.coups.rows.length === 9, 'GET /api/unrest/country/ner (any case)', g2.status);
 ok(g3.status === 400 && /three-letter/.test(g3.body.error) && g4.status === 404 && /No country has the code QQQ/.test(g4.body.error), 'a malformed or unknown code is answered in words (400, 404)', [g3, g4]);

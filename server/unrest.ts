@@ -173,7 +173,7 @@ const rsuiMeta = (r: { data: P.RsuiData; fetchedAt: string; stale: boolean }, no
 });
 const coupMeta = (r: { data: CoupPayload; fetchedAt: string; stale: boolean }) => ({
   version: r.data.version, file: r.data.file.file, fileUrl: r.data.file.url, fileDate: r.data.file.date, pageUrl: r.data.pageUrl,
-  newerNotRead: r.data.newerNotRead ? { file: r.data.newerNotRead.file, date: r.data.newerNotRead.date, url: r.data.newerNotRead.url } : undefined,
+  newerNotRead: r.data.newerNotRead ? { file: r.data.newerNotRead.file, date: r.data.newerNotRead.date, url: r.data.newerNotRead.url, reason: r.data.newerNotRead.reason } : undefined,
   pageNote: r.data.pageNote, skipped: r.data.skipped.length, sourceId: 'powell-thyne-coups', fetchedAt: r.fetchedAt, stale: r.stale,
 });
 
