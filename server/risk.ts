@@ -726,6 +726,21 @@ function settle(key: SourceKey, r: Reading, held: Editions, now: number, lastSuc
   return out;
 }
 
+/** The Data page keeps the first DETAIL_MAX characters of a run's detail (server/schedule.ts). */
+export const DETAIL_MAX = 600;
+/** The parts that fit in `max` characters, whole and in order, stopping at the first that does not:
+ *  the first part always (cut after a word, with an ellipsis, if it alone is longer), so no sentence
+ *  on the Data page ends in the middle of a word. */
+export function fitDetail(parts: string[], max = DETAIL_MAX) {
+  let out = '';
+  for (const p of parts) {
+    if (!out) { if (p.length <= max) { out = p; continue; } const cut = p.lastIndexOf(' ', max - 1); return `${p.slice(0, cut > 0 ? cut : max - 1)}…`; }
+    if (out.length + 1 + p.length > max) break;
+    out += ` ${p}`;
+  }
+  return out;
+}
+
 /** One round, with nobody looking: the date of each source's latest edition is read fresh; the
  *  figures come from the copies held and are downloaded again when they are of an older edition (or
  *  a week old); a new edition is recorded once (the first round only takes note of the edition in
@@ -734,7 +749,8 @@ function settle(key: SourceKey, r: Reading, held: Editions, now: number, lastSuc
  *  served (that copy stays in use, labelled with its date); `newest` is the older of the two
  *  editions' dates; `fetchedAt` the oldest copy relied on, a copy of the edition just confirmed
  *  counting as confirmed then; `nextInMs` asks for the next round within the hour while a source
- *  lists an edition its figures do not carry yet. */
+ *  lists an edition its figures do not carry yet. `detail` is what fits on the Data page (fitDetail);
+ *  the job's own record (risk:job) keeps all of it. */
 export async function riskRefresh(ctx: RefreshContext = {}): Promise<RefreshResult> {
   const now = ctx.now ?? Date.now();
   const before = riskStatus();
@@ -760,16 +776,17 @@ export async function riskRefresh(ctx: RefreshContext = {}): Promise<RefreshResu
   const newest = [held.wgi?.edition, held.vdem?.edition].filter(Boolean).sort()[0] as string | undefined;
   const w = held.wgi, v = held.vdem;
   // What matters most comes first: why the round is not current, then what it found, then what is
-  // held (the Data page shows the first 600 characters once the scheduler runs this job).
-  const detail = [
+  // held; the Data page gets the whole sentences that fit in its 600 characters.
+  const parts = [
     problems.length ? `Not current: ${problems.join('; ')}.` : '',
     ...sw.notes, ...sv.notes,
     recorded ? `${recorded} change${recorded === 1 ? '' : 's'} recorded.` : '',
     w ? `World Bank Worldwide Governance Indicators: the edition of ${P.dateWords(w.edition)}, estimates to ${w.year || '?'} for ${w.countries ?? '?'} economies${wgi.edition ? `, checked ${P.whenUtc(wgi.checkedAt)}` : ''}.` : '',
     v ? `V-Dem’s Electoral Democracy Index through Our World in Data: the update of ${P.dateWords(v.edition)}${v.version ? ` (V-Dem ${v.version})` : ''}, figures to ${v.year || '?'} for ${v.countries ?? '?'} countries${v.next ? `, next update expected ${P.dateWords(v.next)}` : ''}${vdem.edition ? `, checked ${P.whenUtc(vdem.checkedAt)}` : ''}.` : '',
     'Both publish once a year: checked every 6 hours by their edition dates, the figures downloaded only after a new edition (and once a week).',
-  ].filter(Boolean).join(' ');
-  saveStatus({ lastRunAt: isoAt(now), fresh, detail, error: problems.join('; ').slice(0, 600) || undefined, sources: { wgi: source(wgi, 'wgi'), vdem: source(vdem, 'vdem') },
+  ].filter(Boolean);
+  const detail = fitDetail(parts);
+  saveStatus({ lastRunAt: isoAt(now), fresh, detail: parts.join(' '), error: problems.join('; ').slice(0, 600) || undefined, sources: { wgi: source(wgi, 'wgi'), vdem: source(vdem, 'vdem') },
     ...(fresh ? { lastSuccessAt: isoAt(now), failures: 0 } : { failures: (before.failures || 0) + 1 }), ...(changed ? { lastNewAt: isoAt(now) } : {}) });
   return { detail, fresh, fetchedAt: [...wgi.copies, ...vdem.copies].sort()[0], newest, changed, recorded, ...(sw.waiting || sv.waiting ? { nextInMs: P.WAIT_RETRY_MS } : {}) };
 }
