@@ -46,8 +46,11 @@ const BASIS: Record<string, string> = {
   'page-unconfirmed': 'unconfirmed: read from the bank’s page with nothing to check it against', 'official-rule': 'by the bank’s published rule', 'to-verify': 'to verify: the bank’s page lists another date',
 };
 export const basisText = (b: string) => BASIS[b] || b;
-/** The decision's day and local time as the calendar gives them. */
-export const meetingWhen = (m: Meeting) => `${fmtDate(m.start)}${m.timeLabel ? `, ${m.timeLabel}` : ''}`;
+/** The decision's time on the reader's clock (as the calendar shows it), then the bank's own time in
+ *  brackets: the two can fall on different days (the Bank of Japan's 18 December midday in Tokyo is
+ *  17 December in the Americas), so the bank's label is never put next to the reader's date alone. */
+export const meetingTime = (m: Meeting) => new Date(m.start).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+export const meetingWhen = (m: Meeting) => `${fmtDate(m.start)}, ${meetingTime(m)} your time${m.timeLabel ? ` (${m.timeLabel})` : ''}`;
 
 export function CycleBadge({ c, title }: { c: Cycle; title?: string }) {
   return <span className={`badge cbCycle ${c}`} title={title}><span aria-hidden>{CYCLE_MARK[c]} </span>{CYCLE_WORD[c]}</span>;
@@ -116,7 +119,7 @@ export function BankTiles({ b }: { b: BankRow }) {
         <div className="lbl">Next meeting</div>
         {b.next ? <>
           <div className="val" style={{ fontSize: 17 }}>{fmtDate(b.next.start)}</div>
-          <div className="sub">{b.next.timeLabel ? `${b.next.timeLabel} · ` : ''}{basisText(b.next.basis)}{b.next.url ? <> · <a href={b.next.url} target="_blank" rel="noreferrer">bank’s page ↗</a></> : null}</div>
+          <div className="sub">{meetingTime(b.next)} your time{b.next.timeLabel ? ` (${b.next.timeLabel})` : ''} · {basisText(b.next.basis)}{b.next.url ? <> · <a href={b.next.url} target="_blank" rel="noreferrer">bank’s page ↗</a></> : null}</div>
           {b.next.gapWarning && <div className="sub cbWarn"><span aria-hidden>⚠ </span>{b.next.gapWarning}</div>}
         </> : <><div className="val muted" style={{ fontSize: 15 }}>not in the calendar</div><div className="sub">{b.nextWhy}{b.scheduleUrl ? <> <a href={b.scheduleUrl} target="_blank" rel="noreferrer">Bank’s schedule ↗</a></> : null}</div></>}
       </div>
