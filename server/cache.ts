@@ -1,5 +1,12 @@
 // Two-level cache (memory + JSON on disk). TTL follows each dataset's natural update
 // frequency. If a refresh fails we serve the last good copy flagged `stale`, never a guess.
+//
+// For background jobs (server/schedule.ts): `maxAgeSec` refetches a copy older than that even inside
+// its TTL (a job passes ctx.maxAgeSec with grace 0, so every run fetches what is due); a conditional
+// fetcher (`conditional: true` with fetchConditional) sends the held copy's ETag and Last-Modified and
+// a 304 only moves the retrieval time; invalidate(prefix) makes every copy fetched before now count
+// as expired (a new edition was released); requireRows() turns an empty or implausibly short answer
+// into a failure, so the last good copy stays in use, labelled stale.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -7,8 +14,10 @@ import { DATA_DIR } from './db.js';
 import { USER_AGENT } from './config.js';
 import { netFetch } from './net.js';
 import { publish } from './live.js';
+import { kvGet, kvSet } from './changes.js';
+import { registerJob } from './schedule.js';
 
-interface Entry<T> { fetchedAt: string; payload: T; }
+interface Entry<T> { fetchedAt: string; payload: T; etag?: string; lastModified?: string; }
 const mem = new Map<string, Entry<any>>();
 const inflight = new Map<string, Promise<any>>();
 /** Fingerprint of each key's latest payload: open pages are told only when the figures change. */
@@ -23,9 +32,23 @@ const file = (key: string) => path.join(DATA_DIR, 'cache', crypto.createHash('sh
 
 export interface Cached<T> { data: T; fetchedAt: string; stale: boolean; }
 
-/** Per-provider health, keyed by the cache-key prefix ("wb", "yahoo", "wp"…). Shown on the Data page. */
+/** A conditional fetcher's answer when the source says the held copy is still current (HTTP 304). */
+export const NOT_MODIFIED: unique symbol = Symbol('not modified');
+export type NotModified = typeof NOT_MODIFIED;
+export interface Validators { etag?: string; lastModified?: string; }
+/** Handed to a conditional fetcher: the held copy's validators, and `next` for the new answer's. */
+export interface Conditional extends Validators { next?: Validators; }
+
+/** Per-provider health, keyed by the cache-key prefix ("wb", "yahoo", "wp"…). Shown on the Data page
+ *  and kept across restarts (saved at most once a minute). */
 export interface ProviderHealth { provider: string; ttlSec: number; fetches: number; failures: number; staleServes: number; lastOk?: string; lastError?: string; lastErrorAt?: string; lastStaleAt?: string; oldestStaleCopy?: string; }
-const health = new Map<string, ProviderHealth>();
+const HEALTH_KV = 'cache:health';
+const health = new Map<string, ProviderHealth>(kvGet<ProviderHealth[]>(HEALTH_KV, []).map((h) => [h.provider, h]));
+let healthSavedAt = 0, healthDirty = false;
+/** Write provider health to the key-value store now (also at exit and with the hourly upkeep). */
+export function saveHealth() { if (!healthDirty) return; healthDirty = false; healthSavedAt = Date.now(); try { kvSet(HEALTH_KV, [...health.values()]); } catch { /* next time */ } }
+const touched = () => { healthDirty = true; if (Date.now() - healthSavedAt >= 60_000) saveHealth(); };
+process.once('exit', saveHealth);
 const hp = (key: string, ttlSec: number) => {
   const provider = key.split(':')[0];
   const h = health.get(provider) || health.set(provider, { provider, ttlSec, fetches: 0, failures: 0, staleServes: 0 }).get(provider)!;
@@ -40,6 +63,30 @@ const providerNames = new Map<string, { label: string; sourceId?: string }>();
 export function nameProvider(prefix: string, label: string, sourceId?: string) { providerNames.set(prefix, { label, sourceId }); }
 export const providerName = (prefix: string) => providerNames.get(prefix);
 
+// ───────────────────────── New editions: copies before them count as expired ─────────────────────────
+const EPOCHS_KV = 'cache:epochs';
+let epochs: Record<string, string> | null = null;
+const epochMap = () => (epochs ??= kvGet<Record<string, string>>(EPOCHS_KV, {}));
+const underPrefix = (key: string, prefix: string) => key === prefix || key.startsWith(prefix.endsWith(':') ? prefix : `${prefix}:`);
+function beforeEpoch(key: string, fetchedAt: string) {
+  for (const [p, at] of Object.entries(epochMap())) if (fetchedAt < at && underPrefix(key, p)) return true;
+  return false;
+}
+/** Every copy under `prefix` ("wb", "imf:NGDPD") fetched before now counts as expired: the next read
+ *  fetches it again (a release watcher saw a new edition). Kept across restarts. */
+export function invalidate(prefix: string, at = new Date().toISOString()) {
+  const m = epochMap(); m[prefix] = at; kvSet(EPOCHS_KV, m);
+  for (const k of [...failed.keys()]) if (underPrefix(k, prefix)) failed.delete(k);
+}
+
+/** An empty or implausibly short answer is a failure, not data: throw (inside a cached() fetcher the
+ *  last good copy then stays in use, labelled stale). Counts array items or object keys. */
+export function requireRows<R>(rows: R, min: number, what: string): R {
+  const n = Array.isArray(rows) ? rows.length : rows && typeof rows === 'object' ? Object.keys(rows as object).length : 0;
+  if (n < min) throw new Error(`${what}: ${n === 0 ? 'an empty answer' : `only ${n} row${n === 1 ? '' : 's'}`}, fewer than the ${min} expected; the last good copy stays in use`);
+  return rows;
+}
+
 // Serve-then-refresh: for data fetched when someone opens a page, an expired copy younger than
 // TTL × (1 + grace) is returned at once (with its real retrieval time) while a fresh copy is
 // fetched in the background — so a page never waits on a slow provider for data it already has.
@@ -53,29 +100,46 @@ const GRACE: Record<string, number> = {
 };
 const graceFor = (key: string) => GRACE[key.split(':').slice(0, 2).join(':')] ?? GRACE[key.split(':')[0]] ?? 0;
 
-export async function cached<T>(key: string, ttlSec: number, fetcher: () => Promise<T>, opts: { /** 0: once expired, wait for the fresh copy (no serve-then-refresh). */ grace?: number } = {}): Promise<Cached<T>> {
+export interface CacheOpts {
+  /** 0: once expired, wait for the fresh copy (no serve-then-refresh). */ grace?: number;
+  /** Refetch a copy older than this (seconds) even inside its TTL: background jobs pass ctx.maxAgeSec. */ maxAgeSec?: number;
+  /** Hand the fetcher the held copy's ETag and Last-Modified (see fetchConditional). */ conditional?: boolean;
+}
+export async function cached<T>(key: string, ttlSec: number, fetcher: (v?: Conditional) => Promise<T | NotModified>, opts: CacheOpts = {}): Promise<Cached<T>> {
   let entry = mem.get(key) as Entry<T> | undefined;
   if (!entry) {
     // Async read: a large cached file must not block other requests.
     try { entry = JSON.parse(await fs.promises.readFile(file(key), 'utf8')); if (entry) mem.set(key, entry); } catch { /* no disk copy */ }
   }
   const age = entry ? Date.now() - Date.parse(entry.fetchedAt) : Infinity;
-  if (entry && age < ttlSec * 1000) return { data: entry.payload, fetchedAt: entry.fetchedAt, stale: false };
+  const limitMs = Math.min(ttlSec, opts.maxAgeSec ?? Infinity) * 1000;
+  const superseded = !!entry && beforeEpoch(key, entry.fetchedAt);
+  if (entry && age < limitMs && !superseded) return { data: entry.payload, fetchedAt: entry.fetchedAt, stale: false };
 
   const start = () => {
     if (!inflight.has(key)) {
       inflight.set(key, (async () => {
         const h = hp(key, ttlSec);
-        h.fetches++;
+        h.fetches++; touched();
         try {
-          const payload = await fetcher();
-          const e: Entry<T> = { fetchedAt: new Date().toISOString(), payload };
+          const held = mem.get(key) as Entry<T> | undefined ?? entry;
+          const v: Conditional | undefined = opts.conditional ? { etag: held?.etag, lastModified: held?.lastModified } : undefined;
+          const got = await fetcher(v);
+          const fetchedAt = new Date().toISOString();
+          let e: Entry<T>;
+          if (got === NOT_MODIFIED) {
+            // The source says the copy held is current: a new retrieval time, the same figures, nothing to announce.
+            if (!held) throw new Error(`${key}: the source answered “not modified” but no copy is held`);
+            e = { fetchedAt, payload: held.payload, etag: v?.next?.etag ?? held.etag, lastModified: v?.next?.lastModified ?? held.lastModified };
+          } else e = { fetchedAt, payload: got as T, etag: v?.next?.etag, lastModified: v?.next?.lastModified };
           const prev = mem.get(key);
           mem.set(key, e);
-          const body = JSON.stringify(payload) ?? 'null';
-          fs.writeFile(file(key), `{"fetchedAt":${JSON.stringify(e.fetchedAt)},"payload":${body}}`, () => {});
-          h.lastOk = e.fetchedAt;
+          const body = JSON.stringify(e.payload) ?? 'null';
+          const validators = `${e.etag ? `,"etag":${JSON.stringify(e.etag)}` : ''}${e.lastModified ? `,"lastModified":${JSON.stringify(e.lastModified)}` : ''}`;
+          fs.writeFile(file(key), `{"fetchedAt":${JSON.stringify(e.fetchedAt)}${validators},"payload":${body}}`, () => {});
+          h.lastOk = e.fetchedAt; touched();
           failed.delete(key);
+          if (got === NOT_MODIFIED) return e;
           // Tell open pages (server/live.ts) when figures they may be showing changed: a copy held
           // before now reads differently. A first fetch is not news to anyone (whoever asked gets it
           // in the answer), and neither is the same data with a newer retrieval time.
@@ -85,7 +149,7 @@ export async function cached<T>(key: string, ttlSec: number, fetcher: () => Prom
           if (before !== undefined && sig !== before) publish(key.split(':')[0]);
           return e;
         } catch (err: any) {
-          h.failures++; h.lastError = String(err?.message || err).slice(0, 200); h.lastErrorAt = new Date().toISOString();
+          h.failures++; h.lastError = String(err?.message || err).slice(0, 200); h.lastErrorAt = new Date().toISOString(); touched();
           const ms = failMemoryMs(ttlSec);
           if (ms > 0) { failed.set(key, { until: Date.now() + ms, err }); if (failed.size > 5000) { const now = Date.now(); for (const [k, f] of failed) if (f.until < now) failed.delete(k); } }
           throw err;
@@ -99,9 +163,10 @@ export async function cached<T>(key: string, ttlSec: number, fetcher: () => Prom
     const h = hp(key, ttlSec);
     h.staleServes++; h.lastStaleAt = new Date().toISOString();
     if (!h.oldestStaleCopy || e.fetchedAt < h.oldestStaleCopy) h.oldestStaleCopy = e.fetchedAt;
+    touched();
     return { data: e.payload, fetchedAt: e.fetchedAt, stale: true };
   };
-  const inGrace = !!entry && age < ttlSec * (1 + (opts.grace ?? graceFor(key))) * 1000;
+  const inGrace = !!entry && !superseded && age < limitMs * (1 + (opts.grace ?? graceFor(key)));
   // The last fetch failed moments ago: answer the same way without asking the provider again.
   const f = failed.get(key);
   if (f && !inflight.has(key)) {
@@ -124,15 +189,27 @@ export async function cached<T>(key: string, ttlSec: number, fetcher: () => Prom
   }
 }
 /** For tests: drop the in-memory copy of a key, so the next call reads the disk copy again. */
-export const _test = { forget: (key: string) => { mem.delete(key); sigs.delete(key); failed.delete(key); } };
+export const _test = { forget: (key: string) => { mem.delete(key); sigs.delete(key); failed.delete(key); }, resetEpochs: () => { epochs = null; } };
 /** Forget remembered failures (tests, and "run now" on the Data page: a person asked to try again). */
 export function retryFailedNow(prefix = '') { for (const k of [...failed.keys()]) if (k.startsWith(prefix)) failed.delete(k); }
 
-/** Keep the in-memory cache bounded: drop entries not needed for 2 days (disk copies remain). */
-setInterval(() => {
-  const cutoff = Date.now() - 2 * 86400_000;
-  for (const [k, e] of mem) if (Date.parse(e.fetchedAt) < cutoff) mem.delete(k);
-}, 3600_000).unref();
+// ───────────────────────── Upkeep (hourly job) ─────────────────────────
+const FILE_DAYS = 90;
+/** Keep the in-memory cache bounded (entries not needed for 2 days go; disk copies remain), remove
+ *  cache files not written for 90 days, and save provider health. */
+export async function cacheUpkeep() {
+  const cutoff = Date.now() - 2 * 86400_000; let dropped = 0;
+  for (const [k, e] of mem) if (Date.parse(e.fetchedAt) < cutoff) { mem.delete(k); dropped++; }
+  const dir = path.join(DATA_DIR, 'cache'); const old = Date.now() - FILE_DAYS * 86400_000; let removed = 0, files = 0;
+  for (const name of await fs.promises.readdir(dir).catch(() => [] as string[])) {
+    if (!name.endsWith('.json')) continue;
+    files++;
+    try { const s = await fs.promises.stat(path.join(dir, name)); if (s.mtimeMs < old) { await fs.promises.unlink(path.join(dir, name)); removed++; } } catch { /* gone meanwhile */ }
+  }
+  healthDirty = true; saveHealth();
+  return { detail: `${mem.size.toLocaleString('en-US')} copies in memory (${dropped} older than 2 days dropped); ${files.toLocaleString('en-US')} cache files, ${removed} not written for ${FILE_DAYS} days removed`, counts: { memory: mem.size, files, removed } };
+}
+registerJob({ id: 'cache-maintenance', label: 'Cache upkeep', group: 'maintenance', everyMs: 3600_000, firstDelayMs: 60_000, light: true, sourceIds: [], rhythm: 'local housekeeping', run: cacheUpkeep });
 
 export async function fetchJson(url: string, headers: Record<string, string> = {}, timeoutMs = 20000, o: { urgent?: boolean } = {}) {
   const res = await netFetch(url, { headers: { 'User-Agent': USER_AGENT, ...headers }, timeoutMs, urgent: o.urgent });
@@ -145,4 +222,25 @@ export async function fetchText(url: string, headers: Record<string, string> = {
   const res = await netFetch(url, { headers: { 'User-Agent': USER_AGENT, ...headers }, timeoutMs });
   if (!res.ok) throw new Error(`${res.status} from ${new URL(url).host}`);
   return res.text();
+}
+
+/** A GET that sends the held copy's validators (from a `conditional: true` cached() fetcher): NOT_MODIFIED
+ *  on a 304, else the body; the answer's own ETag and Last-Modified go to `prev.next` for the cache. */
+export async function fetchConditional(url: string, prev: Conditional | undefined, headers: Record<string, string> = {}, timeoutMs = 20000): Promise<string | NotModified> {
+  const h: Record<string, string> = { 'User-Agent': USER_AGENT, ...headers };
+  if (prev?.etag) h['If-None-Match'] = prev.etag;
+  if (prev?.lastModified) h['If-Modified-Since'] = prev.lastModified;
+  const res = await netFetch(url, { headers: h, timeoutMs });
+  if (prev) prev.next = { etag: res.headers.get('etag') || undefined, lastModified: res.headers.get('last-modified') || undefined };
+  if (res.status === 304) return NOT_MODIFIED;
+  if (!res.ok) throw new Error(`${res.status} from ${new URL(url).host}`);
+  return res.text();
+}
+
+/** A HEAD request (or a GET with `method`), optionally without following redirects: status, validators,
+ *  size, type and where a redirect points. For "did it change?" and "does it need a key?" checks. */
+export async function headInfo(url: string, o: { redirect?: 'follow' | 'manual'; method?: 'HEAD' | 'GET'; headers?: Record<string, string>; timeoutMs?: number } = {}) {
+  const res = await netFetch(url, { method: o.method ?? 'HEAD', redirect: o.redirect ?? 'follow', headers: { 'User-Agent': USER_AGENT, ...(o.headers || {}) }, timeoutMs: o.timeoutMs ?? 20000 });
+  const hd = (n: string) => res.headers.get(n) || undefined;
+  return { status: res.status, ok: res.ok, url: res.url || url, etag: hd('etag'), lastModified: hd('last-modified'), location: hd('location'), length: Number(hd('content-length')) || undefined, contentType: hd('content-type') };
 }

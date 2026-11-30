@@ -100,7 +100,7 @@ export async function refreshAgreement(): Promise<State> {
   for (const st of pairs) if (!st.error) emitNew(`agreement:${st.key}`, warn.filter((c) => c.key === st.key).map((c): Change => ({
     key: `agreement:${c.iso3}:${c.key}:${c.year}`, kind: 'data', entityIds: [c.id], title: `${c.country}: the World Bank and the IMF disagree on ${lower(c.label)} for ${c.year}`,
     detail: `World Bank ${c.wbText}, IMF ${c.imfText} — ${c.gapText}`, sourceId: 'terminal-audit', quality: 'estimate', importance: 2, at: state!.at,
-  })));
+  })), undefined, { minBaseline: 0 }); // no conflict in a figure that loaded is a real first state
   return state;
 }
 

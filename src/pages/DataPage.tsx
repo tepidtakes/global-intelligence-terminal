@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useApi, REFERENCE_TTL_MS } from '../api';
+import { api, useApi, REFERENCE_TTL_MS } from '../api';
+import { useAuth } from '../state';
 import { Card, Loading, Quality, Unavailable } from '../components/common';
 import { TierBadge } from '../components/newsBits';
 import { ago, fmtDate } from '../format';
@@ -37,6 +38,8 @@ export function DataPage() {
         <div className="kpi"><div className="k">Consistency audit</div><div className="v"><span className={sev.error ? 'bad' : 'good'}>{sev.error}</span> / <span style={{ color: sev.warning ? 'var(--warn)' : undefined }}>{sev.warning}</span></div><div className="m">errors / warnings · {sev.info} notes</div></div>
       </div>
 
+      <SourcesCard data={data} reload={reload} />
+
       <div className="twoCol">
         <div>
           <Card title="Live data providers" id="providers">
@@ -70,7 +73,7 @@ export function DataPage() {
                   </tr>
                 ))}</tbody></table>
             )}
-            <div className="tiny muted" style={{ marginTop: 6 }}>Run at start-up and every 12 hours. “Stale copy” means the source failed and the previous download is in use.</div>
+            <div className="tiny muted" style={{ marginTop: 6 }}>The steps of the live-data job (<a href="#sources">Sources</a> shows when it last ran and runs next). “Stale copy” means the source failed and the previous download is in use.</div>
           </Card>
 
           <WebCard web={data.web} />
@@ -97,6 +100,9 @@ export function DataPage() {
           <AuditCard q={q} />
         </div>
         <div>
+          <KeysCard keys={data.keys} />
+          <GapsCard gaps={data.gaps} catchingUp={data.scheduler?.catchingUp} />
+          <OnViewCard list={data.onView} providers={providers} />
           <Card title="Facts by quality">
             <div className="stack" style={{ gap: 4 }}>
               {Object.entries<number>(c.byQuality).sort((a, b) => b[1] - a[1]).map(([k, v]) => <div key={k} className="row small" style={{ gap: 6 }}><Quality q={k as DataQuality} /><span className="spacer" /><span className="num">{v.toLocaleString()}</span></div>)}
@@ -177,7 +183,7 @@ function WatchLoaders({ data }: { data: any }) {
           {row('Crude-oil stocks (JODI)', res ? !!res.oil : null, res?.oil?.fetchedAt, res?.oil ? `${res.oil.countries} countries reporting stocks` : res?.oilError ? <span className="tiny">{res.oilError}</span> : '—', '/?fill=reserves:oil-days')}
           {row('Grain stocks (USDA PSD)', res ? !!res.grains : null, res?.grains?.fetchedAt, res?.grains ? Object.entries<string>(res.grains.years).map(([k, y]) => `${k} ${y}`).join(' · ') : res?.grainError ? <span className="tiny">{res.grainError}</span> : '—', '/?fill=reserves:grain-wheat')}
         </tbody></table></div>
-      <div className="tiny muted" style={{ marginTop: 6 }}>Sanctions and tariffs refresh every 6 hours, reserves every 12, the calendar every 6 (results every 15 minutes). Optional free keys add sources: FRED_API_KEY (official US release dates), EIA_API_KEY (weekly SPR), AGSI_API_KEY (European gas storage), CENSUS_API_KEY (higher Census rate limit).</div>
+      <div className="tiny muted" style={{ marginTop: 6 }}>When each of these runs, and when it runs next, is in <a href="#sources">Sources</a>; the keys some of them need are under <a href="#keys">Keys and terms</a>.</div>
     </Card>
   );
 }
@@ -271,6 +277,154 @@ function AgreementCard() {
               <td className="small"><span className={`health ${c.severity === 'warning' ? 'failing' : 'stale'}`} />{c.gapText}<div className="tiny muted">tolerance {c.allowedText}</div></td></tr>
           ))}</tbody></table></div>
       </>}
+    </Card>
+  );
+}
+
+// ───────────────────────── Sources: every background job (server/schedule.ts) ─────────────────────────
+interface Job {
+  id: string; label: string; group: string; everyMs: number; rhythm?: string; sourceIds: string[]; light: boolean; expectNewestDays?: number; overdueMs: number;
+  state: 'waiting' | 'running' | 'ok' | 'stale copy' | 'retrying' | 'failed' | 'overdue' | 'frozen'; running: boolean; runningSince?: string;
+  lastRunAt?: string; lastReason?: string; lastOutcome?: string; lastOkAt?: string; lastFreshAt?: string; lastNewAt?: string; lastError?: string; lastErrorAt?: string; detail?: string;
+  nextAt?: string; nextKind?: string; retryAt?: string; retries: number; newest?: string; fetchedAt?: string; notRefreshed: boolean; overdueSince?: string; frozenSince?: string;
+}
+const GROUPS: Record<string, string> = { news: 'News', markets: 'Markets', calendar: 'Calendar', politics: 'Politics', world: 'World', web: 'Knowledge web', lists: 'Lists', delivery: 'Delivery', maintenance: 'Upkeep' };
+const JOB_STATE: Record<Job['state'], { cls: string; label: string; help: string; rank: number }> = {
+  overdue: { cls: 'failing', label: 'overdue', help: 'No fresh data for longer than this source allows (twice its interval and an hour of running time). The last good copy stays in use, labelled with its date.', rank: 0 },
+  failed: { cls: 'failing', label: 'failed', help: 'No run has worked yet, so there is nothing to show from it. It is tried again soon.', rank: 1 },
+  frozen: { cls: 'stale', label: 'frozen', help: 'The source answers, but its newest data is older than it normally is.', rank: 2 },
+  retrying: { cls: 'stale', label: 'retrying', help: 'The last run failed. The last good copy is in use, labelled with its date, and the source is tried again soon.', rank: 3 },
+  'stale copy': { cls: 'stale', label: 'stale copy', help: 'The last run only had an older copy for part of it. That copy is shown with its date and the source is tried again soon.', rank: 4 },
+  running: { cls: 'ok', label: 'running', help: 'A run is under way.', rank: 5 },
+  waiting: { cls: '', label: 'not run yet', help: 'Its first run comes a few seconds to minutes after the terminal starts.', rank: 6 },
+  ok: { cls: 'ok', label: 'ok', help: 'The last run read the source afresh.', rank: 7 },
+};
+const attention = (j: Job) => JOB_STATE[j.state].rank <= 4;
+const fmtEvery = (ms: number) => ms >= 7 * 86400_000 && ms % (7 * 86400_000) === 0 ? `every ${ms / (7 * 86400_000) === 1 ? 'week' : `${ms / (7 * 86400_000)} weeks`}` : ms >= 86400_000 ? `every ${ms === 86400_000 ? 'day' : `${+(ms / 86400_000).toFixed(1)} days`}` : ms >= 3600_000 ? `every ${+(ms / 3600_000).toFixed(1)} h` : `every ${Math.round(ms / 60_000)} min`;
+const until = (s?: string) => {
+  if (!s) return '';
+  const sec = (Date.parse(s) - Date.now()) / 1000;
+  if (sec <= 30) return 'due now';
+  const min = Math.max(1, Math.round(sec / 60));
+  if (min < 60) return `in ${min} min`;
+  if (min < 1440) return `in ${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`;
+  return `in ${Math.round(min / 1440)} d`;
+};
+const clock = (s?: string) => (s ? new Date(s).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+const SOURCES_CSS = `
+.srcTable td { vertical-align: top; }
+.srcTable .why { max-width: 360px; }
+.srcTable .srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+@media (max-width: 760px) {
+  .srcTable thead { display: none; }
+  .srcTable, .srcTable tbody, .srcTable tr, .srcTable td { display: block; width: 100%; }
+  .srcTable tr { border-bottom: 1px solid var(--border); padding: 8px 0; }
+  .srcTable tr:hover td { background: none; }
+  .srcTable td { border: 0; padding: 2px 0; }
+  .srcTable td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-size: 11.5px; }
+  .srcTable .why { max-width: none; }
+}`;
+
+function SourcesCard({ data, reload }: { data: any; reload: () => void }) {
+  const { user } = useAuth();
+  const [filter, setFilter] = useState('');
+  const [busy, setBusy] = useState<Record<string, string>>({});
+  const jobs: Job[] = data.jobs || [];
+  if (!jobs.length) return null;
+  const sched = data.scheduler || {};
+  const need = jobs.filter(attention);
+  const groups = [...new Set(jobs.map((j) => j.group))].sort((a, b) => Object.keys(GROUPS).indexOf(a) - Object.keys(GROUPS).indexOf(b));
+  const order = Object.keys(GROUPS);
+  const shown = jobs.filter((j) => !filter || (filter === 'attention' ? attention(j) : j.group === filter))
+    .sort((a, b) => Number(attention(b)) - Number(attention(a)) || (attention(a) ? JOB_STATE[a.state].rank - JOB_STATE[b.state].rank : 0) || order.indexOf(a.group) - order.indexOf(b.group) || a.label.localeCompare(b.label));
+  const runNow = async (id: string) => {
+    setBusy((b) => ({ ...b, [id]: 'running…' }));
+    try { await api(`/jobs/${encodeURIComponent(id)}/run`, { method: 'POST' }); setBusy((b) => { const n = { ...b }; delete n[id]; return n; }); reload(); }
+    catch (e: any) { setBusy((b) => ({ ...b, [id]: e?.message || 'could not run' })); }
+  };
+  return (
+    <Card title="Sources" id="sources" actions={<span className="tiny muted">{jobs.length} background jobs{sched.catchingUp ? ' · catching up after a pause' : ''}</span>}>
+      <style>{SOURCES_CSS}</style>
+      <div className="small muted" style={{ marginBottom: 8, maxWidth: 880 }}>Each source the terminal reads by itself, on the computer’s clock: when it last worked, when it last brought something new, when it runs next, and the newest date its data carries. A source that fails is tried again after 5, 15 and 45 minutes, then every quarter of its interval, and the last good copy stays in use, labelled with its date. Times are measured, not promised.</div>
+      <div className="chips" style={{ marginBottom: 8 }} role="group" aria-label="Show sources">
+        <button className={`btn sm${!filter ? ' primary' : ''}`} aria-pressed={!filter} onClick={() => setFilter('')}>All ({jobs.length})</button>
+        <button className={`btn sm${filter === 'attention' ? ' primary' : ''}`} aria-pressed={filter === 'attention'} onClick={() => setFilter('attention')}>{need.length ? '! ' : '✓ '}Needs attention ({need.length})</button>
+        {groups.map((g) => <button key={g} className={`btn sm${filter === g ? ' primary' : ''}`} aria-pressed={filter === g} onClick={() => setFilter(g)}>{GROUPS[g] || g} ({jobs.filter((j) => j.group === g).length})</button>)}
+      </div>
+      {!shown.length ? <div className="small good">✓ Every source is current.</div> : (
+        <table className="data srcTable">
+          <thead><tr><th>Source</th><th>State</th><th>Last success</th><th>Last new information</th><th>Next</th><th>Newest data</th><th>Detail</th><th><span className="srOnly">Run</span></th></tr></thead>
+          <tbody>{shown.map((j) => { const st = JOB_STATE[j.state]; return (
+            <tr key={j.id}>
+              <td><strong>{j.label}</strong><div className="tiny muted">{GROUPS[j.group] || j.group} · {fmtEvery(j.everyMs)}{j.rhythm ? ` · ${j.rhythm}` : ''}</div></td>
+              <td data-label="State" className="small" title={st.help}><span className={`health ${st.cls}`} aria-hidden />{st.label}{j.running && j.runningSince ? <div className="tiny muted">since {clock(j.runningSince)}</div> : null}
+                {j.overdueSince ? <div className="tiny muted">since {clock(j.overdueSince)}</div> : j.frozenSince ? <div className="tiny muted">since {clock(j.frozenSince)}</div> : null}</td>
+              <td data-label="Last success" className="small">{j.lastFreshAt || j.lastOkAt ? <><span title={clock(j.lastFreshAt || j.lastOkAt)}>{ago(j.lastFreshAt || j.lastOkAt)}</span>{!j.lastFreshAt && j.lastOkAt ? <span className="tiny muted"> (older copy)</span> : null}
+                {j.fetchedAt ? <div className="tiny muted" title="When the data in use was retrieved from the source">data from {clock(j.fetchedAt)}{j.notRefreshed ? ' — did not refresh' : ''}</div> : null}</> : <span className="muted">{j.lastRunAt ? 'never' : '—'}</span>}</td>
+              <td data-label="Last new information" className="small">{j.lastNewAt ? <span title={clock(j.lastNewAt)}>{ago(j.lastNewAt)}</span> : <span className="muted">—</span>}</td>
+              <td data-label="Next" className="small">{j.running ? <span className="muted">after this run</span> : j.nextAt ? <><span title={clock(j.nextAt)}>{j.nextKind === 'retry' ? `retrying ${until(j.nextAt)}` : until(j.nextAt)}</span><div className="tiny muted">{clock(j.nextAt)}{j.retries ? ` · try ${j.retries + 1}` : ''}</div></> : <span className="muted">—</span>}</td>
+              <td data-label="Newest data" className="small">{j.newest ? <>{fmtDate(j.newest)}{j.expectNewestDays ? <div className="tiny muted">expected within {j.expectNewestDays} d</div> : null}</> : <span className="muted">—</span>}</td>
+              <td data-label="Detail" className="tiny why" style={{ color: j.state === 'failed' || j.state === 'retrying' || j.state === 'overdue' ? 'var(--warn)' : undefined }}>
+                {(j.lastOutcome === 'failed' || j.state === 'overdue') && j.lastError ? <><span aria-hidden>⚠ </span>{j.lastError}</> : j.detail || <span className="muted">—</span>}</td>
+              <td className="r">{user ? <button className="btn sm" disabled={!!busy[j.id] && busy[j.id] === 'running…' || j.running} onClick={() => runNow(j.id)} title={`Run “${j.label}” now`}>{busy[j.id] === 'running…' ? 'Running…' : 'Run now'}</button> : null}
+                {busy[j.id] && busy[j.id] !== 'running…' ? <div className="tiny bad">{busy[j.id]}</div> : null}</td>
+            </tr>); })}</tbody>
+        </table>
+      )}
+      <div className="tiny muted" style={{ marginTop: 6 }}>{user ? '“Run now” reads the source at once.' : 'Sign in to run a source now.'} A source shows as overdue after twice its interval and an hour without fresh data, counting only time the terminal was running; overdue and frozen sources also reach the change feed (kind “Data sources stopped or recovered”).</div>
+    </Card>
+  );
+}
+
+const GAP_KIND: Record<string, string> = { 'not running': 'Not running', asleep: 'Asleep', stalled: 'Paused' };
+const span = (m: number) => (m >= 1440 ? `${Math.floor(m / 1440)} d ${Math.round((m % 1440) / 60)} h` : m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`);
+function GapsCard({ gaps, catchingUp }: { gaps: any[]; catchingUp?: boolean }) {
+  return (
+    <Card title="When the terminal was not running" id="gaps">
+      {!gaps?.length ? <div className="small muted">No gap recorded: the terminal has run without a pause since it first started here.</div> : (
+        <div className="stack" style={{ gap: 4 }}>
+          {gaps.slice(0, 8).map((g, i) => (
+            <div key={i} className="small">
+              <strong>{GAP_KIND[g.kind] || g.kind}</strong> {clock(g.from)}–{new Date(g.to).toDateString() === new Date(g.from).toDateString() ? new Date(g.to).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : clock(g.to)} <span className="muted">({span(g.minutes)})</span>
+              <div className="tiny muted">{g.caughtUpAt ? `caught up ${clock(g.caughtUpAt)}${g.due?.length ? ` (${g.due.length} source${g.due.length === 1 ? '' : 's'} were due)` : ' (nothing was due)'}` : i === 0 ? `${g.due?.length || 0} source${g.due?.length === 1 ? '' : 's'} fell due meanwhile; ${catchingUp ? 'catching up now' : 'the rest run at their own time'}` : 'not caught up before the next pause'}</div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="tiny muted" style={{ marginTop: 6 }}>“Asleep”: the computer was suspended. “Paused”: the process was stopped or busy. Sources that fell due meanwhile run as soon as it is back. Keep the computer on and the background service installed (bash start.sh --service) so nothing waits for you.</div>
+    </Card>
+  );
+}
+
+function KeysCard({ keys }: { keys: any[] }) {
+  if (!keys?.length) return null;
+  return (
+    <Card title="Keys and terms" id="keys">
+      <div className="stack" style={{ gap: 8 }}>
+        {keys.map((k) => (
+          <div key={k.env} className="small">
+            <div><code>{k.env}</code> <span className={k.set ? 'good' : k.required ? 'bad' : 'muted'}>{k.set ? '✓ set' : '✕ not set'}</span> <span className="tiny muted">· {k.kind === 'terms' ? 'terms to accept' : k.required ? 'needed for this source' : 'optional'}</span></div>
+            <div className="tiny">{k.label}: {k.unlocks}</div>
+            {!k.set && <div className="tiny"><a href={k.signup} target="_blank" rel="noreferrer">{k.kind === 'terms' ? 'Read the terms' : 'Get a free key'}</a></div>}
+          </div>
+        ))}
+      </div>
+      <div className="tiny muted" style={{ marginTop: 6 }}>The terminal never shows a key’s value. Set a key where the terminal starts: <code>CENSUS_API_KEY=… bash start.sh --service</code> (Linux, macOS), or <code>setx CENSUS_API_KEY …</code> then <code>start.cmd --service</code> (Windows).</div>
+    </Card>
+  );
+}
+
+function OnViewCard({ list, providers }: { list: any[]; providers: any[] }) {
+  if (!list?.length) return null;
+  const last = (id: string) => providers.find((p) => p.provider === id.split(':')[0]);
+  return (
+    <Card title="Read only when a page asks" id="on-view">
+      <div className="tiny muted" style={{ marginBottom: 6 }}>Reference data with nothing to announce: fetched when you open a page that shows it, kept for a while, and listed here so nothing that depends on someone looking is silent.</div>
+      <div className="stack" style={{ gap: 6 }}>
+        {list.map((o) => { const p = last(o.id); return (
+          <div key={o.id} className="small"><strong>{o.label}</strong>{p?.lastOk ? <span className="tiny muted"> · last read {ago(p.lastOk)}</span> : null}<div className="tiny muted">{o.why}</div></div>
+        ); })}
+      </div>
     </Card>
   );
 }

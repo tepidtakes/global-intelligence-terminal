@@ -17,6 +17,8 @@ import { fredSeries } from './markets.js';
 import { countryIso } from './sanctions.js';
 import { USER_AGENT } from './config.js';
 import { wbCountrySeries, RESERVE_INDICATORS } from './providers.js';
+import { registerJob } from './schedule.js';
+import { registerKey } from './keys.js';
 
 // ───────────────────────── Zip files, read as a stream of lines ─────────────────────────
 /** Lines of the first entry matching `match` in a zip archive (deflate or stored; no zip64). */
@@ -304,9 +306,22 @@ export async function gasLayer() {
   return { values, detail, fetchedAt };
 }
 
+registerKey({ env: 'AGSI_API_KEY', label: 'GIE AGSI+ API key', required: true, unlocks: 'European gas storage: how full each country’s storage is, day by day (map layer and profiles).', signup: 'https://agsi.gie.eu/account' });
+registerKey({ env: 'EIA_API_KEY', label: 'US Energy Information Administration API key', required: false, unlocks: 'Weekly Strategic Petroleum Reserve levels straight from the EIA (without it, the same series come through FRED).', signup: 'https://www.eia.gov/opendata/register.php' });
 export function startReserves() {
-  const run = () => { void refreshReserves().then(() => publishRun('reserves', true), () => publishRun('reserves', false)); };
-  setTimeout(run, 45000).unref();
-  setInterval(run, 12 * 3600_000).unref();
+  // JODI oil and USDA grain files change monthly (USDA with each WASDE report); read every 12 hours.
+  registerJob({
+    id: 'reserves', label: 'Oil and grain stocks (JODI, USDA)', group: 'markets', everyMs: 12 * 3600_000, firstDelayMs: 45000, sourceIds: ['jodi-oil', 'usda-psd'],
+    rhythm: 'monthly releases',
+    run: async () => {
+      try { await refreshReserves(); } catch (e) { publishRun('reserves', false); throw e; }
+      publishRun('reserves', true);
+      if (!oil && !grains) throw new Error(`JODI: ${oilError || 'not read'}; USDA: ${grainError || 'not read'}`.slice(0, 300));
+      const fetched = [oil?.fetchedAt, grains?.fetchedAt].filter(Boolean).sort() as string[];
+      const months = oil ? Object.values(oil.data).map((v) => v.latest.month).sort() : [];
+      return { detail: `${oil ? `JODI oil: ${Object.keys(oil.data).length} countries${oil.stale ? ' (older copy)' : ''}` : `JODI oil not read (${(oilError || '').slice(0, 80)})`} · ${grains ? `USDA grains${grains.stale ? ' (older copy)' : ''}` : `USDA grains not read (${(grainError || '').slice(0, 80)})`}`,
+        fresh: !!oil && !!grains && !oil.stale && !grains.stale && !oilError && !grainError, fetchedAt: fetched[0], newest: months.at(-1) };
+    },
+  });
 }
 export const _test = { setOil: (d: any) => { oil = d ? { data: d, fetchedAt: new Date().toISOString(), stale: false } : null; }, setGrains: (d: any) => { grains = d ? { data: d, fetchedAt: new Date().toISOString(), stale: false } : null; } };

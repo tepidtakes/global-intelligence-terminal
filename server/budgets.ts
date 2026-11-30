@@ -12,6 +12,7 @@ import { getEntity, membersByName } from './graph.js';
 import { fredSeries } from './markets.js';
 import { recordChange, kvGet, kvSet } from './changes.js';
 import { wbCountrySeries, BUDGET_INDICATORS } from './providers.js';
+import { registerJob } from './schedule.js';
 
 // ───────────────────────── Fiscal years (stable, published by each government) ─────────────────────────
 // Start month (1–12) of the fiscal year; omitted = calendar year.
@@ -198,7 +199,18 @@ export async function budgetFor(placeId: string) {
 
 export function startBudgets() {
   // US debt: daily figure, checked every 6 hours (also records the "passed $N trillion" change).
-  const run = () => { void usFiscal().then(() => publishRun('budgets', true), () => publishRun('budgets', false)); };
-  setTimeout(run, 30000).unref();
-  setInterval(run, 6 * 3600_000).unref();
+  registerJob({
+    id: 'us-fiscal', label: 'US federal debt, interest and monthly budget', group: 'markets', everyMs: 6 * 3600_000, firstDelayMs: 30000, sourceIds: ['us-treasury-fiscal', 'fred'],
+    rhythm: 'debt every working day; interest and the Monthly Treasury Statement monthly', expectNewestDays: 10,
+    run: async () => {
+      let r: Awaited<ReturnType<typeof usFiscal>>;
+      try { r = await usFiscal(); } catch (e) { publishRun('budgets', false); throw e; }
+      publishRun('budgets', true);
+      if (!r.debt && !r.mts && !r.interest && !r.rates) throw new Error(`nothing could be read: ${r.debtError || r.mtsError || 'Fiscal Data and FRED did not answer'}`.slice(0, 300));
+      const missing = [!r.debt && 'debt', !r.interest && 'interest', !r.rates && 'average rates', !r.mts && 'monthly statement'].filter(Boolean) as string[];
+      const fetched = [r.debt?.fetchedAt, r.interest?.fetchedAt, r.rates?.fetchedAt, r.mts?.fetchedAt].filter(Boolean).sort() as string[];
+      return { detail: `${r.debt?.latest ? `Debt $${(r.debt.latest.total / 1e12).toFixed(2)} trn on ${r.debt.latest.date}${r.debt.stale ? ' (older copy)' : ''}` : `Debt not read${r.debtError ? ` (${r.debtError.slice(0, 80)})` : ''}`}${missing.length ? `; not read: ${missing.join(', ')}` : ''}`,
+        fresh: !missing.length && !r.debt?.stale, fetchedAt: fetched[0], newest: r.debt?.latest?.date };
+    },
+  });
 }

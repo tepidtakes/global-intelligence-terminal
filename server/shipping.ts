@@ -18,6 +18,7 @@ import { cached, fetchJson, nameProvider, type Cached } from './cache.js';
 import { registerOverlay, registerLayer, validLonLat, type MapPoint, type OverlayPayload } from './mapRegistry.js';
 import { registerChangeKind, emitNew, type Change } from './changes.js';
 import { publishRun } from './live.js';
+import { registerJob } from './schedule.js';
 import { getEntity } from './graph.js';
 import { LEVELS, levelFor, fmtShips, fmtPct, type Level } from '../shared/shipping.js';
 export { LEVELS, levelFor, fmtShips, fmtPct, type Level };
@@ -672,19 +673,26 @@ nameProvider('portwatch', 'IMF PortWatch (chokepoints, ports, disruptions)', SOU
 let lastLatest: string | null = null;
 /** The weekly refresh: fresh counts (not an expired copy), the alert rule, and a word to open pages. */
 export async function refreshShipping() {
-  const { view, stale } = await chokepointView({ grace: 0 });
-  const res = stale ? { baseline: false, recorded: 0 } : emitNew('shipping', fallChanges(view));
+  const { view, stale, fetchedAt } = await chokepointView({ grace: 0 });
+  // No chokepoint down this week is a real state, so an empty list of falls is a baseline.
+  const res = stale ? { baseline: false, recorded: 0 } : emitNew('shipping', fallChanges(view), undefined, { minBaseline: 0 });
   const changed = lastLatest !== null && lastLatest !== view.latestDate;
   lastLatest = view.latestDate;
   const published = publishRun('shipping', changed || res.recorded > 0);
-  return { latestDate: view.latestDate, stale, ...res, published };
+  return { latestDate: view.latestDate, stale, ...res, published, changed: changed || res.recorded > 0, fetchedAt };
 }
-let loop: ReturnType<typeof setInterval> | null = null;
+let started = false;
 function startRefresh() {
-  if (loop) return;
-  const run = () => { refreshShipping().catch((e) => console.warn('[shipping] refresh failed:', String(e?.message || e).slice(0, 200))); };
-  setTimeout(run, 90_000).unref();
-  loop = setInterval(run, 6 * 3600_000); loop.unref();
+  if (started) return; started = true;
+  // PortWatch updates its counts weekly (Tuesdays); checked every 6 hours so a new week shows the same day.
+  registerJob({
+    id: 'shipping', label: 'Ships through sea chokepoints (IMF PortWatch)', group: 'world', everyMs: 6 * 3600_000, firstDelayMs: 90_000, sourceIds: [SOURCE_ID, DISRUPTION_SOURCE_ID],
+    rhythm: 'weekly, on Tuesdays, 2 to 8 days behind', expectNewestDays: OVERDUE_DAYS,
+    run: async () => {
+      const r = await refreshShipping();
+      return { detail: `Counts to ${r.latestDate}${r.stale ? ' (older copy: PortWatch did not answer)' : ''}${r.recorded ? `; ${r.recorded} new fall${r.recorded === 1 ? '' : 's'} recorded` : ''}`, fresh: !r.stale, fetchedAt: r.fetchedAt, newest: r.latestDate, recorded: r.recorded, changed: r.changed };
+    },
+  });
 }
 
 class HttpError extends Error { constructor(readonly status: number, message: string) { super(message); } }

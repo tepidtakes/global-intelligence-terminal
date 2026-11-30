@@ -1,7 +1,7 @@
 // Offline checks for data quality and concurrency: the per-host network gate (limits, gaps,
 // Retry-After, circuit breaker, readable errors) against local HTTP servers, the World Bank vs
 // IMF agreement checks — the comparison rules, and runs against a seeded cache — and the early
-// retries of a connector whose run failed.
+// retries of the live-data chain and of a connector whose run failed (the scheduler's ladder).
 // Run: npm run check:quality
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
@@ -49,32 +49,42 @@ console.log('Network gate: limits');
 }
 console.log('Live data: a failed run is tried again');
 {
+  // The live-data chain is a job of the scheduler (server/schedule.ts): its retries come from the one
+  // ladder, on a pinned clock here, so nothing waits for real minutes and no other job runs.
   const A = await imp('server/augment.ts');
-  A._liveTest.retryDelaysMs([40, 40, 40]);
+  const SC = await imp('server/schedule.ts');
+  SC._test.only(['live-data']);
+  const T0 = Date.now(); SC._test.pin(T0);
+  const retryIn = () => Date.parse(A.liveRetryAt()) - SC._test.now();
+  const step = async () => { await SC._test.tick(Date.parse(A.liveRetryAt())); await SC._test.idle(); };
   let calls = 0; const runs: string[] = [];
   const flaky = async () => { calls++; if (calls <= 2) throw new Error('429 from en.wikipedia.org'); return { detail: 'loaded', fetchedAt: new Date().toISOString(), stale: false }; };
   A._liveTest.steps([['test-step', 'wikipedia-conflicts', flaky]]);
   A.onLiveRefresh((r: { ok: number; failed: number }) => runs.push(r.failed ? 'failed' : 'ok'));
-  await A.refreshLiveData();
-  ok(runs.join() === 'failed' && !!A.liveRetryAt(), 'a run with a failed step schedules another try', { runs, at: A.liveRetryAt() });
-  for (let i = 0; i < 40 && runs.length < 3; i++) await sleep(20);
+  A.startLiveData();
+  await SC.runJobNow('live-data');
+  ok(runs.join() === 'failed' && retryIn() === 5 * 60_000, 'a run with a failed step is tried again 5 minutes later', { runs, inMin: retryIn() / 60_000 });
+  await step();
+  ok(runs.join() === 'failed,failed' && retryIn() === 15 * 60_000, 'failing again: the next try is 15 minutes later', { runs, inMin: retryIn() / 60_000 });
+  await step();
   ok(runs.join() === 'failed,failed,ok' && !A.liveRetryAt(), 'it is tried again until it works, and then no more', { runs, at: A.liveRetryAt() });
   const st = A.liveStatus['test-step'];
   ok(st?.ok === true && st.detail === 'loaded', 'the step reads as loaded once a retry works', st);
-  // Always failing: three tries after the first, then it waits for the regular run.
+  // Always failing: 5, 15 and 45 minutes, then every 3 hours (a quarter of its 12 hours) until it works.
   let n = 0; A._liveTest.steps([['test-step', 'wikipedia-conflicts', async () => { n++; throw new Error('offline'); }]]);
-  await A.refreshLiveData();
-  for (let i = 0; i < 60 && n < 4; i++) await sleep(20);
-  await sleep(120);
-  ok(n === 4 && !A.liveRetryAt(), 'a step that keeps failing is tried three more times, then left to the regular run', { n, at: A.liveRetryAt() });
+  await SC.runJobNow('live-data');
+  const waits: number[] = [];
+  for (let i = 0; i < 4; i++) { waits.push(retryIn() / 60_000); await step(); }
+  ok(n === 5 && waits.join() === '5,15,45,180', 'a step that keeps failing is tried after 5, 15 and 45 minutes, then every 3 hours', { n, waits });
   // A run on an older copy counts as not fresh: tried again too.
   A._liveTest.steps([['test-step', 'wikipedia-conflicts', async () => ({ detail: 'old copy', fetchedAt: '2026-01-01T00:00:00Z', stale: true })]]);
-  await A.refreshLiveData();
-  ok(!!A.liveRetryAt(), 'a run that only had an older copy is tried again as well', A.liveRetryAt());
+  await SC.runJobNow('live-data');
+  ok(retryIn() === 5 * 60_000, 'a run that only had an older copy is tried again as well', A.liveRetryAt());
   A._liveTest.steps([['test-step', 'wikipedia-conflicts', async () => ({ detail: 'fresh', fetchedAt: new Date().toISOString(), stale: false })]]);
-  await A.refreshLiveData();
-  ok(!A.liveRetryAt(), 'a fresh regular run cancels the pending retry', A.liveRetryAt());
+  await SC.runJobNow('live-data');
+  ok(!A.liveRetryAt() && Date.parse(SC.jobStatus('live-data').nextAt) - SC._test.now() === 12 * 3600_000, 'a fresh run cancels the pending retry: next run 12 hours later', SC.jobStatus('live-data').nextAt);
   A._liveTest.steps(null);
+  SC._test.only(null); SC._test.unpin();
 }
 console.log('Network gate: urgent requests');
 {
@@ -441,10 +451,15 @@ console.log('World Bank databases: each series from its own source');
 // ───────────────────────── Connector retries ─────────────────────────
 console.log('Connectors: a failed run is tried again soon');
 {
+  // Connectors are jobs of the scheduler: one ladder for every job (5, 15, 45 minutes, then a quarter
+  // of the interval, at most 6 hours, never past the regular run), on a pinned clock here.
+  const SC = await imp('server/schedule.ts');
+  const T1 = Date.now(); SC._test.pin(T1); SC._test.only(['check-flaky']); // each phase lets only its own connector start
   const seen: string[] = [];
   CON.onConnectorRun((id: string, good: boolean, changed: boolean) => { if (id.startsWith('check-')) seen.push(`${id.slice(6)}:${good ? 'ok' : 'failed'}${changed ? ':changed' : ''}`); });
   const row = (id: string) => CON.connectorsStatus().find((c: any) => c.id === id);
-  const inMs = (id: string) => Date.parse(row(id).nextAt) - Date.now();
+  const inMs = (id: string) => Date.parse(row(id).nextAt) - SC._test.now();
+  const next = async (id: string) => { await SC._test.tick(Date.parse(row(id).nextAt)); await SC._test.idle(); };
   const calls = { flaky: 0, down: 0, old: 0 };
   const reg = (id: string, run: () => Promise<any>) => CON.registerConnector({ id, label: id, provides: 'check', sourceIds: ['terminal-audit'], everyHours: 24, run });
   reg('check-flaky', async () => { if (++calls.flaky <= 3) throw new Error('source is having a bad few minutes'); return { detail: 'loaded', changed: false }; });
@@ -452,31 +467,31 @@ console.log('Connectors: a failed run is tried again soon');
   reg('check-old', async () => (++calls.old === 1 ? { detail: 'older copy', stale: true, changed: false } : { detail: 'fresh copy', changed: false }));
 
   const first = await CON.runConnector('check-flaky');
-  ok(!first.ok && inMs('check-flaky') > 4.9 * 60_000 && inMs('check-flaky') <= 5 * 60_000 && row('check-flaky').retries === 1, 'a failed run is due again five minutes later, not a day later', { ok: first.ok, nextMin: inMs('check-flaky') / 60_000 });
+  ok(!first.ok && inMs('check-flaky') === 5 * 60_000 && row('check-flaky').retries === 1 && row('check-flaky').retryAt, 'a failed run is due again five minutes later, not a day later', { ok: first.ok, nextMin: inMs('check-flaky') / 60_000 });
   ok(!('timer' in row('check-flaky')) && JSON.stringify(CON.connectorsStatus()).length > 0, 'the status stays plain data');
-
-  CON._test.retryDelaysMs([60, 120, 180]); // the same three steps, in milliseconds
-  await CON.runConnector('check-flaky'); // asked for again by hand: replaces the pending retry, fails again
-  ok(calls.flaky === 2 && inMs('check-flaky') <= 60 && row('check-flaky').retries === 1, 'a run asked for meanwhile replaces the pending retry and starts the steps again', { calls: calls.flaky, next: inMs('check-flaky') });
-  await sleep(110);
-  ok(calls.flaky === 3 && !row('check-flaky').status.ok && inMs('check-flaky') > 0 && inMs('check-flaky') <= 120, 'the first retry ran, failed, and the second is due after the longer step', { calls: calls.flaky, next: inMs('check-flaky') });
-  await sleep(160);
-  ok(calls.flaky === 4 && row('check-flaky').status.ok && row('check-flaky').retries === 0 && inMs('check-flaky') > 23.9 * 3600_000, 'the retry that succeeds ends the series: next run on the usual schedule', { calls: calls.flaky, status: row('check-flaky').status, nextH: inMs('check-flaky') / 3600_000 });
-  await sleep(250);
+  SC._test.pin(T1 + 60_000);
+  await CON.runConnector('check-flaky'); // asked for again by hand: a new series of retries
+  ok(calls.flaky === 2 && inMs('check-flaky') === 5 * 60_000 && row('check-flaky').retries === 1, 'a run asked for meanwhile replaces the pending retry and starts the steps again', { calls: calls.flaky, nextMin: inMs('check-flaky') / 60_000 });
+  await next('check-flaky');
+  ok(calls.flaky === 3 && !row('check-flaky').status.ok && inMs('check-flaky') === 15 * 60_000, 'the first retry ran, failed, and the second is due after the longer step (15 minutes)', { calls: calls.flaky, nextMin: inMs('check-flaky') / 60_000 });
+  await next('check-flaky');
+  ok(calls.flaky === 4 && row('check-flaky').status.ok && row('check-flaky').retries === 0 && inMs('check-flaky') === 24 * 3600_000, 'the retry that succeeds ends the series: next run on the usual schedule', { calls: calls.flaky, status: row('check-flaky').status, nextH: inMs('check-flaky') / 3600_000 });
+  await SC._test.tick(SC._test.now() + 2 * 3600_000); await SC._test.idle();
   ok(calls.flaky === 4, 'and nothing more runs after a success', calls.flaky);
 
+  SC._test.only(['check-down']);
   await CON.runConnector('check-down');
-  await sleep(60 + 120 + 180 + 200);
-  ok(calls.down === 4 && !row('check-down').status.ok && inMs('check-down') > 23.9 * 3600_000, 'a source that stays down gets three retries, then waits for its usual turn', { calls: calls.down, nextH: inMs('check-down') / 3600_000 });
-  await sleep(250);
-  ok(calls.down === 4, 'no fourth retry', calls.down);
+  const waits: number[] = [];
+  for (let i = 0; i < 7; i++) { waits.push(Math.round(inMs('check-down') / 60_000)); await next('check-down'); }
+  ok(calls.down === 8 && waits.join() === '5,15,45,360,360,360,295' && !row('check-down').status.ok, 'a source that stays down: after 5, 15 and 45 minutes, then every 6 hours, and never past its usual turn (24 h after the first run)', { calls: calls.down, waits });
 
+  SC._test.only(['check-old']);
   const old = await CON.runConnector('check-old');
-  ok(old.ok && old.stale === true && inMs('check-old') <= 60, 'a run that could only serve an older copy is tried again too', { old, next: inMs('check-old') });
-  await sleep(110);
-  ok(calls.old === 2 && row('check-old').status.detail === 'fresh copy' && !row('check-old').status.stale && inMs('check-old') > 23.9 * 3600_000, 'and the fresh copy ends the series', row('check-old'));
-  ok(seen.join() === 'flaky:failed,flaky:failed,flaky:failed,flaky:ok,down:failed,down:failed,down:failed,down:failed,old:ok,old:ok', 'listeners hear of every run, retries included, with ok and changed as before', seen);
-  CON._test.retryDelaysMs([5, 15, 45].map((m) => m * 60_000));
+  ok(old.ok && old.stale === true && inMs('check-old') === 5 * 60_000, 'a run that could only serve an older copy is tried again too', { old, nextMin: inMs('check-old') / 60_000 });
+  await next('check-old');
+  ok(calls.old === 2 && row('check-old').status.detail === 'fresh copy' && !row('check-old').status.stale && inMs('check-old') === 24 * 3600_000, 'and the fresh copy ends the series', row('check-old'));
+  ok(seen.join() === ['flaky:failed', 'flaky:failed', 'flaky:failed', 'flaky:ok', ...Array(8).fill('down:failed'), 'old:ok', 'old:ok'].join(), 'listeners hear of every run, retries included, with ok and changed as before', seen);
+  SC._test.only(null); SC._test.unpin();
 }
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll quality checks passed');

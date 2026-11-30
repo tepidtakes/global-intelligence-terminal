@@ -24,6 +24,7 @@ import {
 import { publisherById, publisherForDomain, publisherForName, tierForDomain, TIER_INFO, isTrusted, cleanDomain, type PublisherTier } from '../shared/newsSources.js';
 import type { Entity, Fact } from '../shared/types.js';
 import { emitNew, type Change } from './changes.js';
+import { registerJob } from './schedule.js';
 
 const require = createRequire(import.meta.url);
 const worldCountries: any[] = require('world-countries');
@@ -377,10 +378,21 @@ export function retagAll() {
 export function startNews() {
   load();
   // Open pages are told when a refresh brought new headlines (and after the first one, which ends
-  // "still loading"); new signals announce themselves through the change feed.
-  const run = () => { void refreshNews().then(() => publishRun('news', (lastRun?.added || 0) > 0), () => undefined); };
-  setTimeout(run, 2000);
-  setInterval(run, REFRESH_MS).unref();
+  // "still loading"); new signals announce themselves through the change feed. Feeds publish all day.
+  // A run counts as fresh when nine in ten feeds were read: a few publishers' feeds are down at any
+  // time (the Data page lists them), and retrying every feed for them would only add load.
+  registerJob({
+    id: 'news', label: 'Trusted news feeds', group: 'news', everyMs: REFRESH_MS, firstDelayMs: 2000, priority: 1, sourceIds: ['trusted-news'],
+    rhythm: 'publishers post all day', expectNewestDays: 1,
+    run: async () => {
+      await refreshNews();
+      const r = lastRun || { ok: 0, failed: 0, added: 0 };
+      publishRun('news', r.added > 0);
+      if (!r.ok) throw new Error(`none of the ${FEEDS.length} feeds could be read`);
+      let newest = ''; for (const a of articles.values()) if (a.published > newest) newest = a.published;
+      return { detail: `${r.ok} of ${FEEDS.length} feeds read, ${r.added} new headlines, ${articles.size.toLocaleString('en-US')} stored`, fresh: r.ok >= 0.9 * FEEDS.length, newest: newest || undefined, changed: r.added > 0, counts: { feeds: r.ok, failed: r.failed, added: r.added } };
+    },
+  });
 }
 
 // ───────────────────────── Signals ─────────────────────────
@@ -512,10 +524,11 @@ export function reconcileSignals() {
     // Every signal (even single-source) is listed on its entity, labelled by strength.
     for (const id of [target.id, ...s.relatedIds]) { const e = touch(getEntity(id)!); (e.attrs!.newsSignals ||= []).push(signalView(s)); }
   }
+  // No signal among stored headlines is a real first state; with no headlines yet it is not one.
   emitNew('signals', [...signals.values()].filter((x) => x.strength !== 'single-source' && (x.status === 'differs-from-record' || x.status === 'outcome-reported')).map((x): Change => ({
     key: `signal:${x.key}:${x.status}`, kind: 'signal', entityIds: [x.entityId, ...(x.relatedIds || [])], title: x.summary || `${x.person} — ${x.entityName}`,
     detail: `Corroborated by ${x.publishers.slice(0, 4).join(', ')}`, url: x.evidence[0]?.url, sourceId: 'trusted-news', quality: x.strength === 'official' ? 'official' : 'reported', importance: 8, at: x.firstSeen,
-  })));
+  })), undefined, { minBaseline: articles.size ? 0 : 1 });
 }
 
 /** Change feed: a story becomes a change once two independent trusted outlets (or an official

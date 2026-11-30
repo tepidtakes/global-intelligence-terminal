@@ -12,6 +12,7 @@ import { cached, fetchText, nameProvider } from './cache.js';
 import { registerLayer } from './mapRegistry.js';
 import { registerChangeKind, emitNew, kvGet, kvSet } from './changes.js';
 import { publishRun } from './live.js';
+import { registerJob } from './schedule.js';
 import { byIso3, getEntity, countryIdByName } from './graph.js';
 import { COW_ISO3 } from './data/cowCodes.js';
 import * as P from './unrestParse.js';
@@ -198,23 +199,32 @@ const loop: { at?: string; detail?: string; lastSig?: string } = {};
 export const unrestStatus = () => ({ at: loop.at, detail: loop.detail });
 /** One round: the IMF index (daily) and the coup list (weekly); new attempts go to the change feed. */
 export async function unrestCycle(now = Date.now()) {
-  const parts: string[] = []; let recorded = 0; const sig: string[] = [];
-  try { const r = await rsuiData({ grace: 0 }); sig.push(r.fetchedAt); parts.push(`IMF index: ${Object.keys(r.data.countries).length} countries to ${r.data.latest}${r.stale ? ' (older copy: the IMF did not answer)' : ''}`); }
-  catch (e: any) { parts.push(`IMF index: ${String(e?.message || e).slice(0, 160)}`); }
+  const parts: string[] = []; let recorded = 0; const sig: string[] = []; let failed = 0, stale = 0;
+  try { const r = await rsuiData({ grace: 0 }); sig.push(r.fetchedAt); if (r.stale) stale++; parts.push(`IMF index: ${Object.keys(r.data.countries).length} countries to ${r.data.latest}${r.stale ? ' (older copy: the IMF did not answer)' : ''}`); }
+  catch (e: any) { failed++; parts.push(`IMF index: ${String(e?.message || e).slice(0, 160)}`); }
   try {
-    const c = await coupData({ grace: 0 }); sig.push(c.fetchedAt);
+    const c = await coupData({ grace: 0 }); sig.push(c.fetchedAt); if (c.stale) stale++;
     recorded = emitCoupChanges(c.data, now).recorded;
     parts.push(`coup list ${c.data.version || c.data.file.file}: ${c.data.rows.length} attempts${recorded ? `, ${recorded} new` : ''}${c.stale ? ' (older copy: the dataset page did not answer)' : ''}`);
-  } catch (e: any) { parts.push(`coup list: ${String(e?.message || e).slice(0, 160)}`); }
+  } catch (e: any) { failed++; parts.push(`coup list: ${String(e?.message || e).slice(0, 160)}`); }
   const s = sig.join('|'); const changed = recorded > 0 || s !== loop.lastSig;
   Object.assign(loop, { at: new Date(now).toISOString(), detail: parts.join(' · '), lastSig: s });
   publishRun('unrest', changed);
-  return { recorded, detail: loop.detail };
+  return { recorded, detail: loop.detail, failed, stale, changed, fetchedAt: [...sig].sort()[0] };
 }
 export function startUnrest() {
   if (started) return; started = true;
-  setTimeout(() => { void unrestCycle().catch(() => {}); }, 25_000).unref();
-  setInterval(() => { void unrestCycle().catch(() => {}); }, 3 * 3600_000).unref();
+  // The IMF index is monthly (about three months behind) and the coup list changes with each new
+  // version; checked every 3 hours, and their cache lifetimes (a day, a week) decide what is fetched.
+  registerJob({
+    id: 'unrest', label: 'Reported unrest (IMF) and coup attempts', group: 'world', everyMs: 3 * 3600_000, firstDelayMs: 25_000, sourceIds: ['imf-rsui', 'powell-thyne-coups'],
+    rhythm: 'IMF index monthly; the coup list with each new version',
+    run: async () => {
+      const r = await unrestCycle();
+      if (r.failed === 2) throw new Error(r.detail);
+      return { detail: r.detail, fresh: !r.failed && !r.stale, fetchedAt: r.fetchedAt, recorded: r.recorded, changed: r.changed };
+    },
+  });
 }
 
 // ───────────────────────── Routes ─────────────────────────

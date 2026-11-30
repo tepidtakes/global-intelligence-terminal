@@ -31,6 +31,11 @@
     "check:travel": "tsx scripts/check-travel.mts",
     "check:unrest": "tsx scripts/check-unrest.mts",
     "check:leaders": "tsx scripts/check-leaders.mts",
+    "check:alerts": "tsx scripts/check-alerts.mts",
+    "check:lists": "tsx scripts/check-lists.mts",
+    "check:economy": "tsx scripts/check-economy.mts",
+    "check:schedule": "tsx scripts/check-schedule.mts",
+    "check:sources": "tsx scripts/check-sources.mts",
     "check:map": "tsx scripts/check-map.mts"
   },
   "dependencies": {

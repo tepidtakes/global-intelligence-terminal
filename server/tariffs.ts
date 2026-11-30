@@ -13,6 +13,8 @@ import { recordChange, kvGet, kvSet } from './changes.js';
 import { getTagger } from './newsroom.js';
 import { countryIso } from './sanctions.js';
 import { USER_AGENT } from './config.js';
+import { registerJob } from './schedule.js';
+import { registerKey, needsKey, keySet } from './keys.js';
 
 // ───────────────────────── Federal Register ─────────────────────────
 export interface TariffAction { id: string; title: string; date: string; url: string; type: string; subtype?: string; agencies: string[]; kind: 'tariff' | 'trade-remedy'; countries: string[]; places: string[]; abstract?: string; effective?: string; }
@@ -76,9 +78,12 @@ export function parseCensusImports(json: any): DutyRow[] {
 }
 const ym = (d: Date) => d.toISOString().slice(0, 7);
 const monthsBack = (n: number, from = new Date()) => ym(new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() - n, 15)));
+registerKey({ env: 'CENSUS_API_KEY', label: 'US Census Bureau API key', required: true, unlocks: 'US duties by country of origin: the effective US tariff on each country’s goods, month by month.', signup: 'https://api.census.gov/data/key_signup.html' });
 async function censusMonth(month: string, recent: boolean) {
   const key = (process.env.CENSUS_API_KEY || '').trim();
   return cached(`tariffs:census:${month}:v1`, recent ? 12 * 3600 : 30 * 86400, async () => {
+    // Since 2026 the Census API sends every request without a key to a "missing key" page.
+    if (!key) throw new Error(needsKey('CENSUS_API_KEY'));
     const j = await fetchJson(`https://api.census.gov/data/timeseries/intltrade/imports/hs?get=CTY_CODE,CTY_NAME,CON_VAL_MO,CAL_DUT_MO,CON_VAL_YR,CAL_DUT_YR&time=${month}${key ? `&key=${encodeURIComponent(key)}` : ''}`, { 'User-Agent': USER_AGENT }, 60000);
     const rows = parseCensusImports(j);
     if (!rows.some((r) => r.placeId === 'world' || r.placeId?.startsWith('country:'))) throw new Error(`no Census data for ${month} yet`);
@@ -187,9 +192,22 @@ export function tariffsStatus() {
 }
 
 export function startTariffs() {
-  const run = () => { void refreshTariffs().then(() => publishRun('tariffs', true), () => publishRun('tariffs', false)); };
-  setTimeout(run, 20000).unref();
-  setInterval(run, 6 * 3600_000).unref();
+  // The Federal Register publishes every working day; Census trade figures once a month (about five weeks after the month).
+  registerJob({
+    id: 'tariffs', label: 'US tariff actions and duties by country', group: 'lists', everyMs: 6 * 3600_000, firstDelayMs: 20000, sourceIds: ['federal-register', 'census-trade'],
+    rhythm: 'Federal Register every working day; Census duties monthly',
+    run: async () => {
+      const st = await refreshTariffs();
+      publishRun('tariffs', true);
+      const noKey = !keySet('CENSUS_API_KEY');
+      if (st.actions?.error && !duties) throw new Error(`Federal Register: ${st.actions.error}; Census: ${dutyError || 'not read'}`.slice(0, 300));
+      // Without a Census key the duties cannot be read at all: that is said where they would be, and is not a failure to retry.
+      const dutiesOk = noKey || (!!duties && !duties.stale && !dutyError);
+      const fetched = [st.actions?.fetchedAt, duties?.fetchedAt].filter(Boolean).sort() as string[];
+      return { detail: `${st.actions?.error ? `Federal Register failed (${st.actions.error.slice(0, 100)})` : `${st.actions?.count ?? 0} Federal Register documents (12 months)`} · ${duties ? `Census duties for ${duties.month}${duties.stale ? ' (older copy)' : ''}` : dutyError || 'Census duties not read'}`,
+        fresh: !st.actions?.error && dutiesOk, fetchedAt: fetched[0], newest: duties?.month };
+    },
+  });
 }
 
 export const _test = { setDuties: (d: DutyState | null) => { duties = d; }, setActions: (list: TariffAction[]) => { actions = { at: new Date().toISOString(), list }; }, monthsBack };

@@ -24,6 +24,7 @@ import { USER_AGENT } from './config.js';
 import { registerOverlay, registerLayer, validLonLat, type MapPoint, type OverlayPayload } from './mapRegistry.js';
 import { registerChangeKind, emitNew, kvGet, kvSet, type Change } from './changes.js';
 import { publishRun } from './live.js';
+import { registerJob, runJobSoon, removeJob, type JobResult } from './schedule.js';
 import { byIso3, countryIdByName, stub } from './graph.js';
 import * as P from './hazardParse.js';
 
@@ -413,7 +414,7 @@ export class StillLoading extends Error {}
 /** The list for a request: what is held (refreshed in the background when old), or the first build
  *  if it finishes within a few seconds. */
 export async function hazardState(waitMs = 10_000): Promise<HazardState> {
-  if (state) { if (Date.now() - Date.parse(state.builtAt) > REFRESH_MS + 5 * 60_000) void (started ? cycle() : refresh().catch(() => {})); return state; }
+  if (state) { if (Date.now() - Date.parse(state.builtAt) > REFRESH_MS + 5 * 60_000) { if (started) runJobSoon('hazards', 0); else void refresh().catch(() => {}); } return state; }
   const p = refresh();
   const r = await Promise.race([p, sleep(waitMs).then(() => undefined)]);
   if (!r) throw new StillLoading('Disaster alerts are still loading from GDACS. Try again in a moment.');
@@ -658,34 +659,40 @@ export function registerHazardRoutes(api: express.Router, opts: { start?: boolea
 let started = false;
 let lastSig = '';
 /** One round: rebuild, record changes, and tell open pages when the list changed. */
-async function cycle() {
+async function cycle(): Promise<JobResult> {
   try {
     const s = await refresh();
     const r = afterRefresh(s);
     const sig = JSON.stringify(s.events.map((e) => [e.id, e.level, e.episodeLevel, e.episodeId, e.modified, e.current, !!e.exposure]).sort()) + s.mapping.length + s.mode + s.complete + s.blocks.held;
-    publishRun('hazards', sig !== lastSig || r.recorded > 0);
+    const changed = sig !== lastSig || r.recorded > 0;
+    publishRun('hazards', changed);
     lastSig = sig;
-  } catch (e: any) { console.warn('[hazards]', e?.message || e); publishRun('hazards', false); }
-  // The blocks of the 90-day list of Green alerts that are missing or due, in the background.
-  void loadGreenBlocks().catch((e) => console.warn('[hazards] Green alert blocks:', e?.message || e));
+    const newest = s.events.map((e) => e.modified || e.to).filter(Boolean).sort().at(-1);
+    return { detail: `${s.events.length} alerts held (${s.mode === 'api' ? 'event search' : 'RSS feeds only'}${s.complete ? ', complete' : ''})${s.stale ? '; older copy' : ''}`, fresh: !s.stale, fetchedAt: s.fetchedAt, newest, recorded: r.recorded, changed };
+  } catch (e: any) { console.warn('[hazards]', e?.message || e); publishRun('hazards', false); throw e; }
+  finally {
+    // The blocks of the 90-day list of Green alerts that are missing or due, in the background.
+    void loadGreenBlocks().catch((e) => console.warn('[hazards] Green alert blocks:', e?.message || e));
+  }
 }
-let landTimer: ReturnType<typeof setTimeout> | null = null;
 /** A search finished in the background: one more round shortly (several landing together make one).
  *  A build still under way (waiting on a slow feed, say) read the list before the search landed:
- *  the round waits for it to end and then builds again, rather than joining it. */
+ *  the round waits for it to end and then builds again, rather than joining it (see the job). */
 function landed() {
-  if (!started || landTimer) return;
-  landTimer = setTimeout(() => {
-    landTimer = null;
-    void (building ? building.then(() => undefined, () => undefined) : Promise.resolve()).then(() => cycle());
-  }, 1000);
-  landTimer.unref?.();
+  if (!started) return;
+  runJobSoon('hazards', 1000);
 }
 /** Refresh every 15 minutes; announce the list to open pages when it changed. */
 export function startHazards() {
   if (started) return; started = true;
-  setTimeout(cycle, 8000).unref();
-  setInterval(cycle, REFRESH_MS).unref();
+  registerJob({
+    id: 'hazards', label: 'Disaster alerts (GDACS, Copernicus mapping)', group: 'world', everyMs: REFRESH_MS, firstDelayMs: 8000, priority: 1, sourceIds: ['gdacs', 'cems-rapid-mapping', 'usgs-earthquakes'],
+    rhythm: 'GDACS updates alerts as events develop, many times a day',
+    run: async (ctx) => {
+      if (ctx.reason === 'soon' && building) await building.then(() => undefined, () => undefined);
+      return cycle();
+    },
+  });
 }
 
 export const _test = {
@@ -694,7 +701,8 @@ export const _test = {
   refresh: (opts: { wait?: boolean } = { wait: true }) => refresh(opts),
   loadGreenBlocks, blocksKv: BLOCKS_KV, lastBlockError: () => blockError, resetBlockFailure: () => { blockFailedAt = 0; },
   setFirstBudget: (ms: number) => { firstBudgetMs = ms; },
-  /** Turn the rounds that follow a landed search on or off, without the 15-minute timer. */
-  setStarted: (on: boolean) => { started = on; if (!on && landTimer) { clearTimeout(landTimer); landTimer = null; } },
+  /** Turn the job (and the rounds that follow a landed search) on or off; nothing runs on a timer
+   *  until the scheduler starts. */
+  setStarted: (on: boolean) => { if (on) startHazards(); else { started = false; removeJob('hazards'); } },
   state: () => state,
 };

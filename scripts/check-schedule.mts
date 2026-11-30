@@ -1,0 +1,417 @@
+// Offline checks for the scheduler (server/schedule.ts) and what it relies on: jobs run on wall-clock
+// time with no page request, catch up once after sleep or downtime and record the gap, keep their
+// last success across a restart, start a few at a time, retry on one ladder, report overdue and
+// frozen sources once each way (and summarise a flood), never run twice at once; the cache's
+// maxAgeSec, conditional requests, invalidation and requireRows; emitNew's baseline and trimming;
+// the audit in the change feed; no timers outside the scheduler; the background service files.
+// A pinned, movable clock, a temporary data folder and a fetch that fails: nothing reaches the network.
+// Run: npm run check:schedule
+import { pathToFileURL } from 'node:url';
+import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
+import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+
+process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-schedule-check-'));
+const offline = (async (u: any) => { throw new Error(`offline check: no network (${u})`); }) as typeof fetch;
+globalThis.fetch = offline;
+const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
+const cacheFile = (key: string) => path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update(key).digest('hex') + '.json');
+const seed = (key: string, payload: unknown, fetchedAt: string) => { fs.mkdirSync(path.dirname(cacheFile(key)), { recursive: true }); fs.writeFileSync(cacheFile(key), JSON.stringify({ fetchedAt, payload })); };
+
+let failures = 0;
+const ok = (cond: unknown, label: string, detail?: unknown) => { console.log(`${cond ? '  ✓' : '  ✗'} ${label}${!cond && detail !== undefined ? ` — got ${JSON.stringify(detail)}` : ''}`); if (!cond) failures++; };
+
+// Count the timers the scheduler sets: with the clock pinned it must set none.
+let schedTimers = 0;
+const realSetTimeout = globalThis.setTimeout, realSetInterval = globalThis.setInterval;
+const fromScheduler = () => /server[\\/]schedule\.ts/.test(new Error().stack || '');
+globalThis.setTimeout = ((...a: Parameters<typeof setTimeout>) => { if (fromScheduler()) schedTimers++; return realSetTimeout(...a); }) as typeof setTimeout;
+globalThis.setInterval = ((...a: Parameters<typeof setInterval>) => { if (fromScheduler()) schedTimers++; return realSetInterval(...a); }) as typeof setInterval;
+
+const SC = await imp('server/schedule.ts');
+const CH = await imp('server/changes.ts');
+const CA = await imp('server/cache.ts');
+const M = 60_000, H = 3600_000, D = 86400_000;
+const at = (iso: string) => Date.parse(iso);
+type Ctx = { reason: string; lastSuccessAt?: number; gapMs: number; maxAgeSec: number; now: number };
+/** A job whose runs are recorded; `behave` decides each run's outcome. */
+function job(id: string, o: { everyMs?: number; firstDelayMs?: number; priority?: 1 | 2 | 3; expectNewestDays?: number; light?: boolean; label?: string; behave?: (ctx: Ctx, n: number) => any } = {}) {
+  const runs: Ctx[] = [];
+  SC.registerJob({ id, label: o.label || `Check job ${id}`, group: 'maintenance', everyMs: o.everyMs ?? 6 * H, firstDelayMs: o.firstDelayMs ?? 10_000, priority: o.priority, expectNewestDays: o.expectNewestDays, light: o.light, sourceIds: [],
+    run: async (ctx: Ctx) => { runs.push(ctx); return o.behave ? o.behave(ctx, runs.length) : { fresh: true }; } });
+  return runs;
+}
+const tick = async (t: number, mono?: number) => { const s = await SC._test.tick(t, mono); await SC._test.idle(); return s; };
+const status = (id: string) => SC.jobStatus(id);
+const sourceChanges = (id?: string) => CH.recentChanges({ kinds: ['source'], limit: 500 }).filter((c: any) => !id || c.key.includes(`:${id}:`));
+
+// ───────────────────────── 1. On time, by the wall clock ─────────────────────────
+console.log('A job runs on time with no page request and no timer of its own');
+SC._test.reset();
+const T0 = at('2026-11-30T00:00:00Z');
+SC._test.pin(T0);
+const six = job('six', { everyMs: 6 * H, firstDelayMs: 10_000 });
+SC.startScheduler();
+await tick(T0 + 9_000);
+ok(six.length === 0, 'nothing runs before the first delay', six.length);
+await tick(T0 + 10_000);
+ok(six.length === 1 && six[0].reason === 'start' && six[0].lastSuccessAt === undefined, 'the run at start comes after its first delay (10 s), as a "start" run', six.map((r) => r.reason));
+await tick(T0 + 10_000 + 6 * H - M);
+ok(six.length === 1, 'not at 5 h 59 min', six.length);
+await tick(T0 + 10_000 + 6 * H);
+ok(six.length === 2 && six[1].reason === 'regular' && six[1].lastSuccessAt === T0 + 10_000, 'at 6 h: a regular run that knows the last success', six.map((r) => [r.reason, r.lastSuccessAt]));
+ok(six[1].maxAgeSec === 6 * 3600 - 600 && SC.maxAgeSecOf(15 * M) === 810, 'ctx.maxAgeSec is the interval less 10% (at most 10 minutes)', [six[1].maxAgeSec, SC.maxAgeSecOf(15 * M)]);
+ok(schedTimers === 0, 'with the clock pinned the scheduler set no timer at all', schedTimers);
+
+// ───────────────────────── 2. Sleep: one catch-up run, and a gap ─────────────────────────
+console.log('After sleep: one catch-up run and a recorded gap');
+const tLast = T0 + 10_000 + 6 * H;
+await tick(tLast + 30 * H, SC._test.mono() + 60_000); // the wall clock jumped 30 h, the process's own clock 1 minute
+ok(six.length === 3 && six[2].reason === 'catch-up', 'one tick 30 h later runs it, as catch-up', six.map((r) => r.reason));
+ok(Math.abs(six[2].gapMs - 24 * H) < M, 'gapMs says how far behind: about 24 h beyond its interval', six[2].gapMs / H);
+const g1 = SC.gaps()[0];
+ok(g1?.kind === 'asleep' && g1.minutes === 30 * 60 && g1.due.join() === 'six' && !!g1.caughtUpAt, 'the gap is recorded as "asleep", with what was due and when it had caught up', g1);
+await tick(tLast + 30 * H + M); await tick(tLast + 30 * H + 2 * M);
+ok(six.length === 3, 'exactly once: the following ticks run nothing', six.length);
+await tick(tLast + 30 * H + 7 * M, SC._test.mono() + 5 * M); // 5 minutes later on both clocks: the process was paused, not asleep
+ok(SC.gaps()[0].kind === 'stalled' && SC.gaps()[0].minutes === 5, 'a 5-minute gap on both clocks is "stalled", not "asleep"', SC.gaps()[0]);
+const lastFresh = status('six').lastFreshAt;
+
+// ───────────────────────── 3. Restart ─────────────────────────
+console.log('A restart keeps the last success');
+SC._test.reset({ keepKv: true });
+const tBoot = tLast + 30 * H + 20 * M; // the last tick was 13 minutes earlier
+SC._test.pin(tBoot);
+const sixAgain = job('six', { everyMs: 6 * H, firstDelayMs: 10_000 });
+ok(status('six').lastFreshAt === lastFresh && status('six').runs === 3, 'before its first run, the status shows the earlier last success', status('six'));
+SC.startScheduler();
+ok(SC.gaps()[0].kind === 'not running' && SC.gaps()[0].minutes === 13, 'the time it was not running is recorded as a gap', SC.gaps()[0]);
+await tick(tBoot + 10_000);
+ok(sixAgain.length === 1 && sixAgain[0].reason === 'start' && sixAgain[0].lastSuccessAt === Date.parse(lastFresh!), 'the start run gets the earlier last success', sixAgain[0]);
+// A restart in the middle of a catch-up: the gap is still followed until each job that fell due has run.
+const tSleep = tBoot + 10 * H;
+await tick(tSleep, SC._test.mono() + 60_000); // asleep: the job falls due during the gap and runs at once
+const g2 = SC.gaps()[0];
+ok(g2.kind === 'asleep' && !!g2.caughtUpAt, 'a catch-up that finished is dated', g2);
+SC.registerJob({ id: 'late', label: 'Late starter', group: 'world', everyMs: H, firstDelayMs: 0, sourceIds: [], run: async () => ({}) });
+await tick(tSleep + M); // 'late' runs; then a gap it falls due in, and a restart before it catches up
+SC._test.only(['six']); // the restart comes before 'late' gets its turn
+await tick(tSleep + 3 * H, SC._test.mono() + 60_000);
+const open = SC.gaps()[0];
+ok(open.kind === 'asleep' && open.due.includes('late'), 'a new gap with jobs due', open);
+SC._test.reset({ keepKv: true }); SC._test.pin(tSleep + 3 * H + 30_000);
+job('six', { everyMs: 6 * H, firstDelayMs: 10_000 }); SC.registerJob({ id: 'late', label: 'Late starter', group: 'world', everyMs: H, firstDelayMs: 5_000, sourceIds: [], run: async () => ({}) });
+SC.startScheduler();
+ok(SC.catchingUp() === false && !SC.gaps()[0].caughtUpAt, 'after a restart the open gap is still open (its jobs have not run yet)', SC.gaps()[0]);
+await tick(tSleep + 3 * H + 45_000);
+ok(!!SC.gaps()[0].caughtUpAt && SC.gaps()[0].kind === 'asleep', 'and it is dated caught up once they have run after the restart', SC.gaps()[0]);
+
+// ───────────────────────── 4. Many due at once ─────────────────────────
+console.log('Thirty jobs due at once');
+SC._test.reset();
+const T1 = at('2026-12-01T00:00:00Z');
+SC._test.pin(T1);
+const release: (() => void)[] = []; let active = 0, peak = 0; const starts: { id: string; t: number; p: number }[] = [];
+for (let i = 0; i < 30; i++) {
+  const p = (i % 3 === 0 ? 1 : 2) as 1 | 2;
+  SC.registerJob({ id: `bulk-${i}`, label: `Bulk ${i}`, group: 'world', everyMs: 6 * H, firstDelayMs: 0, priority: p, sourceIds: [], run: async () => {
+    active++; peak = Math.max(peak, active); starts.push({ id: `bulk-${i}`, t: SC._test.now(), p });
+    await new Promise<void>((r) => release.push(r)); active--; return { fresh: true };
+  } });
+}
+let lightRan = 0;
+SC.registerJob({ id: 'bulk-light', label: 'Bulk light', group: 'maintenance', everyMs: 6 * H, firstDelayMs: 0, light: true, sourceIds: [], run: async () => { lightRan++; return {}; } });
+SC.startScheduler();
+for (let t = T1, n = 0; t <= T1 + 10 * M; t += 1000, n++) {
+  await SC._test.tick(t);
+  if (n % 5 === 4) release.shift()?.(); // one run ends every 5 s
+  await new Promise((r) => setImmediate(r));
+}
+while (release.length) { release.shift()!(); await new Promise((r) => setImmediate(r)); }
+await SC._test.idle();
+const gapsBetween = starts.slice(1).map((s, i) => s.t - starts[i].t);
+ok(peak <= 4 && peak === 4, 'at most 4 run at once (and 4 do)', peak);
+ok(gapsBetween.every((g) => g >= 3000), 'starts are at least 3 s apart', Math.min(...gapsBetween));
+ok(starts.slice(0, 10).every((s) => s.p === 1), 'priority 1 first', starts.slice(0, 12).map((s) => s.p));
+ok(starts.length === 30 && new Set(starts.map((s) => s.id)).size === 30, 'each exactly once', starts.length);
+ok(lightRan === 1, 'a light job (no data source) does not wait for the four', lightRan);
+
+// ───────────────────────── 5. The retry ladder ─────────────────────────
+console.log('One retry ladder');
+SC._test.reset();
+const T2 = at('2026-12-02T00:00:00Z');
+SC._test.pin(T2);
+let mode: 'throw' | 'stale' | 'fresh' = 'throw';
+const ladder = job('ladder', { everyMs: 6 * H, firstDelayMs: 0, behave: () => { if (mode === 'throw') throw new Error('source down'); return mode === 'stale' ? { fresh: false, detail: 'older copy' } : { fresh: true }; } });
+SC.startScheduler();
+await tick(T2);
+const waits: number[] = [];
+for (let i = 0; i < 7; i++) {
+  const s = status('ladder'); const next = Date.parse(s.nextAt!);
+  waits.push(Math.round((next - Date.parse(s.lastRunAt!)) / M));
+  await tick(next);
+}
+ok(ladder.length === 8, 'every retry ran', ladder.length);
+ok(waits.join() === '5,15,45,90,90,90,25', 'a failing job is due again after 5, 15, 45 min, then every quarter interval (90 min), and the last wait stops at its regular time (6 h)', waits);
+ok(ladder[7].reason === 'regular' && ladder.slice(1, 7).every((r) => r.reason === 'retry'), 'retries are "retry" runs; the capped one is the regular run', ladder.map((r) => r.reason));
+ok(status('ladder').state === 'failed' && !status('ladder').lastOkAt, 'never worked: "failed", with no last success', status('ladder').state);
+mode = 'stale';
+await tick(Date.parse(status('ladder').nextAt!));
+const st1 = status('ladder');
+ok(st1.state === 'stale copy' && st1.lastOkAt && !st1.lastFreshAt && Date.parse(st1.nextAt!) - Date.parse(st1.lastRunAt!) === 90 * M, 'fresh: false keeps lastOkAt and stays on the ladder', st1);
+mode = 'fresh';
+await tick(Date.parse(st1.nextAt!));
+const st2 = status('ladder');
+ok(st2.state === 'ok' && st2.retries === 0 && Date.parse(st2.nextAt!) - Date.parse(st2.lastRunAt!) === 6 * H && st2.nextKind === 'regular', 'a fresh run resets the ladder: next run one interval later', st2);
+mode = 'throw';
+await tick(Date.parse(st2.nextAt!));
+ok(Date.parse(status('ladder').nextAt!) - Date.parse(status('ladder').lastRunAt!) === 5 * M && status('ladder').state === 'retrying' && !!status('ladder').retryAt, 'after a reset the ladder starts again at 5 minutes; with a good copy held it reads "retrying"', status('ladder'));
+SC._test.reset();
+SC._test.pin(T2);
+const boot = job('boot', { everyMs: 12 * H, firstDelayMs: 300, behave: () => { throw new Error('network not up yet'); } });
+SC.startScheduler(); await tick(T2 + 300);
+ok(boot.length === 1 && Date.parse(status('boot').retryAt!) === T2 + 300 + 5 * M, 'a job failing at start is due again 5 minutes later', status('boot').retryAt);
+
+// ───────────────────────── 6. Overdue ─────────────────────────
+console.log('Overdue: one change in, one change out; downtime is no alarm');
+SC._test.reset();
+const T3 = at('2026-12-03T00:00:00Z');
+SC._test.pin(T3);
+let up = false;
+job('od', { everyMs: H, firstDelayMs: 0, label: 'Check source od', behave: () => { if (!up) throw new Error('down'); return { fresh: true }; } });
+SC.startScheduler();
+for (let t = T3; t <= T3 + 5 * H; t += 5 * M) await tick(t);
+const od = status('od');
+ok(od.state === 'overdue' && Date.parse(od.overdueSince!) - T3 > 3 * H && Date.parse(od.overdueSince!) - T3 <= 3 * H + 5 * M, 'failing for 2 × 1 h + 1 h of running time: overdue', od.overdueSince);
+ok(sourceChanges('od').length === 1 && sourceChanges('od')[0].importance === 5 && sourceChanges('od')[0].entityIds.length === 0 && /Data source stopped: Check source od/.test(sourceChanges('od')[0].title), 'exactly one "source" change, importance 5, no entity needed', sourceChanges('od').map((c: any) => [c.key, c.importance]));
+up = true;
+for (let t = T3 + 5 * H + 5 * M; t <= T3 + 7 * H; t += 5 * M) await tick(t);
+const back = sourceChanges('od');
+ok(status('od').state === 'ok' && back.length === 2 && back.some((c: any) => c.key.startsWith('source:overdue-ended:od:') && c.importance === 3), 'recovery: one change at importance 3', back.map((c: any) => [c.key, c.importance]));
+ok(CH.CHANGE_KINDS.source?.label === 'Data sources stopped or recovered' && CH.CHANGE_KINDS.source.icon === '📡', 'the "source" kind is registered for alert rules');
+// Three days off, then a good first run: no change at all.
+SC._test.reset();
+SC._test.pin(T3);
+job('dt', { everyMs: H, firstDelayMs: 0, label: 'Check source dt' });
+SC.startScheduler(); await tick(T3);
+SC._test.reset({ keepKv: true });
+SC._test.pin(T3 + 3 * D);
+job('dt', { everyMs: H, firstDelayMs: 10 * M, label: 'Check source dt' });
+SC.startScheduler();
+for (let t = T3 + 3 * D; t <= T3 + 3 * D + 3 * H; t += 5 * M) await tick(t);
+ok(SC.gaps()[0].kind === 'not running' && status('dt').state === 'ok' && sourceChanges('dt').length === 0, '3 days of downtime followed by a good first run record nothing', { gap: SC.gaps()[0]?.kind, state: status('dt').state, n: sourceChanges('dt').length });
+// Three days off, then failing: overdue only after 3 h of running time.
+SC._test.reset({ keepKv: true });
+const T3b = T3 + 7 * D;
+SC._test.pin(T3b);
+let dtUp = false;
+job('dt', { everyMs: H, firstDelayMs: 0, label: 'Check source dt', behave: () => { if (!dtUp) throw new Error('down'); return {}; } });
+SC.startScheduler();
+for (let t = T3b; t <= T3b + 2 * H; t += 5 * M) await tick(t);
+ok(status('dt').state === 'retrying' && !status('dt').overdueSince, 'failing right after a long downtime is not overdue at once (it is measured in running time)', status('dt').state);
+for (let t = T3b + 2 * H + 5 * M; t <= T3b + 4 * H; t += 5 * M) await tick(t);
+ok(status('dt').state === 'overdue', '…but it is once it has failed for 3 h of running time', status('dt').state);
+dtUp = true;
+
+// ───────────────────────── 7. Frozen, and the flood guard ─────────────────────────
+console.log('Frozen sources, and many at once');
+SC._test.reset();
+const T4 = at('2026-12-10T00:00:00Z');
+SC._test.pin(T4);
+let newest = '2026-11-20';
+job('frz', { everyMs: H, firstDelayMs: 0, expectNewestDays: 7, label: 'Check source frz', behave: () => ({ fresh: true, newest }) });
+SC.startScheduler();
+for (let t = T4; t <= T4 + 2 * H; t += 10 * M) await tick(t);
+ok(status('frz').state === 'frozen' && sourceChanges('frz').length === 1 && /newest data is from 2026-11-20/.test(sourceChanges('frz')[0].title), 'newest older than expectNewestDays: "frozen", and one change', sourceChanges('frz').map((c: any) => c.title));
+newest = '2026-12-09';
+for (let t = T4 + 2 * H + 10 * M; t <= T4 + 4 * H; t += 10 * M) await tick(t);
+ok(status('frz').state === 'ok' && sourceChanges('frz').length === 2 && sourceChanges('frz').some((c: any) => c.key.startsWith('source:frozen-ended:frz:')), 'updating again: one recovery change', sourceChanges('frz').map((c: any) => c.key));
+SC._test.reset();
+const T5 = at('2026-12-11T00:00:00Z');
+SC._test.pin(T5);
+for (let i = 0; i < 5; i++) job(`fl${i}`, { everyMs: H, firstDelayMs: i * 1000, expectNewestDays: 2, light: true, label: `Flood ${i}`, behave: () => ({ newest: '2026-01-01' }) });
+SC.startScheduler();
+for (let t = T5; t <= T5 + 70 * M; t += 5 * M) await tick(t);
+const flood = sourceChanges().filter((c: any) => /Flood/.test(c.title));
+ok(flood.length === 1 && /^5 data sources froze within the same hour: Flood 0/.test(flood[0].title) && flood[0].key.startsWith('source:frozen:summary:'), 'five sources freezing within one hour: one summary change, not five', flood.map((c: any) => c.title));
+
+// ───────────────────────── 8. Never twice at once ─────────────────────────
+console.log('A run longer than its interval');
+SC._test.reset();
+const T6 = at('2026-12-12T00:00:00Z');
+SC._test.pin(T6);
+let running = 0, maxRunning = 0; let finishLong: () => void = () => {};
+const long = job('long', { everyMs: 10 * M, firstDelayMs: 0, behave: async () => { running++; maxRunning = Math.max(maxRunning, running); await new Promise<void>((r) => { finishLong = r; }); running--; return { fresh: true }; } });
+SC.startScheduler();
+for (let t = T6; t <= T6 + 30 * M; t += M) await SC._test.tick(t);
+ok(long.length === 1 && maxRunning === 1 && status('long').state === 'running', 'a 10-minute job still running after 30 minutes is not started again', { runs: long.length, maxRunning });
+finishLong(); await new Promise((r) => setImmediate(r));
+await SC._test.tick(T6 + 31 * M); await new Promise((r) => setImmediate(r));
+ok(long.length === 2 && maxRunning === 1, 'once it ends, the next run starts (it is overdue), still one at a time', { runs: long.length, maxRunning });
+finishLong(); await SC._test.idle();
+// runJobSoon: several asks make one run; an ask during a run means one more run after it.
+let soonRuns = 0; const hold: { fn: null | (() => void) } = { fn: null };
+SC.registerJob({ id: 'soon', label: 'Soon', group: 'world', everyMs: 6 * H, firstDelayMs: 6 * H, sourceIds: [], run: async (ctx: Ctx) => { soonRuns++; if (soonRuns === 2) await new Promise<void>((r) => { hold.fn = r; }); return { detail: ctx.reason }; } });
+const tS = T6 + 40 * M;
+SC._test.pin(tS);
+SC.runJobSoon('soon', 1000); SC.runJobSoon('soon', 1000); SC.runJobSoon('soon', 5000);
+await tick(tS + 500); ok(soonRuns === 0, 'runJobSoon waits for its delay', soonRuns);
+await tick(tS + 1000);
+ok(soonRuns === 1 && status('soon').detail === 'soon', 'three asks within the delay make one run, with reason "soon"', soonRuns);
+SC._test.pin(tS + 10_000); SC.runJobSoon('soon', 0); await SC._test.tick(tS + 10_000);
+SC.runJobSoon('soon', 0); // asked again while that run is under way
+await SC._test.tick(tS + 11_000);
+ok(soonRuns === 2 && status('soon').running, 'the second ask started a run that is still going', soonRuns);
+hold.fn?.(); await SC._test.idle(); await tick(tS + 15_000);
+ok(soonRuns === 3, 'an ask during a run means one more run once it ends', soonRuns);
+
+// ───────────────────────── 9. A connector re-reading its cache ─────────────────────────
+console.log('Connectors: a re-read is no news');
+const CON = await imp('server/web/connectors.ts');
+const G = await imp('server/graph.ts');
+const LV = await imp('server/live.ts');
+SC._test.unpin();
+seed('chkconn:list', [1, 2, 3], new Date(Date.now() - M).toISOString());
+let graphChanges = 0; G.onGraphChange(() => { graphChanges++; });
+const heard: boolean[] = []; CON.onConnectorRun((id: string, good: boolean, changed: boolean) => { if (id === 'check-reread') heard.push(changed); });
+CON.registerConnector({ id: 'check-reread', label: 'Check re-read', provides: 'nothing', sourceIds: ['terminal-audit'], everyHours: 24, run: async () => {
+  const r = await CA.cached('chkconn:list', 86400, async () => { throw new Error('should not be fetched'); });
+  return { detail: `${r.data.length} items`, fetchedAt: r.fetchedAt, counts: { items: r.data.length } };
+} });
+LV.flush();
+await CON.runConnector('check-reread'); await CON.runConnector('check-reread');
+const ev = LV.flush();
+ok(heard.join() === 'true,false' && graphChanges === 1, 'the first run since start counts as a change; the same copy and counts again is not one', { heard, graphChanges });
+ok(!ev || !ev.sources.some((s: string) => /chkconn|graph|connector/.test(s)), 'and nothing is published to open pages for it', ev?.sources);
+ok(CON.connectorsStatus().find((c: any) => c.id === 'check-reread')?.nextAt && SC.jobIds().includes('check-reread'), 'a connector is a job of the scheduler, with its next run shown');
+
+// ───────────────────────── 10. The cache ─────────────────────────
+console.log('Cache: max age, 304, invalidation, empty answers');
+let fetches = 0;
+seed('tst:max', { v: 1 }, new Date(Date.now() - 12 * H).toISOString());
+const read24 = (maxAgeSec?: number) => CA.cached('tst:max', 86400, async () => { fetches++; return { v: 2 }; }, maxAgeSec ? { maxAgeSec, grace: 0 } : {});
+const plain = await read24();
+ok(plain.data.v === 1 && fetches === 0, 'a 12-hour-old copy with a 24-hour lifetime is served as it is', plain.data);
+const due = await read24(SC.maxAgeSecOf(12 * H));
+ok(due.data.v === 2 && fetches === 1 && !due.stale, 'read with ctx.maxAgeSec by a 12-hour job, the same key is fetched again', { data: due.data, fetches });
+// Conditional requests: a 304 keeps the payload, moves the retrieval time, publishes nothing.
+const asked: Record<string, string>[] = [];
+globalThis.fetch = (async (_u: any, init: any) => {
+  const h = Object.fromEntries(Object.entries(init?.headers || {}).map(([k, v]) => [k.toLowerCase(), String(v)]));
+  asked.push(h);
+  if (h['if-none-match'] === '"v1"') return new Response(null, { status: 304, headers: { etag: '"v1"' } });
+  return new Response(JSON.stringify({ rows: [1, 2] }), { status: 200, headers: { etag: '"v1"', 'last-modified': 'Mon, 30 Nov 2026 08:00:00 GMT' } });
+}) as typeof fetch;
+const condRead = () => CA.cached('tst:cond', 3600, async (v: any) => { const t = await CA.fetchConditional('https://example.org/data.json', v); return t === CA.NOT_MODIFIED ? t : JSON.parse(t); }, { conditional: true, maxAgeSec: 0.001, grace: 0 });
+const c1 = await condRead();
+await new Promise((r) => realSetTimeout(r, 15));
+LV.flush();
+const c2 = await condRead();
+const evCond = LV.flush();
+await new Promise((r) => realSetTimeout(r, 100)); // the disk copy is written in the background
+const disk = JSON.parse(fs.readFileSync(cacheFile('tst:cond'), 'utf8'));
+ok(c1.data.rows.length === 2 && !asked[0]['if-none-match'] && asked[1]['if-none-match'] === '"v1"' && asked[1]['if-modified-since'] === 'Mon, 30 Nov 2026 08:00:00 GMT', 'the held copy’s ETag and Last-Modified are sent', asked);
+ok(JSON.stringify(c2.data) === JSON.stringify(c1.data) && c2.fetchedAt > c1.fetchedAt && !c2.stale, 'a 304 keeps the payload and advances fetchedAt', [c1.fetchedAt, c2.fetchedAt]);
+ok(!evCond && disk.etag === '"v1"' && disk.fetchedAt === c2.fetchedAt && disk.payload.rows.length === 2, 'and publishes nothing; the disk copy has the new time and keeps its validators', { evCond, disk });
+const hi = await CA.headInfo('https://example.org/data.json');
+ok(hi.status === 200 && hi.etag === '"v1"' && asked.at(-1) !== undefined, 'headInfo reads the status and validators', hi);
+globalThis.fetch = offline;
+// invalidate(prefix)
+seed('wb:check:x', { v: 'old' }, new Date(Date.now() - M).toISOString()); seed('wbx:check:y', { v: 'old' }, new Date(Date.now() - M).toISOString());
+let wbFetches = 0;
+const readWb = (key: string) => CA.cached(key, 86400, async () => { wbFetches++; return { v: 'new' }; }, { grace: 0 });
+await readWb('wb:check:x');
+ok(wbFetches === 0, 'a copy inside its lifetime is not fetched', wbFetches);
+CA.invalidate('wb');
+const inv = await readWb('wb:check:x'); const other = await readWb('wbx:check:y');
+ok(inv.data.v === 'new' && wbFetches === 1 && other.data.v === 'old', 'invalidate("wb") makes an older copy under that prefix (and only that one) fetch again', { inv: inv.data, wbFetches, other: other.data });
+CA._test.forget('wb:check:x'); CA._test.resetEpochs();
+const again = await readWb('wb:check:x');
+ok(again.data.v === 'new' && wbFetches === 1, 'the epoch is kept in the key-value store (a fetch after it counts as current)', wbFetches);
+// requireRows: an empty answer is a failure, and the last good copy is served, labelled stale.
+const goodAt = new Date(Date.now() - 2 * D).toISOString();
+seed('tst:rows', [{ id: 1 }, { id: 2 }], goodAt);
+const rowsRead = await CA.cached('tst:rows', 86400, async () => CA.requireRows([], 1, 'Check list'), { grace: 0 });
+ok(rowsRead.stale && rowsRead.fetchedAt === goodAt && rowsRead.data.length === 2, 'requireRows([]) fails: the last good copy is served, marked stale with its date', rowsRead);
+let thrown = ''; try { CA.requireRows({ a: 1 }, 5, 'Check map'); } catch (e: any) { thrown = e.message; }
+ok(/Check map: only 1 row, fewer than the 5 expected/.test(thrown) && CA.requireRows([1, 2], 2, 'x').length === 2, 'requireRows counts rows (or keys) and says what it expected', thrown);
+ok(CA.providerHealth().some((h: any) => h.provider === 'tst'), 'provider health counts these reads');
+CA.saveHealth();
+ok((CH.kvGet('cache:health', []) as any[]).some((h) => h.provider === 'tst'), 'provider health is kept in the key-value store (it survives a restart)');
+
+// ───────────────────────── 11. emitNew ─────────────────────────
+console.log('emitNew: baselines and trimming');
+const item = (k: string) => ({ key: k, kind: 'data', entityIds: [], title: k, sourceId: 'terminal-audit', quality: 'estimate', importance: 3, at: '2026-11-30T00:00:00Z' });
+const e1 = CH.emitNew('chk-keep', ['a', 'b', 'c'].map(item), 3);
+const e2 = CH.emitNew('chk-keep', ['a', 'b', 'c', 'd'].map(item), 3);
+const e3 = CH.emitNew('chk-keep', ['a', 'b', 'c', 'd'].map(item), 3);
+const e4 = CH.emitNew('chk-keep', ['c', 'd', 'e'].map(item), 3);
+ok(e1.baseline && e2.recorded === 1 && e3.recorded === 0 && e4.recorded === 1, 'with keep 3, a current item is never announced again (only d, then e)', [e1, e2, e3, e4]);
+const z1 = CH.emitNew('chk-empty', []); const z2 = CH.emitNew('chk-empty', ['a', 'b'].map(item)); const z3 = CH.emitNew('chk-empty', ['a', 'b', 'c'].map(item));
+ok(z1.waiting && !z1.baseline && z2.baseline && z2.recorded === 0 && z3.recorded === 1, 'an empty first snapshot is not a baseline: the first real one is', [z1, z2, z3]);
+const m1 = CH.emitNew('chk-min', ['a'].map(item), 20000, { minBaseline: 3 }); const m2 = CH.emitNew('chk-min', ['a', 'b', 'c'].map(item), 20000, { minBaseline: 3 });
+ok(m1.waiting && m2.baseline, 'minBaseline refuses a too-small first snapshot', [m1, m2]);
+const n1 = CH.emitNew('chk-zero', [], 20000, { minBaseline: 0 }); const n2 = CH.emitNew('chk-zero', ['a'].map(item), 20000, { minBaseline: 0 });
+ok(n1.baseline && n2.recorded === 1, 'minBaseline 0: "nothing now" is a real first state (a list of changes, reminders within 24 h)', [n1, n2]);
+CH.kvSet('seen:chk-legacy', ['x', 'y']);
+ok(CH.emitNew('chk-legacy', ['x', 'y', 'z'].map(item)).recorded === 1, 'a list stored by the earlier version is read too');
+const late = CH.lateChange({ ...item('late'), importance: 6, detail: 'Released' }, '2026-11-29T01:10:00Z');
+ok(late.importance === 5 && /^Released\. Found after the terminal was not running, since 2026-11-29 01:10 UTC\.$/.test(late.detail!), 'lateChange: says so and is one less important', late);
+
+// ───────────────────────── 12. The audit in the feed ─────────────────────────
+console.log('The audit in the change feed');
+const CO = await imp('server/consistency.ts');
+CO.auditToFeed();
+let extra = false;
+CO.registerAuditCheck(() => (extra ? [{ severity: 'warning', category: 'schedule-ending', message: 'Check: the hand-checked list of check meetings ends 2027-01-15' }] : []));
+extra = true;
+const af = CO.auditToFeed();
+const audits = CH.recentChanges({ kinds: ['data'], limit: 500 }).filter((c: any) => /check meetings/.test(c.title));
+ok(af.recorded >= 1 && audits.length === 1 && audits[0].importance === 5 && audits[0].entityIds.length === 0, 'an entity-less schedule-ending warning becomes one "data" change at importance 5', audits.map((c: any) => [c.importance, c.entityIds]));
+CO.auditToFeed();
+ok(CH.recentChanges({ kinds: ['data'], limit: 500 }).filter((c: any) => /check meetings/.test(c.title)).length === 1, 'and only once');
+ok(SC.jobIds().includes('audit-to-feed') && !CO.audit(true).some((i: any) => i.category.startsWith('source-') && i.category !== 'source-disagreement' && i.category !== 'source-figures-conflict'), 'the audit-to-feed job is registered; no job here has been tried long enough to be overdue', SC.jobIds());
+
+// ───────────────────────── 13. No timers outside the scheduler ─────────────────────────
+console.log('No refresh timers outside the scheduler');
+// Sub-minute plumbing that is not a refresh: live.ts merges events and pings streams, obsidian.ts syncs
+// vaults, net.ts and providers.ts pace requests, hazards.ts limits how long a build waits and debounces a
+// search that landed (the round it asks for goes through the scheduler).
+const EXEMPT: Record<string, RegExp[]> = {
+  'server/live.ts': [/timer = setTimeout\(flush, MERGE_MS\)/, /setInterval\(\(\) => \{ for \(const c of clients\) send\(c, 'event: ping/],
+  'server/obsidian.ts': [/const sleep = /, /debounce\.set\(userId, setTimeout/, /^setInterval\(\(\) => \{$/],
+  'server/net.ts': [/const sleep = /],
+  'server/providers.ts': [/await new Promise\(\(r\) => setTimeout\(r, (wait|2500)\)\)/],
+  'server/hazards.ts': [/^const sleep = /, /^const tracked = /],
+};
+const offenders: string[] = [];
+const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(path.join(dir, d.name)) : d.name.endsWith('.ts') ? [path.join(dir, d.name)] : []));
+for (const f of walk('server')) {
+  const rel = f.split(path.sep).join('/');
+  if (rel === 'server/schedule.ts') continue;
+  fs.readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
+    if (!/\bset(Interval|Timeout)\s*\(/.test(line) || /^\s*(\/\/|\*)/.test(line)) return;
+    if (!(EXEMPT[rel] || []).some((re) => re.test(line.trim()))) offenders.push(`${rel}:${i + 1}: ${line.trim().slice(0, 100)}`);
+  });
+}
+ok(!offenders.length, 'no setInterval or setTimeout in server/ outside schedule.ts and the exempt plumbing', offenders);
+const idx = fs.readFileSync('server/index.ts', 'utf8');
+ok(/process\.on\('unhandledRejection'/.test(idx) && /process\.on\('uncaughtException'[^\n]*process\.exit\(1\)/.test(idx) && idx.indexOf('startScheduler();') > idx.indexOf('startConnectors();'), 'the server logs stray rejections, exits on an uncaught exception (the service restarts it), and starts the scheduler after every module registered');
+ok(/api\.post\('\/jobs\/:id\/run'[\s\S]{0,200}if \(!req\.userId\) return res\.status\(401\)/.test(idx), '"Run now" asks for a signed-in user, as the connector route does');
+
+// ───────────────────────── 14. The background service ─────────────────────────
+console.log('The background service');
+const printed = (os: string) => execFileSync('bash', ['start.sh', `--print-service=${os}`], { env: { ...process.env, FRED_API_KEY: 'check-key-123', CENSUS_API_KEY: 'census-check-9', PORT: '5199' }, encoding: 'utf8' });
+const unit = printed('linux');
+ok(/^Restart=always$/m.test(unit) && /^Environment="FRED_API_KEY=check-key-123"$/m.test(unit) && /^Environment="CENSUS_API_KEY=census-check-9"$/m.test(unit) && !/^After=/m.test(unit) && /^ExecStart=.* start$/m.test(unit), 'Linux: a systemd unit with Restart=always and the keys set in the environment', unit);
+const plist = printed('macos');
+ok(/<key>KeepAlive<\/key>\s*<true\/>/.test(plist) && /<key>RunAtLoad<\/key>\s*<true\/>/.test(plist) && /<key>FRED_API_KEY<\/key>\s*<string>check-key-123<\/string>/.test(plist) && /Library\/Logs/.test(plist), 'macOS: a LaunchAgent that starts at log-in, is kept alive, logs to ~/Library/Logs and has the keys', plist);
+const cmd = printed('windows');
+ok(/set "FRED_API_KEY=check-key-123"/.test(cmd) && /npm(\.cmd)? start/.test(cmd) && /goto run/i.test(cmd), 'Windows: a start-up script that sets the keys and starts the terminal again when it stops', cmd);
+
+globalThis.setTimeout = realSetTimeout; globalThis.setInterval = realSetInterval;
+fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
+console.log(failures ? `\n${failures} check(s) failed` : '\nAll schedule checks passed');
+process.exit(failures ? 1 : 0);

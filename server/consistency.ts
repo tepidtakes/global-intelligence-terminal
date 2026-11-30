@@ -10,6 +10,9 @@ import { entities, sources, allRels, danglingRels, normName, getEntity, relation
 import { DATA_QUALITIES, type DataQuality, type Entity } from '../shared/types.js';
 import { scheduleWarnings, listWarnings, calendarSourceIds } from './econCalendar.js';
 import { SANCTIONS_SOURCE_IDS } from './sanctions.js';
+import { jobsStatus, registerJob } from './schedule.js';
+import { emitNew, type Change } from './changes.js';
+import crypto from 'node:crypto';
 
 export type Severity = 'error' | 'warning' | 'info';
 export interface Issue { severity: Severity; category: string; message: string; entityId?: string; entityName?: string; relatedIds?: string[]; }
@@ -33,6 +36,8 @@ export const CATEGORY_LABEL: Record<string, string> = {
   'result-missing': 'Election held, result not recorded',
   'schedule-ending': 'Hand-entered schedule ends soon, has a gap or disagrees with its source',
   'source-disagreement': 'Two sources disagree about a link',
+  'source-overdue': 'A data source has not refreshed for longer than it should',
+  'source-frozen': 'A data source answers, but its newest data is older than it should be',
 };
 
 // Offices legitimately held by more than one person at once.
@@ -133,6 +138,13 @@ export function audit(force = false): Issue[] {
   for (const w of scheduleWarnings(90)) push({ severity: w.severity, category: 'schedule-ending', entityId: w.entityId, message: w.message });
   for (const w of listWarnings()) push({ severity: 'warning', category: 'schedule-ending', entityId: w.entityId, message: w.message });
 
+  // Background jobs that stopped refreshing or whose source stopped updating (none before a job has
+  // been tried: a fresh start is not a finding).
+  for (const j of jobsStatus()) {
+    if (j.overdueSince) push({ severity: 'warning', category: 'source-overdue', message: `${j.label}: no fresh data since ${j.lastFreshAt ? j.lastFreshAt.slice(0, 16).replace('T', ' ') + ' UTC' : 'the terminal began tracking it'} (due every ${Math.round(j.everyMs / 60_000)} minutes)${j.lastError && j.lastOutcome === 'failed' ? `; last error: ${j.lastError}` : ''}.` });
+    if (j.frozenSince) push({ severity: 'warning', category: 'source-frozen', message: `${j.label}: its newest data is from ${j.newest?.slice(0, 10)}, older than the ${j.expectNewestDays} days this source normally keeps to.` });
+  }
+
   for (const check of extraChecks) { try { for (const i of check()) push(i); } catch { /* one failing check must not stop the audit */ } }
   memo = { at: Date.now(), issues };
   return issues;
@@ -186,3 +198,25 @@ export function summarize(issues: Issue[]) {
   }
   return { bySeverity, byCategory };
 }
+
+// ───────────────────────── The audit in the change feed ─────────────────────────
+const hash12 = (s: string) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 12);
+/** Recorded by their own producers: stopped sources by the scheduler, World Bank vs IMF conflicts by the agreement checks. */
+const NOT_IN_FEED = new Set(['source-overdue', 'source-frozen', 'source-figures-conflict']);
+/** Data discrepancies become changes, so a rule can watch for them: errors at importance 4, warnings
+ *  about an entity at 3, and hand-entered schedules that run out soon at 5 with or without an entity
+ *  (they need someone before the calendar goes blank). Stopped sources are recorded by the scheduler
+ *  itself; World Bank vs IMF conflicts post their own, once per country, figure and year. */
+export function auditToFeed() {
+  const issues = audit(true).filter((i) => i.severity !== 'info' && !NOT_IN_FEED.has(i.category) && (i.entityId || i.category === 'schedule-ending'));
+  const items = issues.map((i): Change => ({
+    key: `audit:${i.category}:${i.entityId || 'all'}:${hash12(i.message)}`, kind: 'data', entityIds: i.entityId ? [i.entityId, ...(i.relatedIds || [])] : [],
+    title: `${i.entityId ? `${i.entityName || i.entityId}: ` : ''}${i.message}`.slice(0, 300), detail: CATEGORY_LABEL[i.category] || i.category,
+    sourceId: 'terminal-audit', quality: 'estimate', importance: i.category === 'schedule-ending' && i.severity === 'warning' ? 5 : i.severity === 'error' ? 4 : 3, at: new Date().toISOString(),
+  }));
+  // A clean audit is a real first state: later findings are announced.
+  const r = emitNew('audit', items, undefined, { minBaseline: 0 });
+  return { detail: `${issues.length} finding${issues.length === 1 ? '' : 's'} in the feed${r.recorded ? `, ${r.recorded} new` : ''}`, recorded: r.recorded, changed: r.recorded > 0 };
+}
+registerJob({ id: 'audit-to-feed', label: 'Consistency audit to the change feed', group: 'maintenance', everyMs: 3600_000, firstDelayMs: 5 * 60_000, light: true, sourceIds: ['terminal-audit'],
+  rhythm: 'hourly, and soon after the live data or the web changed', run: async () => auditToFeed() });
