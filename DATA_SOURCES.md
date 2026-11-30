@@ -635,9 +635,8 @@ settles, so the next meeting's market takes its place; an open page also re-read
 copy is over 15 minutes old. Kalshi lists the Fed's meetings a year ahead but the other three banks'
 one at a time, so between a settlement and the next listing those three show "Kalshi lists no open
 market on this bank's next decision". When a source fails, or answers with too little to be whole
-(fewer than 20 policy-rate or 30 inflation series from the BIS, 80 economies from the IMF, or no
-open Fed market), the last good
-copy stays in use, labelled with its retrieval time and the reason, and the terminal tries again
+(fewer than 30 policy-rate or inflation series from the BIS, 80 economies from the IMF, or no
+open Fed market), the last good copy stays in use, labelled with its retrieval time and the reason, and the terminal tries again
 after 5, 15 and 45 minutes, then every 45 minutes. A window that moves with the calendar (the daily
 series from 1 January three years back; inflation over 13 months) keeps the old window's copy until
 the new one downloads. The page says when the terminal last checked, whether every source

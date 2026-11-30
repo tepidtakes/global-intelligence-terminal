@@ -257,9 +257,10 @@ async function windowed<T extends { start: string }>(key: string, start: string,
   windowTried.set(key, Date.now());
   return cached(key, 0, fetcher, { grace: 0 });
 }
-/** A whole answer of the latest readings holds about 40 banks; fewer than this is a cut-off answer, and
- *  the last good copy stays. The checks lower it for their trimmed copy. */
-export const BIS_LATEST_LIMITS = { minAreas: 20 };
+/** A whole answer of the latest readings holds about 50 series (39 banks still reported on 30 Nov 2026,
+ *  with the euro members' old ones); fewer than this is a cut-off answer, and the last good copy stays.
+ *  The checks lower it for their trimmed copy. */
+export const BIS_LATEST_LIMITS = { minAreas: 30 };
 export async function policyRates(opts: LoadOpts = {}): Promise<Cached<Record<string, PolicyRate>> & { unchanged?: boolean }> {
   if (opts.conditional) return onRelease(RATE_KEYS.latest, opts, policyRates, (since) => sdmxReleasedSince(`${BIS_DATA}/WS_CBPOL/D./all?format=csv`, since));
   return cached(RATE_KEYS.latest, lifetime(6 * 3600, opts.maxAgeSec), noting(RATE_KEYS.latest, async () => {
@@ -344,9 +345,10 @@ export function parseBisDaily(csv: string): Record<string, DailyRates> {
   }
   return out;
 }
-/** A whole answer holds about 40 series still reported; fewer than this is a cut-off answer, and the
- *  last good copy stays. The checks lower it for their trimmed copy. */
-export const BIS_DAILY_LIMITS = { minAreas: 20 };
+/** A whole answer holds about 40 series (39 on 30 Nov 2026; a series the BIS stops stays in it for the
+ *  three years read); fewer than this is a cut-off answer, and the last good copy stays, so a partial
+ *  answer never becomes the job's starting point. The checks lower it for their trimmed copy. */
+export const BIS_DAILY_LIMITS = { minAreas: 30 };
 /** Every BIS policy-rate series day by day from 1 January three years back (the start moves once a
  *  year, worked out at each read), as first and last values and changes. */
 export async function policyRateDaily(opts: LoadOpts = {}): Promise<Cached<{ start: string; series: Record<string, DailyRates> }> & { unchanged?: boolean }> {
