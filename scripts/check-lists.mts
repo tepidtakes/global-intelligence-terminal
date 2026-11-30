@@ -301,7 +301,7 @@ const months = [1, 2, 3, 4].map((k) => T._test.monthsBack(k)); const yaM = `${Nu
 forget(...[...months, yaM].map((m) => `tariffs:census:${m}:v1`));
 delete process.env.CENSUS_API_KEY; T._test.reset(); sent.length = 0;
 await T._test.refreshDuties({ maxAgeSec: 0 });
-ok(!sent.some((u) => u.host === 'api.census.gov') && T._test.dutyError() === KEYS.needsKey('CENSUS_API_KEY') && /CENSUS_API_KEY/.test(T._test.dutyError()) && /api\.census\.gov\/data\/key_signup\.html/.test(T._test.dutyError()), 'no CENSUS_API_KEY: no request to the Census, and the error names the key and where to get it', T._test.dutyError());
+ok(!sent.some((u) => u.host === 'api.census.gov') && T._test.dutyError() === T.censusNoKey() && T._test.dutyError().startsWith(KEYS.needsKey('CENSUS_API_KEY')) && /api\.census\.gov\/data\/key_signup\.html/.test(T._test.dutyError()) && /It unlocks US duties by country of origin: the effective US tariff on each country’s goods/.test(T._test.dutyError()) && /sends no request/.test(T._test.dutyError()), 'no CENSUS_API_KEY: no request to the Census, and the sentence names the key, where to get it and what it unlocks', T._test.dutyError());
 ok(T.tariffsFor('country:CHN').usError === T._test.dutyError() && T.tariffLayer('us-effective').error === T._test.dutyError(), 'the profile and the map layer say the same where the figures would be');
 process.env.CENSUS_API_KEY = 'not-a-real-key'; let censusAsked = 0; CA.retryFailedNow('tariffs'); // the cache remembers a failure for 30 s; the job's next run is hours later
 census = (u) => { censusAsked++; return new Response(null, { status: 302, headers: { location: 'https://api.census.gov/data/missing_key.html' } }); };
@@ -320,6 +320,13 @@ await SC._test.tick(T0 + 30_000); await SC._test.tick(T0 + 34_000); await SC._te
 const jt = SC.jobStatus('tariffs'); const jc = SC.jobStatus('census-duties');
 ok(jt.everyMs === 3600_000 && jt.state === 'ok' && jt.newest === dayAt(1) && /Federal Register documents/.test(jt.detail) && jt.expectNewestDays === 7, 'the tariff job runs hourly by itself and reports the newest document’s date', { every: jt.everyMs, state: jt.state, newest: jt.newest, detail: jt.detail });
 ok(jc.state === 'ok' && /^Needs CENSUS_API_KEY/.test(jc.detail) && /no request is sent without it/.test(jc.detail) && !sent.some((u) => u.host === 'api.census.gov') && jc.everyMs === 6 * 3600_000, 'the Census job without a key: it says so on the Data page, sends nothing, and is not retried as a failure', jc);
+// The year is read every six hours by design: an hourly run while the year's copy is three hours old has read the
+// week and the next issue afresh, so it is not a run that "did not refresh"; pages still show the oldest copy's time.
+{ const yr = cacheFile('tariffs:federal-register:v2'); const held = JSON.parse(fs.readFileSync(yr, 'utf8')); const old = new Date(Date.now() - 3 * 3600_000).toISOString();
+  fs.writeFileSync(yr, JSON.stringify({ ...held, fetchedAt: old })); CA._test.forget('tariffs:federal-register:v2');
+  await SC._test.tick(T0 + 3600_000 + 30_000); await SC._test.idle();
+  const j2 = SC.jobStatus('tariffs');
+  ok(j2.runs === 2 && j2.state === 'ok' && j2.notRefreshed === false && Date.parse(j2.fetchedAt) > Date.now() - 600_000 && T.tariffsFor('country:USA').actionsAt === old, 'an hourly run on a year’s copy three hours old (read every six hours by design) is not flagged “did not refresh”; the profile still shows the oldest copy’s time', { runs: j2.runs, notRefreshed: j2.notRefreshed, fetchedAt: j2.fetchedAt, actionsAt: T.tariffsFor('country:USA').actionsAt }); }
 SC._test.reset(); globalThis.fetch = (async (u: any) => { throw new Error(`offline check: no network (${u})`); }) as typeof fetch;
 
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });

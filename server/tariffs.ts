@@ -102,8 +102,10 @@ async function searchFr(since: string, maxPages: number) {
   return uniqueNewest(out);
 }
 type ReadOpts = { maxAgeSec?: number };
+/** How long the whole year's copy is used: it is read every six hours (12 requests); the week every hour. */
+const FULL_TTL_SEC = 6 * 3600;
 /** The whole last year: every six hours at most (12 requests). */
-const fullList = () => cached('tariffs:federal-register:v2', 6 * 3600, () => searchFr(day(Date.now() - 365 * DAY_MS), 3), { grace: 0 });
+const fullList = () => cached('tariffs:federal-register:v2', FULL_TTL_SEC, () => searchFr(day(Date.now() - 365 * DAY_MS), 3), { grace: 0 });
 /** The last week: every hour (4 small requests). */
 const recentList = (o: ReadOpts) => cached('tariffs:fr:recent:v1', 3600, () => searchFr(day(Date.now() - FR_RECENT_DAYS * DAY_MS), 2), { grace: 0, maxAgeSec: o.maxAgeSec });
 /** Documents filed for public inspection: every hour (one request, about 80–150 KB). */
@@ -147,7 +149,11 @@ export function parseCensusImports(json: any): DutyRow[] {
 }
 const ym = (d: Date) => d.toISOString().slice(0, 7);
 const monthsBack = (n: number, from = new Date()) => ym(new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth() - n, 15)));
-registerKey({ env: 'CENSUS_API_KEY', label: 'US Census Bureau API key', required: true, unlocks: 'US duties by country of origin: the effective US tariff on each country’s goods, month by month.', signup: 'https://api.census.gov/data/key_signup.html' });
+const CENSUS_UNLOCKS = 'US duties by country of origin: the effective US tariff on each country’s goods, month by month.';
+registerKey({ env: 'CENSUS_API_KEY', label: 'US Census Bureau API key', required: true, unlocks: CENSUS_UNLOCKS, signup: 'https://api.census.gov/data/key_signup.html' });
+/** What the profile, the map layer and the Data page say where the duties would be without a key: the key,
+ *  where to get it, what it unlocks, and that nothing is asked of the Census without it. */
+export const censusNoKey = () => `${needsKey('CENSUS_API_KEY')}. It unlocks ${CENSUS_UNLOCKS} Without it the terminal sends no request to the Census.`;
 export const CENSUS_URL = (month: string, key: string) => `https://api.census.gov/data/timeseries/intltrade/imports/hs?get=CTY_CODE,CTY_NAME,CON_VAL_MO,CAL_DUT_MO,CON_VAL_YR,CAL_DUT_YR&time=${month}&key=${encodeURIComponent(key)}`;
 /** What the Census API's answer to a missing or refused key reads as: since 2026 it sends such a request
  *  on to a page (missing_key.html, invalid_key.html) instead of an error. */
@@ -157,7 +163,7 @@ const keyPage = (u: string) => /\/(missing|invalid)_key\.html\b/i.test(u);
  *  `refused`: the key was refused for a newer month in this run, so this one is not asked for either. */
 async function fetchCensusMonth(month: string, refused?: string) {
   const key = (process.env.CENSUS_API_KEY || '').trim();
-  if (!key) throw new Error(needsKey('CENSUS_API_KEY'));
+  if (!key) throw new Error(censusNoKey());
   if (refused) throw new Error(refused);
   const res = await netFetch(CENSUS_URL(month, key), { headers: { 'User-Agent': USER_AGENT }, timeoutMs: 60000, redirect: 'manual' });
   if (res.status >= 300 && res.status < 400) {
@@ -182,7 +188,11 @@ const monthLabel = (m: string) => new Date(`${m}-15T12:00:00Z`).toLocaleDateStri
 
 interface DutyState { month: string; rows: DutyRow[]; previous?: { month: string; rows: DutyRow[] }; yearAgo?: { month: string; rows: DutyRow[] }; fetchedAt: string; stale: boolean; }
 let duties: DutyState | null = null;
-interface ActionsState { at: string; list: TariffAction[]; fetchedAt?: string; error?: string; partial?: string[]; pending?: number; newest?: string; missingAgencies?: string[] }
+interface ActionsState { at: string; list: TariffAction[]; fetchedAt?: string;
+  /** Retrieval time of the hourly reads (the week, the documents on public inspection), and of the year's copy
+   *  only once it is older than its six hours: what the job reports, so a year read by design every six hours
+   *  is not taken for a read that did not refresh. */ checkedAt?: string;
+  error?: string; partial?: string[]; pending?: number; newest?: string; missingAgencies?: string[] }
 let actions: ActionsState | null = null;
 let dutyError: string | undefined;
 
@@ -191,7 +201,7 @@ async function refreshDuties(o: ReadOpts = {}) {
   // that is missing or refused is the same for every month: after the first refusal only copies held
   // are read (no more requests).
   let latest: { month: string; rows: DutyRow[]; fetchedAt: string; stale: boolean } | undefined; let lastErr = '';
-  const noKey = needsKey('CENSUS_API_KEY'); let refused: string | undefined = keySet('CENSUS_API_KEY') ? undefined : noKey;
+  let refused: string | undefined = keySet('CENSUS_API_KEY') ? undefined : censusNoKey();
   for (let k = 1; k <= 4 && !latest; k++) {
     const m = monthsBack(k);
     try { const r = await censusMonth(m, k <= 2, o, refused); latest = { month: m, rows: r.data, fetchedAt: r.fetchedAt, stale: r.stale }; } catch (e: any) { lastErr = e.message; if (lastErr === CENSUS_BAD_KEY) refused = lastErr; }
@@ -243,6 +253,8 @@ async function refreshActions(ctx?: Partial<Pick<JobContext, 'maxAgeSec' | 'last
   const pending = pi.status === 'fulfilled' ? pi.value.data.filter((a) => !have.has(a.id)) : [];
   const list = uniqueNewest([...pending, ...published]);
   const fetched = [full, recent, pi].flatMap((r) => (r.status === 'fulfilled' ? [r.value.fetchedAt] : [])).sort();
+  const hourly = [recent, pi].flatMap((r) => (r.status === 'fulfilled' ? [r.value.fetchedAt] : []));
+  if (full.status === 'fulfilled' && Date.now() - Date.parse(full.value.fetchedAt) > (FULL_TTL_SEC + 600) * 1000) hourly.push(full.value.fetchedAt);
   // The agencies searched, against the Federal Register's own list (weekly): one that is gone is recorded once.
   let missingAgencies: string[] | undefined;
   if (ag.status === 'fulfilled') {
@@ -252,7 +264,7 @@ async function refreshActions(ctx?: Partial<Pick<JobContext, 'maxAgeSec' | 'last
       title: `Federal Register: the agency “${s}” is no longer in its list of agencies`,
       detail: 'The terminal searches the documents of this agency for tariff actions; while it is missing, documents it now files under another name are not found. Importance 5: a source the terminal depends on changed.' });
   }
-  actions = { at: new Date().toISOString(), list, fetchedAt: fetched[0], error: full.status === 'rejected' ? `the year’s list: ${why(full)}` : undefined, partial, pending: pending.length,
+  actions = { at: new Date().toISOString(), list, fetchedAt: fetched[0], checkedAt: hourly.sort()[0] ?? fetched[0], error: full.status === 'rejected' ? `the year’s list: ${why(full)}` : undefined, partial, pending: pending.length,
     newest: published.map((a) => a.date).sort().at(-1), missingAgencies };
   // Changes. The baseline is the first read of the whole year (a week alone is not one).
   const seen = kvGet<string[] | null>(SEEN_KV, null);
@@ -331,7 +343,7 @@ export function tariffLayer(which: 'us-effective' | 'us-change' | 'us-actions') 
   return { values, detail, fetchedAt: duties.fetchedAt, stale: duties.stale, month: monthLabel(duties.month) };
 }
 export function tariffsStatus() {
-  return { actions: actions ? { at: actions.at, count: actions.list.length, tariff: actions.list.filter((a) => a.kind === 'tariff').length, pending: actions.pending ?? 0, error: actions.error, partial: actions.partial, fetchedAt: actions.fetchedAt, newest: actions.newest, missingAgencies: actions.missingAgencies } : null,
+  return { actions: actions ? { at: actions.at, count: actions.list.length, tariff: actions.list.filter((a) => a.kind === 'tariff').length, pending: actions.pending ?? 0, error: actions.error, partial: actions.partial, fetchedAt: actions.fetchedAt, checkedAt: actions.checkedAt, newest: actions.newest, missingAgencies: actions.missingAgencies } : null,
     duties: duties ? { month: duties.month, partners: duties.rows.filter((r) => r.placeId?.startsWith('country:')).length, fetchedAt: duties.fetchedAt, stale: duties.stale } : null, dutiesError: dutyError };
 }
 
@@ -350,7 +362,7 @@ export function startTariffs() {
       const notes = [...(st.error ? [st.error] : []), ...(st.partial || [])];
       return {
         detail: `${st.count} Federal Register documents in 12 months (${st.tariff} tariff actions${st.pending ? `, ${st.pending} filed for public inspection` : ''})${recorded ? `; ${recorded} new recorded` : ''}${notes.length ? `; not current: ${notes.join('; ')}` : ''}${st.missingAgencies?.length ? `; agencies no longer listed: ${st.missingAgencies.join(', ')}` : ''}`,
-        fresh: !notes.length, fetchedAt: st.fetchedAt, newest: st.newest, recorded, changed: recorded > 0,
+        fresh: !notes.length, fetchedAt: st.checkedAt ?? st.fetchedAt, newest: st.newest, recorded, changed: recorded > 0,
       };
     },
   });
