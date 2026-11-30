@@ -2,8 +2,9 @@
 //
 //   • Chokepoints: ships passing each of the 28 sea passages PortWatch tracks, per day and by vessel
 //     type (Daily_Chokepoints_Data), at their locations (PortWatch_chokepoints_database). The terminal
-//     works out the 7-day average, the same days a year earlier, the 2025 daily average and a one-year
-//     7-day moving average. Those are its own calculations from PortWatch's daily counts.
+//     works out the 7-day average, the same days a year earlier, the daily average of the last full
+//     calendar year before the latest day (see baselineYearOf) and a one-year 7-day moving average.
+//     Those are its own calculations from PortWatch's daily counts.
 //   • Disruptions: PortWatch's own register of events that affected ports and chokepoints
 //     (portwatch_disruptions_database). It is shown as the register says, never explained by us.
 //   • Ports: a country's ports with their shares of its sea trade (PortWatch_ports_database), and port
@@ -22,7 +23,7 @@ import { cached, fetchJson, nameProvider, NOT_MODIFIED, type Cached, type Condit
 import { registerOverlay, registerLayer, validLonLat, type MapPoint, type OverlayPayload } from './mapRegistry.js';
 import { registerChangeKind, emitNew, recordChange, lateChange, kvGet, kvSet, type Change } from './changes.js';
 import { publishRun } from './live.js';
-import { registerJob, type JobContext } from './schedule.js';
+import { registerJob, jobStatus, type JobContext } from './schedule.js';
 import { getEntity, byCcn3, countryIdByName } from './graph.js';
 import { LEVELS, levelFor, fmtShips, fmtPct, type Level } from '../shared/shipping.js';
 export { LEVELS, levelFor, fmtShips, fmtPct, type Level };
@@ -966,24 +967,31 @@ function startRefresh() {
 }
 
 class HttpError extends Error { constructor(readonly status: number, message: string) { super(message); } }
-const send = (fn: (req: Request) => Promise<unknown>) => (req: Request, res: Response) => {
+/** For a page that has no copy to show while PortWatch fails: when the shipping job asks again (its
+ *  next try, from the scheduler), so the reader knows the terminal keeps asking by itself. */
+export function nextTryText() {
+  const at = jobStatus('shipping')?.nextAt;
+  return at && isDay(at.slice(0, 10)) ? ` The terminal asks again by itself at ${at.slice(11, 16)} UTC on ${fmtDay(at.slice(0, 10))}; the Data page shows each attempt.` : '';
+}
+/** Answers a route; `fromJob`: the figures come from the copy the shipping job keeps (its next try is named on failure). */
+const send = (fn: (req: Request) => Promise<unknown>, fromJob = false) => (req: Request, res: Response) => {
   fn(req).then((out) => res.json(out)).catch((e: any) => {
     if (e instanceof HttpError) return res.status(e.status).json({ error: e.message });
     console.warn('[shipping]', req.path, String(e?.message || e).slice(0, 200));
-    res.status(502).json({ error: `IMF PortWatch did not answer: ${String(e?.message || e).slice(0, 300)}` });
+    res.status(502).json({ error: `IMF PortWatch did not answer: ${String(e?.message || e).slice(0, 300).replace(/\.?$/, '.')}${fromJob ? nextTryText() : ''}` });
   });
 };
 /** GET /api/shipping, /api/shipping/chokepoint/:id and /api/shipping/country/:iso3, and the refresh loop
  *  (off for tests: `{ refresh: false }`). */
 export function registerShippingRoutes(api: Router, opts: { refresh?: boolean } = {}) {
-  api.get('/shipping', send(() => shippingOverview()));
+  api.get('/shipping', send(() => shippingOverview(), true));
   api.get('/shipping/chokepoint/:id', send(async (req) => {
     const id = String(req.params.id);
     if (!/^chokepoint\d{1,3}$/.test(id)) throw new HttpError(400, 'Use a PortWatch chokepoint id, such as chokepoint6');
     const out = await chokepointDetail(id);
     if (!out) throw new HttpError(404, `PortWatch has no chokepoint called ${id}`);
     return out;
-  }));
+  }, true));
   api.get('/shipping/country/:iso3', send(async (req) => {
     const iso3 = String(req.params.iso3).toUpperCase();
     if (!/^[A-Z]{3}$/.test(iso3)) throw new HttpError(400, 'Use a three-letter country code, such as EGY');

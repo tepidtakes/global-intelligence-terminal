@@ -573,6 +573,31 @@ SC.startScheduler();
 await SC._test.tick(T0 + 90_000); await SC._test.idle();
 const js = SC.jobStatus('shipping');
 ok(js.state === 'ok' && js.newest === NEXT && /^Counts to 2026-11-29 \(PortWatch updated them 2026-12-01 11:20 UTC\); the register is current/.test(js.detail) && js.fetchedAt, 'started by the scheduler 90 seconds after start, it reads PortWatch and reports the newest day and when PortWatch updated it', { state: js.state, detail: js.detail });
+// A page with no copy while PortWatch refuses every query: the answer says when the job asks again by itself.
+{
+  globalThis.fetch = (async (input: unknown) => {
+    const u = new URL(String(input));
+    if (u.pathname.endsWith('/query')) return answer(X.ARCGIS_ERRORS.badUrl);
+    return pw(input);
+  }) as any;
+  resetShipping(); Ca.retryFailedNow('portwatch'); cpEdited = Date.UTC(2026, 11, 1, 12, 40);
+  await SC._test.tick(T0 + 3600_000 + 90_000); await SC._test.idle();
+  const failed = SC.jobStatus('shipping');
+  const api3 = express.Router(); S.registerShippingRoutes(api3, { refresh: false });
+  const app3 = express(); app3.use('/api', api3);
+  const srv3 = app3.listen(0); await new Promise((r) => srv3.once('listening', r));
+  const get3 = (p: string) => new Promise<{ status: number; body: any }>((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: (srv3.address() as AddressInfo).port, path: p }, (res) => { let t = ''; res.on('data', (c) => { t += c; }); res.on('end', () => { try { resolve({ status: res.statusCode!, body: JSON.parse(t) }); } catch (e) { reject(e); } }); }).on('error', reject);
+  });
+  const [ov, one, ports] = await Promise.all(['/api/shipping', '/api/shipping/chokepoint/chokepoint6', '/api/shipping/country/FRA'].map(get3));
+  const when = failed?.nextAt ? `asks again by itself at ${failed.nextAt.slice(11, 16)} UTC on ${S.fmtDay(failed.nextAt.slice(0, 10))}` : 'no next try';
+  ok(failed?.state === 'retrying' || failed?.lastOutcome === 'failed', 'the job’s run fails while PortWatch refuses the counts', failed && { state: failed.state, outcome: failed.lastOutcome });
+  ok(ov.status === 502 && /refused the query \(ArcGIS 400: Invalid URL\)\. The terminal /.test(ov.body.error) && ov.body.error.includes(when) && one.status === 502 && one.body.error.includes(when),
+    'a page with no copy while PortWatch refuses: the answer says why and when the terminal asks again by itself (the job’s next try)', [ov.body.error, when]);
+  ok(ports.status === 502 && /refused the query/.test(ports.body.error) && !/asks again/.test(ports.body.error), 'a country’s ports (read when its profile opens, not kept by the job) failing: the reason, without the job’s next try', ports.body);
+  srv3.close();
+}
+
 SC._test.reset();
 globalThis.fetch = offline;
 

@@ -135,7 +135,7 @@ function GermanySwitch({ g, onChange }: { g: any; onChange: () => void }) {
       {!user ? <div className="tiny muted">Sign in to switch it on once you have accepted them.</div>
         : g.enabled ? <button className="btn sm" disabled={busy} onClick={() => flip(false)}>Stop reading Germany’s warnings</button>
           : <button className="btn sm" disabled={busy} onClick={() => flip(true)}>I have accepted the terms: read Germany’s warnings</button>}
-      {g.enabled && g.switchedBy === 'app' && <div className="tiny muted">Switched on in the terminal; the next hourly run reads it.</div>}
+      {g.enabled && g.switchedBy === 'app' && <div className="tiny muted">Switched on in the terminal: read within minutes of switching, then every two hours.</div>}
       {err && <div className="tiny err" role="alert">{err}</div>}
     </div>
   );
