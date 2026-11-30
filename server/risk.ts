@@ -16,16 +16,18 @@
 // Map: the WGI estimate layers (`wb:GOV_WGI_*.EST`, the catalog's own ids) carry each country's
 // margin, and `vdem` colours countries by the democracy index.
 //
-// Keeping itself current, with nobody looking (RISK_JOB, riskRefresh, startRisk): both of this
-// module's own sources publish once a year. Every 6 hours the job asks each for the date of its
-// latest edition (the World Bank's record of source 3, a few hundred bytes; Our World in Data's chart
-// metadata, about 6 KB), downloads the figures only when that date moves (and once a week as a
-// backstop), and records each new edition once as a change of kind `governance`. The other inputs
-// are kept current by their own modules and read from those modules each time the rows are built
-// (at most 30 seconds old, and rebuilt after any live update), never copied into a store here.
+// Keeping itself current, with nobody looking (RISK_JOB, riskRefresh, startRisk, which registers the
+// job with the scheduler in server/schedule.ts): both of this module's own sources publish once a
+// year. Every 6 hours the job asks each for the date of its latest edition (the World Bank's record
+// of source 3, a few hundred bytes; Our World in Data's chart metadata, about 6 KB), downloads the
+// figures only when that date moves (and once a week as a backstop), and records each new edition
+// once as a change of kind `governance`. The other inputs are kept current by their own modules and
+// read from those modules each time the rows are built (at most 30 seconds old, and rebuilt after
+// any live update), never copied into a store here.
 import crypto from 'node:crypto';
 import type express from 'express';
 import { cached, fetchJson, fetchText, nameProvider, providerHealth } from './cache.js';
+import { registerJob, jobStatus, schedulerStarted, raceTimeout, maxAgeSecOf } from './schedule.js';
 import { registerLayer } from './mapRegistry.js';
 import { publish, publishRun, streamStatus } from './live.js';
 import { wbIndicatorAll, wbSourceInfo, WB_MIN_VALUES, type WbReadOpts } from './providers.js';
@@ -259,12 +261,10 @@ async function imfPart(year: string): Promise<Record<S.ImfKey, Part<Record<strin
   return out;
 }
 
-/** Settle within `ms`, or say it has not: the promise goes on, and lands in the cache for next time. */
-async function within<T>(p: Promise<T>, ms: number): Promise<{ done: true; value: T } | { done: false }> {
-  let t: ReturnType<typeof setTimeout> | undefined;
-  const timer = new Promise<{ done: false }>((r) => { t = setTimeout(() => r({ done: false }), ms); t.unref?.(); });
-  try { return await Promise.race([p.then((value) => ({ done: true as const, value })), timer]); } finally { clearTimeout(t); }
-}
+/** Settle within `ms`, or say it has not: the promise goes on, and lands in the cache for next time.
+ *  The race is the scheduler's raceTimeout (a pause, never a refresh). */
+const within = <T>(p: Promise<T>, ms: number): Promise<{ done: true; value: T } | { done: false }> =>
+  raceTimeout(p.then((value) => ({ done: true as const, value })), ms, () => ({ done: false as const }));
 /** Inputs that were still loading when a page asked: when they land, open pages are told to ask again. */
 const late = new Set<string>();
 function tellWhenDone(key: string, p: Promise<unknown>) {
@@ -557,7 +557,7 @@ const HOUR = 3600_000;
 const isoAt = (ms: number) => new Date(ms).toISOString();
 const sha1 = (text: string) => crypto.createHash('sha1').update(text).digest('hex');
 registerChangeKind(P.EDITION_KIND, 'Governance & democracy index updates', '⚖');
-/** The background job, as server/schedule.ts registers it: registerJob({ ...RISK_JOB, run: riskRefresh }). */
+/** The background job, as startRisk registers it with the scheduler (server/schedule.ts). */
 export const RISK_JOB = {
   id: 'risk', label: 'Country risk inputs (RISK): new editions of the World Bank’s governance indicators and of V-Dem’s democracy index', group: 'world' as const,
   everyMs: 6 * HOUR, firstDelayMs: 60_000, priority: 3 as const, sourceIds: [S.WGI_SOURCE_ID, S.VDEM.sourceId],
@@ -566,16 +566,19 @@ export const RISK_JOB = {
 };
 /** How often each source is read, and why (the page and the job's detail say it). */
 export const RHYTHM = 'The World Bank publishes the Worldwide Governance Indicators once a year, and Our World in Data publishes V-Dem’s Electoral Democracy Index once a year, after V-Dem’s own release. The terminal checks both by itself every 6 hours: it asks each for the date of its latest edition (a few hundred bytes from the World Bank, about 6 KB from Our World in Data) and downloads the figures only when that date moves, and in any case once a week. While a source lists a new edition its figures do not carry yet, it looks again every hour for three days. A new edition is recorded once, as a change. The other inputs are kept current by their own modules, each at its own source’s pace, and are read from them each time these rows are built, so they are never older than those modules’ data.';
-/** Read when a page is open (reference figures with no change kind): registerOnView(RISK_ON_VIEW) when server/schedule.ts lands. */
+/** Read when a page is open (reference figures with no change kind): declared with registerOnView in
+ *  server/index.ts, so the Data page lists it with its reason. */
 export const RISK_ON_VIEW = { id: 'risk-imf', label: 'IMF World Economic Outlook figures in the risk inputs', sourceIds: ['imf-weo'], why: 'Projections the IMF publishes twice a year, read through the terminal’s IMF loader (kept a day) when a page shows them, as the Outlook section and the IMF map layers read them; no change is recorded from them here.' };
 
 /** What the job found at its latest check of one source: the edition the source gives (`edition`,
  *  and when that was confirmed, `checkedAt`), the edition of the figures it read (`copyEdition`), the
  *  next update announced (V-Dem) and what went wrong, if anything. */
 export interface SourceCheck { edition?: string; checkedAt?: string; copyEdition?: string; next?: string; error?: string }
-/** The job's last runs, kept in the kv table so that a restart knows them (and the page can say when
- *  it checks). The scheduler keeps the timing once server/schedule.ts lands. */
-export interface JobState { lastRunAt?: string; lastSuccessAt?: string; lastNewAt?: string; nextAt?: string; failures?: number; fresh?: boolean; detail?: string; error?: string; sources?: { wgi?: SourceCheck; vdem?: SourceCheck } }
+/** The job's last complete rounds as this module saw them, kept in the kv table so that a restart
+ *  knows them: the page's line on the last check (whether every source answered, and why not) and
+ *  each source's edition check. The scheduler keeps the timing (the next check) and the Data page's
+ *  view of the job. */
+export interface JobState { lastRunAt?: string; lastSuccessAt?: string; lastNewAt?: string; failures?: number; fresh?: boolean; detail?: string; error?: string; sources?: { wgi?: SourceCheck; vdem?: SourceCheck } }
 const JOB_KV = 'risk:job';
 /** The edition of each source the job last recorded (or took as its starting point), with its year,
  *  coverage and fingerprint: a new edition is one with a later date than this. */
@@ -737,7 +740,7 @@ export async function riskRefresh(ctx: RefreshContext = {}): Promise<RefreshResu
   const before = riskStatus();
   const lastSuccessAt = ctx.lastSuccessAt ?? (before.lastSuccessAt ? Date.parse(before.lastSuccessAt) : undefined);
   // A record younger than the round is kept (a restart minutes after a check asks nothing again).
-  const roundSec = ctx.maxAgeSec ?? RISK_JOB.everyMs / 1000 - Math.min(600, RISK_JOB.everyMs / 10_000);
+  const roundSec = ctx.maxAgeSec ?? maxAgeSecOf(RISK_JOB.everyMs);
   const check: ReadOpts = { ttlSec: roundSec, grace: 0 };
   const [wgi, vdem] = await Promise.all([readWgi(now, check, roundSec * 1000), readVdem(now, check, roundSec * 1000)]);
   const held = editionsHeld();
@@ -772,48 +775,42 @@ export async function riskRefresh(ctx: RefreshContext = {}): Promise<RefreshResu
 }
 
 let started = false;
-let timer: ReturnType<typeof setTimeout> | undefined;
-/** Runs the job with nobody looking: the first round a minute after start (once the other loaders
- *  have begun), then every 6 hours (within the hour while a source lists an edition its figures do
- *  not carry yet); after a round that could not read everything, again after 5, 15 and 45 minutes,
- *  then every 90 minutes until one does. One timer at a time, checked against the wall clock at least
- *  every five minutes, so a computer that slept past the due time runs the round soon after it wakes
- *  (timers count awake time only). */
+/** Registers the job with the scheduler (server/schedule.ts), which runs it with nobody looking: the
+ *  first round a minute after start (once the other loaders have begun), then every 6 hours from the
+ *  start of the last round that read everything (within the hour while a source lists an edition its
+ *  figures do not carry yet: `nextInMs`); after a round that could not read everything, again after
+ *  5, 15 and 45 minutes, then every 90 minutes (a quarter of the interval) until one does. It keeps
+ *  the computer's clock, so a round that fell due while the computer slept or was off runs once soon
+ *  after. */
 export function startRisk() {
-  // converted to registerJob when server/schedule.ts lands: registerJob({ ...RISK_JOB, run: riskRefresh }),
-  // the same id, cadence and first delay; the scheduler's retry ladder replaces this timer and P.nextRoundMs.
   if (started) return; started = true;
-  let dueAt = Date.now() + RISK_JOB.firstDelayMs;
-  saveStatus({ nextAt: isoAt(dueAt) });
-  const wait = () => { if (!started) return; timer = setTimeout(tick, Math.max(1000, Math.min(5 * 60_000, dueAt - Date.now()))); timer.unref?.(); };
-  const tick = async () => {
-    if (Date.now() >= dueAt) {
-      const t0 = Date.now(); let r: RefreshResult | undefined;
-      try { r = await riskRefresh(); } catch (e: any) {
-        console.warn('[risk]', e?.message || e);
-        saveStatus({ lastRunAt: isoAt(t0), fresh: false, error: String(e?.message || e).slice(0, 300), failures: (riskStatus().failures || 0) + 1 });
+  registerJob({
+    ...RISK_JOB,
+    run: async (ctx) => {
+      try { return await riskRefresh(ctx); } catch (e: any) {
+        // Each source's failure is caught and reported by the round itself; anything else that throws
+        // is still the page's last check, one that did not complete. The scheduler tries it again.
+        saveStatus({ lastRunAt: isoAt(ctx.now), fresh: false, error: String(e?.message || e).slice(0, 300), failures: (riskStatus().failures || 0) + 1 });
+        throw e;
       }
-      dueAt = (r?.fresh ? t0 : Date.now()) + P.nextRoundMs(!!r?.fresh, riskStatus().failures || 0, RISK_JOB.everyMs, r?.nextInMs);
-      saveStatus({ nextAt: isoAt(dueAt) });
-    }
-    wait();
-  };
-  wait();
+    },
+  });
 }
-/** For the pages: when the job last checked, whether everything answered, when it checks next, and the
- *  edition of each source in use. */
+/** For the pages: when the job last checked and whether everything answered (kv risk:job, written at
+ *  the end of each round), when the scheduler runs it next (nothing while a round is under way or the
+ *  scheduler has not started), and the edition of each source in use. */
 function refreshView() {
-  const s = riskStatus(); const e = editionsHeld();
+  const s = riskStatus(); const e = editionsHeld(); const j = schedulerStarted() ? jobStatus(RISK_JOB.id) : undefined;
   const ed = (x?: P.EditionSeen) => (x ? { edition: x.edition, at: x.at, checkedAt: x.checkedAt, year: x.year, countries: x.countries, version: x.version, next: x.next } : undefined);
   return {
-    lastRunAt: s.lastRunAt, lastSuccessAt: s.lastSuccessAt, lastNewAt: s.lastNewAt, nextAt: started ? s.nextAt : undefined, fresh: s.fresh, error: s.error, detail: s.detail,
+    lastRunAt: s.lastRunAt, lastSuccessAt: s.lastSuccessAt, lastNewAt: s.lastNewAt, nextAt: j?.nextAt, fresh: s.fresh, error: s.error, detail: s.detail,
     everyHours: RISK_JOB.everyMs / HOUR, rhythm: RHYTHM, sources: s.sources, editions: { wgi: ed(e.wgi), vdem: ed(e.vdem) },
   };
 }
 
 // ───────────────────────── Routes ─────────────────────────
-/** GET /api/risk (every country) and GET /api/risk/country/:iso3 (one). Starts the job unless `start`
- *  is false (checks). */
+/** GET /api/risk (every country) and GET /api/risk/country/:iso3 (one), each with when the job last
+ *  checked and checks next. Registers the job unless `start` is false (checks). */
 export function registerRiskRoutes(api: express.Router, opts: { start?: boolean } = {}) {
   api.get('/risk', async (_req, res) => {
     try { res.json(await riskWorld()); } catch (e) { res.status(502).json({ error: plain('Risk inputs', e), refresh: refreshView() }); }
@@ -827,8 +824,4 @@ export function registerRiskRoutes(api: express.Router, opts: { start?: boolean 
   if (opts.start !== false) startRisk();
 }
 
-export const _test = {
-  reset: () => { memo = null; late.clear(); }, current, refreshView,
-  /** Stop the job's timer (the checks start it to see it run by itself). */
-  stop: () => { started = false; if (timer) clearTimeout(timer); timer = undefined; },
-};
+export const _test = { reset: () => { memo = null; late.clear(); }, current, refreshView };

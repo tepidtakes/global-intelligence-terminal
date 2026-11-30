@@ -222,8 +222,9 @@ export const WAIT_DAYS = 3;
 export const waitingOn = (edition: string, now: number) => now - Date.parse(`${edition}T00:00:00Z`) < WAIT_DAYS * 86400_000;
 /** A change found late (the terminal was not running, or could not read its sources, when the edition
  *  appeared): the detail says since when, and it matters one point less. The rule of lateChange in
- *  server/changes.ts when the platform package lands; the importance the detail states is restated
- *  here too, so the text never names another importance than the change has. */
+ *  server/changes.ts, worded for a source that may have been unreadable rather than the terminal off;
+ *  the importance the detail states is restated here too, so the text never names another importance
+ *  than the change has. */
 export function lateChange<T extends { detail?: string; importance: number }>(c: T, since: string | number, what: string): T {
   const day = dateWords(new Date(typeof since === 'number' ? since : Date.parse(since)).toISOString().slice(0, 10));
   const importance = Math.max(1, c.importance - 1);
@@ -237,15 +238,6 @@ export const isLate = (edition: string, lastSuccessAt: number | undefined, now: 
   const at = Date.parse(`${edition}T00:00:00Z`);
   return lastSuccessAt != null && lastSuccessAt < at && now - at > LATE_AFTER_MS;
 };
-/** The wait before the next round: the regular interval after a fresh round (or `askedMs`, when
- *  sooner, at least a minute); after `failures` failed or stale rounds in a row, 5, 15 and 45
- *  minutes, then a quarter of the interval (at most 6 hours), never longer than the interval. The
- *  scheduler's ladder, which replaces this when server/schedule.ts lands. */
-export function nextRoundMs(fresh: boolean, failures: number, everyMs: number, askedMs?: number) {
-  if (fresh) return Math.max(60_000, Math.min(everyMs, askedMs ?? everyMs));
-  const ladder = [5, 15, 45].map((m) => m * 60_000);
-  return Math.min(everyMs, ladder[Math.max(0, failures - 1)] ?? Math.min(everyMs / 4, 6 * 3600_000));
-}
 
 /** The kind of change a new edition is recorded as (registered in server/risk.ts). */
 export const EDITION_KIND = 'governance';

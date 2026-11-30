@@ -10,7 +10,9 @@
 // a run with no page request reads a new edition and records it once, nothing is recorded again on
 // a reload or a restart, after weeks off the first run catches up once and marks it late, a failing,
 // empty or short answer keeps the last good copy labelled stale and is tried again within 5 minutes,
-// the rows follow the other modules' state at once, and the real timer runs the job by itself.
+// the rows follow the other modules' state at once, and the scheduler runs the job by itself (tried
+// again on its ladder after a failed round, caught up once after sleep, flagged as frozen when no
+// edition comes).
 // Run: npm run check:risk
 //
 // Fixtures in scripts/fixtures/risk/, trimmed from real answers retrieved on 29 November 2026:
@@ -432,7 +434,7 @@ ok(venE?.id === 'country:VEN' && p.fn?.code === 'RISK' && p.head === 'VEN' && wi
 ok(/does not apply/.test(F.commandUrl(fn, [{ id: 'company:apple', type: 'company', name: 'Apple Inc.' }]).error || ''), 'RISK on a company says it works on countries');
 
 // ───────────────────────── Keeping itself current, with nobody looking ─────────────────────────
-// The job's own round (riskRefresh, then the real timer), never a page request: the clock is moved on
+// The job's own round (riskRefresh, then the scheduler), never a page request: the clock is moved on
 // by hand, the World Bank and Our World in Data answer from the stubs, and the cache and the kv table
 // carry over from round to round as they would in a running terminal.
 console.log('Keeping itself current: the job, with no page request (pinned, movable clock; stubbed answers)');
@@ -559,7 +561,6 @@ ok(R.riskStatus().failures === 1 && R.riskStatus().lastSuccessAt.startsWith('202
 R._test.reset();
 const w12 = await R.riskWorld(); const st12 = w12.inputs['wgi:PV']; const ner12 = w12.rows.find((r: any) => r.iso3 === 'NER');
 ok(ner12.wgi.PV?.y === '2026' && st12.ok && st12.stale === true && st12.fetchedAt.startsWith('2028-09-23') && /could not reach the World Bank to confirm/.test(st12.note) && st12.checkedAt?.startsWith('2028-09-23') && st12.unconfirmed === true, 'the last good copy stays in use, labelled: its retrieval date, when it was last confirmed, and why it is not confirmed now', st12);
-ok([1, 2, 3, 4, 9].map((f) => P.nextRoundMs(false, f, R.RISK_JOB.everyMs) / 60_000).join() === '5,15,45,90,90' && P.nextRoundMs(true, 0, R.RISK_JOB.everyMs) === HOURS6 && P.nextRoundMs(true, 0, R.RISK_JOB.everyMs, 3600_000) === 3600_000, 'tried again after 5, 15 and 45 minutes, then every 90 minutes (a quarter of the interval) until a round is fresh; 6 hours after a fresh one');
 
 // 8. Empty or short answers are failures: nothing is recorded from them, the copy held stays.
 setNow('2028-10-02T12:10:00Z'); // the next round: each source's record is asked again
@@ -610,20 +611,49 @@ Live.publish('sanctions'); Live.flush();
 const m2 = (await R.riskCountry('MLI')).row.sanctions;
 ok(m1.n === 2 && m2.n === 3 && m2.by.EU?.join() === 'TEST-EU-PROGRAMME', 'a sanctions list that changes reaches the rows at once (read from the sanctions module, never copied)', [m1, m2]);
 
-// 11. The real timer runs the job by itself, and comes back within 5 minutes after a failed round.
-const waitRun = async (before?: string) => { const t = RealDate.now(); while (R.riskStatus().lastRunAt === before && RealDate.now() - t < 20_000) await new Promise((r) => setTimeout(r, 50)); return R.riskStatus(); };
-R.RISK_JOB.firstDelayMs = 20;
+// 11. On the scheduler (server/schedule.ts, on a pinned clock moved with this file's): the round runs
+// by itself when due, is tried again on the scheduler's ladder after a round that could not read
+// everything, catches up once after sleep, and is flagged as frozen when no new edition comes.
+console.log('The job runs by itself, on the scheduler');
+const srcRisk = fs.readFileSync('server/risk.ts', 'utf8');
+ok(!/\bset(Interval|Timeout)\s*\(/.test(srcRisk) && /registerJob\(\{\s*\.\.\.RISK_JOB,/.test(srcRisk) && /raceTimeout\(p\.then/.test(srcRisk), 'no timer of its own: the job is registered with the scheduler, and the page’s wait for slow inputs is the scheduler’s raceTimeout');
+ok(/^registerOnView\(RISK_ON_VIEW\);/m.test(fs.readFileSync('server/index.ts', 'utf8')), 'the server declares the IMF figures as read when a page shows them, so the Data page lists them with the reason');
+const SC = await imp('server/schedule.ts');
+SC._test.reset();
 setNow(new Date(t9 += HOURS6).toISOString());
-let before11 = R.riskStatus().lastRunAt; R.startRisk();
-const s11 = await waitRun(before11);
-ok(s11.lastRunAt !== before11 && s11.fresh === true && Math.abs(Date.parse(s11.nextAt) - Date.parse(s11.lastRunAt) - HOURS6) < 5000 && R._test.refreshView().nextAt === s11.nextAt, 'started, the job runs by itself a moment later, with no page open, and sets its next round 6 hours on', s11);
-R._test.stop();
-serveSource3('', CHALLENGE); setNow(new Date(t9 += HOURS6).toISOString());
-before11 = R.riskStatus().lastRunAt; R.startRisk();
-const s12 = await waitRun(before11);
-ok(s12.fresh === false && Math.abs(Date.parse(s12.nextAt) - Date.parse(s12.lastRunAt) - 5 * 60_000) < 5000, 'after a round that could not read everything, the timer tries again 5 minutes later', s12);
-R._test.stop();
-ok(R._test.refreshView().nextAt === undefined, 'stopped, it names no next round');
+const ran11 = R.riskStatus().lastRunAt; const n11 = feed().length;
+const tStart = Date.now(); SC._test.pin(tStart); // the scheduler's clock, moved with this file's clock below
+R.startRisk(); SC._test.only(['risk']); SC.startScheduler();
+// Move both clocks and tick; a round with every answer at hand can end before the tick returns, so
+// what ran is read from the job's count of runs.
+const step = async (ms: number, monoMs?: number) => { setNow(new Date(Date.now() + ms).toISOString()); await SC._test.tick(Date.now(), monoMs === undefined ? undefined : SC._test.mono() + monoMs); await SC._test.idle(); return SC.jobStatus('risk'); };
+const untilDue = (s: any) => Date.parse(s.nextAt) - Date.now();
+const s0 = SC.jobStatus('risk');
+ok(s0 && s0.label === R.RISK_JOB.label && s0.group === 'world' && s0.everyMs === HOURS6 && s0.priority === 3 && s0.sourceIds.join() === 'world-bank-wgi,vdem-owid' && s0.expectNewestDays === 400 && s0.rhythm === R.RISK_JOB.rhythm, 'started, it is a job of the scheduler: every 6 hours, its two sources and their rhythm, the newest edition expected within 400 days', s0);
+ok(s0?.nextAt === new Date(tStart + 60_000).toISOString() && s0.nextKind === 'start' && R._test.refreshView().nextAt === s0.nextAt, 'its first round is planned a minute on, and the page’s next check is the scheduler’s', [s0?.nextAt, R._test.refreshView().nextAt]);
+ok((await step(30_000)).runs === 0 && R.riskStatus().lastRunAt === ran11, 'nothing runs before it is due');
+const sa = await step(30_000);
+ok(sa.runs === 1 && sa.lastReason === 'start' && sa.lastOutcome === 'fresh' && sa.state === 'ok' && R.riskStatus().lastRunAt !== ran11 && Math.abs(Date.parse(R.riskStatus().lastRunAt) - Date.parse(sa.lastRunAt)) < 5000, 'with nobody calling anything, the scheduler runs the round when it is due, and it reads everything', [sa.runs, sa.lastReason, sa.lastOutcome]);
+ok(sa.newest === '2028-05-02' && !!sa.fetchedAt && !sa.notRefreshed && /checked every 6 hours/.test(sa.detail || '') && sa.nextKind === 'regular' && Date.parse(sa.nextAt) - Date.parse(sa.lastRunAt) === HOURS6 && R._test.refreshView().nextAt === sa.nextAt, 'the Data page gets the older edition’s date as newest, the oldest copy relied on and what the round found; the next round is 6 hours on, and the page says when', [sa.newest, sa.fetchedAt, sa.nextAt]);
+// The World Bank answers a challenge page from now on: the scheduler books the retries.
+serveSource3('', CHALLENGE);
+let sb = await step(untilDue(sa));
+ok(sb.runs === 2 && sb.lastReason === 'regular' && sb.lastOutcome === 'stale' && sb.state === 'stale copy' && (sb.detail || '').startsWith('Not current: ') && /edition check: not read afresh/.test(sb.detail || '') && R.riskStatus().fresh === false && feed().length === n11, 'a round that could not ask the World Bank is not fresh and records nothing: the Data page shows why, first', [sb.lastOutcome, sb.state, (sb.detail || '').slice(0, 160)]);
+const ladder: number[] = [];
+for (let i = 0; i < 5; i++) { ladder.push((Date.parse(sb.nextAt) - Date.parse(sb.lastRunAt)) / 60_000); if (i < 4) sb = await step(untilDue(sb)); }
+ok(ladder.join() === '5,15,45,90,90' && sb.runs === 6 && sb.lastReason === 'retry' && sb.nextKind === 'retry' && R._test.refreshView().nextAt === sb.nextAt, 'while it keeps failing, the scheduler tries it again after 5, 15 and 45 minutes, then every 90 minutes (a quarter of the interval), and the page says when', { ladder, runs: sb.runs });
+serveSource3('2028-09-23');
+const sc = await step(untilDue(sb));
+ok(sc.runs === 7 && sc.lastReason === 'retry' && sc.lastOutcome === 'fresh' && sc.lastFreshAt === sc.lastRunAt && R.riskStatus().fresh === true && R.riskStatus().failures === 0 && sc.nextKind === 'regular' && Date.parse(sc.nextAt) - Date.parse(sc.lastRunAt) === HOURS6, 'once the World Bank answers, the round is fresh, on the Data page and on the page, and the next one is 6 hours on', [sc.runs, sc.lastOutcome, sc.nextKind]);
+// The computer sleeps for 30 hours: the round that fell due meanwhile runs once on waking, as a catch-up.
+const sd = await step(30 * 3600_000, 60_000); const g11 = SC.gaps()[0];
+ok(sd.runs === 8 && sd.lastReason === 'catch-up' && sd.lastOutcome === 'fresh' && g11?.kind === 'asleep' && g11.due.join() === 'risk' && !!g11.caughtUpAt, 'after 30 hours asleep the scheduler records the gap and runs the round that fell due, as a catch-up', [sd.runs, sd.lastReason, g11]);
+ok((await step(60_000)).runs === 8 && feed().length === n11, 'once; and none of these rounds recorded anything (no source published)', feed().length - n11);
+// Eight months on, both sources still answer with the editions held: OWID's of 2 May 2028 is now
+// more than 400 days old, and it had announced its next update for 19 March 2029.
+const se = await step(240 * 86400_000, 60_000);
+ok(se.runs === 9 && se.lastOutcome === 'fresh' && se.state === 'frozen' && se.frozenSince === se.lastRunAt && se.newest === '2028-05-02' && /expected its next update of V-Dem’s index on 19 March 2029; there is none yet/.test(se.detail || '') && feed().length === n11, 'a source that answers but has published nothing for over 400 days: the Data page flags the job as frozen, and the detail names the update that is overdue', [se.state, se.newest, se.frozenSince, (se.detail || '').slice(0, 240)]);
+SC._test.reset();
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll risk-input checks passed');
 process.exit(failures ? 1 : 0);
