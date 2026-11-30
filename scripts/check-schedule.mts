@@ -347,6 +347,14 @@ const rowsRead = await CA.cached('tst:rows', 86400, async () => CA.requireRows([
 ok(rowsRead.stale && rowsRead.fetchedAt === goodAt && rowsRead.data.length === 2, 'requireRows([]) fails: the last good copy is served, marked stale with its date', rowsRead);
 let thrown = ''; try { CA.requireRows({ a: 1 }, 5, 'Check map'); } catch (e: any) { thrown = e.message; }
 ok(/Check map: only 1 row, fewer than the 5 expected/.test(thrown) && CA.requireRows([1, 2], 2, 'x').length === 2, 'requireRows counts rows (or keys) and says what it expected', thrown);
+// The hourly upkeep removes cache files neither written nor read for 90 days; a copy still read stays.
+const longAgo = new Date(Date.now() - 200 * D).toISOString(), written = new Date(Date.now() - 120 * D);
+seed('tst:kept-read', { v: 1 }, longAgo); seed('tst:never-read', { v: 1 }, longAgo);
+for (const k of ['tst:kept-read', 'tst:never-read']) fs.utimesSync(cacheFile(k), written, written);
+const keptRead = await CA.cached('tst:kept-read', 10 * 365 * 86400, async () => { throw new Error('should not be fetched'); });
+await new Promise((r) => realSetTimeout(r, 100)); // the read mark is written in the background
+const upkeep = await CA.cacheUpkeep();
+ok(keptRead.data.v === 1 && fs.existsSync(cacheFile('tst:kept-read')) && !fs.existsSync(cacheFile('tst:never-read')) && upkeep.counts.removed === 1, 'cache upkeep: a file written 120 days ago but still read stays; one neither written nor read for 90 days goes', { removed: upkeep.counts.removed, kept: fs.existsSync(cacheFile('tst:kept-read')) });
 ok(CA.providerHealth().some((h: any) => h.provider === 'tst'), 'provider health counts these reads');
 CA.saveHealth();
 ok((CH.kvGet('cache:health', []) as any[]).some((h) => h.provider === 'tst'), 'provider health is kept in the key-value store (it survives a restart)');

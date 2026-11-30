@@ -114,6 +114,7 @@ export async function cached<T>(key: string, ttlSec: number, fetcher: (v?: Condi
   const age = entry ? Date.now() - Date.parse(entry.fetchedAt) : Infinity;
   const limitMs = Math.min(ttlSec, opts.maxAgeSec ?? Infinity) * 1000;
   const superseded = !!entry && beforeEpoch(key, entry.fetchedAt);
+  if (entry) markRead(key);
   if (entry && age < limitMs && !superseded) return { data: entry.payload, fetchedAt: entry.fetchedAt, stale: false };
 
   const start = () => {
@@ -195,8 +196,20 @@ export function retryFailedNow(prefix = '') { for (const k of [...failed.keys()]
 
 // ───────────────────────── Upkeep (hourly job) ─────────────────────────
 const FILE_DAYS = 90;
+// A copy still read is kept however long ago it was written (a block of past alerts kept for years, or
+// the last good copy of a source that has been failing): a read marks its file's access time, once a
+// day per key, and the upkeep removes only files neither written nor read for 90 days.
+const readDay = new Map<string, number>();
+function markRead(key: string) {
+  const day = Math.floor(Date.now() / 86400_000);
+  if (readDay.get(key) === day) return;
+  if (readDay.size > 50_000) readDay.clear();
+  readDay.set(key, day);
+  const f = file(key);
+  void fs.promises.stat(f).then((st) => fs.promises.utimes(f, new Date(), st.mtime)).catch(() => { /* no disk copy */ });
+}
 /** Keep the in-memory cache bounded (entries not needed for 2 days go; disk copies remain), remove
- *  cache files not written for 90 days, and save provider health. */
+ *  cache files neither written nor read for 90 days, and save provider health. */
 export async function cacheUpkeep() {
   const cutoff = Date.now() - 2 * 86400_000; let dropped = 0;
   for (const [k, e] of mem) if (Date.parse(e.fetchedAt) < cutoff) { mem.delete(k); dropped++; }
@@ -204,10 +217,10 @@ export async function cacheUpkeep() {
   for (const name of await fs.promises.readdir(dir).catch(() => [] as string[])) {
     if (!name.endsWith('.json')) continue;
     files++;
-    try { const s = await fs.promises.stat(path.join(dir, name)); if (s.mtimeMs < old) { await fs.promises.unlink(path.join(dir, name)); removed++; } } catch { /* gone meanwhile */ }
+    try { const s = await fs.promises.stat(path.join(dir, name)); if (Math.max(s.mtimeMs, s.atimeMs) < old) { await fs.promises.unlink(path.join(dir, name)); removed++; } } catch { /* gone meanwhile */ }
   }
   healthDirty = true; saveHealth();
-  return { detail: `${mem.size.toLocaleString('en-US')} copies in memory (${dropped} older than 2 days dropped); ${files.toLocaleString('en-US')} cache files, ${removed} not written for ${FILE_DAYS} days removed`, counts: { memory: mem.size, files, removed } };
+  return { detail: `${mem.size.toLocaleString('en-US')} copies in memory (${dropped} older than 2 days dropped); ${files.toLocaleString('en-US')} cache files, ${removed} neither written nor read for ${FILE_DAYS} days removed`, counts: { memory: mem.size, files, removed } };
 }
 registerJob({ id: 'cache-maintenance', label: 'Cache upkeep', group: 'maintenance', everyMs: 3600_000, firstDelayMs: 60_000, light: true, sourceIds: [], rhythm: 'local housekeeping', run: cacheUpkeep });
 
