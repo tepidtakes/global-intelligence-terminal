@@ -501,6 +501,76 @@ ok(EC.listWarnings().some((w: any) => /US real earnings: no release date found i
 def.re = re;
 ok(EC.calendarSourceIds().every((id: string) => G.sources.has(id)), 'every source the calendar cites is in the source list', EC.calendarSourceIds().filter((id: string) => !G.sources.has(id)));
 
+console.log('\nResults: central-bank decisions from the bank’s own series, days before the BIS');
+// The Bank of England raised Bank Rate to 4% at 12:00 on Thursday 5 November 2026. Its own series
+// (IUDBEDR, scripts/fixtures/markets, saved on 1 December) has the new rate from that day; the BIS
+// published it about two weeks later. The 'policy-rates' job (server/marketWatch.ts) reads the bank's
+// series every hour; the calendar takes the job's copy and never reads a bank's series itself.
+const MONTHS: Record<string, string> = { Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06', Jul: '07', Aug: '08', Sep: '09', Oct: '10', Nov: '11', Dec: '12' };
+const boeDay = (dmy: string) => { const [d, m, y] = dmy.trim().split(' '); return `${y}-${MONTHS[m]}-${d.padStart(2, '0')}`; };
+const boeRows = fs.readFileSync('scripts/fixtures/markets/boe-iudbedr.csv', 'utf8').trim().split('\n');
+const boeTo = (day: string) => [boeRows[0], ...boeRows.slice(1).filter((r) => boeDay(r.split(',')[0]) <= day)].join('\n') + '\n';
+const bisTo = (day: string, edit = (r: string) => r) => { const [h, ...rows] = bisCsv.trim().split('\n'); return [h, ...rows.filter((r: string) => r.split(',')[2] <= day).map(edit)].join('\n') + '\n'; };
+const BIS_URL = 'https://stats.bis.org/api/v1/data/WS_CBPOL/D./all', BOE_DB = 'https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp', VALET = 'https://www.bankofcanada.ca/valet/observations/V39079';
+const bankAsked = () => requests.filter((r) => r.includes(BOE_DB) || r.includes(VALET)).length;
+const jobReads = (area: string) => MK.officialRates(area, { maxAgeSec: 3240, grace: 0 }); // what the policy-rates job does each hour
+const decision = (id: string, title: string, place: string, start: string, importance: number, sourceId: string) => ({ id, kind: 'central-bank', title, placeIds: [place], start, allDay: false, basis: 'official-live', sourceId, importance, importanceWhy: ['x'], status: 'scheduled', resultFrom: 'bis-policy' } as any);
+setClock('2026-11-05T11:30:00Z'); CACHE.retryFailedNow(); NET.resetHosts();
+dbRun("DELETE FROM kv WHERE k IN ('econ:results-missed', 'econ:results-upgraded-at', 'rates:official:GB', 'rates:official:CA')");
+const keptCb = CH.kvGet('econ:results', {}); delete keptCb['cb:GBR:2026-11-05']; CH.kvSet('econ:results', keptCb);
+dbRun("DELETE FROM change_feed WHERE key LIKE 'econ:cb:GBR:2026-11-%' OR key LIKE 'econ:cb:CAN:2026-10-%'");
+CH.kvSet('econ:results-seeded', ['fred', 'eurostat', 'bis-policy', 'ons-cpi', 'statcan-cpi']); // a running install: results are news
+serve(BIS_URL, { body: bisTo('2026-10-30'), type: 'text/csv' }); dropDisk('bis:policy:daily');
+serve(BOE_DB, { body: boeTo('2026-11-04'), type: 'text/csv' });
+await jobReads('GB'); // the job's 11:30 reading: Bank Rate 3.75% to 4 November
+const boeDec = decision('cb:GBR:2026-11-05', 'Bank of England (MPC) rate decision', 'country:GBR', '2026-11-05T12:00:00.000Z', 8, 'boe-mpc');
+const bocDec = decision('cb:CAN:2026-10-28', 'Bank of Canada rate decision', 'country:CAN', '2026-10-28T13:45:00.000Z', 7, 'boc-schedule');
+EC._test.setCalendar([boeDec, bocDec]);
+setClock('2026-11-05T12:05:00Z');
+const asked0 = bankAsked();
+await EC.updateResults(ctxAt({ maxAgeSec: 800 }));
+ok(!boeDec.result && /waiting for the Bank of England’s own series, which gives a new rate within a business day, or the BIS daily policy rates/.test(boeDec.note || '') && /own series reaches 2026-11-04, as read before the decision; the BIS daily data reach 2026-10-30/.test(boeDec.note || ''),
+  'five minutes after the decision the job’s copy is from 11:30: it says nothing about the decision, and the calendar says it waits for the bank’s series or the BIS', boeDec.note);
+ok(bocDec.result?.sourceId === 'bis-policy' && bocDec.result.headline === 'Raised 25 bp to 2.50%' && bankAsked() === asked0 && changesOf("key = 'econ:cb:CAN:2026-10-28'")[0]?.source_id === 'bis-policy',
+  'the job has not read the Bank of Canada’s series: its decision of 28 October comes from the BIS, and the calendar reads no bank’s series itself', [bocDec.result, bankAsked() - asked0]);
+// The job's next hourly reading (12:30) has 4% from 5 November.
+serve(BOE_DB, { body: boeTo('2026-11-05'), type: 'text/csv' });
+setClock('2026-11-05T12:30:00Z'); await jobReads('GB');
+setClock('2026-11-05T12:45:00Z');
+const asked1 = bankAsked();
+const onDay = await EC.updateResults(ctxAt({ maxAgeSec: 800 }));
+const boeOwn = changesOf("key = 'econ:cb:GBR:2026-11-05'");
+ok(boeDec.result?.headline === 'Raised 25 bp to 4.00%' && boeDec.result.sourceId === 'boe-bank-rate' && boeDec.result.effective === '2026-11-05' && boeDec.result.retrievedAt?.startsWith('2026-11-05T12:30')
+  && /^Read from the Bank of England’s own series \(Bank Rate\), 30 minutes after the decision/.test(boeDec.result.readNote || ''),
+  'at 12:45 the result is posted from the job’s 12:30 copy of the bank’s series, with its retrieval time and how soon after the decision it was read', boeDec.result);
+ok(onDay.recorded === 1 && boeOwn.length === 1 && boeOwn[0].source_id === 'boe-bank-rate' && boeOwn[0].grp === 'rate:GBR:2026-11-05' && /In effect from 5 November 2026, as the bank’s own series dates it/.test(boeOwn[0].detail) && bankAsked() === asked1,
+  'one change on the decision day, from the bank’s series, grouped with the move the policy-rates job records (rate:GBR:2026-11-05); the calendar asked the bank nothing', boeOwn[0]);
+// Weeks later the bank's series cannot be read and a BIS copy disagrees (still 3.75% here): the bank's word stands.
+setClock('2026-11-24T08:00:00Z'); serve(BOE_DB, { body: boeTo('2026-11-23'), type: 'text/csv' }); await jobReads('GB');
+serve(BOE_DB, { status: 404, body: 'gone' });
+serve(BIS_URL, { body: bisTo('2026-11-23', (r) => (r.startsWith('D,GB,2026-11') ? r.replace(/,4$/, ',3.75') : r)), type: 'text/csv' }); dropDisk('bis:policy:daily');
+EC._test.setCalendar([boeDec]);
+setClock('2026-11-24T10:00:00Z');
+const disagree = await EC.updateResults(ctxAt({ maxAgeSec: 800 }));
+ok(disagree.corrected === 0 && disagree.recorded === 0 && CH.kvGet('econ:results', {})['cb:GBR:2026-11-05']?.headline === 'Raised 25 bp to 4.00%' && changesOf("key LIKE 'econ:cb:GBR:2026-11-05%'").length === 1,
+  'a BIS copy that disagrees with the bank’s own series does not replace its figure, and records no correction', [disagree, CH.kvGet('econ:results', {})['cb:GBR:2026-11-05']?.headline]);
+// A decision to hold (a meeting made up for this check, Thursday 26 November): not read from the row of
+// the day it would take effect, which a bank may write before it decides; read once the series goes past it.
+serve(BIS_URL, { body: bisCsv, type: 'text/csv' }); dropDisk('bis:policy:daily');
+serve(BOE_DB, { body: boeTo('2026-11-26'), type: 'text/csv' });
+const holdDec = decision('cb:GBR:2026-11-26', 'Bank of England (MPC) rate decision', 'country:GBR', '2026-11-26T12:00:00.000Z', 8, 'boe-mpc');
+EC._test.setCalendar([holdDec]);
+setClock('2026-11-26T12:30:00Z'); await jobReads('GB');
+setClock('2026-11-26T12:45:00Z');
+await EC.updateResults(ctxAt({ maxAgeSec: 800 }));
+ok(!holdDec.result && /a decision to hold is read once it goes past 2026-11-26, the day it takes effect/.test(holdDec.note || ''), 'on the day, a series that ends on the day of effect gives no “Held” yet', holdDec.note);
+serve(BOE_DB, { body: boeTo('2026-11-27'), type: 'text/csv' });
+setClock('2026-11-27T10:00:00Z'); await jobReads('GB');
+setClock('2026-11-27T10:15:00Z');
+await EC.updateResults(ctxAt({ maxAgeSec: 800 }));
+ok(holdDec.result?.headline === 'Held at 4.00%' && holdDec.result.sourceId === 'boe-bank-rate' && changesOf("key = 'econ:cb:GBR:2026-11-26'").length === 1, 'the next day the series goes past it: “Held at 4.00%”, from the bank’s series, once', holdDec.result);
+ok(['ecb-key-rates', 'boe-bank-rate', 'boc-policy-rate', 'fred'].every((id) => G.sources.has(id)) && ['ecb-key-rates', 'boe-bank-rate', 'boc-policy-rate'].every((id) => EC.calendarSourceIds().includes(id)), 'the banks’ own series the results read are in the source list, and among the sources the calendar cites', EC.calendarSourceIds());
+
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll econ checks passed');
 process.exit(failures ? 1 : 0);

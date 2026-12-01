@@ -31,7 +31,7 @@ import { cached, fetchJson, fetchConditional, NOT_MODIFIED, requireRows, namePro
 import { economyWeight } from './web/weights.js';
 import { onConnectorRun } from './web/connectors.js';
 import { getEntity, listByType, relsOfType, stub } from './graph.js';
-import { policyRateDaily, parseCsv, EURO_AREA, type DailyRates } from './markets.js';
+import { policyRateDaily, parseCsv, EURO_AREA, OFFICIAL_RATES, officialRates, sameDayPolicyRate, type DailyRates } from './markets.js';
 import { netFetch } from './net.js';
 import { USER_AGENT } from './config.js';
 import { recordChange, emitNew, kvGet, kvSet, lateChange, type Change } from './changes.js';
@@ -48,7 +48,7 @@ export type DateBasis = 'official-live' | 'official-curated' | 'official-page' |
 export interface CalResult {
   headline: string; actual?: number; previous?: number; unit?: string; period?: string; sourceId: string; retrievedAt: string; url?: string;
   /** How the terminal computed the figure from the source's own numbers, when it did (labelled as its own calculation). */ computed?: string;
-  /** Central banks: the day the decision took effect, as the BIS dates it. */ effective?: string;
+  /** Central banks: the day the decision took effect, as the bank's own series or the BIS dates it. */ effective?: string;
   /** Where and how soon after the release the figure was read. */ readNote?: string;
 }
 export interface CalEvent {
@@ -792,27 +792,59 @@ export function effectiveDay(area: string, decision: string) {
 }
 const MOVE_WINDOW_DAYS = 10;
 const rateOn = (s: DailyRates, day: string) => { if (day < s.first.t) return undefined; let v = s.first.v; for (const st of s.steps) { if (st.t > day) break; v = st.v; } return v; };
-export function bankDecision(series: DailyRates | undefined, area: string, decision: string) {
+export function bankDecision(series: DailyRates | undefined, area: string, decision: string, reach = 'the BIS daily data reach') {
   if (!series) return { waiting: 'no BIS daily series for this bank' };
   const eff = effectiveDay(area, decision);
   const move = series.steps.find((st) => st.t >= decision && st.t <= addDays(decision, MOVE_WINDOW_DAYS));
-  if (!move && series.last.t < eff) return { waiting: `the BIS daily data reach ${series.last.t}; the decision takes effect on ${eff}` };
+  if (!move && series.last.t < eff) return { waiting: `${reach} ${series.last.t}; the decision takes effect on ${eff}` };
   const before = rateOn(series, addDays(decision, -1)), after = move ? move.v : rateOn(series, eff);
   if (after == null) return { waiting: 'the BIS daily series starts after this decision' };
   const bp = before == null ? undefined : Math.round((after - before) * 100);
   return { result: { before, after, bp, effective: move?.t || eff, moved: !!move } };
 }
-/** Decision from the BIS daily policy rates: the rate in force on the day the decision took effect vs the day before the decision. */
-async function bankResult(area: string, decision: string, reads: Map<ResultSource, RunRead>, maxAgeSec: number): Promise<CalResult | { waiting: string } | undefined> {
+type Decision = NonNullable<ReturnType<typeof bankDecision>['result']>;
+const decisionHeadline = ({ after, bp }: Decision) => (bp == null ? `Policy rate ${after.toFixed(2)}% after the meeting` : bp === 0 ? `Held at ${after.toFixed(2)}%` : `${bp > 0 ? 'Raised' : 'Cut'} ${Math.abs(bp)} bp to ${after.toFixed(2)}%`);
+/** The banks whose own daily series the 'policy-rates' job (server/marketWatch.ts) reads every hour: the
+ *  Fed (FRED, the mid-point of the target range), the ECB (deposit facility rate), the Bank of England
+ *  (Bank Rate) and the Bank of Canada (target for the overnight rate). Each dates a change as the BIS
+ *  does and holds the BIS's value, within a day or two of the decision instead of days to weeks. */
+const ownSeriesOf = (area: string) => OFFICIAL_RATES.find((o) => o.area === bisArea(area));
+/** The job's copy is used (kept an hour); the calendar never reads a bank's series before the job has. */
+const OWN_SERIES_MAX_AGE_SEC = 3600;
+type BankWait = { waiting: string; waitingFor: string };
+/** A decision from the bank's own series, as the policy-rates job last read it: only from a copy read
+ *  after the decision; a decision to hold only once the series goes past the day it would take effect
+ *  (a row for that day may be written before the decision is). Undefined when the job has not read the
+ *  series, or the copy in hand is an older one: the BIS is then the only source. */
+async function ownSeriesDecision(area: string, decision: string, decidedAt: string): Promise<CalResult | { waiting: string } | undefined> {
+  const own = ownSeriesOf(area);
+  if (!own || !sameDayPolicyRate(own.area)) return undefined;
+  const r = await officialRates(own.area, { maxAgeSec: OWN_SERIES_MAX_AGE_SEC, grace: 0 }).catch(() => undefined);
+  if (!r || r.stale) return undefined;
+  const reach = `the ${own.bank}’s own series reaches`;
+  if (Date.parse(r.fetchedAt) <= Date.parse(decidedAt)) return { waiting: `${reach} ${r.data.series.last.t}, as read before the decision` };
+  const d = bankDecision(r.data.series, area, decision, reach);
+  if (!d.result) return { waiting: d.waiting! };
+  if (!d.result.moved && r.data.series.last.t <= d.result.effective) return { waiting: `${reach} ${r.data.series.last.t}; a decision to hold is read once it goes past ${d.result.effective}, the day it takes effect` };
+  const { before, after: rate, effective } = d.result;
+  return { headline: decisionHeadline(d.result), actual: rate, previous: before, unit: '%', period: effective, effective, sourceId: own.sourceId, retrievedAt: r.fetchedAt, url: own.url,
+    readNote: `Read from the ${own.bank}’s own series (${own.basis}), ${after(decidedAt, r.fetchedAt)} after the decision; the BIS gives the same figure days to weeks later` };
+}
+/** Decision from the bank's own series where the terminal reads one, else from the BIS daily policy
+ *  rates: the rate in force on the day the decision took effect vs the day before the decision. */
+async function bankResult(area: string, decision: string, decidedAt: string, reads: Map<ResultSource, RunRead>, maxAgeSec: number): Promise<CalResult | BankWait | undefined> {
+  const own = ownSeriesOf(area);
+  const fromOwn = await ownSeriesDecision(area, decision, decidedAt);
+  if (fromOwn && !('waiting' in fromOwn)) return fromOwn;
   const daily = await policyRateDaily({ maxAgeSec, grace: 0 });
   const s = daily.data.series[bisArea(area)];
   const newest = Object.entries(daily.data.series).filter(([a]) => Object.values(BIS_AREA).includes(a)).map(([, x]) => x.last.t).sort().at(-1);
   noteRead(reads, 'bis-policy', { ok: !daily.stale, newest, fetchedAt: daily.fetchedAt, error: daily.stale ? 'older copy' : undefined });
   const d = bankDecision(s, area, decision);
-  if (!d.result) return { waiting: d.waiting! };
-  const { before, after, bp, effective } = d.result;
-  const headline = bp == null ? `Policy rate ${after.toFixed(2)}% after the meeting` : bp === 0 ? `Held at ${after.toFixed(2)}%` : `${bp > 0 ? 'Raised' : 'Cut'} ${Math.abs(bp)} bp to ${after.toFixed(2)}%`;
-  return { headline, actual: after, previous: before, unit: '%', period: effective, effective, sourceId: 'bis-policy', retrievedAt: daily.fetchedAt, url: `https://data.bis.org/topics/CBPOL/BIS%2CWS_CBPOL%2C1.0/D.${encodeURIComponent(bisArea(area))}` };
+  const bisFor = `the BIS daily policy rates, which publish ${RESULT_SOURCES['bis-policy'].lag}`;
+  if (!d.result) return fromOwn ? { waiting: `${fromOwn.waiting}; ${d.waiting}`, waitingFor: `the ${own!.bank}’s own series, which gives a new rate ${own!.lag}, or ${bisFor}` } : { waiting: d.waiting!, waitingFor: bisFor };
+  const { before, after, effective } = d.result;
+  return { headline: decisionHeadline(d.result), actual: after, previous: before, unit: '%', period: effective, effective, sourceId: 'bis-policy', retrievedAt: daily.fetchedAt, url: `https://data.bis.org/topics/CBPOL/BIS%2CWS_CBPOL%2C1.0/D.${encodeURIComponent(bisArea(area))}` };
 }
 
 // ───────────────────────── Build & refresh ─────────────────────────
@@ -974,8 +1006,8 @@ export async function updateResults(ctx: Partial<JobContext> = {}): Promise<Resu
     run.attempted.push(e.id);
     try {
       if (isCb) {
-        const r = await bankResult(bankArea(e), e.start.slice(0, 10), reads, src === 'bis-policy' ? 3 * 3600 : maxAgeSec);
-        if (r && 'waiting' in r) { waitingNote.set(e.id, `Result: waiting for the BIS daily policy rates, which publish ${RESULT_SOURCES['bis-policy'].lag} (${r.waiting}).`); composeNote(e); res = undefined; }
+        const r = await bankResult(bankArea(e), e.start.slice(0, 10), e.start, reads, src === 'bis-policy' ? 3 * 3600 : maxAgeSec);
+        if (r && 'waiting' in r) { waitingNote.set(e.id, `Result: waiting for ${r.waitingFor} (${r.waiting}).`); composeNote(e); res = undefined; }
         else res = r;
       } else if (e.indicator?.startsWith('us-')) res = await usResult(e, maxAgeSec, reads);
       else if (e.indicator === 'ea-hicp-flash') res = await eaHicpResult(e, maxAgeSec, reads);
@@ -990,7 +1022,9 @@ export async function updateResults(ctx: Partial<JobContext> = {}): Promise<Resu
     const had = stored[e.id];
     const recordLast = () => { const st = sourceStates(); st[src] = { ...(st[src] || {}), lastResult: { id: e.id, title: e.title.replace(/^≈ /, ''), at: new Date(nowMs).toISOString() } }; kvSet(SOURCES_KV, st); };
     if (had && had.headline === res.headline && had.actual === res.actual) continue; // the same verdict again
-    stored[e.id] = res; e.result = res; e.status = 'released'; composeNote(e); recordLast();
+    // A decision read from the bank's own series is the bank's word: the BIS's later copy of it does not replace it.
+    if (had && isCb && had.sourceId !== 'bis-policy' && res.sourceId === 'bis-policy') continue;
+    stored[e.id] = res; e.result = res; e.status = 'released'; composeNote(e); if (!isCb || res.sourceId === 'bis-policy') recordLast();
     // A source read for the first time on this database, or a release older than the window the
     // previous version used when this one took over: filled in, not announced.
     if (!seeded.has(src) || (!had && upgradedAt !== null && t < upgradedAt - PREVIOUS_WINDOW_DAYS * DAY)) { run.seededSilently++; continue; }
@@ -998,13 +1032,13 @@ export async function updateResults(ctx: Partial<JobContext> = {}): Promise<Resu
     const bp = isCb && res.previous != null && res.actual != null ? Math.round((res.actual - res.previous) * 100) : undefined;
     const base: Change = {
       key: `econ:${e.id}`, kind: 'econ', entityIds: e.placeIds, title: `${e.title.replace(/^≈ /, '')}: ${res.headline}`,
-      detail: `Importance ${e.importance}/10 · ${e.importanceWhy.join(' · ')}${res.effective ? ` · In effect from ${dayWords(res.effective)}, as the BIS dates it` : ''}${res.computed ? ` · ${res.computed}` : ''}${res.readNote ? ` · ${res.readNote}` : ''}${e.basis === 'official-page' ? ' · Meeting date as read from the bank’s page (not in the hand-checked list)' : ''}`,
+      detail: `Importance ${e.importance}/10 · ${e.importanceWhy.join(' · ')}${res.effective ? ` · In effect from ${dayWords(res.effective)}, as ${res.sourceId === 'bis-policy' ? 'the BIS dates it' : 'the bank’s own series dates it'}` : ''}${res.computed ? ` · ${res.computed}` : ''}${res.readNote ? ` · ${res.readNote}` : ''}${e.basis === 'official-page' ? ' · Meeting date as read from the bank’s page (not in the hand-checked list)' : ''}`,
       url: res.url || e.url, sourceId: res.sourceId, quality: 'official', importance: e.importance, at: e.start,
       ...(isCb ? { magnitude: Math.abs(bp ?? 0), grp: bp ? `rate:${code}:${res.effective}` : `econ:${e.id}` } : {}),
     };
     if (had) {
       // A stored result the data now contradict (a "held" posted before the move showed): replaced, and said once.
-      const c: Change = { ...base, key: `econ:${e.id}:corrected:${res.actual}`, grp: `econ:${e.id}`, title: `Correction — ${base.title}`, detail: `Replaces “${had.headline}”, posted earlier from BIS data that did not yet reach the day the decision took effect, or were revised since. ${base.detail}` };
+      const c: Change = { ...base, key: `econ:${e.id}:corrected:${res.actual}`, grp: `econ:${e.id}`, title: `Correction — ${base.title}`, detail: `Replaces “${had.headline}”, posted earlier from ${had.sourceId === 'bis-policy' ? 'BIS data' : 'the bank’s own series'} that did not yet reach the day the decision took effect, or were revised since. ${base.detail}` };
       if (recordChange(late && ctx.lastSuccessAt ? lateChange(c, ctx.lastSuccessAt) : c)) run.corrected++;
       continue;
     }
@@ -1154,7 +1188,7 @@ export function listWarnings() {
 export function calendarSourceIds() {
   const from = new Date(Date.now() - 45 * DAY), to = new Date(Date.now() + 400 * DAY);
   return [...new Set([...bankEvents(), ...usualEvents(from, to, []), ...igoEvents([]), ...budgetEvents(from, to)].map((e) => e.sourceId)
-    .concat(READERS.map((r) => r.sourceId), ['fred', 'eurostat', 'bis-policy', 'ons-cpi', 'statcan-cpi', 'trusted-news', 'wikidata', 'terminal-audit']))];
+    .concat(READERS.map((r) => r.sourceId), ['fred', 'eurostat', 'bis-policy', 'ons-cpi', 'statcan-cpi', 'trusted-news', 'wikidata', 'terminal-audit'], OFFICIAL_RATES.filter((o) => Object.values(BIS_AREA).includes(o.area)).map((o) => o.sourceId)))];
 }
 
 // Rebuild when weights or organizations change, so importance reflects the latest data.
@@ -1182,8 +1216,8 @@ export function startCalendar() {
   });
   // Results: every 15 minutes (a release's figures appear in the sources within minutes to hours).
   registerJob({
-    id: 'calendar-results', label: 'Calendar results and 24-hour reminders', group: 'calendar', everyMs: 15 * 60_000, firstDelayMs: 10 * 60_000, sourceIds: ['fred', 'eurostat', 'bis-policy', 'ons-cpi', 'statcan-cpi'],
-    rhythm: 'figures appear minutes to hours after each release (the BIS days to weeks)', expectNewestDays: 75,
+    id: 'calendar-results', label: 'Calendar results and 24-hour reminders', group: 'calendar', everyMs: 15 * 60_000, firstDelayMs: 10 * 60_000, sourceIds: ['fred', 'eurostat', 'bis-policy', 'ons-cpi', 'statcan-cpi', 'ecb-key-rates', 'boe-bank-rate', 'boc-policy-rate'],
+    rhythm: 'figures appear minutes to hours after each release; central-bank decisions within a day or two from the bank’s own series (Fed, ECB, Bank of England, Bank of Canada), the BIS days to weeks', expectNewestDays: 75,
     run: async (ctx) => resultsJob(ctx),
   });
 }
