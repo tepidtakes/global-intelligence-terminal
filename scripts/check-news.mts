@@ -331,8 +331,12 @@ console.log('\nNATO’s news from its own list, dated by NATO');
 const NATO10 = JSON.parse(fs.readFileSync('scripts/fixtures/news/nato-list10.json', 'utf8'));
 const natoToday = () => { const shift = Math.round((Date.parse(iso(clock).slice(0, 10)) - Date.parse('2026-12-01')) / DAY); return JSON.stringify({ ...NATO10, pages: NATO10.pages.map((p: any) => ({ ...p, pageDate: new RealDate(Date.parse(`${p.pageDate} UTC`) + shift * DAY).toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric', timeZone: 'UTC' }) })) }); };
 const parsed = N.parseNatoList(fs.readFileSync('scripts/fixtures/news/nato-list10.json', 'utf8'));
-ok(parsed.length === 10 && parsed[0].title === 'NATO Secretary General previews meeting of Allied Foreign Ministers' && parsed[0].published === '2026-12-01T00:00:00.000Z' && parsed[0].url.startsWith('https://www.nato.int/en/news-and-events/articles/news/2026/12/01/') && parsed.every((x: any) => !/selectedLocale/.test(x.url) && !('image' in x)) && /^On Tuesday \(1 December 2026\)/.test(parsed[0].summary),
-  'NATO’s list (the live answer of 1 December 2026) gives each entry’s title, address and day (its pageDate), and its summary; no image', parsed[0]);
+ok(parsed.length === 10 && parsed[0].title === 'NATO Secretary General previews meeting of Allied Foreign Ministers' && parsed[0].published === '2026-12-01T12:00:00.000Z' && parsed[0].url.startsWith('https://www.nato.int/en/news-and-events/articles/news/2026/12/01/') && parsed.every((x: any) => !/selectedLocale/.test(x.url) && !('image' in x)) && /^On Tuesday \(1 December 2026\)/.test(parsed[0].summary),
+  'NATO’s list (the live answer of 1 December 2026) gives each entry’s title, address and day (its pageDate, at noon UTC, as the terminal dates days), and its summary; no image', parsed[0]);
+{ // That day reads as that day wherever the reader is: 1 December, not the evening of 30 November in New York.
+  const dayIn = (tz: string) => new RealDate(parsed[0].published).toLocaleDateString('en-GB', { timeZone: tz, day: 'numeric', month: 'short' });
+  ok(['America/Los_Angeles', 'America/New_York', 'Europe/Brussels', 'Asia/Tokyo', 'Australia/Sydney'].every((tz) => dayIn(tz) === '1 Dec'), 'NATO’s day is shown as its day from Los Angeles to Sydney', ['America/Los_Angeles', 'America/New_York', 'Asia/Tokyo', 'Australia/Sydney'].map(dayIn));
+}
 // Google dated an old NATO page today (the review's search: “…exercise Nordic Response 2024” on 30 November 2026).
 special.set(N.NATO_NEWS_LIST, () => answerWith(natoToday(), 200, 'application/json;charset=utf-8'));
 special.set(natoSearch, () => answerWith(channel([item('Allies wrap up exercise Nordic Response 2024', 'https://www.nato.int/cps/en/natohq/news_223456.htm', clock - HOUR, { name: 'NATO', url: 'https://www.nato.int' })])));

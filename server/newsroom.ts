@@ -438,7 +438,9 @@ export function parseNatoList(text: string): FeedItem[] {
     if (!title || !link.startsWith('/')) continue;
     const m = /^(\d{1,2}) ([A-Za-z]+) (\d{4})$/.exec(String(p?.pageDate || '').trim()); const mi = m ? MONTHS.indexOf(m[2].toLowerCase()) : -1;
     const url = new URL(link, 'https://www.nato.int'); url.searchParams.delete('selectedLocale');
-    out.push({ title, url: url.toString(), ...(m && mi >= 0 ? { published: new Date(Date.UTC(Number(m[3]), mi, Number(m[1]))).toISOString() } : {}), ...(p?.description ? { summary: decodeEntities(String(p.description)).trim() } : {}), sourceName: 'NATO', sourceUrl: 'https://www.nato.int' });
+    // A day without a time: noon UTC, as the terminal dates days elsewhere, so it reads as that day from the
+    // Americas to Asia (midnight UTC is the evening before in the Americas).
+    out.push({ title, url: url.toString(), ...(m && mi >= 0 ? { published: new Date(Date.UTC(Number(m[3]), mi, Number(m[1]), 12)).toISOString() } : {}), ...(p?.description ? { summary: decodeEntities(String(p.description)).trim() } : {}), sourceName: 'NATO', sourceUrl: 'https://www.nato.int' });
   }
   return out;
 }
