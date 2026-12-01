@@ -60,7 +60,7 @@ export function ReservesSection({ id, name, isEU }: { id: string; name: string; 
               ))}</tbody>
             </table>
           </div>
-          <div className="tiny muted" style={{ marginTop: 4 }}>Ending stocks for the current marketing year — USDA’s projection, revised monthly with the WASDE report. <SourceRef id="usda-psd" prefix="" />{data.grainsAt ? ` · retrieved ${ago(data.grainsAt)}` : ''}</div>
+          <div className="tiny muted" style={{ marginTop: 4 }}>Ending stocks for the current marketing year — USDA’s projection, revised monthly with the WASDE report. <SourceRef id="usda-psd" prefix="" />{data.grainsAt ? ` · retrieved ${ago(data.grainsAt)}` : ''}{data.grainsStale ? ' · an older copy: the USDA file could not be read since' : ''}</div>
         </div>
       ) : data.grainError ? <div className="tiny muted">Grain stocks: {data.grainError}.</div> : null}
     </Card>
@@ -86,7 +86,7 @@ function OilBlock({ data, name }: { data: any; name: string }) {
       {!o && !us && <div className="small muted" style={{ marginBottom: 6 }}>{data.oilError ? `Oil stocks: ${data.oilError}.` : `${name} does not report crude-oil stocks to JODI.`}</div>}
       {data.usError && !us && <div className="tiny" style={{ color: 'var(--warn)' }}>US weekly stocks unavailable: {data.usError}</div>}
       {data.programme?.length > 0 && <ul className="small" style={{ margin: '6px 0', paddingLeft: 18 }}>{data.programme.map((p: any, i: number) => <li key={i}>{p.text}{p.asOf ? <span className="tiny muted"> (as of {fmtDate(p.asOf)}, from the linked page)</span> : null} <a href={p.url} target="_blank" rel="noreferrer">source ↗</a></li>)}</ul>}
-      <div className="tiny muted">{o ? <><SourceRef id="jodi-oil" prefix="" /> · retrieved {ago(o.fetchedAt)} · </> : null}{us ? <><SourceRef id="eia-spr" prefix="" /> · </> : null}<SourceRef id="oil-stock-programmes" prefix="" /></div>
+      <div className="tiny muted">{o ? <><SourceRef id="jodi-oil" prefix="" /> · retrieved {ago(o.fetchedAt)} · </> : null}{us ? <><SourceRef id="eia-spr" prefix="" />{us.fetchedAt ? ` · retrieved ${ago(us.fetchedAt)}` : ''} · </> : null}<SourceRef id="oil-stock-programmes" prefix="" /></div>
     </div>
   );
 }
