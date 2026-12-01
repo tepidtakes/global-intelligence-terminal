@@ -12,7 +12,8 @@ import { getEntity, relsOfType, normName, listByType } from './graph.js';
 import { getTagger } from './newsroom.js';
 import type { Entity } from '../shared/types.js';
 import { registerJob, type JobContext } from './schedule.js';
-import { kvGet, kvSet, recordChange, registerChangeKind, lateChange } from './changes.js';
+import { kvGet, kvSet, recordChange, registerChangeKind } from './changes.js';
+import { lateFound } from './augment.js';
 
 nameProvider('pm', 'Prediction markets (Polymarket, Kalshi)');
 registerChangeKind('odds', 'Election odds shifts (prediction markets)', '🎲');
@@ -320,7 +321,7 @@ export async function refreshOdds(ctx?: JobContext, read: Get = get) {
     if (problem && !pricesAt) { if (state[e.id]) next[e.id] = state[e.id]; continue; } // never compare against prices not read
     const o = oddsChange(e, r.candidates as Cand[], state[e.id], pricesAt || at);
     next[e.id] = o.next;
-    if (o.change && recordChange(ctx && (ctx.reason === 'catch-up' || ctx.gapMs > 0) && ctx.lastSuccessAt ? lateChange(o.change, ctx.lastSuccessAt) : o.change)) recorded++;
+    if (o.change && recordChange(lateFound(ctx, o.change, 'the markets’ prices'))) recorded++;
   }
   kvSet(ODDS_KV, next);
   const listNote = Object.entries(lists.status).map(([k, s]) => `${PLATFORM[k as PredictionMarket['platform']].name} ${s.ok ? `${s.count} markets${s.truncated ? ' (list cut at its page cap)' : ''}${s.stale ? ' (older list)' : ''}` : 'list unavailable'}`).join(', ');

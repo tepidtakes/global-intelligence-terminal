@@ -174,7 +174,7 @@ ok(L.spellStart([], undefined, undefined).start === undefined, 'no start date: n
 // open without dates, as Wikidata has for many countries.
 const SYN = { key: 'LIE', statement: 'Q347-synthetic-open', qid: 'Q900010', name: 'Synthetic Earlier Holder (test)', preferred: false };
 const terms = { hos: t35, hog: [...t6, SYN] };
-const payload = (t: { hos: any[]; hog: any[] }) => ({ hos: t.hos, hog: t.hog, governors: [], offices, titled: true, parties: {}, aliases: {} });
+const payload = (t: { hos: any[]; hog: any[] }) => ({ hos: t.hos, hog: t.hog, governors: [], offices, titled: true, parties: {}, aliases: {}, enwiki: {} });
 const find = (l: any[], iso: string, qid: string) => l.find((t: any) => t.key === iso && t.qid === qid);
 // Load A: before the United Kingdom changed prime minister (Andy Burnham's statement not there yet,
 // Keir Starmer's still open) and before Colombia's president changed (Gustavo Petro still open).
@@ -428,6 +428,25 @@ console.log('The second source confirms a holder Wikidata’s own records disagr
   ok(!thaK.current.some((h: any) => h.office === 'hog' && h.person.name === 'Phumtham Wechayachai') && !thaK.notes.some((n: string) => /still names Phumtham Wechayachai: shown as in office/.test(n)),
     'named by the list in a role of the other office, a holder set aside is not put back', { current: thaK.current.map((h: any) => [h.office, h.person.name]), notes: thaK.notes });
   ok(L.sameName('Ibrahim Iskandar of Johor', 'Ibrahim Iskandar') && L.sameName('Mohammad Mustafa (politician)', 'Mohammad Mustafa') && !L.sameName('Charles III', 'Charles') && !L.sameName('Willem-Alexander', 'William Alexander'), 'names match with a title or disambiguation left off, never on a single shared word');
+}
+
+// An upgrade: the copy of the leaders saved by the earlier version has no Wikipedia titles (nor the
+// holders' own records of their offices). The first load reads Wikidata again at once rather than
+// applying today's rules to it for up to 12 hours; while Wikidata does not answer, it stays in use,
+// labelled as an older copy, and the load is retried.
+console.log('After an upgrade: the earlier version’s copy of the leaders');
+{
+  const { enwiki: _e, ...old } = payload(terms); const asked: string[] = []; const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (u: any) => { asked.push(String(u)); throw new Error(`network call in an offline check: ${u}`); }) as any;
+  Cache._test.forget(KEY); seed(old);
+  const rU = await A.loadLeaders();
+  globalThis.fetch = realFetch;
+  ok(asked.some((u) => u.startsWith('https://query.wikidata.org/')) && rU.stale === true && call('/leaders').body.holders.length >= 15, 'a copy without the fields this version reads is asked for again at once; when Wikidata does not answer, the old copy stays in use, labelled stale', { asked: asked.length, stale: rU.stale, detail: rU.detail });
+  Cache._test.forget(KEY); seed(payload(terms)); Cache.retryFailedNow(KEY); asked.length = 0;
+  globalThis.fetch = (async (u: any) => { asked.push(String(u)); throw new Error(`network call in an offline check: ${u}`); }) as any;
+  const rN = await A.loadLeaders();
+  globalThis.fetch = realFetch;
+  ok(!asked.some((u) => u.startsWith('https://query.wikidata.org/')) && !rN.stale, 'a copy this version saved is used as it is', { asked: asked.length, stale: rN.stale });
 }
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll leaders checks passed');

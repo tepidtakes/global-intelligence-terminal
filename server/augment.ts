@@ -51,8 +51,17 @@ const fmtDay = (d?: string) => d ? new Date(`${d.slice(0, 10)}T00:00:00Z`).toLoc
 const fmtAt = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
 /** How a step reads its source: at most the job's age limit, waiting for a fresh copy (no grace). */
 const readOpts = (ctx?: JobContext): CacheOpts => (ctx ? { maxAgeSec: ctx.maxAgeSec, grace: 0 } : {});
-/** A change found on a run that catches up after the terminal was off (or asleep) says so. */
-const late = (ctx: JobContext | undefined, c: Change) => (ctx && (ctx.reason === 'catch-up' || ctx.gapMs > 0) && ctx.lastSuccessAt ? lateChange(c, ctx.lastSuccessAt) : c);
+/** A change found on a run that is behind says so, and matters one point less: after the terminal was
+ *  off or asleep (the scheduler's catch-up run), or after its sources could not all be read for longer
+ *  than the job's interval while the terminal was running (`what`: those sources, in words). */
+export function lateFound(ctx: JobContext | undefined, c: Change, what = 'its sources'): Change {
+  if (!ctx?.lastSuccessAt) return c;
+  if (ctx.reason === 'catch-up') return lateChange(c, ctx.lastSuccessAt);
+  if (!(ctx.gapMs > 0)) return c;
+  const note = `Found late: the terminal had not read ${what} in full since ${fmtAt(new Date(ctx.lastSuccessAt).toISOString())}.`;
+  return { ...c, detail: c.detail ? `${c.detail.replace(/\.?\s*$/, '.')} ${note}` : note, importance: Math.max(1, c.importance - 1) };
+}
+const late = (ctx: JobContext | undefined, c: Change) => lateFound(ctx, c, 'all of its sources (Congress, Wikidata, Wikipedia)');
 
 // ───────────────────────── US Congress ─────────────────────────
 const TERRITORIES = new Set(['DC', 'PR', 'GU', 'VI', 'AS', 'MP']);
@@ -175,6 +184,14 @@ const holderRows = (rows: any[], keyVar: string): Holder[] => rows.map((r) => ({
 const LEADERS_KEY = 'wd:leaders:v3';
 
 async function wikidataLeaders(opts: CacheOpts = {}) {
+  const r = await readLeaders(opts);
+  // A copy saved by an earlier version of the terminal lacks the holders' Wikipedia titles (and the
+  // holders' own records of their offices, read with them): it is read again at once, so the current
+  // rules apply from the first run after an upgrade. If that fails it stays in use, labelled stale.
+  if (r.data && !('enwiki' in r.data)) { invalidate(LEADERS_KEY); return readLeaders(opts); }
+  return r;
+}
+async function readLeaders(opts: CacheOpts) {
   return cached(LEADERS_KEY, 24 * 3600, async () => {
     // Every term, ended ones included (server/leaders.ts). Statements with an end date used to be
     // filtered out here, so the history was lost and a leader's departure never became a change.

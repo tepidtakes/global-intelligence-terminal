@@ -13,12 +13,12 @@ import { publish } from './live.js';
 import crypto from 'node:crypto';
 import { cached, fetchJson, nameProvider, type CacheOpts } from './cache.js';
 import { entities, getEntity, upsertEntity, setLiveRels, relsOfType, findPerson, stub } from './graph.js';
-import { findParty, liveStatus, normalizeEventStatus } from './augment.js';
+import { findParty, liveStatus, normalizeEventStatus, lateFound } from './augment.js';
 import { parseElectionInfobox, electionOutcome, parsePartyInfobox, sentences, type ElectionInfo, type Contender } from './electionParse.js';
 import { plain } from './worldEvents.js';
 import { USER_AGENT } from './config.js';
 import type { Entity, Fact, Relationship } from '../shared/types.js';
-import { emitNew, lateChange, kvGet, kvSet, type Change } from './changes.js';
+import { emitNew, kvGet, kvSet, type Change } from './changes.js';
 import { registerJob, type JobContext } from './schedule.js';
 
 const WP = 'https://en.wikipedia.org/w/api.php';
@@ -244,7 +244,7 @@ function emitElectionChanges(partial = false, ctx?: JobContext) {
       detail: `From the election’s Wikipedia article (revision of ${el.revTimestamp ? `${el.revTimestamp.slice(0, 16).replace('T', ' ')} UTC` : 'unknown time'}); official results come from the electoral authority.`, url: el.url, sourceId: SRC, quality: 'community',
       importance: el.status === 'completed' ? (local ? 6 : 9) : (local ? 4 : 6), at: el.revTimestamp || el.fetchedAt || new Date().toISOString(),
     };
-    items.push(ctx && (ctx.reason === 'catch-up' || ctx.gapMs > 0) && ctx.lastSuccessAt ? lateChange(c, ctx.lastSuccessAt) : c);
+    items.push(lateFound(ctx, c, 'the election articles on Wikipedia'));
   }
   return emitNew('elections', items, undefined, { minBaseline: partial ? Infinity : 1 });
 }

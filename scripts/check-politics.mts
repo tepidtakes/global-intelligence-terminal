@@ -150,6 +150,17 @@ ok(changes('congress').length === 2, 'the next run records nothing again (keys p
   ok(first.recorded === 0 && second.departures === 1 && changes('congress').some((c: any) => c.key.startsWith('left:member:F000000:sen:PA')), 'on a fresh database, a departure between the first and the second load is recorded, not taken as the baseline', { first, second });
 }
 
+{ // Found late: after the terminal was off (a catch-up run), or while it ran but could not read its
+  // sources for longer than an interval; each says which, and matters one point less.
+  const c0 = { key: 'k', kind: 'congress', entityIds: ['country:USA'], title: 't', detail: 'From the list.', sourceId: 'congress-legislators', quality: 'official', importance: 5, at: '2026-11-30T12:00:00Z' };
+  const since = RealDate.parse('2026-11-30T10:00:00Z');
+  const behind = A.lateFound({ reason: 'retry', gapMs: 3 * HOUR, lastSuccessAt: since, maxAgeSec: 1, now: 0 }, c0, 'the Congress list');
+  const off = A.lateFound({ reason: 'catch-up', gapMs: 3 * HOUR, lastSuccessAt: since, maxAgeSec: 1, now: 0 }, c0, 'the Congress list');
+  const onTime = A.lateFound({ reason: 'regular', gapMs: 0, lastSuccessAt: since, maxAgeSec: 1, now: 0 }, c0, 'the Congress list');
+  ok(/Found late: the terminal had not read the Congress list in full since 2026-11-30 10:00 UTC/.test(behind.detail) && !/not running/.test(behind.detail) && behind.importance === 4
+    && /not running/.test(off.detail) && off.importance === 4 && onTime === c0, 'a change found late says why: the source unread while the terminal ran, or the terminal not running; one point less either way', [behind.detail, off.detail]);
+}
+
 // ───────────────────────── 3. Mayors leaving office ─────────────────────────
 console.log('Mayors: a mayor who leaves becomes a change');
 const rows0 = LP.mayorRows(MAYORS, true);
