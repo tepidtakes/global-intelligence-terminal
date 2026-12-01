@@ -938,10 +938,18 @@ const titleTags = (list: StoredArticle[]) => [...new Set(list.flatMap((a) => a.t
 /** An official headline from the source's own feed or list (its own date). One known only from a search
  *  carries Google's date, which can be a years-old page's: alone it makes no story, it needs a second outlet. */
 const officialDated = (a: StoredArticle) => a.tier === 'official' && !a.viaSearch;
+/** One outlet, however its headlines name it: its registered publisher, else its own web site (NATO's list
+ *  says "NATO" where Google's search of www.nato.int says "North Atlantic Treaty Organization | NATO": one
+ *  outlet, never a second one corroborating the first), else the name given. */
+const outletOf = (a: Pick<StoredArticle, 'publisherId' | 'publisher' | 'domain'>) => a.publisherId || (a.domain && !/(^|\.)news\.google\.com$/i.test(a.domain) ? `site:${cleanDomain(a.domain)}` : '') || a.publisher;
+/** Each outlet once, in the order the list first names it, by the headline of its own feed when it has one
+ *  (the name the publisher gives itself) rather than a search's. */
+const byOutlet = (list: StoredArticle[]) => { const by = new Map<string, StoredArticle>(); for (const a of list) { const k = outletOf(a), had = by.get(k); if (!had || (had.viaSearch && !a.viaSearch)) by.set(k, a); } return [...by.values()]; };
+const outletNames = (list: StoredArticle[]) => byOutlet(list).map((a) => a.publisher);
 function emitNewsChanges(t = Date.now(), behind?: LateWhy) {
   const cutoff = iso(t - 72 * HOUR), now = iso(t);
   const clusters = clusterInfo();
-  const outlet = (a: StoredArticle) => a.publisherId || a.publisher;
+  const outlet = outletOf;
   const cands: { cid: string; c: Change; imp: number; late?: string }[] = [];
   for (const [cid, list] of clusters) {
     const recent = list.filter((a) => isTrusted(a.tier) && (a.published >= cutoff || a.late));
@@ -964,7 +972,7 @@ function emitNewsChanges(t = Date.now(), behind?: LateWhy) {
     const wPubs = new Set(without.map(outlet)).size, wOff = without.some((a) => a.tier === 'official');
     const late = foundLate.length && (wPubs >= 2 || without.some(officialDated) ? newsStep(wPubs, wOff).importance : 0) < importance ? foundLate[0].late : undefined;
     const lead = [...recent].sort((a, b) => TIER_INFO[a.tier].rank - TIER_INFO[b.tier].rank || a.published.localeCompare(b.published))[0];
-    const names = [...new Set(recent.map((a) => a.publisher))];
+    const names = outletNames(recent);
     cands.push({ cid, imp: importance, late, c: {
       key: `news:${cid}:${step}`, kind: 'news', entityIds: tags, title: lead.title,
       detail: `Reported by ${listNames(names.slice(0, 5))}${names.length > 5 ? ` and ${names.length - 5} more` : ''}; first reported ${fmtTime(byTime[0].published)}`,
@@ -1033,7 +1041,7 @@ function clusterInfo() {
   for (const a of articles.values()) (by.get(a.cluster) || by.set(a.cluster, []).get(a.cluster)!).push(a);
   return by;
 }
-const publishersOf = (list: StoredArticle[]) => [...new Map(list.map((a) => [a.publisherId || a.publisher, { name: a.publisher, tier: a.tier, url: a.url }])).values()]
+const publishersOf = (list: StoredArticle[], except?: StoredArticle) => byOutlet(list).filter((a) => !except || outletOf(a) !== outletOf(except)).map((a) => ({ name: a.publisher, tier: a.tier, url: a.url }))
   .sort((a, b) => TIER_INFO[a.tier].rank - TIER_INFO[b.tier].rank);
 
 export interface NewsItem { id: string; title: string; url: string; summary?: string; publisher: string; domain: string; tier: PublisherTier; date: string; origin: 'feed' | 'search'; corroboration: number; alsoReportedBy: { name: string; tier: PublisherTier; url: string }[]; mention?: 'title' | 'summary'; tags?: { id: string; name: string; type: string; flag?: string }[]; cluster?: string;
@@ -1043,7 +1051,7 @@ export function toItem(a: StoredArticle, clusters: Map<string, StoredArticle[]>,
   const pubs = publishersOf(clusters.get(a.cluster) || [a]);
   return {
     id: a.id, title: a.title, url: a.url, summary: a.summary, publisher: a.publisher, domain: a.domain, tier: a.tier, date: a.published, origin: 'feed', cluster: a.cluster, ...(a.late ? { late: a.late } : {}),
-    corroboration: pubs.filter((p) => isTrusted(p.tier)).length, alsoReportedBy: pubs.filter((p) => p.name !== a.publisher).slice(0, 8),
+    corroboration: pubs.filter((p) => isTrusted(p.tier)).length, alsoReportedBy: publishersOf(clusters.get(a.cluster) || [a], a).slice(0, 8),
     mention: entityId ? a.tags.find((t) => t.id === entityId)?.in : undefined,
     tags: a.tags.filter((t) => t.in === 'title' || t.via === 'name').slice(0, 8).map((t) => { const s = stub(t.id); return s && { id: s.id, name: s.name, type: s.type, flag: s.flag }; }).filter(Boolean) as NewsItem['tags'],
   };

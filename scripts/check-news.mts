@@ -356,6 +356,23 @@ N._test.emitNewsChanges(clock);
 const plan2 = changesLike('news:%').find((c: any) => c.title.startsWith(plan));
 ok(plan2 && plan2.key.endsWith(':official-2') && plan2.importance === 7, 'a second outlet carrying it makes the story: news:<story>:official-2', plan2 && [plan2.key, plan2.importance]);
 special.delete(N.NATO_NEWS_LIST); special.delete(natoSearch);
+// One outlet under two names: NATO's list says "NATO", Google's search of www.nato.int "North Atlantic Treaty
+// Organization | NATO", with an address of its own on news.google.com (as live on 1 December 2026, when the
+// terminal switched from the search to the list). The same headline from both is still one outlet: the story
+// stays official, never "official-2", and names NATO once.
+{
+  const twice = 'NATO and Japan agree to deepen cooperation on cyber defence';
+  special.set(N.NATO_NEWS_LIST, () => answerWith(natoJson([{ title: twice, link: '/en/news-and-events/articles/news/2026/x/nato-japan-cyber', at: clock - 2 * HOUR, description: 'Allies and Japan agreed on Monday to work more closely on cyber defence.' }]), 200, 'application/json'));
+  await tick(clock + 31 * MIN);
+  special.delete(N.NATO_NEWS_LIST);
+  N._test.ingest({ ...N.FEEDS.find((f: any) => f.id === 'nato-news'), kind: 'search' }, channel([item(twice, 'https://news.google.com/rss/articles/CBMiNATOJAPANCYBER', clock - HOUR, { name: 'North Atlantic Treaty Organization | NATO', url: 'https://www.nato.int' })]));
+  N._test.emitNewsChanges(clock);
+  const both = [...N._test.articles.values()].filter((a: any) => a.title === twice);
+  const twiceCh = changesLike('news:%').filter((c: any) => c.title === twice);
+  const shown = N.latestStories({ q: 'cyber defence' }).find((x: any) => x.title === twice);
+  ok(both.length === 2 && new Set(both.map((a: any) => a.cluster)).size === 1 && twiceCh.length === 1 && twiceCh[0].key.endsWith(':official') && /^Reported by NATO;/.test(twiceCh[0].detail) && shown?.corroboration === 1 && !shown.alsoReportedBy.length,
+    'NATO under two names (its list’s and Google’s) is one outlet: the story stays official (not official-2), names NATO once, and lists no second outlet', { stored: both.map((a: any) => [a.publisher, a.cluster]), changes: twiceCh.map((c: any) => [c.key, c.detail]), shown: shown && [shown.corroboration, shown.alsoReportedBy] });
+}
 
 console.log('\nCatch-up after the computer slept three days');
 const lastFresh = Date.parse(SC.jobStatus('news').lastFreshAt);
