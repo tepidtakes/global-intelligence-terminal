@@ -292,6 +292,38 @@ frDocs = [frDoc('2026-30008', dayAt(-60), 'Tariff-Rate Quota for Refined Sugar')
 await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
 const backlog2 = CH.recentChanges({ kinds: ['tariff'] }).filter((c: any) => c.key.startsWith('tariff:backlog:'));
 ok(backlog2.length === 2 && backlog2.some((c: any) => /Refined Sugar/.test(c.detail)), 'a second summary of the same size on the same day is recorded too (each is keyed by its documents)', backlog2.map((c: any) => c.key));
+// The upgrade: the version before read only the newest 300 documents of each search. On the first read of the
+// whole year, an older tariff action it could not see is history, taken in silently; after that, as before.
+{ CH.kvSet('tariffs:wholeYear', null); frDocs = [frDoc('2026-30009', dayAt(-80), 'Notice of Tariff Modification on Imports of Lumber'), ...frDocs]; forget('tariffs:federal-register:v2');
+  const n0 = CH.recentChanges({ kinds: ['tariff'], limit: 500 }).length;
+  await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
+  ok(CH.recentChanges({ kinds: ['tariff'], limit: 500 }).length === n0 && CH.kvGet('tariffs:seen', []).includes('2026-30009') && CH.kvGet('tariffs:wholeYear', null) === true, 'the first read of the whole year after the upgrade records nothing: older documents the version before could not see are history');
+  frDocs = [frDoc('2026-30010', dayAt(-70), 'Notice of Tariff Modification on Imports of Copper Wire'), ...frDocs]; forget('tariffs:federal-register:v2');
+  await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
+  ok(CH.recentChanges({ kinds: ['tariff'], limit: 500 }).filter((c: any) => c.key.startsWith('tariff:backlog:') && /Copper Wire/.test(c.detail)).length === 1, 'after it, an older document listed late is summarised as before'); }
+// The whole year: 1,000 documents a page, every page (the busiest search has about 1,600 a year). A search with more
+// than the terminal reads is cut, and the Data page says so.
+{ const many = Array.from({ length: 1500 }, (_, i) => frDoc(`2026-4${String(i).padStart(4, '0')}`, dayAt(-40 - Math.floor(i / 10)), `Certain Steel Nails From China: Antidumping Duty Administrative Review ${i}`));
+  const yearSince = dayAt(-365); const pagedFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: unknown) => {
+    const u = new URL(String(input));
+    if (u.host === 'www.federalregister.gov' && u.pathname === '/api/v1/documents.json' && u.searchParams.get('conditions[term]') === 'duties' && u.searchParams.get('conditions[publication_date][gte]') === yearSince) {
+      sent.push(u); const per = Number(u.searchParams.get('per_page')); const page = Number(u.searchParams.get('page')); const hits = [...frDocs, ...many];
+      return json({ count: hits.length, results: hits.slice((page - 1) * per, page * per), ...(page * per < hits.length ? { next_page_url: 'next' } : {}) });
+    }
+    return pagedFetch(input as any);
+  }) as typeof fetch;
+  sent.length = 0; forget('tariffs:federal-register:v2');
+  await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
+  const yearDuties = sent.filter((u) => u.searchParams.get('conditions[term]') === 'duties' && u.searchParams.get('conditions[publication_date][gte]') === yearSince);
+  ok(yearDuties.length === 2 && yearDuties.every((u) => u.searchParams.get('per_page') === '1000') && T.tariffsStatus().actions.count >= 1500 && !T.tariffsStatus().actions.yearCut, 'the whole year is read: 1,000 documents a page, every page (1,500 for “duties” in two requests)', { requests: yearDuties.map((u) => [u.searchParams.get('per_page'), u.searchParams.get('page')]), count: T.tariffsStatus().actions.count });
+  T._test.setYearPages(1); forget('tariffs:federal-register:v2');
+  await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
+  ok(/^duties \(1,5\d\d documents\)$/.test(T.tariffsStatus().actions.yearCut?.join() || ''), 'a search with more documents than the pages read is cut, and named (never silently)', T.tariffsStatus().actions.yearCut);
+  T._test.setYearPages(5); forget('tariffs:federal-register:v2');
+  await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
+  ok(!T.tariffsStatus().actions.yearCut, 'read whole again: the note goes');
+  globalThis.fetch = pagedFetch; }
 // A failed hourly read keeps the list and is not fresh (retried within minutes).
 const keepFetch = globalThis.fetch;
 globalThis.fetch = (async (input: unknown) => { const u = new URL(String(input)); if (/documents\.json|current\.json/.test(u.pathname)) throw new Error('offline check: the Federal Register did not answer'); return keepFetch(input as any); }) as typeof fetch;

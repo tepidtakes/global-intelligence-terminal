@@ -82,30 +82,44 @@ export function parseInspection(json: any): TariffAction[] {
     }];
   });
 }
+/** Documents per page of a search: the API's largest page (about 1.4 MB), so the whole year of the busiest
+ *  search ("duties": about 1,600 documents a year, most of them trade remedies) takes two requests. */
+export const FR_PER_PAGE = 1000;
+/** Pages read per search for the year: 5,000 documents, three times the busiest search's year. A search with more
+ *  is cut, and the Data page says so. */
+let FR_YEAR_PAGES = 5;
 export const frSearchUrl = (since: string, term: string, page: number) =>
-  `${FR_API}/documents.json?per_page=100&order=newest&conditions[publication_date][gte]=${since}&${FR_AGENCIES.map((a) => `conditions[agencies][]=${a}`).join('&')}&${FR_FIELDS.map((f) => `fields[]=${f}`).join('&')}&conditions[term]=${encodeURIComponent(term)}&page=${page}`;
+  `${FR_API}/documents.json?per_page=${FR_PER_PAGE}&order=newest&conditions[publication_date][gte]=${since}&${FR_AGENCIES.map((a) => `conditions[agencies][]=${a}`).join('&')}&${FR_FIELDS.map((f) => `fields[]=${f}`).join('&')}&conditions[term]=${encodeURIComponent(term)}&page=${page}`;
 export const FR_INSPECTION_URL = `${FR_API}/public-inspection-documents/current.json`;
 export const FR_AGENCIES_URL = `${FR_API}/agencies`;
 const uniqueNewest = (list: TariffAction[]) => { const seen = new Set<string>(); return list.filter((a) => !seen.has(a.id) && seen.add(a.id)).sort((a, b) => b.date.localeCompare(a.date)); };
+/** Searches whose year had more documents than the terminal reads (kv; set at each read of the year). */
+const YEAR_CUT_KV = 'tariffs:yearCut';
+/** Set once the year has been read whole (FR_PER_PAGE documents a page): see refreshActions. */
+const YEAR_READ_KV = 'tariffs:yearRead';
+const WHOLE_YEAR_KV = 'tariffs:wholeYear';
 /** Every document of the four searches published since `since`, up to `maxPages` pages each. An answer
- *  without a count is not the Federal Register's (a search with no match answers count 0). */
-async function searchFr(since: string, maxPages: number) {
-  const out: TariffAction[] = [];
+ *  without a count is not the Federal Register's (a search with no match answers count 0). With `year`, a
+ *  search cut at `maxPages` is noted (YEAR_CUT_KV), never silently. */
+async function searchFr(since: string, maxPages: number, o: { year?: boolean } = {}) {
+  const out: TariffAction[] = []; const cut: string[] = [];
   for (const term of FR_TERMS) {
     for (let page = 1; page <= maxPages; page++) {
-      const j = await fetchJson(frSearchUrl(since, term, page), { 'User-Agent': USER_AGENT }, 30000);
+      const j = await fetchJson(frSearchUrl(since, term, page), { 'User-Agent': USER_AGENT }, 60000);
       if (!j || typeof j !== 'object' || typeof j.count !== 'number') throw new Error('the Federal Register answered without a document count');
       out.push(...parseFederalRegister(j));
       if (!j?.next_page_url) break;
+      if (page === maxPages) cut.push(`${term} (${j.count.toLocaleString('en-US')} documents)`);
     }
   }
+  if (o.year) { kvSet(YEAR_CUT_KV, cut.length ? cut : null); kvSet(YEAR_READ_KV, true); }
   return uniqueNewest(out);
 }
 type ReadOpts = { maxAgeSec?: number };
-/** How long the whole year's copy is used: it is read every six hours (12 requests); the week every hour. */
+/** How long the whole year's copy is used: it is read every six hours (about 6 requests); the week every hour. */
 const FULL_TTL_SEC = 6 * 3600;
-/** The whole last year: every six hours at most (12 requests). */
-const fullList = () => cached('tariffs:federal-register:v2', FULL_TTL_SEC, () => searchFr(day(Date.now() - 365 * DAY_MS), 3), { grace: 0 });
+/** The whole last year: every six hours at most (about 6 requests of up to 1.4 MB). */
+const fullList = () => cached('tariffs:federal-register:v2', FULL_TTL_SEC, () => searchFr(day(Date.now() - 365 * DAY_MS), FR_YEAR_PAGES, { year: true }), { grace: 0 });
 /** The last week: every hour (4 small requests). */
 const recentList = (o: ReadOpts) => cached('tariffs:fr:recent:v1', 3600, () => searchFr(day(Date.now() - FR_RECENT_DAYS * DAY_MS), 2), { grace: 0, maxAgeSec: o.maxAgeSec });
 /** Documents filed for public inspection: every hour (one request, about 80–150 KB). */
@@ -189,6 +203,7 @@ const monthLabel = (m: string) => new Date(`${m}-15T12:00:00Z`).toLocaleDateStri
 interface DutyState { month: string; rows: DutyRow[]; previous?: { month: string; rows: DutyRow[] }; yearAgo?: { month: string; rows: DutyRow[] }; fetchedAt: string; stale: boolean; }
 let duties: DutyState | null = null;
 interface ActionsState { at: string; list: TariffAction[]; fetchedAt?: string;
+  /** Searches whose year had more documents than the terminal reads: named on the Data page. */ yearCut?: string[];
   /** Retrieval time of the hourly reads (the week, the documents on public inspection), and of the year's copy
    *  only once it is older than its six hours: what the job reports, so a year read by design every six hours
    *  is not taken for a read that did not refresh. */ checkedAt?: string;
@@ -265,12 +280,16 @@ async function refreshActions(ctx?: Partial<Pick<JobContext, 'maxAgeSec' | 'last
       detail: 'The terminal searches the documents of this agency for tariff actions; while it is missing, documents it now files under another name are not found. Importance 5: a source the terminal depends on changed.' });
   }
   actions = { at: new Date().toISOString(), list, fetchedAt: fetched[0], checkedAt: hourly.sort()[0] ?? fetched[0], error: full.status === 'rejected' ? `the year’s list: ${why(full)}` : undefined, partial, pending: pending.length,
-    newest: published.map((a) => a.date).sort().at(-1), missingAgencies };
+    newest: published.map((a) => a.date).sort().at(-1), missingAgencies, yearCut: kvGet<string[] | null>(YEAR_CUT_KV, null) || undefined };
   // Changes. The baseline is the first read of the whole year (a week alone is not one).
   const seen = kvGet<string[] | null>(SEEN_KV, null);
-  if (seen === null) { if (full.status === 'fulfilled' && !full.value.stale) kvSet(SEEN_KV, list.map((a) => a.id).slice(0, 5000)); return; }
+  const yearRead = full.status === 'fulfilled' && !full.value.stale && kvGet<boolean>(YEAR_READ_KV, false);
+  if (seen === null) { if (full.status === 'fulfilled' && !full.value.stale) { kvSet(SEEN_KV, list.map((a) => a.id).slice(0, 5000)); if (yearRead) kvSet(WHOLE_YEAR_KV, true); } return; }
   const seenSet = new Set(seen); const now = ctx?.now ?? Date.now(); const today = day(now);
   const since = day(now - FR_ANNOUNCE_DAYS * DAY_MS);
+  // The version before this one read only the newest 300 documents of each search (a few months of the busiest):
+  // on the first read of the whole year, the older documents it could not see are history, taken in silently.
+  if (yearRead && !kvGet<boolean>(WHOLE_YEAR_KV, false)) { for (const a of list) if (!a.pending && a.date < since) seenSet.add(a.id); kvSet(WHOLE_YEAR_KV, true); }
   const late = !!ctx?.lastSuccessAt && (ctx.gapMs ?? 0) >= 6 * HOUR_MS;
   const fresh = list.filter((a) => !seenSet.has(a.id) && a.kind === 'tariff');
   // Each new action on its own, newest first, up to FR_ANNOUNCE_MAX a run; older ones (or more) in one summary.
@@ -345,7 +364,7 @@ export function tariffLayer(which: 'us-effective' | 'us-change' | 'us-actions') 
   return { values, detail, fetchedAt: duties.fetchedAt, stale: duties.stale, month: monthLabel(duties.month) };
 }
 export function tariffsStatus() {
-  return { actions: actions ? { at: actions.at, count: actions.list.length, tariff: actions.list.filter((a) => a.kind === 'tariff').length, pending: actions.pending ?? 0, error: actions.error, partial: actions.partial, fetchedAt: actions.fetchedAt, checkedAt: actions.checkedAt, newest: actions.newest, missingAgencies: actions.missingAgencies } : null,
+  return { actions: actions ? { at: actions.at, count: actions.list.length, tariff: actions.list.filter((a) => a.kind === 'tariff').length, pending: actions.pending ?? 0, error: actions.error, partial: actions.partial, fetchedAt: actions.fetchedAt, checkedAt: actions.checkedAt, newest: actions.newest, missingAgencies: actions.missingAgencies, yearCut: actions.yearCut } : null,
     duties: duties ? { month: duties.month, partners: duties.rows.filter((r) => r.placeId?.startsWith('country:')).length, fetchedAt: duties.fetchedAt, stale: duties.stale } : null, dutiesError: dutyError };
 }
 
@@ -363,7 +382,7 @@ export function startTariffs() {
       if (!st || (st.error && !st.count)) throw new Error(`Federal Register: ${st?.error || 'not read'}`.slice(0, 300));
       const notes = [...(st.error ? [st.error] : []), ...(st.partial || [])];
       return {
-        detail: `${st.count} Federal Register documents in 12 months (${st.tariff} tariff actions${st.pending ? `, ${st.pending} filed for public inspection` : ''})${recorded ? `; ${recorded} new recorded` : ''}${notes.length ? `; not current: ${notes.join('; ')}` : ''}${st.missingAgencies?.length ? `; agencies no longer listed: ${st.missingAgencies.join(', ')}` : ''}`,
+        detail: `${st.count} Federal Register documents in 12 months (${st.tariff} tariff actions${st.pending ? `, ${st.pending} filed for public inspection` : ''})${recorded ? `; ${recorded} new recorded` : ''}${notes.length ? `; not current: ${notes.join('; ')}` : ''}${st.missingAgencies?.length ? `; agencies no longer listed: ${st.missingAgencies.join(', ')}` : ''}${st.yearCut?.length ? `; only the newest ${(FR_PER_PAGE * FR_YEAR_PAGES).toLocaleString('en-US')} documents of a search are read, so the year is cut for ${st.yearCut.join(', ')}` : ''}`,
         fresh: !notes.length, fetchedAt: st.checkedAt ?? st.fetchedAt, newest: st.newest, recorded, changed: recorded > 0,
       };
     },
@@ -392,4 +411,5 @@ export function startTariffs() {
 export const _test = {
   setDuties: (d: DutyState | null) => { duties = d; }, setActions: (list: TariffAction[]) => { actions = { at: new Date().toISOString(), list }; }, monthsBack,
   refreshActions, refreshDuties, reset: () => { duties = null; actions = null; dutyError = undefined; }, dutyError: () => dutyError,
+  /** Fewer pages for the year (the checks: a cut search with few documents). */ setYearPages: (n: number) => { FR_YEAR_PAGES = n; },
 };
