@@ -180,7 +180,8 @@ const special = new Map<string, () => Response>();
  *  answers a site's searches (a day window when asked after:/before:). */
 // Other modules follow the organisations connector too (server/web/events.ts asks Wikidata for events,
 // the calendar reads the banks' and the BLS's pages, BIS policy rates and FRED results): refused here.
-const ELSEWHERE = /^https:\/\/(query\.wikidata\.org\/sparql|www\.bls\.gov\/schedule\/|www\.federalreserve\.gov\/monetarypolicy\/fomccalendars|www\.ecb\.europa\.eu\/press\/calendars\/|www\.bankofengland\.co\.uk\/monetary-policy\/upcoming-mpc-dates|stats\.bis\.org\/api\/|fred\.stlouisfed\.org\/graph\/)/;
+// The banks' pages: the Fed, ECB, Bank of England, Bank of Japan and Bank of Canada schedules (server/econCalendar.ts).
+const ELSEWHERE = /^https:\/\/(query\.wikidata\.org\/sparql|www\.bls\.gov\/schedule\/|www\.federalreserve\.gov\/monetarypolicy\/fomccalendars|www\.ecb\.europa\.eu\/press\/calendars\/|www\.bankofengland\.co\.uk\/monetary-policy\/upcoming-mpc-dates|www\.boj\.or\.jp\/en\/mopo\/mpmsche_minu\/|www\.bankofcanada\.ca\/core-functions\/monetary-policy\/key-interest-rate\/|stats\.bis\.org\/api\/|fred\.stlouisfed\.org\/graph\/)/;
 route = (url: string) => {
   if (offline) return answerWith('Service Unavailable', 503, 'text/plain'); // the network is not up yet
   const sp = special.get(url); if (sp) return sp();
