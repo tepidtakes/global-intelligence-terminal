@@ -7,6 +7,7 @@ import { useApi } from '../api';
 import { Card, Loading, SourceRef, Unavailable, localToday } from '../components/common';
 import { AlertButton } from '../components/alertBits';
 import { TYPE_ICON } from '../format';
+import { ago, fmtDate } from '../format';
 
 const KINDS: [string, string, string][] = [['release', 'Data releases', '📊'], ['central-bank', 'Central banks', '🏦'], ['igo', 'Summits, assemblies & votes', '🗓'], ['budget', 'Budgets', '💰'], ['election', 'Elections', '🗳'], ['event', 'Other events', '◷']];
 const BASIS: Record<string, { label: string; help: string; cls: string }> = {
@@ -18,6 +19,7 @@ const BASIS: Record<string, { label: string; help: string; cls: string }> = {
   'usual-timing': { label: '≈ usual timing', help: 'Not a confirmed date: the agency usually publishes around this time. Check the source before relying on it.', cls: 'warn' },
   'to-verify': { label: 'to verify', help: 'From a single source — check the official calendar', cls: 'warn' },
   'reference-live': { label: 'Wikidata', help: 'Found in Wikidata (community-edited, read daily) — confirm on the organizer’s site before relying on it', cls: 'warn' },
+  'reported': { label: 'reported', help: 'Announced in the news: carried by two trusted outlets (or one official source), not yet on an official calendar the terminal reads', cls: 'warn' },
 };
 const RANGES: [string, string, number, number][] = [['today', 'Today', 0, 0], ['week', 'Next 7 days', 0, 6], ['month', 'Next 30 days', 0, 30], ['quarter', 'Next 90 days', 0, 90], ['past', 'Past 14 days', -14, -1]];
 const addDays = (d: string, n: number) => { const x = new Date(`${d}T12:00:00`); x.setDate(x.getDate() + n); return x.toLocaleDateString('en-CA'); };
@@ -78,7 +80,7 @@ export function EconCalendarView({ fixedPlace }: { fixedPlace?: string }) {
         {KINDS.map(([k, l, i]) => <button key={k} className={`btn sm${kinds.includes(k) ? ' primary' : ''}`} aria-pressed={kinds.includes(k)} onClick={() => setKinds(kinds.includes(k) ? kinds.filter((x) => x !== k) : [...kinds, k])}>{i} {l}</button>)}
         {kinds.length > 0 && <button className="linkish small" onClick={() => setKinds([])}>Show all kinds</button>}
       </div>
-      {loading && !data ? <Loading lines={6} /> : error ? <Unavailable>{error.message}</Unavailable> : !days.length ? <Unavailable>Nothing scheduled{place ? ` for ${placeName || 'this place'}` : ''} in this period at importance {min}+.</Unavailable> : (
+      {loading && !data ? <Loading lines={6} /> : error ? <Unavailable>{error.message}</Unavailable> : !days.length ? <Unavailable>{data && !data.status ? 'The calendar is still being put together: the terminal reads the banks’ pages and the agencies’ calendars when it starts. It appears here within a minute.' : <>Nothing scheduled{place ? ` for ${placeName || 'this place'}` : ''} in this period at importance {min}+.</>}</Unavailable> : (
         days.map(([day, list]) => (
           <Card key={day} title={<span>{day === today ? 'Today · ' : day === addDays(today, 1) ? 'Tomorrow · ' : ''}{new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>} className="calDay">
             <div style={{ overflowX: 'auto' }}>
@@ -97,7 +99,7 @@ export function EconCalendarView({ fixedPlace }: { fixedPlace?: string }) {
                       {e.note && <div className="tiny muted">{e.note}</div>}
                     </td>
                     <td className="small" style={{ minWidth: 200 }}>
-                      {e.result ? <><strong>{e.result.headline}</strong><div className="tiny muted"><SourceRef id={e.result.sourceId} prefix="" /></div></>
+                      {e.result ? <><strong title={[e.result.computed, e.result.readNote].filter(Boolean).join(' · ') || undefined}>{e.result.headline}</strong><div className="tiny muted"><SourceRef id={e.result.sourceId} prefix="" />{e.result.effective && <> · in effect from {fmtDate(e.result.effective)}</>}{e.result.retrievedAt && <> · retrieved {ago(e.result.retrievedAt)}</>}</div>{e.result.computed && <div className="tiny muted">{e.result.computed}</div>}</>
                         : <span className="muted">{noResult(e, today)}</span>}
                     </td>
                   </tr>
@@ -108,8 +110,9 @@ export function EconCalendarView({ fixedPlace }: { fixedPlace?: string }) {
         ))
       )}
       <div className="tiny muted" style={{ marginTop: 8 }}>
-        Times are in your time zone. Importance (1–10) = what the event is (e.g. a rate decision or CPI release) + how much that economy or organisation matters worldwide + context; hover a score for the breakdown. Results are posted from FRED (US), Eurostat (euro area) and the BIS (every central-bank decision) once published; the terminal does not read the results of other releases, and says so. “prev.” is the previous period as revised in the same data, not as first published. Consensus forecasts are licensed data and not shown.
-        {data?.status?.igoListEnds && <> Summits, assemblies and votes are entered by hand from the organisers’ own announcements, up to {new Date(`${data.status.igoListEnds}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}. Meetings whose dates are not announced yet are added when they are; until then, a date found in Wikidata is shown and labelled as such.</>}
+        Times are in your time zone. Importance (1–10) = what the event is (e.g. a rate decision or CPI release) + how much that economy or organisation matters worldwide + context; hover a score for the breakdown. Dates come from each agency’s or bank’s own calendar where the terminal can read one; where it cannot, the date is the usual timing, marked ≈, with the reason. Results are posted from FRED (US), Eurostat (euro area), the ONS (UK prices), Statistics Canada (Canadian prices, the year-on-year rate computed from its index) and, for central-bank decisions, the Fed’s, the ECB’s, the Bank of England’s and the Bank of Canada’s own rate series (within a day or two) or the BIS (the other banks, days to weeks later), on the day each took effect, once published; the terminal does not read the results of other releases, and says so. “prev.” is the previous period as revised in the same data, not as first published. Consensus forecasts are licensed data and not shown.
+        {data?.status?.igoListEnds && <> Summits, assemblies and votes come from the European Parliament’s open data, the World Bank’s meetings page, dates reported by two trusted outlets, Wikidata and a list kept by hand (to {new Date(`${data.status.igoListEnds}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}); each says which.</>}
+        {data?.status?.notRead?.length ? <> Next dates by usual timing (≈), no official date read yet: {data.status.notRead.map((x: any) => `${x.release}: ${x.why}`).join('; ')}.</> : null}
         {data?.status?.errors?.length ? <span style={{ color: 'var(--warn)' }}> Some calendars could not be loaded: {data.status.errors.join('; ')}.</span> : null}
       </div>
     </div>

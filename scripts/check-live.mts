@@ -1,7 +1,8 @@
 // Reads the real sources and reports what could not be parsed or matched, so drift in a page or an
 // API is caught early: the Wikipedia conflict list and election calendars, the central banks'
-// schedule pages, Wikidata's meetings of the web's organizations, and the World Bank vs IMF
-// cross-checks. Needs internet access. Run: npm run check:live
+// schedule pages, the agencies' release calendars and the calendar's result sources, Wikidata's
+// meetings of the web's organizations, and the World Bank vs IMF cross-checks. Needs internet
+// access. Run: npm run check:live
 // (behind a proxy: NODE_USE_ENV_PROXY=1 npm run check:live)
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
@@ -48,12 +49,39 @@ console.log('\nCentral-bank schedule pages');
 for (const bank of EC.BANK_SCHEDULES as { area: string; bank: string; url: string; dates: string[] }[]) {
   if (!B.hasSchedulePage(bank.area)) { console.log(`  – ${bank.bank}: no page reader; the checked list is used (${bank.dates.length} dates, last ${bank.dates.at(-1)})`); continue; }
   try {
-    const read = (await B.readSchedulePage(bank.area, bank.url)).data as string[];
-    const verdict = B.acceptSchedule(read, bank.dates);
-    const extra = read.filter((d) => !bank.dates.includes(d) && d > (bank.dates.at(-1) || ''));
-    if (verdict.ok) console.log(`  ✓ ${bank.bank}: ${read.length} dates on the page (${read[0]} … ${read.at(-1)}), every checked date among them${extra.length ? `; adds ${extra.join(', ')}` : ''}`);
-    else { problems++; console.log(`  ✗ ${bank.bank}: page reading not usable — ${verdict.reason}. Read: ${read.join(', ') || '(nothing)'}`); }
+    const read = (await B.readSchedulePage(bank.area, bank.url, { maxAgeSec: 1 })).data as { dates: string[]; years: number[]; notes: string[] };
+    const verdict = B.acceptSchedule(read.dates, bank.dates, Date.now(), read.years);
+    const extra = read.dates.filter((d) => !bank.dates.includes(d) && d > (bank.dates.at(-1) || ''));
+    if (!verdict.ok) { problems++; console.log(`  ✗ ${bank.bank}: page reading not usable — ${verdict.reason}. Read: ${read.dates.join(', ') || '(nothing)'}`); continue; }
+    const doubts = [...verdict.moved.map((m: any) => `${m.checked} moved to ${m.page}`), ...verdict.missing.map((d: string) => `${d} not on the page`)];
+    if (doubts.length) problems++;
+    console.log(`  ${doubts.length ? '✗' : '✓'} ${bank.bank}: ${read.dates.length} dates on the page (${read.dates[0]} … ${read.dates.at(-1)}), years with a full schedule: ${read.years.sort().join(', ') || 'none'}${doubts.length ? `; checked dates in doubt: ${doubts.join(', ')}` : '; every checked date among them'}${verdict.dropped.length ? `; dropped as too far ahead: ${verdict.dropped.join(', ')}` : ''}${extra.length ? `; adds ${extra.join(', ')}` : ''}${read.notes.length ? ` — “${read.notes[0]}”` : ''}`);
   } catch (e: any) { problems++; console.log(`  ✗ ${bank.bank}: ${e.message}`); }
+}
+
+// ───────────── Release calendars: one reader per agency ─────────────
+const RC = await imp('server/releaseCalendars.ts');
+console.log('\nRelease calendars (each read as its job reads it)');
+for (const def of RC.READERS as any[]) {
+  if (def.id === 'fred' && !(process.env.FRED_API_KEY || '').trim()) { console.log(`  – ${def.label}: not read (FRED_API_KEY not set)`); continue; }
+  try {
+    const r = await RC._test.runReader(def, { reason: 'manual', now: Date.now(), gapMs: 0, maxAgeSec: 1 });
+    const reading = RC.reading(def.id);
+    const ahead = r.newest ? Math.round((Date.parse(`${r.newest}T12:00:00Z`) - Date.now()) / 86400_000) : undefined;
+    const thin = ahead !== undefined && ahead < def.aheadDays;
+    const empty = !reading?.dates.length && def.id !== 'statcan';
+    if (!r.fresh || empty) problems++;
+    console.log(`  ${r.fresh && !empty ? (thin ? '!' : '✓') : '✗'} ${def.label}: ${r.detail}`);
+    for (const [ind, c] of Object.entries(reading?.coverage || {}) as [string, { from: string; to: string }][]) console.log(`      ${ind}: ${c.from} to ${c.to}`);
+  } catch (e: any) { problems++; console.log(`  ✗ ${def.label}: ${e.message}`); }
+}
+console.log('\nResult sources');
+for (const [label, run] of [
+  ['Eurostat flash HICP (prc_hicp_fpd)', async () => { const s = EC.parseJsonStatSeries(await fetchJson(EC.EA_HICP.flash)); return `${s.length} months, newest ${s.at(-1)?.t} = ${s.at(-1)?.v}`; }],
+  ['ONS CPI annual rate (D7G7)', async () => { const s = EC.parseOnsSeries(await fetchJson(EC.ONS_CPI_URL)); return `newest ${s.points.at(-1)?.t} = ${s.points.at(-1)?.v}; next release ${s.nextRelease}`; }],
+  ['Statistics Canada CPI index (vector 41690973)', async () => { const { postJson } = RC; const s = EC.parseStatcanCpi(await postJson(EC.STATCAN_WDS, JSON.stringify([{ vectorId: 41690973, latestN: 14 }]))); return `newest ${s.points.at(-1)?.t} = ${s.points.at(-1)?.v} (released ${s.points.at(-1)?.released}); year on year ${s.yoy(s.points.length - 1)}%`; }],
+] as [string, () => Promise<string>][]) {
+  try { console.log(`  ✓ ${label}: ${await run()}`); } catch (e: any) { problems++; console.log(`  ✗ ${label}: ${e.message}`); }
 }
 
 // ───────────── Wikidata: organizations, then their upcoming meetings ─────────────
