@@ -162,7 +162,7 @@ function olderMovesChange(list: { b: Benchmark; m: DayMove }[], since: string): 
   const top = sorted[0];
   return {
     key: `mkt:older:${hash(list.map((x) => `${x.b.symbol}:${x.m.day}`).sort().join('|'))}`, kind: 'market', magnitude: [...BUCKETS.market].reverse().find((b) => Math.abs(top.m.pct) >= b), entityIds: [...new Set(list.flatMap((x) => x.b.entityIds))],
-    title: `${list.length} earlier move${list.length === 1 ? '' : 's'} of the main markets, ${dateWords(days[0])} to ${dateWords(days.at(-1))}, found after the terminal was off`,
+    title: `${list.length} more move${list.length === 1 ? '' : 's'} of the main markets, ${dateWords(days[0])} to ${dateWords(days.at(-1))}, found after the terminal was off`,
     detail: `The terminal had not checked the markets since ${utc(since)}; the ${CATCH_UP.lateMoves} largest moves of the last ${CATCH_UP.tradingDays} trading days are listed one by one, the others here (largest first): ${shown.join('; ')}${shown.length < items.length ? `; and ${items.length - shown.length} more` : ''}. Delayed quotes from Yahoo Finance. Importance 4: older moves, summarised.`,
     url: 'https://finance.yahoo.com/markets/', sourceId: 'yahoo-finance', quality: 'delayed', importance: 4, at: `${days.at(-1)}T23:59:00Z`,
   };

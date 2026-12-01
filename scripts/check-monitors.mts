@@ -249,7 +249,7 @@ fresh(); await SC._test.tick(T0 + 61_000 + 40 * 60_000); await SC._test.idle();
 const dax = CH.recentChanges({ kinds: ['market'], limit: 500 }).filter((c: any) => c.key.startsWith('mkt:^GDAXI:'));
 const daxDays = [...new Set(dax.map((c: any) => c.key.split(':')[2]))];
 const summary = CH.recentChanges({ kinds: ['market'], limit: 500 }).filter((c: any) => c.key.startsWith('mkt:older:'));
-ok(daxDays.length === MW.CATCH_UP.tradingDays && summary.length === 1 && /earlier move/.test(summary[0].title) && summary[0].entityIds.includes('country:DEU'), `after fifteen trading days off: the last ${MW.CATCH_UP.tradingDays} days one by one and the older ones in one summary`, { days: daxDays.length, summary: summary.map((c: any) => c.title) });
+ok(daxDays.length === MW.CATCH_UP.tradingDays && summary.length === 1 && /more move/.test(summary[0].title) && summary[0].entityIds.includes('country:DEU'), `after fifteen trading days off: the last ${MW.CATCH_UP.tradingDays} days one by one and the older ones in one summary`, { days: daxDays.length, summary: summary.map((c: any) => c.title) });
 
 // A long absence in a turbulent market: every share index of the set fell on each of the three days missed
 // (more moves than the cap). The 20 largest are recorded one by one, marked late; the others are in one
@@ -269,7 +269,7 @@ ok(daxDays.length === MW.CATCH_UP.tradingDays && summary.length === 1 && /earlie
   const expected = new Set(all.slice(0, MW.CATCH_UP.lateMoves).map((e: any) => e.g));
   const sum = made.filter((c: any) => c.key.startsWith('mkt:older:'));
   const rest = all.length - MW.CATCH_UP.lateMoves;
-  ok(all.length > MW.CATCH_UP.lateMoves && MW.CATCH_UP.lateMoves === 20 && mine.length === 20 && mine.every((c: any) => expected.has(c.grp) && /Found after the terminal was not running/.test(c.detail || '')) && sum.length === 1 && sum[0].title.startsWith(`${rest} earlier moves of the main markets`) && /the 20 largest moves of the last 10 trading days are listed one by one/.test(sum[0].detail || ''),
+  ok(all.length > MW.CATCH_UP.lateMoves && MW.CATCH_UP.lateMoves === 20 && mine.length === 20 && mine.every((c: any) => expected.has(c.grp) && /Found after the terminal was not running/.test(c.detail || '')) && sum.length === 1 && sum[0].title.startsWith(`${rest} more moves of the main markets`) && /the 20 largest moves of the last 10 trading days are listed one by one/.test(sum[0].detail || ''),
     `after time off with ${all.length} moves of ${many.length} share indices: the 20 largest are recorded one by one, marked late; the other ${rest} in one summary (no flood)`, { recorded: mine.length, missing: [...expected].filter((g) => !mine.some((c: any) => c.grp === g)), summary: sum.map((c: any) => c.title) });
   const n = CH.recentChanges({ kinds: ['market'], limit: 1000 }).length;
   fresh(); await MW.checkMarkets({ now: T0 + 55 * 60_000, maxAgeSec: 540 });
