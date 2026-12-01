@@ -613,6 +613,15 @@ export async function loadElections(ctx?: JobContext): Promise<LoadResult> {
   return { detail: `${n} national elections (${years[0]}–${years.at(-1)})${problems.length ? ` — ${problems.join('; ')}` : ''}${fallbackNote}${announced ? `; ${announced} newly listed or moved` : ''}`, fetchedAt, stale: failed.length > 0 || stale.length > 0 };
 }
 
+/** More newly listed or moved elections than this in one reading of a page (its table rewritten, say)
+ *  are announced by one summary change: each is still recorded, below the alerts' default threshold. */
+const CALENDAR_BURST = 15;
+/** The keys a producer has recorded or taken as its baseline (null before its first reading): emitNew's
+ *  own store (server/changes.ts), read to size a burst before anything is recorded. */
+function seenKeys(producer: string): Set<string> | null {
+  const s = kvGet<string[] | { keys?: string[] } | null>(`seen:${producer}`, null);
+  return s === null ? null : new Set(Array.isArray(s) ? s : s.keys || []);
+}
 /** A newly listed or moved election becomes a change, keyed by the election (country, date, office)
  *  whatever page lists it. Each page has its own silent baseline, so a page read for the first time (a
  *  new year's calendar, or the next-elections list when a year has none) announces nothing. */
@@ -621,15 +630,24 @@ export function electionCalendarChanges(pages: { id: string; label: string; rows
   for (const p of pages) {
     const rows = p.rows.filter((r) => r.countryId && (r.endDate || r.date) >= day);
     const prev = kvGet<Snap[]>(`elections:cal:${p.id}`, []);
+    // Elections this page lists that it has not announced before (none on a first reading, the baseline).
+    const seen = seenKeys(`election-calendar:${p.id}`);
+    const fresh = seen ? [...new Map(rows.filter((r) => !seen.has(calKey(r))).map((r) => [calKey(r), r] as const)).values()] : [];
+    const burst = fresh.length > CALENDAR_BURST;
     const items = rows.map((r): Change => {
       const k = calKey(r); const c = r.countryId!;
       const moved = prev.find((x) => x.c === c && x.o === r.office && x.d !== r.date && !rows.some((y) => y.countryId === c && y.date === x.d));
       const w = economyWeight(c);
       return late(ctx, { key: k, kind: 'election', entityIds: [c], title: `${getEntity(c)?.name || r.country}: ${r.office} election ${moved ? `moved from ${fmtDay(moved.d)} to ${fmtDay(r.date)}` : `listed for ${fmtDay(r.date)}${r.endDate ? ` to ${fmtDay(r.endDate)}` : ''}`}`,
-        detail: `From Wikipedia’s ${p.label}; dates can move.${w ? ` Importance from the country’s weight: ${w[1]}.` : ''}`, url: r.article ? `https://en.wikipedia.org/wiki/${encodeURIComponent(r.article.replace(/ /g, '_'))}` : p.url,
-        sourceId: p.id === 'next' ? 'wikipedia-next-elections' : 'wikipedia-elections', quality: 'community', importance: 4 + Math.round(w?.[0] ?? 0), at: new Date().toISOString() });
+        detail: `From Wikipedia’s ${p.label}; dates can move.${w ? ` Importance from the country’s weight: ${w[1]}.` : ''}${burst ? ` One of more than ${CALENDAR_BURST} elections newly listed or moved in the same reading of the page; one summary change announces them together.` : ''}`, url: r.article ? `https://en.wikipedia.org/wiki/${encodeURIComponent(r.article.replace(/ /g, '_'))}` : p.url,
+        sourceId: p.id === 'next' ? 'wikipedia-next-elections' : 'wikipedia-elections', quality: 'community', importance: burst ? 3 : 4 + Math.round(w?.[0] ?? 0), at: new Date().toISOString() });
     });
-    recorded += emitNew(`election-calendar:${p.id}`, items, 5000).recorded;
+    const got = emitNew(`election-calendar:${p.id}`, items, 5000).recorded;
+    recorded += got;
+    // Whenever any of a burst was recorded (the items above say a summary announces them).
+    if (burst && got > 0) recordChange(late(ctx, { key: `election-calendar:${p.id}:burst:${day}`, kind: 'election', entityIds: [...new Set(fresh.map((r) => r.countryId!))],
+      title: `${got} election${got === 1 ? '' : 's'} newly listed or moved on Wikipedia’s ${p.label}`, detail: `In one reading of the page (its table edited or rewritten). Each is also recorded on its own, under its country, below the alerts’ usual threshold. Dates can move.`,
+      url: p.url, sourceId: p.id === 'next' ? 'wikipedia-next-elections' : 'wikipedia-elections', quality: 'community', importance: 5, at: new Date().toISOString() }));
     kvSet(`elections:cal:${p.id}`, rows.map((r): Snap => ({ k: calKey(r), c: r.countryId!, o: r.office, d: r.date })));
   }
   return recorded;

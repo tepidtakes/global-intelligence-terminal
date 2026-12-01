@@ -279,6 +279,20 @@ ok(ec.length === 2 && ec.some((c: any) => c.key === 'cal:NLD:2027-03-21:house-of
 moveClock(13 * HOUR); for (const k of ['wp:elections:2026', 'wp:elections:2027']) C._test.forget(k); seed('wp:elections:2026', LISTS.calendar2026); seed('wp:elections:2027', cal27);
 await A.loadElections(ctxOf(12 * HOUR));
 ok(changes('election').length === 2, 'the same calendar again records nothing');
+{ // The 2027 table rewritten (every office worded anew, so every row is new to the page): each election
+  // is recorded below the alerts' threshold, and one summary change announces them together.
+  const cal27b = JSON.parse(JSON.stringify(cal27)); for (const r of cal27b.rows) r.office = `National ${r.office}`;
+  moveClock(13 * HOUR); for (const k of ['wp:elections:2026', 'wp:elections:2027']) C._test.forget(k); seed('wp:elections:2026', LISTS.calendar2026); seed('wp:elections:2027', cal27b);
+  await A.loadElections(ctxOf(12 * HOUR));
+  const added = changes('election').filter((c: any) => !ec.some((x: any) => x.key === c.key));
+  const summary = added.filter((c: any) => c.key.startsWith('election-calendar:2027:burst:'));
+  const each = added.filter((c: any) => !summary.includes(c));
+  ok(summary.length === 1 && summary[0].importance === 5 && /^26 elections newly listed or moved on Wikipedia’s 2027 national electoral calendar$/.test(summary[0].title) && each.length === cal27b.rows.length && each.every((c: any) => c.importance === 3 && /one summary change announces them together/.test(c.detail)),
+    'a rewritten calendar table: each election is recorded below the alerts’ threshold, and one summary change (importance 5) announces them', { n: each.length, summary: summary.map((c: any) => [c.title, c.importance]), imp: [...new Set(each.map((c: any) => c.importance))] });
+  moveClock(13 * HOUR); for (const k of ['wp:elections:2026', 'wp:elections:2027']) C._test.forget(k); seed('wp:elections:2026', LISTS.calendar2026); seed('wp:elections:2027', cal27b);
+  await A.loadElections(ctxOf(12 * HOUR));
+  ok(changes('election').length === ec.length + added.length, 'the rewritten table read again records nothing more');
+}
 
 // ───────────────────────── 7. Election night and a fresh start ─────────────────────────
 console.log('Election night: checked every few minutes, only revised articles read; a fresh database starts silent');
