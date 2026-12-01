@@ -126,6 +126,19 @@ await live();
 ok(fetchesOf().leaders === 2 && fetchesOf().congress === 2, 'a run two hours later uses the copies it has (within the age limit): nothing is fetched twice in one interval', fetchesOf());
 ok(A.nextLiveRun({ a: new Date(Date.now() - 7 * HOUR).toISOString(), b: new Date().toISOString() }, Date.now()) === 5 * HOUR && A.nextLiveRun({ a: new Date().toISOString() }, Date.now()) === undefined,
   'a run brought forward keeps the others on their rhythm: the next run is when the oldest copy is 12 hours old', A.nextLiveRun({ a: new Date(Date.now() - 7 * HOUR).toISOString() }, Date.now()));
+{ // An upgrade from before the rules of who is in office changed (an announced end now keeps a holder
+  // until that day; a holder's own record ending the office sets a statement aside). The old producer's
+  // record ('leaders') does not cover a long-standing holder the old rules hid: the new producer's first
+  // run is a silent baseline, and never one taken from an older copy in use.
+  const leadersNow = () => changes('leader').length; const before = leadersNow();
+  CH.kvSet('seen:leaders-in-office', null); CH.kvSet('seen:leaders', { v: 2, keys: ['holder:country:GBR:hog:Q6383803'] });
+  stubs = [congressStub, wikipedia]; moveClock(13 * HOUR); // Wikidata does not answer; the copy held is 13 hours old
+  const up1 = await A.loadLeaders(ctxOf(12 * HOUR));
+  ok(up1.stale && CH.kvGet('seen:leaders-in-office', null) === null && leadersNow() === before, 'after an upgrade, a run on an older copy (Wikidata not answering) announces no holder and takes no baseline', { stale: up1.stale, seen: CH.kvGet('seen:leaders-in-office', null) });
+  stubs = [wikidata, congressStub, wikipedia]; moveClock(60_000);
+  const up2 = await A.loadLeaders(ctxOf(12 * HOUR));
+  ok(!up2.stale && (CH.kvGet('seen:leaders-in-office', null)?.keys?.length ?? 0) >= 20 && leadersNow() === before, 'the first run on a fresh copy is the silent baseline: no long-standing holder is announced as new', { stale: up2.stale, keys: CH.kvGet('seen:leaders-in-office', null)?.keys?.length, recorded: leadersNow() - before });
+}
 
 // ───────────────────────── 2. Congress: arrivals, departures, party balance ─────────────────────────
 console.log('Congress: who arrives and who leaves, recorded once');

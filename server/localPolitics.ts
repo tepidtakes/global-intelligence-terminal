@@ -143,10 +143,13 @@ export async function loadMayors(ctx?: JobContext) {
     added++;
   }
   setLiveRels('wikidata-mayors', rels);
-  emitNew('mayors', rels.filter((x) => x.type === 'leads').map((x) => mark({
+  // Producer 'mayors-in-office' replaced 'mayors' when a term with an announced end began to count until
+  // that day (and a successor named ahead from their start): a mayor the old rule hid is not news, so the
+  // first run after the upgrade is a silent baseline, never from an older copy in use.
+  emitNew('mayors-in-office', rels.filter((x) => x.type === 'leads').map((x) => mark({
     key: `mayor:${x.to}:${x.from}`, kind: 'mayor' as const, entityIds: [x.to, x.from], title: `${getEntity(x.to)?.name}: ${getEntity(x.from)?.name} is ${x.role}${x.validFrom ? ` (since ${fmt(x.validFrom)})` : ''}`,
     detail: 'Per Wikidata (community-maintained).', sourceId: SRC, quality: 'community' as const, importance: getEntity(x.to)?.attrs?.capital ? 5 : 4, at: x.validFrom ? `${x.validFrom}T00:00:00Z` : new Date().toISOString(),
-  })));
+  })), undefined, { minBaseline: r.stale ? Infinity : 1 });
   setLiveRels('wikidata-mayor-parties', partyRels);
   const left = mayorDepartures(bestPerCity(r.data.rows).map(({ best }) => best), r.fetchedAt, mark);
   return { detail: `${added} mayors (${cities} cities added to the map), ${matched} matched curated records, ${closed} curated terms closed${left.recorded ? `, ${left.recorded} mayor${left.recorded === 1 ? '' : 's'} left office` : ''}`, fetchedAt: r.fetchedAt, stale: r.stale };

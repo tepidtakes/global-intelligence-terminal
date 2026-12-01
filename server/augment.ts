@@ -409,7 +409,13 @@ export async function loadLeaders(ctx?: JobContext): Promise<LoadResult> {
   for (const [iso, h] of hos) addHolders(`country:${iso}`, 'hos', h, titleOf(d, h.best, iso, 'hos'), 7);
   for (const [iso, h] of hog) addHolders(`country:${iso}`, 'hog', h, titleOf(d, h.best, iso, 'hog'), 8);
   for (const [code, h] of gov) addHolders(`state:${code}`, 'gov', h, 'Governor', 5);
-  emitNew('leaders', holderItems);
+  // Producer 'leaders-in-office' replaced 'leaders' when the rules of who is in office changed (a term
+  // with an announced end stays until that day; a holder whose own record ends the office is set aside):
+  // a long-standing holder the old rules hid (Alaska's governor, whose term is recorded to end in
+  // December) or ranked second (a member of Bosnia and Herzegovina's presidency) is not news. So the
+  // first run after the upgrade is a silent baseline, and only from a copy read under these rules (not
+  // from an older copy in use while Wikidata does not answer).
+  emitNew('leaders-in-office', holderItems, undefined, { minBaseline: r.stale ? Infinity : 1 });
   // …and a holder who left office (compared with the last load; first run records the baseline).
   const exits = recordDepartures({ hos, hog }, d, { fetchedAt: r.fetchedAt, stale: r.stale, mark: (c) => late(ctx, c) });
   setLiveRels('wikidata-parties', partyRels);
