@@ -416,12 +416,14 @@ ok(officialAsked.some((u) => /cosd=\d{4}-01-01/.test(u)) && officialAsked.every(
 // two jobs' limits leave no false "frozen" each Christmas.
 {
   SC._test.reset(); SC._test.setSpacing(0); SC._test.pin(Date.parse('2026-12-30T18:00:00Z'));
-  for (const [id, days] of [['probe-markets', MW.NEWEST_DAYS.markets], ['probe-rates', MW.NEWEST_DAYS.policyRates]] as const)
-    SC.registerJob({ id, label: id, group: 'markets', everyMs: 3600_000, firstDelayMs: 0, sourceIds: [], expectNewestDays: days, run: async () => ({ newest: '2026-12-23', fresh: true }) });
-  SC._test.only(['probe-markets', 'probe-rates']); SC.startScheduler();
+  for (const [id, days, newest] of [['probe-markets', MW.NEWEST_DAYS.markets, '2026-12-23'], ['probe-rates', MW.NEWEST_DAYS.policyRates, '2026-12-23'], ['probe-stopped', Math.max(MW.NEWEST_DAYS.markets, MW.NEWEST_DAYS.policyRates), '2026-12-19']] as const)
+    SC.registerJob({ id, label: id, group: 'markets', everyMs: 3600_000, firstDelayMs: 0, sourceIds: [], expectNewestDays: days, run: async () => ({ newest, fresh: true }) });
+  SC._test.only(['probe-markets', 'probe-rates', 'probe-stopped']); SC.startScheduler();
   await SC._test.tick(Date.parse('2026-12-30T18:00:30Z')); await SC._test.idle();
   const probes = ['probe-markets', 'probe-rates'].map((id) => SC.jobStatus(id));
   ok(probes.every((j: any) => j?.runs === 1 && j.state !== 'frozen' && !j.frozenSince), 'on 30 Dec the newest day of the markets’ and the policy-rate sources is 23 Dec (two business days behind, over Christmas): not called frozen', probes.map((j: any) => ({ id: j?.id, state: j?.state, limit: j?.expectNewestDays })));
+  const stopped = SC.jobStatus('probe-stopped');
+  ok(stopped?.state === 'frozen' && !!stopped.frozenSince, 'while a source whose newest day is 19 Dec on 30 Dec (eleven days) is called frozen with the same limit', { state: stopped?.state, limit: stopped?.expectNewestDays });
   SC._test.reset(); SC._test.unpin();
 }
 
