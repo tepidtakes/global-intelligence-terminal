@@ -119,6 +119,10 @@ ok(DB.all("SELECT * FROM alert_matches WHERE rule_id = 'haz'").length === 2, 'a 
 CH.recordChange(change({ key: 'mkt:x:2026-12-01:down:2', kind: 'market', entityIds: ['company:x'], grp: 'mkt:x:2026-12-01:down', magnitude: 2, title: 'x −2%', importance: 5 }));
 CH.recordChange(change({ key: 'mkt:x:2026-12-01:down:5', kind: 'market', entityIds: ['company:x'], grp: 'mkt:x:2026-12-01:down', magnitude: 5, title: 'x −5%', importance: 6 }));
 ok(DB.all("SELECT * FROM alert_matches WHERE rule_id = 'mk2'").length === 1 && DB.all("SELECT * FROM alert_matches WHERE rule_id = 'mk5'").length === 1, 'two market rules at 2% and 5% each hear their own move, as before');
+if (!CH.CHANGE_KINDS.coup) CH.registerChangeKind('coup', 'Coup attempts', '🪖');
+CH.recordChange(change({ key: 'coup:438:2026-11-20:attempted', kind: 'coup', entityIds: ['country:PHL'], grp: 'coup:438:2026-11-20', title: 'Coup attempt reported', importance: 8 }));
+CH.recordChange(change({ key: 'coup:438:2026-11-20:successful', kind: 'coup', entityIds: ['country:PHL'], grp: 'coup:438:2026-11-20', title: 'Coup attempt: the record now says it succeeded', importance: 9 }));
+ok(DB.all("SELECT * FROM alert_matches WHERE rule_id = 'haz' AND change_key LIKE 'coup:438:%'").length === 2, 'a coup record’s new version (same group) alerts again, as before');
 // A story recorded at two outlets (importance 5), then at four (7), in one group.
 DB.run('INSERT INTO alert_rules (id, user_id, name, config, enabled, created_at, updated_at) VALUES (?,?,?,?,1,?,?)', 'n5', 'u1', 'News 5', JSON.stringify({ kinds: ['news'], anyOfKinds: true, minImportance: 5 }), iso(clock), iso(clock));
 DB.run('INSERT INTO alert_rules (id, user_id, name, config, enabled, created_at, updated_at) VALUES (?,?,?,?,1,?,?)', 'n7', 'u1', 'News 7', JSON.stringify({ kinds: ['news'], anyOfKinds: true, minImportance: 7 }), iso(clock), iso(clock));
