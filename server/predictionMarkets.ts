@@ -206,10 +206,12 @@ export function kalshiMatches(events: CatalogueEvent[], inputs: ReturnType<typeo
 /** The markets of the matched events, read by event, never-read first and then those read longest ago,
  *  at most `max` this run; the others keep the markets read before. An event Kalshi no longer has (404)
  *  is dropped; any other failure stops the pass (the job is tried again soon). */
-async function readMatchedMarkets(matched: string[], held: PredictionMarket[], fetchPage: Get, max: number) {
+async function readMatchedMarkets(matched: string[], held: PredictionMarket[], fetchPage: Get, max: number, unknown?: (id: string) => boolean) {
   const reads = kvGet<Record<string, string> | null>(READS_KV, null) || {};
   const want = new Set(matched);
-  const markets = new Map(held.filter((m) => m.platform === 'kalshi' && want.has(m.id)).map((m) => [m.id, m]));
+  // `unknown`: no complete catalogue yet (the first reads after the upgrade): a market of the list held whose
+  // event the part-read has not reached stays as it was, never dropped because a part-read did not list it.
+  const markets = new Map(held.filter((m) => m.platform === 'kalshi' && (want.has(m.id) || !!unknown?.(m.id))).map((m) => [m.id, m]));
   const order = [...matched].sort((a, b) => (reads[a] || '').localeCompare(reads[b] || ''));
   let readCount = 0, error: string | undefined;
   for (const t of order.slice(0, max)) {
@@ -243,7 +245,7 @@ export async function readKalshi(fetchPage: Get = get, o: { cap?: number; perRun
   const matched = kalshiMatches([...events.values()], followed.map((f) => f.input));
   kvSet(FOLLOWED_KV, followedSig(followed));
   const before = (await heldCopy<MarketList>(KALSHI_LIST_KEY))?.data ?? (await heldCopy<MarketList>(KALSHI_OLD_KEY))?.data;
-  const r = await readMatchedMarkets(matched, before?.markets || [], fetchPage, o.perRun ?? KALSHI_MARKETS_PER_RUN);
+  const r = await readMatchedMarkets(matched, before?.markets || [], fetchPage, o.perRun ?? KALSHI_MARKETS_PER_RUN, c.held ? undefined : (id) => !events.has(id));
   const cat = c.held;
   return {
     markets: r.markets, truncated: !!cat?.truncated, pages: cat?.pages ?? c.part?.pages ?? 0, events: cat?.read ?? c.part?.read ?? 0,

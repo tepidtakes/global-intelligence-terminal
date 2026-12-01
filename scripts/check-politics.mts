@@ -513,6 +513,20 @@ G.setLiveRels('test-fr-odds', [{ from: fr.id, to: 'country:FRA', type: 'affects'
   const up2 = await PM.refreshOdds(undefined, kalshiFake);
   ok(held1.status.kalshi.ok && !held1.status.kalshi.stale && held1.status.kalshi.count === 1 && up2.recorded === 0 && CH.recentChanges({ kinds: ['odds'], limit: 50 }).length === 0,
     'the first build after the upgrade replaces it with the same markets: the first runs after the upgrade record no odds change', [held1.status.kalshi, up2.recorded]);
+  // The same upgrade, but Kalshi refuses part-way through the first catalogue (as it did live, after 37 pages):
+  // with no complete catalogue yet, a market of the list held whose event the part-read did not reach (the
+  // French race, on the last page) stays in the list; the odds do not move while the catalogue is finished.
+  kalReset(); stubs = [kalshiStub];
+  seed(PM.KALSHI_OLD_KEY, { markets: PM.normalizeKalshi(KAL.events), truncated: false, pages: 40, events: 7400 }, new Date(Date.now() - 2 * HOUR).toISOString());
+  CH.kvSet('odds:state', {});
+  await PM.refreshOdds(undefined, kalshiFake); // the odds as the previous version last saw them
+  refuse = (u) => (u.searchParams.get('cursor') === 'p3' ? '429 from api.elections.kalshi.com: too many requests' : undefined);
+  const partUp = await SC.runJobNow('market-lists');
+  const heldP = await PM.allMarkets();
+  const upP = await PM.refreshOdds(undefined, kalshiFake);
+  refuse = undefined;
+  ok(partUp.lastOutcome === 'stale' && /catalogue read part-way \(2 pages/.test(partUp.detail) && heldP.status.kalshi.ok && !heldP.status.kalshi.stale && heldP.markets.some((m: any) => m.platform === 'kalshi' && m.id === 'PRESFRANCE-27') && upP.recorded === 0,
+    'a first catalogue after the upgrade that Kalshi stops part-way keeps the held list’s markets it has not reached: the French race stays, and no odds change', [partUp.lastOutcome, heldP.status.kalshi, upP.recorded]);
   stubs = []; SC._test.reset({ keepKv: true });
 }
 const cand = (name: string, p: number) => ({ name, combined: p, prices: [{ platform: 'polymarket', url: 'https://polymarket.com/event/x', market: 'm' }] });
