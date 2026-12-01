@@ -188,11 +188,25 @@ ok(typeof sig1 === 'string' && sig1 === B.fiscalSig(await B.usFiscal()), 'the fi
 console.log('\nTreasury: the empty new-year file');
 const t26 = P.parseTreasuryCsv(fx('budget', 'treasury-2026.csv'));
 const tEmpty = P.parseTreasuryCsv('');
-const tc = P.treasuryCurveFrom(tEmpty, t26, 2027);
+const tc = P.treasuryCurveFrom(tEmpty, t26, 2027, 0);
 ok(tEmpty.length === 0 && tc.latest.date === '2026-11-30' && tc.latest.points.find((p: any) => p.years === 10)?.value === 4.93 && /no close for 2027 yet/.test(tc.note || '') && tc.tenRecent.length >= 10,
   'on 1 January the new year’s file is empty (0 bytes): last year’s rows are the latest, said so, and no error is thrown', { latest: tc.latest.date, note: tc.note });
-let thrown = ''; try { P.treasuryCurveFrom([], [], 2027); } catch (e: any) { thrown = e.message; }
+let thrown = ''; try { P.treasuryCurveFrom([], [], 2027, 0); } catch (e: any) { thrown = e.message; }
 ok(/hold no yields/.test(thrown), 'with neither year’s rows it fails (the last good copy stays)', thrown);
+let midYear = ''; try { P.treasuryCurveFrom([], t26, 2027, 5); } catch (e: any) { midYear = e.message; }
+ok(/held no yields: an empty answer outside January/.test(midYear), 'in any other month an empty file for this year is a failure, not last December’s curve passing for a fresh one', midYear);
+// Through the loader: this year's file answers empty (200, no bytes) while a good copy is held.
+{
+  const yNow = new Date().getUTCFullYear(), jan = new Date().getUTCMonth() === 0;
+  const held = P.treasuryCurveFrom(t26, [], 2026, 11);
+  clearKey('treasury:curve'); seed('treasury:curve', held, new Date(Date.now() - 2 * 3600_000).toISOString());
+  seed(`treasury:curve:${yNow - 1}`, t26);
+  route(/home\.treasury\.gov\/resource-center\/data-chart-center\/interest-rates\/daily-treasury-rates\.csv\//, (url) => ({ body: url.includes(`/${yNow}/all?`) ? '' : fx('budget', 'treasury-2026.csv'), headers: { 'content-type': 'text/csv' } }));
+  const tr = await P.usTreasuryCurve({ maxAgeSec: 600, grace: 0 });
+  ok(jan ? !tr.stale && /no close for/.test(tr.data.note || '') : tr.stale && tr.data.latest.date === held.latest.date && !tr.data.note,
+    jan ? 'in January the loader falls back to last year’s rows, said so' : 'outside January the loader keeps the last good copy, labelled stale, when this year’s file comes back empty', { stale: tr.stale, latest: tr.data.latest.date, note: tr.data.note });
+  routes.shift(); clearKey('treasury:curve');
+}
 
 console.log('\nWorld Bank series: the range and the editions');
 let wbLast = '2026-11-11';

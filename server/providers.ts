@@ -425,8 +425,11 @@ export function parseTreasuryCsv(csv: string) {
 }
 /** The whole curve set from this year's and last year's files. Each January the new year's file is empty
  *  until the first close is posted (2027's answered 200 with no bytes on 1 Dec 2026): last year's rows
- *  are then the latest, and the next round tries this year's file again. */
-export function treasuryCurveFrom(cur: ReturnType<typeof parseTreasuryCsv>, prevYear: ReturnType<typeof parseTreasuryCsv>, year: number) {
+ *  are then the latest, and the next round tries this year's file again. In any other month this year's
+ *  file has closes, so an empty answer is a failure: the last good copy stays in use, labelled with its
+ *  date, rather than last December's curve passing for a fresh one. `month`: 0 for January (UTC). */
+export function treasuryCurveFrom(cur: ReturnType<typeof parseTreasuryCsv>, prevYear: ReturnType<typeof parseTreasuryCsv>, year: number, month = new Date().getUTCMonth()) {
+  if (!cur.length && month !== 0) throw new Error(`The Treasury’s file for ${year} held no yields: an empty answer outside January is not the whole file, so it is not used`);
   const all = [...cur, ...prevYear].sort((a, b) => b.date.localeCompare(a.date));
   const latest = all[0];
   if (!latest) throw new Error(`The Treasury’s files for ${year} and ${year - 1} hold no yields`);
