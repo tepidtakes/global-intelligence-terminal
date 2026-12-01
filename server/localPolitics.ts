@@ -8,7 +8,7 @@
 // successor named ahead waits for theirs, and a mayor who leaves becomes a change of its own.
 import { cached, fetchJson, type CacheOpts } from './cache.js';
 import { entities, getEntity, upsertEntity, setLiveRels, findPerson, relsOfType, normName, listByType } from './graph.js';
-import { findParty } from './augment.js';
+import { findParty, lateFound } from './augment.js';
 import { AS_OF_TEXT, VERIFIED_THROUGH } from './data/curated.js';
 import { USER_AGENT } from './config.js';
 import type { Entity, Fact, Relationship } from '../shared/types.js';
@@ -76,6 +76,8 @@ const fmt = (d?: string) => d ? new Date(`${d}T00:00:00Z`).toLocaleDateString('e
 
 export async function loadMayors(ctx?: JobContext) {
   const r = await wikidataMayors(ctx ? { maxAgeSec: ctx.maxAgeSec, grace: 0 } : {});
+  // Found on a run that is behind (after the terminal was off, or Wikidata not read for longer than an interval): said, one point less.
+  const mark = (c: Change) => lateFound(ctx, c, 'the mayors on Wikidata');
   const retrievedAt = r.fetchedAt;
   const fct = (label: string, value: string | number, o: Partial<Fact> = {}): Fact => ({ label, value, sourceId: SRC, quality: 'community', retrievedAt, ...o });
   // Known cities by name + country.
@@ -141,12 +143,12 @@ export async function loadMayors(ctx?: JobContext) {
     added++;
   }
   setLiveRels('wikidata-mayors', rels);
-  emitNew('mayors', rels.filter((x) => x.type === 'leads').map((x) => ({
+  emitNew('mayors', rels.filter((x) => x.type === 'leads').map((x) => mark({
     key: `mayor:${x.to}:${x.from}`, kind: 'mayor' as const, entityIds: [x.to, x.from], title: `${getEntity(x.to)?.name}: ${getEntity(x.from)?.name} is ${x.role}${x.validFrom ? ` (since ${fmt(x.validFrom)})` : ''}`,
     detail: 'Per Wikidata (community-maintained).', sourceId: SRC, quality: 'community' as const, importance: getEntity(x.to)?.attrs?.capital ? 5 : 4, at: x.validFrom ? `${x.validFrom}T00:00:00Z` : new Date().toISOString(),
   })));
   setLiveRels('wikidata-mayor-parties', partyRels);
-  const left = mayorDepartures(bestPerCity(r.data.rows).map(({ best }) => best), r.fetchedAt);
+  const left = mayorDepartures(bestPerCity(r.data.rows).map(({ best }) => best), r.fetchedAt, mark);
   return { detail: `${added} mayors (${cities} cities added to the map), ${matched} matched curated records, ${closed} curated terms closed${left.recorded ? `, ${left.recorded} mayor${left.recorded === 1 ? '' : 's'} left office` : ''}`, fetchedAt: r.fetchedAt, stale: r.stale };
 }
 
@@ -155,7 +157,7 @@ export async function loadMayors(ctx?: JobContext) {
  *  far fewer cities than the last (a partial answer) records nothing and keeps the last state. */
 const MAYORS_KV = 'mayors:holders';
 type Held = { person: string; name: string; start?: string; cityLabel: string; iso: string; office?: string; capital: boolean };
-export function mayorDepartures(best: MayorRow[], fetchedAt: string) {
+export function mayorDepartures(best: MayorRow[], fetchedAt: string, mark: (c: Change) => Change = (c) => c) {
   const next: Record<string, Held> = {};
   for (const m of best) next[m.city] = { person: m.person, name: m.personLabel, ...(m.start ? { start: m.start } : {}), cityLabel: m.cityLabel, iso: m.iso, ...(m.office ? { office: m.office } : {}), capital: m.capital };
   const prev = kvGet<Record<string, Held> | null>(MAYORS_KV, null);
@@ -166,10 +168,10 @@ export function mayorDepartures(best: MayorRow[], fetchedAt: string) {
     const cityId = [...entities.values()].find((e) => e.type === 'city' && e.attrs?.wikidata === city)?.id;
     const role = h.office || `Mayor of ${h.cityLabel}`;
     const pid = [...entities.values()].find((e) => e.type === 'person' && e.attrs?.wikidata === h.person)?.id;
-    items.push({ key: `exit:mayor:${city}:${h.person}:${h.start || 'undated'}`, kind: 'leader-exit', entityIds: [...(cityId ? [cityId] : []), `country:${h.iso}`, ...(pid ? [pid] : [])],
+    items.push(mark({ key: `exit:mayor:${city}:${h.person}:${h.start || 'undated'}`, kind: 'leader-exit', entityIds: [...(cityId ? [cityId] : []), `country:${h.iso}`, ...(pid ? [pid] : [])],
       title: `${h.cityLabel}: ${h.name} is no longer ${role}; ${now.name} ${now.start ? `holds the office since ${fmt(now.start)}` : 'now holds the office'}`,
       detail: `Per Wikidata (community-maintained), read ${fetchedAt.slice(0, 16).replace('T', ' ')} UTC. Verify with the city’s official site.`, url: `https://www.wikidata.org/wiki/${city}`,
-      sourceId: SRC, quality: 'community', importance: h.capital ? 5 : 4, at: now.start && now.start >= new Date(Date.now() - 60 * 86400_000).toISOString().slice(0, 10) ? `${now.start}T00:00:00Z` : new Date().toISOString() });
+      sourceId: SRC, quality: 'community', importance: h.capital ? 5 : 4, at: now.start && now.start >= new Date(Date.now() - 60 * 86400_000).toISOString().slice(0, 10) ? `${now.start}T00:00:00Z` : new Date().toISOString() }));
   }
   const r = emitNew('mayor-exits', items, 5000, { minBaseline: 0 }); // no departure is a real first state
   kvSet(MAYORS_KV, next);

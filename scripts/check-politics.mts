@@ -192,6 +192,13 @@ const d2 = LP.mayorDepartures(LP.bestPerCity([...rows0.filter((r: any) => r.city
 const d3 = LP.mayorDepartures(LP.bestPerCity([...rows0.filter((r: any) => r.city !== paris.city), succ]).map((b: any) => b.best), new Date().toISOString());
 const exits = changes('leader-exit').filter((c: any) => c.key.startsWith('exit:mayor:'));
 ok(d1.recorded === 0 && d2.recorded === 1 && d3.recorded === 0 && exits.length === 1 && /Successor Example/.test(exits[0].title), 'the first load is the baseline; a new mayor records the old one leaving, once', { d1, d2, d3, exits: exits.map((c: any) => c.title) });
+{ // Found on the first run after the terminal was off: the departure says so and matters one point less.
+  const back = ctxOf(12 * HOUR, { reason: 'catch-up', lastSuccessAt: Date.now() - 3 * DAY, gapMs: 2.5 * DAY });
+  const succ2 = { ...succ, person: 'Q999778', personLabel: 'Second Successor', start: new Date().toISOString().slice(0, 10) };
+  const d4 = LP.mayorDepartures(LP.bestPerCity([...rows0.filter((r: any) => r.city !== paris.city), succ2]).map((b: any) => b.best), new Date().toISOString(), (c: any) => A.lateFound(back, c, 'the mayors on Wikidata'));
+  const late = changes('leader-exit').find((c: any) => /Second Successor/.test(c.title));
+  ok(d4.recorded === 1 && late && /Found after the terminal was not running/.test(late.detail) && late.importance === (paris.capital ? 4 : 3), 'a departure found on the first run after the terminal was off is marked late, one point less important', late && { detail: late.detail, importance: late.importance });
+}
 
 // ───────────────────────── 4. The leaders watch ─────────────────────────
 console.log('Leaders watch: an hourly light query; a holder change reloads the leaders at once');

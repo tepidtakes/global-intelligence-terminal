@@ -496,7 +496,9 @@ export const leadersSnapshot = () => snap;
 /** After the leaders' links are in the web: departures since the last load become changes, and
  *  the pages get this load's terms. A load that lists far fewer holders than the last (a partial
  *  answer) records no departures and keeps the last state. */
-export function recordDepartures(cur: Record<Office, CurrentMap>, d: LeaderData, meta: { fetchedAt: string; stale: boolean }, today = todayIso()) {
+/** `meta.mark`: how the loader marks a change found late (after the terminal was off, or a source was not
+ *  read for longer than an interval: see lateFound in server/augment.ts). */
+export function recordDepartures(cur: Record<Office, CurrentMap>, d: LeaderData, meta: { fetchedAt: string; stale: boolean; mark?: (c: Change) => Change }, today = todayIso()) {
   const next = holderState(cur);
   snap = { hos: d.hos, hog: d.hog, offices: d.offices, titled: d.titled, fetchedAt: meta.fetchedAt, stale: meta.stale, loadedAt: new Date().toISOString(), open: next };
   const prev = kvGet<HolderState | null>(STATE_KEY, null);
@@ -507,7 +509,8 @@ export function recordDepartures(cur: Record<Office, CurrentMap>, d: LeaderData,
   }
   const deps = prev ? findDepartures(prev, next, d, today) : [];
   for (const dep of deps) retireFacts(dep, d);
-  const r = emitNew('leader-exits', deps.map((dep) => departureChange(dep, d)), undefined, { minBaseline: 0 }); // no departure is a real first state
+  const mark = meta.mark ?? ((c: Change) => c);
+  const r = emitNew('leader-exits', deps.map((dep) => mark(departureChange(dep, d))), undefined, { minBaseline: 0 }); // no departure is a real first state
   kvSet(STATE_KEY, next);
   return { departures: deps.length, recorded: r.recorded, baseline: r.baseline };
 }

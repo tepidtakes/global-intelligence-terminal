@@ -411,7 +411,7 @@ export async function loadLeaders(ctx?: JobContext): Promise<LoadResult> {
   for (const [code, h] of gov) addHolders(`state:${code}`, 'gov', h, 'Governor', 5);
   emitNew('leaders', holderItems);
   // …and a holder who left office (compared with the last load; first run records the baseline).
-  const exits = recordDepartures({ hos, hog }, d, { fetchedAt: r.fetchedAt, stale: r.stale });
+  const exits = recordDepartures({ hos, hog }, d, { fetchedAt: r.fetchedAt, stale: r.stale, mark: (c) => late(ctx, c) });
   setLiveRels('wikidata-parties', partyRels);
   return { detail: `${added} leaders added from Wikidata, ${matched} matched curated records, ${superseded} curated terms closed, ${history.rels.length} earlier terms${exits.departures ? `, ${exits.departures} departure${exits.departures === 1 ? '' : 's'}` : ''}${listNote}`,
     fetchedAt: listAt && listAt < r.fetchedAt ? listAt : r.fetchedAt, stale: r.stale || listStale };
