@@ -20,10 +20,11 @@ export function BudgetSection({ id, name, isEU }: { id: string; name: string; is
   const fy = data.fiscalYear;
   const nothing = !data.imf?.rows?.length && !data.wb?.indicators?.length && !data.cofog?.items?.length && !data.us;
   return (
-    <Card title="Government budget" id="budget" actions={fy && <span className="tiny muted" title={fy.note}>Fiscal year {fy.runs} · now {fy.current}</span>}>
+    <Card title="Government budget" id="budget" actions={fy && <span className="tiny muted" title={`${fy.note ? `${fy.note}. ` : ''}The months a fiscal year runs are kept by hand from each government’s budget publications, checked ${fmtDate(fy.checked)}.`}>Fiscal year {fy.runs} · now {fy.current} · as of {fmtDate(fy.checked)}</span>}>
       {data.us && <UsFederal us={data.us} />}
       {data.imf?.rows?.length > 0 && <ImfTable imf={data.imf} />}
       {data.cofog?.items?.length > 0 && <Cofog c={data.cofog} isEU={isEU} />}
+      {!data.cofog?.items?.length && data.cofogError && !nothing && <div className="tiny" style={{ color: 'var(--warn)', marginBottom: 10 }}>Spending by function (Eurostat) unavailable: {data.cofogError}</div>}
       {data.wb?.indicators?.length > 0 && <Central wb={data.wb} isEU={isEU} />}
       {nothing && <Unavailable>{[data.imfError, data.wbError, data.cofogError].filter(Boolean)[0] || `No budget figures are published for ${name} in the connected sources.`}</Unavailable>}
     </Card>
@@ -90,10 +91,11 @@ function Cofog({ c, isEU }: { c: any; isEU?: boolean }) {
   const interest = c.items.find((x: any) => x.code === 'GF0107');
   return (
     <div style={{ marginBottom: 14 }}>
-      <h3 style={{ marginBottom: 6 }}>What {isEU ? 'EU governments' : 'the government'} spend{isEU ? '' : 's'} on, {c.year} (% of GDP)</h3>
+      <h3 style={{ marginBottom: 6 }}>What {isEU ? 'EU governments' : 'the government'} spend{isEU ? '' : 's'} on, {c.year} (% of GDP){c.provisional ? <span className="tiny muted"> · provisional</span> : null}</h3>
+      {c.stale && <div className="tiny" style={{ color: 'var(--warn)', marginBottom: 4 }}>Older copy, retrieved {fmtDate(c.fetchedAt)}: Eurostat could not be read since.</div>}
       {total && <div className="small" style={{ marginBottom: 6 }}>Total spending: <strong className="num">{pctGdp(total.value)}</strong> of GDP{interest ? ` · of which interest on public debt ${pctGdp(interest.value)}` : ''}.</div>}
       <BarList format={(v) => `${v.toFixed(1)}%`} rows={rows.map((x: any) => ({ key: x.code, label: x.label, value: x.value }))} />
-      <div className="tiny muted" style={{ marginTop: 4 }}>{isEU ? 'All 27 member states’ governments combined (not the EU’s own budget, which is about 1% of EU gross national income). ' : ''}General government (central, regional, local and social security), classified by function (COFOG). <SourceRef id="eurostat-cofog" prefix="" />{c.fetchedAt ? ` · retrieved ${ago(c.fetchedAt)}` : ''}</div>
+      <div className="tiny muted" style={{ marginTop: 4 }}>{isEU ? 'All 27 member states’ governments combined (not the EU’s own budget, which is about 1% of EU gross national income). ' : ''}General government (central, regional, local and social security), classified by function (COFOG); the newest year with figures. <SourceRef id="eurostat-cofog" prefix="" />{c.updated ? ` · Eurostat updated ${fmtDate(c.updated)}` : ''}{c.fetchedAt ? ` · retrieved ${ago(c.fetchedAt)}` : ''}</div>
     </div>
   );
 }

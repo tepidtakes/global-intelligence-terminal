@@ -34,6 +34,13 @@ export function ReservesSection({ id, name, isEU }: { id: string; name: string; 
         </div>
       )}
       {!isEU && <OilBlock data={data} name={name} />}
+      {!data.gas && (data.gasNeedsKey || data.gasError) && (
+        <div style={{ marginBottom: 14 }}>
+          <h3 style={{ marginBottom: 6 }}>Natural-gas storage</h3>
+          <div className="small muted">{data.gasNeedsKey ? <>{data.gasNeedsKey}. AGSI+ publishes how full {name}’s gas storage is, day by day; the terminal shows it once the key is set.</> : <>Gas storage unavailable: {data.gasError}</>}</div>
+          <div className="tiny muted"><SourceRef id="gie-agsi" /></div>
+        </div>
+      )}
       {data.gas && (
         <div style={{ marginBottom: 14 }}>
           <h3 style={{ marginBottom: 6 }}>Natural-gas storage</h3>
@@ -53,7 +60,7 @@ export function ReservesSection({ id, name, isEU }: { id: string; name: string; 
               ))}</tbody>
             </table>
           </div>
-          <div className="tiny muted" style={{ marginTop: 4 }}>Ending stocks for the current marketing year — USDA’s projection, revised monthly with the WASDE report. <SourceRef id="usda-psd" prefix="" />{data.grainsAt ? ` · retrieved ${ago(data.grainsAt)}` : ''}</div>
+          <div className="tiny muted" style={{ marginTop: 4 }}>Ending stocks for the current marketing year — USDA’s projection, revised monthly with the WASDE report. <SourceRef id="usda-psd" prefix="" />{data.grainsAt ? ` · retrieved ${ago(data.grainsAt)}` : ''}{data.grainsStale ? ' · an older copy: the USDA file could not be read since' : ''}</div>
         </div>
       ) : data.grainError ? <div className="tiny muted">Grain stocks: {data.grainError}.</div> : null}
     </Card>
@@ -68,9 +75,9 @@ function OilBlock({ data, name }: { data: any; name: string }) {
       {(us || o) && (
         <div className="kpis" style={{ margin: '4px 0 6px' }}>
           {us && <div className="kpi" title="Strategic Petroleum Reserve, end of week"><div className="tiny muted">Strategic Petroleum Reserve, {fmtDate(us.week)}</div><div style={{ fontSize: 18, fontWeight: 600 }} className="num">{mb(us.spr)}</div>
-            <div className="tiny muted">{us.sprYearAgo ? `${us.spr >= us.sprYearAgo ? '+' : ''}${((us.spr - us.sprYearAgo) / 1000).toFixed(1)} m in a year · ` : ''}{((us.spr / 714000) * 100).toFixed(0)}% of ~714 m design capacity</div>{us.history?.length > 4 && <Sparkline values={us.history.map((p: any) => p.v)} />}</div>}
-          {us?.commercial && <div className="kpi"><div className="tiny muted">Commercial crude stocks (excl. SPR)</div><div style={{ fontSize: 18, fontWeight: 600 }} className="num">{mb(us.commercial)}</div><div className="tiny muted">EIA weekly, via {us.via}</div></div>}
-          {o && <div className="kpi" title="Closing crude-oil stocks reported to JODI"><div className="tiny muted">Crude stocks, {monthLabel(o.latest.month)}</div><div style={{ fontSize: 18, fontWeight: 600 }} className="num">{mb(o.latest.stocks)}</div>
+            <div className="tiny muted">{us.sprPrev != null ? `${us.spr >= us.sprPrev ? '+' : '−'}${(Math.abs(us.spr - us.sprPrev) / 1000).toFixed(1)} m on the week · ` : ''}{us.sprYearAgo ? `${us.spr >= us.sprYearAgo ? '+' : '−'}${(Math.abs(us.spr - us.sprYearAgo) / 1000).toFixed(1)} m in a year · ` : ''}{((us.spr / 714000) * 100).toFixed(0)}% of ~714 m design capacity{us.stale ? ` · older copy, retrieved ${fmtDate(us.fetchedAt)}` : ''}</div>{us.history?.length > 4 && <Sparkline values={us.history.map((p: any) => p.v)} />}</div>}
+          {us?.commercial && <div className="kpi"><div className="tiny muted">Commercial crude stocks (excl. SPR)</div><div style={{ fontSize: 18, fontWeight: 600 }} className="num">{mb(us.commercial)}</div><div className="tiny muted">week to {fmtDate(us.week)} · {us.via}</div></div>}
+          {o && <div className="kpi" title="Closing crude-oil stocks reported to JODI"><div className="tiny muted">Crude stocks, {monthLabel(o.latest.month)}{o.stale ? ' (older copy)' : ''}</div><div style={{ fontSize: 18, fontWeight: 600 }} className="num">{mb(o.latest.stocks)}</div>
             <div className="tiny muted">{o.yearAgo?.stocks ? `${mb(o.yearAgo.stocks)} a year earlier` : 'as reported to JODI'}</div>{o.history?.length > 4 && <Sparkline values={o.history.map((p: any) => p.stocks)} />}</div>}
           {o?.latest.days != null && <div className="kpi" title="Crude stocks ÷ refinery intake"><div className="tiny muted">Days of refinery intake</div><div style={{ fontSize: 18, fontWeight: 600 }} className="num">{o.latest.days} days</div><div className="tiny muted">refineries ran {Math.round(o.latest.refinery).toLocaleString()} kb/d</div></div>}
           {o?.latest.production != null && <div className="kpi"><div className="tiny muted">Crude production</div><div style={{ fontSize: 18, fontWeight: 600 }} className="num">{Math.round(o.latest.production).toLocaleString()} kb/d</div><div className="tiny muted">{monthLabel(o.latest.month)}</div></div>}
@@ -78,8 +85,8 @@ function OilBlock({ data, name }: { data: any; name: string }) {
       )}
       {!o && !us && <div className="small muted" style={{ marginBottom: 6 }}>{data.oilError ? `Oil stocks: ${data.oilError}.` : `${name} does not report crude-oil stocks to JODI.`}</div>}
       {data.usError && !us && <div className="tiny" style={{ color: 'var(--warn)' }}>US weekly stocks unavailable: {data.usError}</div>}
-      {data.programme?.length > 0 && <ul className="small" style={{ margin: '6px 0', paddingLeft: 18 }}>{data.programme.map((p: any, i: number) => <li key={i}>{p.text} <a href={p.url} target="_blank" rel="noreferrer">source ↗</a></li>)}</ul>}
-      <div className="tiny muted">{o ? <><SourceRef id="jodi-oil" prefix="" /> · retrieved {ago(o.fetchedAt)} · </> : null}{us ? <><SourceRef id="eia-spr" prefix="" /> · </> : null}<SourceRef id="oil-stock-programmes" prefix="" /></div>
+      {data.programme?.length > 0 && <ul className="small" style={{ margin: '6px 0', paddingLeft: 18 }}>{data.programme.map((p: any, i: number) => <li key={i}>{p.text}{p.asOf ? <span className="tiny muted"> (as of {fmtDate(p.asOf)}, from the linked page)</span> : null} <a href={p.url} target="_blank" rel="noreferrer">source ↗</a></li>)}</ul>}
+      <div className="tiny muted">{o ? <><SourceRef id="jodi-oil" prefix="" /> · retrieved {ago(o.fetchedAt)} · </> : null}{us ? <><SourceRef id="eia-spr" prefix="" />{us.fetchedAt ? ` · retrieved ${ago(us.fetchedAt)}` : ''} · </> : null}<SourceRef id="oil-stock-programmes" prefix="" /></div>
     </div>
   );
 }
