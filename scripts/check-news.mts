@@ -335,6 +335,34 @@ ok(w10.length === 5 && w10.at(-1) === iso(clock - DAY).slice(0, 10), 'only the f
 const notSearched = changesLike('source:news-backfill:not-searched%');
 ok(notSearched.length === 1 && notSearched[0].importance === 4 && /was not searched again/.test(notSearched[0].title), 'the earlier days are summarised in one change', notSearched.map((c: any) => c.title));
 
+console.log('\nThe gap’s days are Google’s Pacific days');
+// Google News reads after:/before: as US Pacific days: a gap that began at 03:00 UTC began on the
+// Pacific day before, which is searched too.
+ok(N._test.searchDays(RealDate.parse('2026-12-01T03:00:00Z'), RealDate.parse('2026-12-04T09:00:00Z')).join() === '2026-12-03,2026-12-02,2026-12-01,2026-11-30'
+  && N._test.searchDays(RealDate.parse('2026-12-01T09:00:00Z'), RealDate.parse('2026-12-04T09:00:00Z')).join() === '2026-12-03,2026-12-02,2026-12-01',
+  'a gap from 03:00 UTC also searches the Pacific day it began on; one from 09:00 UTC starts on its own day',
+  N._test.searchDays(RealDate.parse('2026-12-01T03:00:00Z'), RealDate.parse('2026-12-04T09:00:00Z')));
+
+console.log('\nHours of stale runs while the terminal runs are not time off');
+// Eight feeds fail for three and a half hours (the run is stale and retried), with no gap: the
+// terminal ran all along. Nothing is searched again and nothing is marked found late.
+const failing = N.FEEDS.filter((f: any) => f.kind === 'publisher' && !f.fallbacks && !['bbc-world', 'guardian-world'].includes(f.id)).slice(0, 8);
+for (const f of failing) special.set(f.url, () => answerWith('Internal Server Error', 500, 'text/plain'));
+const bStale = requested.length; const staleFrom = clock; // the catch-up run above started then: what it found is late, rightly
+for (let i = 0; i < 21; i++) await tick(clock + 10 * MIN);
+ok(SC.jobStatus('news').lastOutcome === 'stale' && clock - Date.parse(SC.jobStatus('news').lastFreshAt) > 3 * HOUR, 'the news job has been stale for over three hours', { outcome: SC.jobStatus('news').lastOutcome, lastFresh: SC.jobStatus('news').lastFreshAt });
+const staleStory = 'Ghana and Togo agree border trade corridor';
+for (const id of ['bbc-world', 'guardian-world']) { const f = N.FEEDS.find((x: any) => x.id === id); const host = new URL(f.url).hostname; special.set(f.url, () => answerWith(channel([item(`${staleStory}${id === 'guardian-world' ? ' deal' : ''}`, `https://${host}/ghana-togo-corridor`, clock - HOUR)]))); }
+await tick(clock + 10 * MIN);
+const ghana = changesLike('news:%').find((c: any) => c.title.startsWith(staleStory));
+ok(!since(bStale).some((u) => /after%3A|after:/.test(u)) && ![...N._test.articles.values()].some((a: any) => a.late && Date.parse(a.firstSeen) > staleFrom),
+  'no day or site is searched again and no headline is marked found late', { after: since(bStale).filter((u) => /after/.test(u)).slice(0, 3), late: [...N._test.articles.values()].filter((a: any) => a.late && Date.parse(a.firstSeen) > staleFrom).slice(0, 3).map((a: any) => [a.title, a.firstSeen, a.late]) });
+ok(ghana && ghana.importance === 5 && !/Found after/.test(ghana.detail || ''), 'a story corroborated meanwhile is recorded as it happens (importance 5, no late note)', ghana && [ghana.importance, ghana.detail]);
+for (const f of failing) special.delete(f.url);
+for (const id of ['bbc-world', 'guardian-world']) special.delete(N.FEEDS.find((x: any) => x.id === id).url);
+await tick(clock + 10 * MIN);
+ok(SC.jobStatus('news').lastOutcome === 'fresh', 'the feeds answer again: the run is fresh');
+
 console.log('\nStories that grow');
 addUser('n1');
 DB.run('INSERT INTO alert_rules (id, user_id, name, config, enabled, created_at, updated_at) VALUES (?,?,?,?,1,?,?)', 'news5', 'n1', 'News 5', JSON.stringify({ kinds: ['news'], anyOfKinds: true, minImportance: 5 }), iso(clock), iso(clock));

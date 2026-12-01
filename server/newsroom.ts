@@ -24,7 +24,7 @@ import {
 import { publisherById, publisherForDomain, publisherForName, tierForDomain, TIER_INFO, isTrusted, cleanDomain, type PublisherTier } from '../shared/newsSources.js';
 import type { Entity, Fact } from '../shared/types.js';
 import { emitNew, recordChange, lateChange, addEntities, getChange, kvGet, kvSet, type Change } from './changes.js';
-import { registerJob, runJobSoon } from './schedule.js';
+import { registerJob, runJobSoon, gaps } from './schedule.js';
 import { onConnectorRun } from './web/connectors.js';
 import { centralBankOf } from './web/wikidata.js';
 import { run as dbRun } from './db.js';
@@ -448,11 +448,34 @@ async function readFeed(ctx: RunCtx, f: FeedDef, h: FeedHealth): Promise<ReadRes
 // each publisher whose feed no longer reaches back to its start (at most 20, the most trusted first).
 // Headlines found this way are marked found late; a day or site searched is not searched again.
 const BACKFILL_DAYS = 5, BACKFILL_SITES = 20, LATE_CAP = 60;
+/** Google News reads after:/before: dates as US Pacific days (a day starts at 08:00 UTC in winter,
+ *  07:00 in summer; checked 1 December 2026: after:2026-11-26 before:2026-11-27 listed headlines from
+ *  26 Nov 08:05 to 27 Nov 07:08 UTC). The gap's first day is the Pacific day it began on, counted at
+ *  UTC−8 so a window never starts after the gap did. */
+const PACIFIC = 8 * HOUR;
+/** The days to search again after time off since `gapFrom`, newest first: from the day before now (the
+ *  regular search covers the last 24 hours) back to the Pacific day the gap began on. */
+function searchDays(gapFrom: number, t: number) {
+  const days: string[] = [];
+  for (let d = dayOf(t - DAY); d >= dayOf(gapFrom - PACIFIC); d = dayOf(Date.parse(`${d}T00:00:00Z`) - DAY)) days.push(d);
+  return days;
+}
+/** How long the terminal was not running, asleep or stalled since `since` (the gaps the scheduler
+ *  recorded, kept across restarts), and when the last of them ended. A run that failed or was stale
+ *  while the terminal ran is not time off: nothing it finds was missed while the terminal was off. */
+function timeOff(since: number) {
+  let ms = 0, end = 0;
+  for (const g of gaps()) {
+    const from = Date.parse(g.from), to = Date.parse(g.to);
+    if (!(to > since)) continue;
+    ms += to - Math.max(from, since); end = Math.max(end, to);
+  }
+  return { ms, end };
+}
 const DAYS_KV = 'news:backfill-days', SITES_KV = 'news:backfill-sites';
 async function backfill(ctx: RunCtx, gapFrom: number, answers: Map<string, { oldest?: number; read: boolean }>, late: { since: string; before: number }): Promise<Backfill> {
   const t = ctx.t, now = iso(t);
-  const days: string[] = [];
-  for (let d = dayOf(t - DAY); d >= dayOf(gapFrom); d = dayOf(Date.parse(`${d}T00:00:00Z`) - DAY)) days.push(d); // newest first; the regular search covers the last 24 hours
+  const days = searchDays(gapFrom, t);
   const searched = days.slice(0, BACKFILL_DAYS), skipped = days.slice(BACKFILL_DAYS);
   const doneDays = new Set(kvGet<string[]>(DAYS_KV, [])), doneSites = new Set(kvGet<string[]>(SITES_KV, []));
   const r: Backfill = { at: now, gapFrom: iso(gapFrom), days: searched.filter((d) => !doneDays.has(d)), windows: [], sites: [], added: 0, complete: true };
@@ -462,7 +485,7 @@ async function backfill(ctx: RunCtx, gapFrom: number, answers: Map<string, { old
     tasks.push({ url: gn(`site:${f.site} after:${d} before:${nextDay(d)}`), feed: { ...f, kind: 'search' }, done: (items, added, error) => r.windows.push({ day: d, feed: f.id, items, added, truncated: items >= 100, error }) });
   }
   // Publisher feeds whose oldest headline this run is newer than the gap start (or that could not be read).
-  const from = searched.length ? searched.at(-1)! : dayOf(gapFrom);
+  const from = searched.length ? searched.at(-1)! : dayOf(gapFrom - PACIFIC);
   const wireSites = new Set(wires.map((f) => f.site));
   const sites = new Map<string, { f: FeedDef; to: string; rank: number }>();
   for (const f of FEEDS) {
@@ -500,14 +523,15 @@ async function backfill(ctx: RunCtx, gapFrom: number, answers: Map<string, { old
 // ───────────────────────── The run ─────────────────────────
 let running: Promise<void> | null = null;
 /** Read every feed (and, after time off, search the gap again), then update stories, signals and the
- *  change feed. `gapFrom`: the start of the last run that worked, when the terminal was off since. */
-export function refreshNews(o: { gapFrom?: number } = {}) {
+ *  change feed. `gapFrom`: the start of the last run that worked, when the terminal was off since;
+ *  `backAt`: when it came back (headlines published after that were not missed while it was off). */
+export function refreshNews(o: { gapFrom?: number; backAt?: number } = {}) {
   if (running) return running;
   running = (async () => {
     if (!tagger) tagger = buildTagger();
     const t = Date.now(); const now = iso(t);
     const ctx: RunCtx = { t, gaps: kvGet<Record<string, LearntSpacing>>(GAPS_KV, {}), memo: new Map() };
-    const late = o.gapFrom !== undefined ? { since: iso(o.gapFrom), before: t - REFRESH_MS } : undefined;
+    const late = o.gapFrom !== undefined ? { since: iso(o.gapFrom), before: Math.min(t - REFRESH_MS, o.backAt ?? t) } : undefined;
     let ok = 0, failed = 0, added = 0;
     const answers = new Map<string, { oldest?: number; read: boolean }>();
     const queue = [...FEEDS];
@@ -605,9 +629,12 @@ export function startNews() {
     id: 'news', label: 'Trusted news feeds', group: 'news', everyMs: REFRESH_MS, firstDelayMs: 2000, priority: 1, sourceIds: ['trusted-news'],
     rhythm: 'publishers post all day', expectNewestDays: 1,
     run: async (ctx) => {
-      // More than 2 hours behind: the time off is searched again (ctx.lastSuccessAt, kept across restarts).
-      const gapFrom = ctx.gapMs > 2 * HOUR && ctx.lastSuccessAt !== undefined ? ctx.lastSuccessAt : undefined;
-      await refreshNews({ gapFrom });
+      // More than 2 hours off (not running, asleep or stalled) since the last run that worked: the time
+      // off is searched again (ctx.lastSuccessAt, kept across restarts). Hours of stale runs while the
+      // terminal ran are not time off: those runs read the feeds, and the wire searches cover a day.
+      const off = ctx.lastSuccessAt !== undefined && ctx.gapMs > 0 ? timeOff(ctx.lastSuccessAt) : { ms: 0, end: 0 };
+      const gapFrom = off.ms > 2 * HOUR ? ctx.lastSuccessAt : undefined;
+      await refreshNews({ gapFrom, backAt: off.end });
       const r = lastRun || { at: undefined, ok: 0, failed: 0, added: 0 }; // feeds are read afresh on every run (no cache)
       publishRun('news', r.added > 0);
       // The news web's links come from these headlines: worked out again right after them.
@@ -959,7 +986,7 @@ export function newsStatus() {
 /** For tests: ingest a feed body without the network, and the run's parts. */
 export const _test = {
   save, ingest: (feed: FeedDef, xml: string, late?: { since: string; before: number }) => { if (!tagger) tagger = buildTagger(); return ingest(feed, xml, new Date().toISOString(), late); },
-  articles, signals, health, reconcileSignals, emitNewsChanges, attachEntities, holders, load,
+  articles, signals, health, reconcileSignals, emitNewsChanges, attachEntities, holders, load, searchDays, timeOff,
   clear: () => { articles.clear(); signals.clear(); wordIndex.clear(); for (const f of FEEDS) health.set(f.id, baseHealth(f)); lastRun = null; lastBackfill = null; },
   reset: () => { started = false; },
 };
