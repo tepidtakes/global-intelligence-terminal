@@ -47,13 +47,54 @@ export function parseCsv(text: string): string[][] {
 }
 
 // ───────────────────────── Yahoo spark (many symbols per call, delayed) ─────────────────────────
-/** One symbol's quote and daily closes. `points[].t` is the trading day where the market is (the bar's
- *  time shifted by the exchange's offset from UTC, `gmtoffset` seconds): a Sydney session that opens at
- *  23:00 UTC belongs to the next day. `changePct` is Yahoo's own change on the day, for the few symbols
- *  whose history comes back as a single point. */
-export interface SparkSeries { symbol: string; price: number; currency?: string; name?: string; time: string; points: { t: string; c: number }[]; changePct?: number; gmtoffset?: number; }
-/** The exchange's own date of a moment (`gmtoffset` in seconds east of UTC). */
+/** One symbol's quote and daily closes. `points[].t` is the trading day each bar belongs to (see
+ *  tradingDay): a Sydney session that opens at 23:00 UTC belongs to the next day. `changePct` is Yahoo's
+ *  own change on the day, for the few symbols whose history comes back as a single point. `tz` is the
+ *  exchange's time zone and `type` Yahoo's instrument type (FUTURE, CURRENCY, INDEX…), as Yahoo gives them. */
+export interface SparkSeries { symbol: string; price: number; currency?: string; name?: string; time: string; points: { t: string; c: number }[]; changePct?: number; gmtoffset?: number; tz?: string; type?: string; }
+/** The exchange's own date of a moment (`gmtoffset` in seconds east of UTC, the exchange's offset now). */
 export const localDay = (ms: number, gmtoffset = 0) => isoDate(new Date(ms + gmtoffset * 1000));
+const zoneFormat = new Map<string, Intl.DateTimeFormat | null>();
+const zoneOffsets = new Map<string, number>();
+/** Minutes east of UTC of a time zone at a moment, from Intl (memoised by the hour: offsets change on
+ *  whole hours); undefined for a zone Intl does not know. */
+function zoneOffsetMin(ms: number, tz: string): number | undefined {
+  const key = `${tz}|${Math.floor(ms / 3600_000)}`;
+  const hit = zoneOffsets.get(key); if (hit !== undefined) return hit;
+  let f = zoneFormat.get(tz);
+  if (f === undefined) { try { f = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }); } catch { f = null; } zoneFormat.set(tz, f); }
+  if (!f) return undefined;
+  const p = Object.fromEntries(f.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  const off = Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) - Math.floor(ms / 60_000) * 60_000) / 60_000);
+  if (!Number.isFinite(off)) return undefined;
+  if (zoneOffsets.size > 20_000) zoneOffsets.clear();
+  zoneOffsets.set(key, off);
+  return off;
+}
+/** A moment where the exchange is: its date, hour and weekday (0 Sunday). In the exchange's own time zone
+ *  when Yahoo names it, so a bar stamped at local midnight in summer keeps its date in winter (the offset
+ *  Yahoo gives, `gmtoffset`, is today's); else by that offset. */
+export function exchangeTime(ms: number, tz?: string, gmtoffset = 0) {
+  const off = (tz ? zoneOffsetMin(ms, tz) : undefined) ?? gmtoffset / 60;
+  const d = new Date(ms + off * 60_000);
+  return { day: isoDate(d), hour: d.getUTCHours(), weekday: d.getUTCDay() };
+}
+/** Futures traded from this hour (local) belong to the next day's session: CME Globex reopens at 18:00
+ *  New York time (17:00 Chicago) for the next trading day, the CBOT grains at 19:00 Chicago time. */
+export const EVENING_SESSION_HOUR = 18;
+/** The trading day a quote or a daily bar belongs to: its date where the exchange is, except that a future
+ *  traded in its evening session belongs to the next weekday (Yahoo's change on the day is then measured
+ *  from that afternoon's settlement: Brent at 22:12 New York time on Sunday 29 Nov 2026 gave Monday's
+ *  move), and a future or a currency quoted at the weekend (their week opens on Sunday evening) belongs to
+ *  the Monday after. Share indices keep their own date: some exchanges trade on Sunday. */
+export function tradingDay(ms: number, s: { tz?: string; gmtoffset?: number; type?: string } = {}) {
+  const t = exchangeTime(ms, s.tz, s.gmtoffset ?? 0);
+  const future = s.type === 'FUTURE', currency = s.type === 'CURRENCY';
+  let add = future && t.hour >= EVENING_SESSION_HOUR ? 1 : 0;
+  const weekday = (t.weekday + add) % 7;
+  if (future || currency) add += weekday === 6 ? 2 : weekday === 0 ? 1 : 0;
+  return add ? isoDate(new Date(Date.parse(`${t.day}T12:00:00Z`) + add * 86400_000)) : t.day;
+}
 
 /** Yahoo's spark answer → one series per symbol that came back with a price. */
 export function parseSpark(json: any): Record<string, SparkSeries> {
@@ -62,12 +103,14 @@ export function parseSpark(json: any): Record<string, SparkSeries> {
     const resp = res.response?.[0]; const m = resp?.meta;
     if (!m || m.regularMarketPrice == null || !Number.isFinite(m.regularMarketTime)) continue;
     const off = Number.isFinite(m.gmtoffset) ? Number(m.gmtoffset) : 0;
+    const tz = typeof m.exchangeTimezoneName === 'string' && m.exchangeTimezoneName ? m.exchangeTimezoneName : undefined;
+    const type = typeof m.instrumentType === 'string' && m.instrumentType ? m.instrumentType : undefined;
     const closes: (number | null)[] = resp.indicators?.quote?.[0]?.close || [];
     const byDay = new Map<string, number>(); // a day given twice (a late bar) keeps its last close
-    ((resp.timestamp || []) as number[]).forEach((t, i) => { const c = closes[i]; if (c != null && Number.isFinite(c)) byDay.set(localDay(t * 1000, off), c); });
+    ((resp.timestamp || []) as number[]).forEach((t, i) => { const c = closes[i]; if (c != null && Number.isFinite(c)) byDay.set(tradingDay(t * 1000, { tz, gmtoffset: off, type }), c); });
     const points = [...byDay].map(([t, c]) => ({ t, c })).sort((a, b) => a.t.localeCompare(b.t));
     out[res.symbol] = { symbol: res.symbol, price: m.regularMarketPrice, currency: m.currency, name: m.longName || m.shortName, time: new Date(m.regularMarketTime * 1000).toISOString(), points,
-      ...(Number.isFinite(m.regularMarketChangePercent) ? { changePct: Number(m.regularMarketChangePercent) } : {}), ...(off ? { gmtoffset: off } : {}) };
+      ...(Number.isFinite(m.regularMarketChangePercent) ? { changePct: Number(m.regularMarketChangePercent) } : {}), ...(off ? { gmtoffset: off } : {}), ...(tz ? { tz } : {}), ...(type ? { type } : {}) };
   }
   return out;
 }

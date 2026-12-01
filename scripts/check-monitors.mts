@@ -141,14 +141,19 @@ const weekdays = (n: number, end = T0) => { const out: string[] = []; for (let t
 /** Yahoo's spark answer for symbols whose closes follow `closes(symbol)` (oldest first, one per weekday);
  *  the last close is the latest price, `chg` Yahoo's own change on the day (default: from the last two closes). */
 let lagFor: (s: string) => number = () => 0; // trading days a market is behind (closed today)
+/** Extra meta for a symbol (Yahoo's instrumentType, exchangeTimezoneName, gmtoffset) and the time of its
+ *  latest quote (ms): as Yahoo does, the bar still trading is stamped with that time. */
+let metaFor: (s: string) => Record<string, unknown> = () => ({});
+let timeFor: (s: string) => number | undefined = () => undefined;
 function sparkAnswer(symbols: string[], closes: (s: string) => number[] | null, chg?: (s: string) => number | undefined) {
   return { spark: { result: symbols.flatMap((symbol) => {
     const c = closes(symbol); if (!c) return [];
     const lag = lagFor(symbol); const days = weekdays(c.length + lag).slice(0, c.length); const ts = days.map((d) => Date.parse(`${d}T14:30:00Z`) / 1000);
     const last = c.at(-1)!, prev = c.at(-2);
     const change = chg?.(symbol) ?? (prev ? (last / prev - 1) * 100 : undefined);
-    const lastDay = days.at(-1)!; const time = Math.min(Date.parse(`${lastDay}T20:00:00Z`), T0) / 1000;
-    return [{ symbol, response: [{ meta: { currency: 'USD', symbol, regularMarketPrice: last, regularMarketTime: time, gmtoffset: 0, ...(change != null ? { regularMarketChangePercent: change } : {}) }, timestamp: ts, indicators: { quote: [{ close: c }] } }] }];
+    const lastDay = days.at(-1)!; const at = timeFor(symbol); const time = (at ?? Math.min(Date.parse(`${lastDay}T20:00:00Z`), T0)) / 1000;
+    if (at != null) ts[ts.length - 1] = time;
+    return [{ symbol, response: [{ meta: { currency: 'USD', symbol, regularMarketPrice: last, regularMarketTime: time, gmtoffset: 0, ...metaFor(symbol), ...(change != null ? { regularMarketChangePercent: change } : {}) }, timestamp: ts, indicators: { quote: [{ close: c }] } }] }];
   }) } };
 }
 // The quotes the stub serves: everything flat at 100 (currencies at 1) unless a case says otherwise.
@@ -250,6 +255,42 @@ ok(down?.lastOutcome === 'stale' && /Not current/.test(down.detail || '') && dow
 yahooDown = false; NET.resetHosts();
 SC._test.reset(); SC._test.unpin();
 
+// Trading days. A real answer of Sunday 29 Nov 2026 at 22:12 New York time: Brent in its Sunday-evening
+// session, Yahoo's change (+0.74%) already measured from Friday's close: Monday's move, not Sunday's.
+console.log('Trading days: futures’ evening sessions, the weekend, bars stamped in summer');
+const real = M.parseSpark(JSON.parse(fs.readFileSync(path.join('scripts/fixtures/markets', 'yahoo-spark-sunday-evening.json'), 'utf8')));
+const bz = real['BZ=F'];
+const bzMoves = MW.dayMoves(bz, '2026-11-27', Date.parse('2026-11-30T03:23:00Z'), false, false).moves;
+ok(bz?.type === 'FUTURE' && bz.tz === 'America/New_York' && bz.points.at(-1)?.t === '2026-11-30' && !bz.points.some((p: any) => p.t === '2026-11-29') && bzMoves.at(-1)?.day === '2026-11-30' && near(bzMoves.at(-1).pct, 0.738, 1e-3),
+  'a future quoted in its Sunday-evening session: the move is dated Monday, the trading day it belongs to (the bar still trading too), with Yahoo’s change', { type: bz?.type, points: bz?.points.map((p: any) => p.t), move: bzMoves.at(-1) });
+ok(real['EUR=X']?.points.at(-1)?.t === '2026-11-30' && real['^GSPC']?.points.at(-1)?.t === '2026-11-27', 'a currency keeps the London date of its bars; a share index its own date', [real['EUR=X']?.points.at(-1), real['^GSPC']?.points.at(-1)]);
+ok(M.tradingDay(Date.parse('2026-06-01T04:00:00Z'), { tz: 'America/New_York', gmtoffset: -18000, type: 'FUTURE' }) === '2026-06-01' && M.tradingDay(Date.parse('2026-06-01T23:00:00Z'), { tz: 'Europe/London', gmtoffset: 0, type: 'CURRENCY' }) === '2026-06-02'
+  && M.tradingDay(Date.parse('2026-12-04T22:00:00Z'), { tz: 'America/New_York', type: 'FUTURE' }) === '2026-12-04' && M.tradingDay(Date.parse('2026-11-29T11:00:00Z'), { tz: 'Asia/Riyadh', type: 'INDEX' }) === '2026-11-29'
+  && M.tradingDay(Date.parse('2026-11-29T22:30:00Z'), { tz: 'Europe/London', type: 'CURRENCY' }) === '2026-11-30',
+  'bars stamped at local midnight in summer keep their date in winter (New York futures, London currencies); a Friday settlement stays Friday; a Sunday session in Riyadh stays Sunday; a currency quoted on Sunday evening is Monday’s');
+// Through the job's round: an evening move of a future, then the same session after midnight.
+{
+  const fut = set.futures.some((b: any) => b.symbol === 'CL=F') ? 'CL=F' : set.futures[0].symbol;
+  const wd30 = weekdays(30); const W1 = [...wd30].reverse().find((d) => [2, 3, 4, 5].includes(new Date(`${d}T12:00:00Z`).getUTCDay()))!;
+  const W = new Date(Date.parse(`${W1}T12:00:00Z`) - DAYMS).toISOString().slice(0, 10);
+  const eve = Date.parse(`${W}T23:40:00Z`); // 18:40 in New York in winter, 19:40 in summer: the evening session
+  closesFor = (s) => Array(25).fill(s.endsWith('=X') ? 1 : 100); lagFor = (s) => (s === fut ? wd30.length - 1 - wd30.indexOf(W1) : 0);
+  metaFor = (s) => (s === fut ? { instrumentType: 'FUTURE', exchangeTimezoneName: 'America/New_York', gmtoffset: -18000 } : {});
+  timeFor = (s) => (s === fut ? eve : undefined); changeFor = (s) => (s === fut ? 2.6 : undefined);
+  CH.kvSet(MW.LAST_KV, { ...CH.kvGet(MW.LAST_KV, {}), [fut]: { day: W, at: new Date(Date.parse(`${W}T21:00:00Z`)).toISOString() } });
+  const pegMsg = () => B.vendorAudit().find((i: any) => i.category === 'peg-drift')?.message;
+  fresh(); await MW.checkMarkets({ now: eve + 5 * 60_000, maxAgeSec: 540 });
+  const peg1 = pegMsg();
+  const evening = CH.getChange(`mkt:${fut}:${W1}:up:2`);
+  ok(!!evening && /on /.test(evening.title) && !CH.getChange(`mkt:${fut}:${W}:up:2`), `a future’s 2.6% move in its evening session (${W}, 18:40 New York time) is the next trading day’s (${W1}), not the evening’s date`, { evening: evening?.key, wrong: !!CH.getChange(`mkt:${fut}:${W}:up:2`) });
+  const nMkt = CH.recentChanges({ kinds: ['market'], limit: 500 }).length;
+  timeFor = (s) => (s === fut ? Date.parse(`${W1}T05:20:00Z`) : undefined); changeFor = (s) => (s === fut ? 2.7 : undefined);
+  fresh(); await MW.checkMarkets({ now: Date.parse(`${W1}T05:30:00Z`), maxAgeSec: 540 });
+  ok(CH.recentChanges({ kinds: ['market'], limit: 500 }).length === nMkt && !CH.getChange(`mkt:${fut}:${W}:up:2`), 'after midnight the same session’s move is not recorded again under another date');
+  ok(!!peg1 && peg1 === pegMsg(), 'a stated peg off the market rate keeps the same audit words from one round to the next (the audit-to-feed job announces a finding once)', [peg1, pegMsg()]);
+  metaFor = () => ({}); timeFor = () => undefined; changeFor = () => undefined; lagFor = () => 0;
+}
+
 // ───────────────────────── Vendor tables: symbols with no current price ─────────────────────────
 console.log('Vendor tables: retired symbols and stated pegs');
 CH.kvSet(B.SYMBOLS_KV, {
@@ -265,7 +306,15 @@ const has = (re: RegExp, id: string) => va.some((i: any) => re.test(i.message) &
 ok(has(/\^MERV: no trade since/, 'country:ARG') && has(/\^IPSA: Yahoo Finance has given no quote/, 'country:CHL') && has(/MTF=F: no trade since 2025-02-06/, G.listByType('commodity').find((c: any) => c.attrs?.quoteSymbol === 'MTF=F')?.id),
   'the audit lists an index with no trade for over 10 trading days, one with no answer, and a future with no trade for 60 days', va.map((i: any) => i.message));
 ok(!va.some((i: any) => /UX=F|\^GSPC/.test(i.message)), 'a future 40 days without a trade (under 60) and a symbol trading today are not listed');
-ok(has(/profile says “Pegged to the US dollar at 3\.75 riyal/, 'country:SAU') && va.find((i: any) => i.category === 'peg-drift')?.message.includes('5.3% away'), 'a stated peg more than 2% from the market rate is flagged, with both rates', va.filter((i: any) => i.category === 'peg-drift'));
+ok(has(/profile says “Pegged to the US dollar at 3\.75 riyal/, 'country:SAU') && /more than 2% weaker than that since \d{4}-\d{2}-\d{2}/.test(va.find((i: any) => i.category === 'peg-drift')?.message || ''), 'a stated peg more than 2% from the market rate is flagged, with the direction and since when', va.filter((i: any) => i.category === 'peg-drift'));
+// A finding's words stay the same while it lasts: the hourly audit-to-feed job keys a finding by its words.
+const ipsaMsg = () => B.vendorAudit().find((i: any) => /\^IPSA/.test(i.message))?.message;
+const ipsa1 = ipsaMsg();
+CH.kvSet(B.SYMBOLS_KV, { ...CH.kvGet(B.SYMBOLS_KV, {}), '^IPSA': { ...CH.kvGet(B.SYMBOLS_KV, {})['^IPSA'], checkedAt: new Date(Date.now() + 2 * DAYMS).toISOString() } });
+CH.kvSet(B.PEGS_KV, { SAU: { ...CH.kvGet(B.PEGS_KV, {}).SAU, live: 3.97, gapPct: (3.97 / 3.75 - 1) * 100, at: new Date(Date.now() + 2 * DAYMS).toISOString(), driftSince: CH.kvGet(B.PEGS_KV, {}).SAU.at } });
+const pegA = B.vendorAudit().find((i: any) => i.category === 'peg-drift')?.message;
+CH.kvSet(B.PEGS_KV, { SAU: { ...CH.kvGet(B.PEGS_KV, {}).SAU, live: 3.99, gapPct: (3.99 / 3.75 - 1) * 100, at: new Date(Date.now() + 3 * DAYMS).toISOString() } });
+ok(!!ipsa1 && ipsa1 === ipsaMsg() && !!pegA && pegA === B.vendorAudit().find((i: any) => i.category === 'peg-drift')?.message, 'a symbol still missing two days later, and a peg still off at another rate, keep the same words (no “last asked” date, no live rate in them)', [ipsa1, ipsaMsg(), pegA]);
 // The boards: an old price is no current price.
 const oldTrade = new Date(Date.now() - 46 * DAYMS).toISOString();
 const staleSeries = (s: string) => ({ ...series(s, 100, 100), time: oldTrade });
@@ -392,9 +441,20 @@ const usersNow = M.currencyUsers();
 ok(usersNow.get('EUR')?.countries.some((c: any) => c.iso3 === 'BGR') && !usersNow.has('BGN') && !usersNow.has('ANG') && usersNow.has('XCG') && usersNow.has('SLE') && !usersNow.has('SLL'), 'the currency board and the market watch follow: Bulgaria is a euro user; BGN, ANG and SLL are no longer listed');
 ok(cur('KIR') === 'AUD,KID' && fact('KIR')?.sourceId !== 'iso-4217', 'Kiribati, where the two sources disagree (ISO AUD, Wikidata KID): nothing changes', cur('KIR'));
 const iss = CO.audit(true);
-ok(iss.some((i: any) => i.entityId === 'country:KIR' && i.category === 'fact-conflict' && i.severity === 'warning' && /ISO 4217 .* gives AUD; Wikidata gives KID/.test(i.message)) && iss.some((i: any) => i.entityId === 'country:SLV' && i.severity === 'info'),
+ok(iss.some((i: any) => i.entityId === 'country:KIR' && i.category === 'fact-conflict' && i.severity === 'warning' && /ISO 4217 gives AUD; Wikidata gives KID/.test(i.message)) && iss.some((i: any) => i.entityId === 'country:SLV' && i.severity === 'info'),
   'the audit says where they disagree: a warning when the dataset matches neither (Kiribati), information when it matches one (El Salvador)', iss.filter((i: any) => ['country:KIR', 'country:SLV'].includes(i.entityId)));
 ok(c1.baseline && !CH.recentChanges({ kinds: ['data'], limit: 500 }).some((c: any) => c.key.startsWith('currency:')) && c1.applied.includes('BGR') && !c1.waiting, 'the first complete reading is the starting point: currencies corrected, nothing announced', { applied: c1.applied, baseline: c1.baseline });
+// The audit's words stay the same while a disagreement lasts (audit-to-feed keys a finding by its words):
+// Wikidata's codes in another order, or the same list republished under a later date, change nothing.
+{
+  const kirMsg = () => CO.audit(true).find((i: any) => i.entityId === 'country:KIR' && i.category === 'fact-conflict')?.message;
+  wd.KIR = ['KID', 'NZD']; setWd(); await CUR.refreshCurrencies({ maxAgeSec: 600 });
+  const kir1 = kirMsg();
+  wd.KIR = ['NZD', 'KID']; setWd(); isoXml = fxm('iso4217-list-one.xml').replace('Pblshd="2026-09-17"', 'Pblshd="2026-10-01"'); clearKey('iso4217:list-one');
+  await CUR.refreshCurrencies({ maxAgeSec: 600 });
+  ok(!!kir1 && kir1 === kirMsg(), 'a disagreement keeps the same audit words when Wikidata gives its codes in another order or ISO republishes the list', [kir1, kirMsg()]);
+  wd.KIR = ['KID']; setWd(); isoXml = fxm('iso4217-list-one.xml'); clearKey('iso4217:list-one'); await CUR.refreshCurrencies({ maxAgeSec: 600 });
+}
 ok(!M.EURO_AREA.includes('ROU') && c1.euro?.derived.length === M.EURO_AREA.length && !c1.euro?.added.length, 'the euro area derived from ISO 4217 and the EU’s members matches the terminal’s list (Bulgaria included)', c1.euro);
 // A later edition: Romania adopts the euro, and Wikidata agrees.
 isoXml = fxm('iso4217-list-one.xml').replace('Pblshd="2026-09-17"', 'Pblshd="2027-01-15"').replace(/<CtryNm>ROMANIA<\/CtryNm>\s*<CcyNm>Romanian Leu<\/CcyNm>\s*<Ccy>RON<\/Ccy>\s*<CcyNbr>946<\/CcyNbr>/, '<CtryNm>ROMANIA</CtryNm>\n\t\t\t<CcyNm>Euro</CcyNm>\n\t\t\t<Ccy>EUR</Ccy>\n\t\t\t<CcyNbr>978</CcyNbr>');

@@ -15,12 +15,12 @@
 import crypto from 'node:crypto';
 import { getEntity, listByType, geoChain, entities, relsOfType } from './graph.js';
 import { getQuote } from './providers.js';
-import { fxFor, yieldCurve, policyRates, tenYearBoard, EURO_AREA, mapLimit, currencyUsers, spark, localDay, isStale, OFFICIAL_RATES, officialRates, rateKeyValue, type SparkSeries, type OfficialRateSource, type OfficialRates, type RateStep } from './markets.js';
+import { fxFor, yieldCurve, policyRates, tenYearBoard, EURO_AREA, mapLimit, currencyUsers, spark, tradingDay, isStale, OFFICIAL_RATES, officialRates, rateKeyValue, type SparkSeries, type OfficialRateSource, type OfficialRates, type RateStep } from './markets.js';
 import { recordChange, kvGet, kvSet, lateChange, type Change } from './changes.js';
 import { allWatchedEntities, BUCKETS } from './alerts.js';
 import { registerJob, type JobContext } from './schedule.js';
 import { nameProvider } from './cache.js';
-import { SHARE_INDICES, INDEX_ECONOMIES, MATRIX_CURRENCIES, SYMBOLS_KV, PEGS_KV, type SymbolSeen, type PegCheck } from './marketBoards.js';
+import { SHARE_INDICES, INDEX_ECONOMIES, MATRIX_CURRENCIES, SYMBOLS_KV, PEGS_KV, SYMBOL_LIMITS, type SymbolSeen, type PegCheck } from './marketBoards.js';
 import { gdpRanking } from './web/weights.js';
 import { dateWords, fmtRate } from './cbankParse.js';
 // Loaded with this module (server/index.ts starts the market watch): the 'currencies' connector keeps
@@ -102,8 +102,8 @@ export const yahooDayChange = (s: SparkSeries, invert = false) => (s.changePct =
  *    for `history` series (share indices: no rolls).
  *  `invert` for quotes per US dollar: the currency gained when fewer of its units buy a dollar. */
 export function dayMoves(s: SparkSeries, fromDay: string, nowMs: number, invert = false, history = true): { moves: DayMove[]; consistent: boolean } {
-  const off = s.gmtoffset ?? 0;
-  const latestDay = localDay(Date.parse(s.time), off), today = localDay(nowMs, off);
+  // The trading day of the latest quote and of now (a future's evening session is the next day's).
+  const latestDay = tradingDay(Date.parse(s.time), s), today = tradingDay(nowMs, s);
   const bars = s.points.map((p) => ({ t: p.t, c: p.c }));
   if (bars.length && bars.at(-1)!.t === latestDay) bars[bars.length - 1] = { t: latestDay, c: s.price };
   else if (!bars.length || bars.at(-1)!.t < latestDay) bars.push({ t: latestDay, c: s.price });
@@ -165,8 +165,8 @@ function olderMovesChange(list: { b: Benchmark; m: DayMove }[], since: string): 
 /** The moves of one benchmark since the last check, recorded once per threshold. Returns what was
  *  recorded, and the moves older than the window (for the summary). */
 function recordBenchmark(b: Benchmark, s: SparkSeries, last: LastSeen, now: number, next: LastSeen) {
-  const off = s.gmtoffset ?? 0; const today = localDay(now, off);
-  const latestDay = localDay(Date.parse(s.time), off);
+  const today = tradingDay(now, s);
+  const latestDay = tradingDay(Date.parse(s.time), s);
   const seen = last[b.symbol];
   // First check of this symbol: today only (nothing older is news, and a first run must not backfill).
   const from = seen?.day ?? today;
@@ -228,7 +228,7 @@ export async function checkMarkets(ctx: Partial<JobContext> = {}) {
       symbolSeen(b.symbol, s.time, now);
       if (b.kind === 'currency') notePeg(b.code!, s, now);
       // No trade for 10+ days: no move to measure, but checked (a market that reopens is not "found late").
-      if (isStale(s)) { if (!r.stale) next[b.symbol] = { day: last[b.symbol]?.day ?? localDay(now, s.gmtoffset ?? 0), at: new Date(now).toISOString() }; continue; }
+      if (isStale(s)) { if (!r.stale) next[b.symbol] = { day: last[b.symbol]?.day ?? tradingDay(now, s), at: new Date(now).toISOString() }; continue; }
       t.quotes++;
       if (s.time > newest) newest = s.time;
       if (r.stale) continue; // moves only from a copy read this round (an older one was read when it was new)
@@ -329,8 +329,13 @@ function saveSymbols() { if (symbols) kvSet(SYMBOLS_KV, symbols); }
 export const symbolsSeen = (): SymbolSeen => symbols ?? kvGet<SymbolSeen>(SYMBOLS_KV, {});
 let pegs: PegCheck | null = null;
 function notePeg(code: string, s: SparkSeries, now: number) {
-  for (const p of statedPegs().filter((x) => x.code === code)) (pegs ??= kvGet<PegCheck>(PEGS_KV, {}))[p.iso3] = { code, stated: p.rate, live: s.price, at: s.time, gapPct: (s.price / p.rate - 1) * 100, text: p.text };
-  void now;
+  const map = (pegs ??= kvGet<PegCheck>(PEGS_KV, {}));
+  for (const p of statedPegs().filter((x) => x.code === code)) {
+    const gapPct = (s.price / p.rate - 1) * 100; const was = map[p.iso3];
+    // Since when the rate has been off the stated peg: the audit's words stay the same while it lasts.
+    const driftSince = Math.abs(gapPct) > SYMBOL_LIMITS.pegPct ? (was?.driftSince && was.text === p.text ? was.driftSince : new Date(now).toISOString()) : undefined;
+    map[p.iso3] = { code, stated: p.rate, live: s.price, at: s.time, gapPct, text: p.text, ...(driftSince ? { driftSince } : {}) };
+  }
 }
 function savePegs() { if (pegs) kvSet(PEGS_KV, pegs); }
 export const pegChecks = (): PegCheck => pegs ?? kvGet<PegCheck>(PEGS_KV, {});

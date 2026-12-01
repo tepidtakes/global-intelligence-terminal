@@ -89,6 +89,9 @@ const DATASET_FACT = new Map<string, Fact | undefined>();
 for (const e of listByType('country')) if (e.iso3) DATASET_FACT.set(e.iso3, (e.facts || []).find((f) => f.label === 'Currency'));
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 const listText = (codes: string[]) => (codes.length ? codes.join(', ') : 'none');
+/** For the audit: codes in a fixed order (Wikidata's come in no set order), so a finding's words stay the
+ *  same while it lasts and the hourly audit-to-feed job does not announce it again. */
+const sortedText = (codes: string[]) => listText([...codes].sort());
 
 // ───────────────────────── Reconciling the two sources ─────────────────────────
 export interface Decision { iso3: string; iso: string[]; wd: string[]; dataset: string[]; agree: boolean; apply?: Cur[]; }
@@ -248,10 +251,10 @@ registerAuditCheck((): Issue[] => {
   for (const d of state.reading?.disagree || []) {
     const keptMatches = sameSet(d.dataset, d.wd) || sameSet(d.dataset, d.iso);
     out.push({ severity: keptMatches ? 'info' : 'warning', category: 'fact-conflict', entityId: `country:${d.iso3}`,
-      message: `Currency: ISO 4217 (list of ${fmtDay(state.reading?.published)}) gives ${listText(d.iso)}; Wikidata gives ${listText(d.wd)}. The country dataset’s ${listText(d.dataset)} is kept until the two agree.` });
+      message: `Currency: ISO 4217 gives ${sortedText(d.iso)}; Wikidata gives ${sortedText(d.wd)}. The country dataset’s ${sortedText(d.dataset)} is kept until the two agree.` });
   }
   for (const iso3 of state.euroAdded || []) out.push({ severity: 'warning', category: 'fact-conflict', entityId: `country:${iso3}`, message: `Euro area: ISO 4217 and Wikidata give this EU member the euro, and the terminal’s euro-area list did not have it: added, so the ECB’s rate and the euro-area figures now cover it.` });
-  for (const x of state.euro?.notListed || []) out.push({ severity: 'warning', category: 'fact-conflict', entityId: `country:${x.iso3}`, message: `Euro area: the terminal’s euro-area list includes this country, but ISO 4217 gives it ${listText(x.codes)}, or it is no longer an EU member on Wikidata.` });
+  for (const x of state.euro?.notListed || []) out.push({ severity: 'warning', category: 'fact-conflict', entityId: `country:${x.iso3}`, message: `Euro area: the terminal’s euro-area list includes this country, but ISO 4217 gives it ${sortedText(x.codes)}, or it is no longer an EU member on Wikidata.` });
   return out;
 });
 export const _test = { applyOne, restoreOne, state: () => state, reset: () => { state = {}; }, DATASET };

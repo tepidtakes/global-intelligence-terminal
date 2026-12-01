@@ -52,7 +52,8 @@ const countryStub = (iso3: string) => { const c = getEntity(`country:${iso3}`); 
 export const SYMBOLS_KV = 'markets:symbols';
 export const PEGS_KV = 'markets:pegs';
 export type SymbolSeen = Record<string, { lastTrade?: string; answeredAt?: string; missingSince?: string; checkedAt: string }>;
-export type PegCheck = Record<string, { code: string; stated: number; live: number; at: string; gapPct: number; text: string }>;
+/** `driftSince`: the first check that found the market rate more than SYMBOL_LIMITS.pegPct from the stated peg (kept while it stays so). */
+export type PegCheck = Record<string, { code: string; stated: number; live: number; at: string; gapPct: number; text: string; driftSince?: string }>;
 /** No trade for this long is no current price: 10 trading days for an index (about 14 days), 60 days for a future. */
 export const SYMBOL_LIMITS = { indexDays: 14, futureDays: 60, pegPct: 2 };
 CATEGORY_LABEL['vendor-symbol'] ??= 'A hand-kept market symbol gives no current price';
@@ -60,19 +61,21 @@ CATEGORY_LABEL['peg-drift'] ??= 'A stated currency peg differs from the market r
 const DAY = 86400_000;
 /** The vendor tables (share indices; the commodity futures in the curated data) against what the market
  *  watch last saw: a symbol with no answer, or no trade for longer than its limit, needs someone to
- *  change the table; a stated peg more than 2% from the market rate needs the profile's text checked. */
+ *  change the table; a stated peg more than 2% from the market rate needs the profile's text checked.
+ *  Each finding's words stay the same while it lasts (no "last asked" date, no live rate): the hourly
+ *  audit-to-feed job keys a finding by its words, so words that changed would announce it again. */
 export function vendorAudit(now = Date.now()): Issue[] {
   const seen = kvGet<SymbolSeen>(SYMBOLS_KV, {}); const out: Issue[] = [];
   const check = (symbol: string, what: string, entityId: string, limitDays: number) => {
     const s = seen[symbol]; if (!s) return; // not asked yet
-    if (s.missingSince && (!s.answeredAt || s.answeredAt < s.missingSince)) out.push({ severity: 'warning', category: 'vendor-symbol', entityId, message: `${what} ${symbol}: Yahoo Finance has given no quote since ${s.missingSince.slice(0, 10)} (last asked ${s.checkedAt.slice(0, 10)}). The symbol may be retired or renamed; the board lists it as missing.` });
+    if (s.missingSince && (!s.answeredAt || s.answeredAt < s.missingSince)) out.push({ severity: 'warning', category: 'vendor-symbol', entityId, message: `${what} ${symbol}: Yahoo Finance has given no quote since ${s.missingSince.slice(0, 10)}. The symbol may be retired or renamed; the board lists it as missing.` });
     else if (s.lastTrade && now - Date.parse(s.lastTrade) > limitDays * DAY) out.push({ severity: 'warning', category: 'vendor-symbol', entityId, message: `${what} ${symbol}: no trade since ${s.lastTrade.slice(0, 10)}. The board shows “no current price” for it; the contract or index may be retired.` });
   };
   for (const [iso3, ix] of Object.entries(SHARE_INDICES)) check(ix.symbol, `Share index ${ix.name}`, `country:${iso3}`, SYMBOL_LIMITS.indexDays);
   const done = new Set<string>();
   for (const c of listByType('commodity')) { const sym = c.attrs?.quoteSymbol as string | undefined; if (!sym || done.has(sym)) continue; done.add(sym); check(sym, `Futures contract for ${c.name}`, c.id, SYMBOL_LIMITS.futureDays); }
   for (const [iso3, p] of Object.entries(kvGet<PegCheck>(PEGS_KV, {}))) {
-    if (Math.abs(p.gapPct) > SYMBOL_LIMITS.pegPct) out.push({ severity: 'warning', category: 'peg-drift', entityId: `country:${iso3}`, message: `Exchange-rate regime: the profile says “${p.text}”; the market rate on ${p.at.slice(0, 10)} was ${p.live.toLocaleString('en-US', { maximumSignificantDigits: 5 })} ${p.code} per US dollar, ${Math.abs(p.gapPct).toFixed(1)}% away. Check the regime.` });
+    if (Math.abs(p.gapPct) > SYMBOL_LIMITS.pegPct) out.push({ severity: 'warning', category: 'peg-drift', entityId: `country:${iso3}`, message: `Exchange-rate regime: the profile says “${p.text}”, but the market rate has been more than ${SYMBOL_LIMITS.pegPct}% ${p.live > p.stated ? 'weaker' : 'stronger'} than that since ${(p.driftSince || p.at).slice(0, 10)} (Yahoo Finance, delayed; the Markets page’s currency board shows the rate). Check the regime.` });
   }
   return out;
 }
