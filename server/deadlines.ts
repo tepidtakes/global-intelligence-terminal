@@ -23,7 +23,7 @@
 // deadline with no new date reads "no new date read yet" — never "lapsed" unless the source says so.
 // The light job 'deadline-warnings' records one warning when a deadline enters its last seven days.
 import type { Router } from 'express';
-import { cached, fetchJson, fetchText, requireRows, nameProvider } from './cache.js';
+import { cached, fetchJson, fetchText, requireRows, nameProvider, whatCameInstead } from './cache.js';
 import { registerJob, runJobSoon, onJobRun, gaps, jobStatus, type JobContext, type JobResult } from './schedule.js';
 import { registerChangeKind, recordChange, kvGet, kvSet, lateChange, type Change } from './changes.js';
 import { countryIdByName, getEntity, stub } from './graph.js';
@@ -497,8 +497,9 @@ async function readUnYear(year: number, ctx: Pick<JobContext, 'maxAgeSec'>) {
     const records: UnRecord[] = [];
     for (let from = 1; from <= 4 * UN_PAGE + 1; from += UN_PAGE) {
       const xml = await fetchText(unUrl(year, from), { Accept: 'application/xml' }, 45000);
-      // A year with no resolution yet is an empty <collection>; a page of another kind (an error or a check page) is no reading.
-      if (!/<collection\b/.test(xml)) throw new Error(`UN Digital Library ${year}: the answer is not a MARCXML record list (${xml.replace(/\s+/g, ' ').slice(0, 80)}); the last good copy stays in use`);
+      // A year with no resolution yet is an empty <collection>; a page of another kind (an error or a check page) is no
+      // reading. The error says in words what came instead (server/cache.ts), never the answer itself.
+      if (!/<collection\b/.test(xml)) throw new Error(`UN Digital Library ${year}: ${whatCameInstead(xml)}, not a MARCXML record list; the last good copy stays in use`);
       const page = parseUnXml(xml);
       if (page.total !== undefined && page.inPage < page.total) throw new Error(`UN Digital Library ${year}: the answer was cut short (${page.inPage} of the ${page.total} records it announced); the last good copy stays in use`);
       records.push(...page.records);
@@ -631,7 +632,9 @@ export function outcomeChanges(src: DueSource, deadlines: Deadline[]): Change[] 
 }
 /** Record the items this producer has not posted before. Its first call is a silent baseline (called
  *  only after a complete reading). At most `cap` are recorded one by one in a run, the rest as one
- *  summary; a run after the terminal was off marks them late. */
+ *  summary; a run after the terminal was off marks them late, the summary too: lateChange words why the
+ *  same way for each (not running, asleep, or the source not read, as the job's run judges it), and the
+ *  summary keeps its importance. */
 export function postNew(producer: string, items: Change[], o: { lateSince?: number; cap?: number; summary: (rest: Change[]) => Change }) {
   const k = `due:posted:${producer}`;
   const seen = kvGet<string[] | null>(k, null);
@@ -639,17 +642,24 @@ export function postNew(producer: string, items: Change[], o: { lateSince?: numb
   if (seen === null) { kvSet(k, current); return { baseline: true, recorded: 0 }; }
   const set = new Set(seen); const fresh = items.filter((c) => !set.has(c.key));
   const cap = o.cap ?? 20; let recorded = 0;
-  for (const c of fresh.slice(0, cap)) if (recordChange(o.lateSince !== undefined ? lateChange(c, o.lateSince) : c)) recorded++;
-  if (fresh.length > cap && recordChange(o.summary(fresh.slice(cap)))) recorded++;
+  const late = (c: Change) => (o.lateSince !== undefined ? lateChange(c, o.lateSince) : c);
+  for (const c of fresh.slice(0, cap)) if (recordChange(late(c))) recorded++;
+  const sum = fresh.length > cap ? o.summary(fresh.slice(cap)) : undefined;
+  if (sum && recordChange({ ...late(sum), importance: sum.importance })) recorded++;
   const cur = new Set(current);
   kvSet(k, [...current, ...seen.filter((x) => !cur.has(x)), ...fresh.map((c) => c.key).filter((x) => !cur.has(x))].slice(0, 20000));
   return { baseline: false, recorded };
 }
-const summaryOf = (src: DueSource, what: string, lateSince?: number) => (rest: Change[]): Change => ({
-  key: `deadline:summary:${src}:${what}:${rest[0].key}:${rest.length}`, kind: 'deadline', entityIds: [...new Set(rest.flatMap((c) => c.entityIds))].slice(0, 40),
-  title: `${rest.length} more ${what} from the ${DUE_SOURCES[src].label} in one reading`, detail: `${rest.slice(0, 8).map((c) => c.title).join('; ')}${rest.length > 8 ? '…' : ''}. The DUE view lists each.${lateSince !== undefined ? ` Found after the terminal was not running, since ${new Date(lateSince).toISOString().slice(0, 16).replace('T', ' ')} UTC.` : ''}`,
-  sourceId: DUE_SOURCES[src].sourceId, quality: 'official', importance: 4, at: new Date().toISOString(),
-});
+/** The summary of what is over the cap. Its titles are cut at 760 characters, so the sentence a late
+ *  reading adds (postNew) still fits in the 1,000 a change's detail keeps. */
+const summaryOf = (src: DueSource, what: string) => (rest: Change[]): Change => {
+  const titles = rest.slice(0, 8).map((c) => c.title).join('; ');
+  return {
+    key: `deadline:summary:${src}:${what}:${rest[0].key}:${rest.length}`, kind: 'deadline', entityIds: [...new Set(rest.flatMap((c) => c.entityIds))].slice(0, 40),
+    title: `${rest.length} more ${what} from the ${DUE_SOURCES[src].label} in one reading`, detail: `${titles.length > 760 ? `${titles.slice(0, 760)}…` : `${titles}${rest.length > 8 ? '…' : ''}`}. The DUE view lists each.`,
+    sourceId: DUE_SOURCES[src].sourceId, quality: 'official', importance: 4, at: new Date().toISOString(),
+  };
+};
 /** Did the terminal being off or asleep delay this reading? Then what it finds is marked late: a recorded
  *  gap ended more than an hour after the reading was due (the last good run plus the day). A restart or a
  *  night's sleep between two readings made on time delays nothing, and marks nothing late. */
@@ -663,7 +673,7 @@ async function finishRead(src: DueSource, ctx: JobContext, r: Reading): Promise<
   const prev = dueState(src);
   const changes = outcomeChanges(src, r.state.deadlines);
   const late = lateSince(ctx);
-  const posted = postNew(`due-${src}`, changes, { lateSince: late, summary: summaryOf(src, 'deadline changes', late) });
+  const posted = postNew(`due-${src}`, changes, { lateSince: late, summary: summaryOf(src, 'deadline changes') });
   const s: SourceState = { ...r.state, readAt: new Date(ctx.now).toISOString(), fetchedAt: r.fetchedAt, stale: r.stale, newest: r.newest, counts: r.counts, error: r.why, errorAt: r.why ? new Date(ctx.now).toISOString() : undefined };
   saveState(src, s);
   const sig = (x: SourceState | null) => JSON.stringify((x?.deadlines || []).map((d) => [d.item, d.date, d.outcome?.kind, d.outcome?.newDate, d.name, d.measures?.length, d.flags.join()]));
@@ -848,4 +858,4 @@ export function registerDeadlineRoutes(api: Router) {
   api.get('/deadlines/status', (req, res) => res.json(deadlinesStatus(req.query.place ? String(req.query.place) : undefined)));
 }
 
-export const _test = { reset: () => { started = false; listsIn = false; }, FAR_MONTHS, LOOK_BACK_DAYS, setListings: (fn: typeof listingsStub) => { listingsStub = fn; } };
+export const _test = { reset: () => { started = false; listsIn = false; }, FAR_MONTHS, LOOK_BACK_DAYS, setListings: (fn: typeof listingsStub) => { listingsStub = fn; }, summaryOf };

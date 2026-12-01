@@ -394,6 +394,24 @@ const base = D.postNew('test-cap', many.slice(0, 2), { summary: () => { throw ne
 const capped = D.postNew('test-cap', many, { lateSince: offFrom, summary: (rest: any[]) => ({ key: `deadline:test:summary:${rest.length}`, kind: 'deadline', entityIds: ['igo:un'], title: `${rest.length} more`, sourceId: 'un-digital-library', quality: 'official', importance: 4, at: '2026-12-20' }) });
 ok(base.baseline && capped.recorded === 21 && change('deadline:test:summary:3') && !change('deadline:test:22') && /Found after the terminal was not running/.test(change('deadline:test:5')?.detail || '') && D.postNew('test-cap', many, { summary: () => ({}) as any }).recorded === 0,
   'more than 20 new in one reading: 20 recorded one by one (marked late after a gap), the other 3 in one summary; nothing twice', capped);
+ok(/^Found after the terminal was not running, since /.test(change('deadline:test:summary:3')?.detail || '') && change('deadline:test:summary:3')?.importance === 4, 'the summary of a late reading is marked late too, and keeps its importance', change('deadline:test:summary:3'));
+// Inside a job's run, lateChange asks the scheduler why the reading is late (server/runScope.ts): each change and
+// the summary say it in the same words. Here the run judges “asleep”, then “unread” with the longest sentence.
+const RS = await imp('server/runScope.ts');
+const runWhy = (why: any) => ({ id: 'due-us', everyMs: 86400_000, startedAt: Date.now(), why: () => why, queued: new Map(), inFlight: 0 });
+const many2 = many.map((c: any) => ({ ...c, key: c.key.replace('deadline:test:', 'deadline:test2:') }));
+D.postNew('test-cap2', many2.slice(0, 1), { summary: () => { throw new Error('no summary on a baseline'); } });
+RS.inRun(runWhy({ why: 'asleep', offMs: 9 * 3600_000 }), () => D.postNew('test-cap2', many2, { lateSince: offFrom, summary: (rest: any[]) => ({ key: `deadline:test2:summary:${rest.length}`, kind: 'deadline', entityIds: ['igo:un'], title: `${rest.length} more`, detail: 'The DUE view lists each.', sourceId: 'un-digital-library', quality: 'official', importance: 4, at: '2026-12-20' }) }));
+const slept2 = change('deadline:test2:summary:4');
+ok(/^Found after the computer was asleep, since /.test(change('deadline:test2:5')?.detail || '') && /^The DUE view lists each\. Found after the computer was asleep, since /.test(slept2?.detail || '') && slept2?.importance === 4 && change('deadline:test2:5')?.importance === 3,
+  'in a run after the computer slept: each change and the summary say “Found after the computer was asleep”, never “not running”', [change('deadline:test2:5')?.detail, slept2?.detail]);
+const longTitle = 'Continued until 15 December 2027: US — National emergency with respect to the Global Illicit Drug Trade (Executive Order 14059 of 15 December 2021)';
+const many3 = Array.from({ length: 30 }, (_, i) => ({ ...many[0], key: `deadline:test3:${i}`, title: `${longTitle} (${i})` }));
+D.postNew('test-cap3', many3.slice(0, 1), { summary: () => { throw new Error('no summary on a baseline'); } });
+RS.inRun(runWhy({ why: 'unread', offMs: 4 * 3600_000 }), () => D.postNew('test-cap3', many3, { lateSince: offFrom, summary: D._test.summaryOf('us', 'deadline changes') }));
+const unread3 = change('deadline:summary:us:deadline changes:deadline:test3:21:9');
+ok(unread3?.title === '9 more deadline changes from the Federal Register in one reading' && /…\. The DUE view lists each\. Found late: its source could not be read since [^.]+ \(the terminal was also not running for 4 hours of that time\)\.$/.test(unread3?.detail || '') && (unread3?.detail.match(/Found/g) || []).length === 1 && unread3.importance === 4,
+  'the module’s own summary after hours of failed reads: its eight long titles are cut so the whole late sentence fits (said once, not also by the summary)', unread3 && [unread3.title, unread3.detail.length, unread3.detail.slice(-220)]);
 // The UN window moves each January: a date read earlier stays, though its resolution is no longer among the two years read.
 serve(D.unUrl(2027), '<?xml version="1.0" encoding="UTF-8"?>\n<!-- Search-Engine-Total-Number-Of-Results: 0 -->\n<collection xmlns="http://www.loc.gov/MARC21/slim">\n</collection>', 200, 'application/xml');
 CACHE._test.forget('due:un-res:2026'); fs.rmSync(cacheFile('due:un-res:2026'), { force: true });
@@ -530,7 +548,7 @@ const cut = await unRun(y2031 + 3600_000);
 ok(/^UN Digital Library 2031: the answer was cut short \(1 of the 2 records it announced\); the last good copy stays in use$/.test(cut) && /cut short/.test(D.dueState('un').error || ''), 'an answer cut short (fewer complete records than it announced) is a failure, not a reading', cut);
 freshYear('<!DOCTYPE html><html><head><title>Service unavailable</title></head><body>Please try again later</body></html>', 'text/html');
 const html = await unRun(y2031 + 2 * 3600_000);
-ok(/^UN Digital Library 2031: the answer is not a MARCXML record list \(<!DOCTYPE html>/.test(html), 'a page of another kind (an error page answered with 200) is a failure, never an empty year', html);
+ok(/^UN Digital Library 2031: a web page instead of data \(Service unavailable\), not a MARCXML record list; the last good copy stays in use$/.test(html) && !/[<>{}]/.test(html), 'a page of another kind (an error page answered with 200) is a failure, never an empty year; the error says in words what came, never the page itself', html);
 
 // ───────────────────────── After a start: grades once the sanctions lists are in ─────────────────────────
 console.log('\nAfter a start: the calendar is built again once the sanctions lists are read');
