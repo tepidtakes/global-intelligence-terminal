@@ -407,6 +407,22 @@ clock += DAY + 2 * HOUR; // the first two outlets' headlines leave the 72 hours:
 const aged = [...N._test.articles.values()].filter((a: any) => a.cluster === cid && a.published >= iso(clock - 72 * HOUR)).length;
 ok(aged === 3 && N._test.emitNewsChanges(clock).recorded === 0 && !CH.getChange(`news:${cid}:3`), 'fewer outlets as headlines age out (five to three) is not recorded', aged);
 
+// A story an official source publishes first, then the press carries: it grows too.
+const offStory = 'United States and Mexico sign border trade agreement';
+N._test.ingest(pubFeed('whitehouse'), one(offStory, 'https://www.whitehouse.gov/briefings-statements/2026/12/us-mexico-border-trade'));
+N._test.emitNewsChanges(clock);
+const offFirst = changesLike('news:%').find((c: any) => c.title.startsWith(offStory));
+const ocid = offFirst?.key.split(':')[1];
+ok(offFirst && offFirst.key.endsWith(':official') && offFirst.importance === 6, 'an official source alone: news:<story>:official, importance 6', offFirst && [offFirst.key, offFirst.importance]);
+N._test.ingest(pubFeed('bbc-world'), one(`${offStory} talks`, 'https://www.bbc.com/news/articles/us-mexico-border-trade'));
+N._test.ingest(pubFeed('guardian-world'), one(`${offStory} deal`, 'https://www.theguardian.com/world/us-mexico-border-trade'));
+clock += MIN; N._test.emitNewsChanges(clock);
+const offGrown = CH.getChange(`news:${ocid}:official-3+`);
+ok(offGrown && offGrown.importance === 8 && offGrown.grp === `news:${ocid}`, 'carried by two outlets as well: news:<story>:official-3+, importance 8, same group', offGrown && [offGrown.key, offGrown.importance]);
+const o5 = DB.all("SELECT change_key FROM alert_matches WHERE rule_id = 'news5'").map((r: any) => r.change_key).filter((k: string) => k.startsWith(`news:${ocid}`));
+const o7 = DB.all("SELECT change_key FROM alert_matches WHERE rule_id = 'news7'").map((r: any) => r.change_key).filter((k: string) => k.startsWith(`news:${ocid}`));
+ok(o5.join() === `news:${ocid}:official` && o7.join() === `news:${ocid}:official-3+`, 'the importance-5 rule heard it once (alone), the importance-7 rule once (when the press carried it)', { o5, o7 });
+
 console.log('\nThe upgrade from stories recorded once');
 const stepsNow = CH.kvGet('news:steps', {});
 DB.run("DELETE FROM kv WHERE k = 'news:steps'");

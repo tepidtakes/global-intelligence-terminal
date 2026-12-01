@@ -821,8 +821,9 @@ export function reconcileSignals() {
 
 /** Change feed: a story becomes a change once two independent trusted outlets (or an official source)
  *  carry it within 72 hours, and again each time its importance rises: three outlets, four or more, an
- *  official source. Each step is its own change (news:<story>:2, :3, :4+, :official) in one group
- *  (news:<story>), its size the number of outlets: the feed shows the latest, and an alert rule hears
+ *  official source (alone, then with one or two more outlets). Each step is its own change
+ *  (news:<story>:2, :3, :4+, :official, :official-2, :official-3+) in one group (news:<story>), its
+ *  size the number of outlets: the feed shows the latest, and an alert rule hears
  *  the story once, at the first step that reaches its minimum importance. Fewer outlets as headlines
  *  age out of the 72 hours is not news. Stories that reached a step while the terminal was off are
  *  recorded as found late, the 60 most important one by one and the rest in one summary. */

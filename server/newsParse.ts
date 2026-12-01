@@ -346,7 +346,9 @@ export function feedLinks(html: string, base: string) {
 
 // ───────────────────────── Stories that grow ─────────────────────────
 /** A story's corroboration step and its importance: two trusted outlets (5), three (6), four or more
- *  (7), or an official source (6, plus one per other outlet, at most 8). */
+ *  (7); with an official source, alone (6), with one more outlet (7), with two or more (8). Each
+ *  importance has its own step, so a story an official source published first still grows. */
 export function newsStep(outlets: number, official: boolean) {
-  return { step: official ? 'official' : outlets >= 4 ? '4+' : String(Math.max(2, outlets)), importance: Math.min(8, (official ? 6 : 4) + Math.min(3, Math.max(0, outlets - 1))) };
+  const step = official ? (outlets >= 3 ? 'official-3+' : outlets === 2 ? 'official-2' : 'official') : outlets >= 4 ? '4+' : String(Math.max(2, outlets));
+  return { step, importance: Math.min(8, (official ? 6 : 4) + Math.min(3, Math.max(0, outlets - 1))) };
 }
