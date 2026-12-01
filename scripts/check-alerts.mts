@@ -179,6 +179,11 @@ ok(JSON.parse(AL.webhookRequest('ntfy', 'https://ntfy.sh/t', { items: [CH.getCha
 delete process.env.TERMINAL_PUBLIC_URL;
 const selfHosted = AL.webhookRequest('ntfy', 'https://user:pa%C3%9F@push.example.org/ntfy/alerts?x=1', { items: [CH.getChange('conflict:ua:1')], more: 0 }, named);
 ok(selfHosted.url === 'https://push.example.org/ntfy/?x=1' && JSON.parse(selfHosted.body).topic === 'alerts' && /^Basic /.test(selfHosted.headers.Authorization), 'a self-hosted ntfy under a path: its root, the topic in the body, credentials as a Basic header', selfHosted);
+// ntfy sends a message over 4,096 bytes as a file attachment instead of text (docs.ntfy.sh/publish).
+const longOnes = Array.from({ length: 10 }, (_, i) => ({ ...CH.getChange('conflict:ua:1'), key: `long:${i}`, title: `Long headline ${i} ${'é'.repeat(390)}`, url: `https://news.google.com/rss/articles/${'x'.repeat(240)}?oc=5` }));
+const big = JSON.parse(AL.webhookRequest('ntfy', 'https://ntfy.sh/t', { items: longOnes, more: 15 }, named).body);
+ok(Buffer.byteLength(big.message) <= 4096 && longOnes.every((_c, i) => big.message.includes(`Long headline ${i}`)) && /\+15 more in the inbox/.test(big.message), 'ten long alerts fit one ntfy message under 4,096 bytes (a larger one arrives as a file): every headline is there, shortened if need be', Buffer.byteLength(big.message));
+ok(JSON.parse(AL.webhookRequest('ntfy', 'https://ntfy.sh/t', { items: [CH.getChange('conflict:ua:1')], more: 0 }, named).body).message.includes('https://example.org/story'), 'a message that fits keeps each alert’s link');
 
 console.log('\nRetries until the destination accepts');
 const row = (key: string) => DB.get('SELECT * FROM alert_outbox WHERE change_key = ?', key);

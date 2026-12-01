@@ -191,15 +191,21 @@ const destLabel = (key: string) => key.replace(/:[0-9a-f]{12}$/, '');
 const publicUrl = () => (process.env.TERMINAL_PUBLIC_URL || '').trim().replace(/\/+$/, '') || undefined;
 
 interface Message { items: StoredChange[]; more: number; digest?: { total: number; since: string } }
+const NTFY_MAX_BYTES = 4000;
 /** The HTTP request for one message to a destination. ntfy gets JSON posted to the server's root
  *  (https://ntfy.sh/, the topic in the body, as docs.ntfy.sh/publish describes), so a title with any
  *  character works: header values must be Latin-1, and fetch refuses anything else before sending. */
 export function webhookRequest(format: string, url: string, m: Message, ruleName: string): { url: string; headers: Record<string, string>; body: string } {
-  const line = (c: StoredChange) => `${CHANGE_KINDS[c.kind]?.icon || '•'} [${c.importance}/10] ${c.title}${c.url ? ` — ${c.url}` : ''}`;
+  const head = (c: StoredChange) => `${CHANGE_KINDS[c.kind]?.icon || '•'} [${c.importance}/10]`;
+  const line = (c: StoredChange) => `${head(c)} ${c.title}${c.url ? ` — ${c.url}` : ''}`;
   const app = publicUrl();
-  const lines = m.items.map(line);
-  if (m.more > 0) lines.push(`+${m.more} more in the inbox${app ? `: ${app}/alerts` : ''}`);
-  if (m.digest) lines.unshift(`${m.digest.total} alerts since ${hhmm(Date.parse(m.digest.since))}: this destination's daily limit was reached, so they come together. The most important:`);
+  const build = (fmt: (c: StoredChange) => string) => {
+    const ls = m.items.map(fmt);
+    if (m.more > 0) ls.push(`+${m.more} more in the inbox${app ? `: ${app}/alerts` : ''}`);
+    if (m.digest) ls.unshift(`${m.digest.total} alerts since ${hhmm(Date.parse(m.digest.since))}: this destination's daily limit was reached, so they come together. The most important:`);
+    return ls;
+  };
+  const lines = build(line);
   const title = m.digest ? `${ruleName}: ${m.digest.total} alerts` : m.items.length > 1 ? `${ruleName} (${m.items.length} alerts)` : ruleName;
   const json = { 'Content-Type': 'application/json' };
   if (format === 'ntfy') {
@@ -210,7 +216,14 @@ export function webhookRequest(format: string, url: string, m: Message, ruleName
     if (u.username) headers.Authorization = `Basic ${Buffer.from(`${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`).toString('base64')}`;
     const root = `${u.protocol}//${u.host}/${parts.length ? `${parts.join('/')}/` : ''}${u.search}`;
     const click = app ? `${app}/alerts` : m.items.length === 1 ? m.items[0].url : undefined;
-    return { url: root, headers, body: JSON.stringify({ topic, title, message: lines.join('\n'), ...(click ? { click } : {}), priority: m.items.some((c) => c.importance >= 8) ? 4 : 3 }) };
+    // ntfy sends a message over 4,096 bytes as a file attachment instead of text (docs.ntfy.sh/publish):
+    // kept under it, each alert's link left out first (a tap still opens the inbox, or a lone alert's
+    // source), then each headline shortened.
+    const fits = (s: string) => Buffer.byteLength(s) <= NTFY_MAX_BYTES;
+    let message = lines.join('\n');
+    if (!fits(message)) message = build((c) => `${head(c)} ${c.title}`).join('\n');
+    for (let n = 200; !fits(message) && n >= 40; n -= 40) message = build((c) => `${head(c)} ${[...c.title].length > n ? `${[...c.title].slice(0, n).join('').trimEnd()}…` : c.title}`).join('\n');
+    return { url: root, headers, body: JSON.stringify({ topic, title, message, ...(click ? { click } : {}), priority: m.items.some((c) => c.importance >= 8) ? 4 : 3 }) };
   }
   const text = `${title} · Global Intelligence Terminal\n${lines.join('\n')}${app && !m.more ? `\n${app}/alerts` : ''}`;
   if (format === 'slack') return { url, headers: json, body: JSON.stringify({ text }) };
