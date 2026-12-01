@@ -159,14 +159,14 @@ function sparkAnswer(symbols: string[], closes: (s: string) => number[] | null, 
 // The quotes the stub serves: everything flat at 100 (currencies at 1) unless a case says otherwise.
 let closesFor: (s: string) => number[] | null = (s) => Array(25).fill(s.endsWith('=X') ? 1 : 100);
 let changeFor: (s: string) => number | undefined = () => undefined;
-const sparkCalls: string[][] = [];
+const sparkCalls: string[][] = []; const sparkRanges: string[] = [];
 let yahooDown = false;
 globalThis.fetch = (async (u: any) => {
   const url = String(u?.url || u);
   if (url.startsWith('https://query1.finance.yahoo.com/v7/finance/spark?')) {
     if (yahooDown) throw new Error('offline check: Yahoo is down');
     const syms = decodeURIComponent(new URL(url).searchParams.get('symbols') || '').split(',');
-    sparkCalls.push(syms);
+    sparkCalls.push(syms); sparkRanges.push(new URL(url).searchParams.get('range') || '');
     return new Response(JSON.stringify(sparkAnswer(syms, closesFor, changeFor)), { status: 200, headers: { 'content-type': 'application/json' } });
   }
   throw new Error(`network call in an offline check: ${url}`);
@@ -183,7 +183,7 @@ for (const [key, name, src] of [['treasury:curve', 'US Treasury par yield curve'
 }
 const set = await MW.benchmarkSet();
 const groups = [set.indices, set.futures, set.currencies].map((l: any[]) => l.map((b) => b.symbol));
-const chunkKeys = groups.flatMap((g) => { const out: string[] = []; for (let i = 0; i < g.length; i += 20) out.push(`spark:1y:1d:${g.slice(i, i + 20).join(',')}`); return out; });
+const chunkKeys = groups.flatMap((g) => { const out: string[] = []; for (let i = 0; i < g.length; i += 20) out.push(`spark:${MW.CATCH_UP.range}:1d:${g.slice(i, i + 20).join(',')}`); return out; });
 const fresh = () => chunkKeys.forEach(clearKey);
 fresh();
 ok(set.indices[0]?.symbol === '^GSPC' && set.indices.length >= 10 && set.futures.some((b: any) => b.symbol === 'BZ=F') && set.currencies.some((b: any) => b.code === 'EUR') && set.currencies.length <= B.MATRIX_CURRENCIES - 1 + MW.statedPegs().length,
@@ -199,7 +199,7 @@ lagFor = (s) => (s === '^FTSE' ? 1 : 0);
 changeFor = (s) => (s === 'BZ=F' ? 1.876 : undefined);
 SC._test.reset(); SC._test.pin(T0); SC._test.setSpacing(0);
 MW.startMarketWatch(); SC._test.only(['market-watch']); SC.startScheduler();
-sparkCalls.length = 0;
+sparkCalls.length = 0; sparkRanges.length = 0;
 await SC._test.tick(T0 + 61_000); await SC._test.idle();
 const mw = SC.jobStatus('market-watch');
 const spx = CH.getChange(`mkt:^GSPC:${today}:down:5`);
@@ -212,6 +212,7 @@ ok(rub?.kind === 'fx' && rub.magnitude === 10 && rub.entityIds.includes('country
 ok(!CH.getChange(`mkt:BZ=F:${today}:down:2`) && !CH.getChange(`mkt:BZ=F:${today}:down:5`), 'a future’s contract roll is no move: the latest day’s change is Yahoo’s own (+1.9%), not the jump between two contracts’ closes');
 ok(!CH.recentChanges({ kinds: ['market'] }).some((c: any) => c.key.startsWith('mkt:^N225:')), 'the first check records nothing older than today (yesterday’s 6% fall in Tokyo is not news to a first run)');
 ok(sparkCalls.length === chunkKeys.length && sparkCalls.every((c) => c.length <= 20) && sparkCalls.flat().length === groups.flat().length, `the benchmarks are asked 20 symbols to a request (${sparkCalls.length} requests for ${groups.flat().length} symbols)`, sparkCalls.map((c) => c.length));
+ok(sparkRanges.length === sparkCalls.length && sparkRanges.every((r) => r === '3mo'), 'each round asks three months of daily closes (ten trading days walked back, and the summary), not the boards’ year: a quarter as much to download every ten minutes', [...new Set(sparkRanges)]);
 const y10 = CH.getChange(`y10:USA:${yd[2]}:up:15`);
 ok(y10?.kind === 'yield' && y10.magnitude === 15 && y10.entityIds.includes('country:USA') && y10.quality === 'official' && !CH.recentChanges({ kinds: ['yield'] }).some((c: any) => c.key.includes(yd[1])),
   'the US 10-year yield’s 20 bp rise today is recorded with no rule (official close); the day before, older than the first check, is not', CH.recentChanges({ kinds: ['yield'] }).map((c: any) => c.key));

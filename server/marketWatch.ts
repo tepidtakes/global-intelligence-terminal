@@ -36,8 +36,11 @@ const utc = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
 const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /** After time off, at most this many trading days are walked back one by one; older moves go into one
- *  summary. A check more than `lateAfterMs` after the last one marks earlier days' moves as found late. */
-export const CATCH_UP = { tradingDays: 10, lateAfterMs: HOUR };
+ *  summary. A check more than `lateAfterMs` after the last one marks earlier days' moves as found late.
+ *  `range`: the daily history asked for each round, about 63 trading days: the ten walked back, and three
+ *  months for the summary. A year of bars (what the boards show) is four times as much to download and
+ *  write every ten minutes, nights and weekends included (about 0.6 MB a round for 80 symbols). */
+export const CATCH_UP = { tradingDays: 10, lateAfterMs: HOUR, range: '3mo' };
 /** Per symbol (and per 10-year curve, `y10:<ISO3>`): the newest day the last successful check saw and
  *  when. The next check looks at that day and every later one; a symbol with no entry (the first check
  *  after this version, or one new to the set) records only today's moves. */
@@ -48,7 +51,7 @@ type LastSeen = Record<string, { day: string; at: string }>;
 export interface Benchmark { symbol: string; kind: 'index' | 'commodity' | 'currency'; name: string; entityIds: string[]; code?: string; place?: string; }
 /** The main benchmarks, from the data rather than a list of names: the share index of each of the
  *  INDEX_ECONOMIES largest economies (largest first), the commodity board's front-month futures (in the
- *  board's order, so the requests are the board's) and the currencies of the MATRIX_CURRENCIES largest
+ *  board's order) and the currencies of the MATRIX_CURRENCIES largest
  *  economies. Without the GDP ranking, every index in the table and the currencies of those economies. */
 export async function benchmarkSet() {
   const ranked = await gdpRanking();
@@ -210,12 +213,12 @@ export async function checkMarkets(ctx: Partial<JobContext> = {}) {
   const set = await benchmarkSet();
   const older: { b: Benchmark; m: DayMove }[] = [];
   let oldestSince: string | undefined;
-  // Benchmarks: three groups, 20 symbols to a request (indices and futures share the boards' requests).
+  // Benchmarks: three groups, 20 symbols to a request, three months of daily closes (see CATCH_UP.range).
   for (const [label, list] of [['share indices', set.indices], ['commodity futures', set.futures], ['currencies', set.currencies]] as const) {
     if (!list.length) continue;
     t.benchmarks += list.length;
     let r: Awaited<ReturnType<typeof spark>>;
-    try { r = await spark(list.map((b) => b.symbol), '1y', '1d', read); }
+    try { r = await spark(list.map((b) => b.symbol), CATCH_UP.range, '1d', read); }
     catch (e: any) { t.problems.push(`${label}: ${String(e?.message || e).slice(0, 120)}`); continue; }
     t.fetched.push(r.fetchedAt);
     if (r.stale) t.problems.push(`${label}: an older copy (read ${utc(r.fetchedAt)}) is in use`);
