@@ -255,7 +255,7 @@ export async function agsiCountries(opts: ReadOpts = {}) {
 async function agsiList() { try { return (await agsiCountries()).data; } catch { return [] as string[]; } }
 export function parseAgsi(json: any) {
   // Without a valid key AGSI+ answers 200 with an error body ({"error":"access denied","message":"Invalid or missing API key"}).
-  if (json?.error) throw new Error(`AGSI+ refused the request: ${json.message || json.error}`);
+  if (json?.error) throw new Error(`AGSI+ refused the request: ${json.message || json.error}. Check AGSI_API_KEY (free: agsi.gie.eu/account)`);
   const d = (json?.data || [])[0]; if (!d) return null;
   const n = (v: any) => { const x = Number(v); return Number.isFinite(x) ? x : undefined; };
   return { day: String(d.gasDayStart), full: n(d.full), twh: n(d.gasInStorage), capacity: n(d.workingGasVolume), trend: n(d.trend) };
@@ -371,13 +371,18 @@ export function reservesLayer(which: string) {
 export async function gasLayer() {
   if (!keySet('AGSI_API_KEY')) return { values: {}, detail: {}, error: 'Gas storage needs a free AGSI+ API key: register at agsi.gie.eu and set AGSI_API_KEY.' };
   const values: Record<string, { value: number; period: string }> = {}; const detail: Record<string, string> = {}; let fetchedAt: string | undefined;
-  for (const iso2 of await agsiList()) {
+  const list = await agsiList(); const errors: string[] = [];
+  if (!list.length) return { values, detail, error: 'Gas storage unavailable: AGSI+’s list of the countries that report could not be read yet.' };
+  for (const iso2 of list) {
     try {
       const g = await gasStorage(iso2); const iso3 = countryIso(iso2, true); if (!g?.full || !iso3) continue;
       values[iso3] = { value: g.full, period: g.day }; fetchedAt ||= g.fetchedAt;
       detail[iso3] = `${g.full.toFixed(1)}% full on ${g.day}: ${g.twh?.toFixed(1)} of ${g.capacity?.toFixed(1)} TWh${g.trend != null ? ` (${g.trend > 0 ? '+' : ''}${g.trend.toFixed(2)} pts a day)` : ''}`;
-    } catch { /* skip a country that fails */ }
+    } catch (e: any) { errors.push(String(e?.message || e)); /* a country that fails is left off the map */ }
   }
+  // Nothing read (AGSI+ answers a wrong key with HTTP 200 and "Invalid or missing API key" for every
+  // country): the layer says why where the map would show it, instead of an empty map.
+  if (!Object.keys(values).length && errors.length) return { values, detail, error: /^AGSI\+ refused/.test(errors[0]) ? errors[0] : `Gas storage unavailable: ${errors[0]}` };
   return { values, detail, fetchedAt };
 }
 

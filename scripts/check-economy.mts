@@ -403,6 +403,17 @@ ok(/^Needs AGSI_API_KEY \(free: agsi\.gie\.eu\/account\)$/.test(deRes.gasNeedsKe
 ok(!(await R.reservesFor('country:JPN')).gasNeedsKey, 'a country AGSI+ does not cover: nothing is said');
 let refused = ''; try { R.parseAgsi(JSON.parse(fx('reserves', 'agsi-no-key.json'))); } catch (e: any) { refused = e.message; }
 ok(/AGSI\+ refused the request: Invalid or missing API key/.test(refused), 'AGSI+’s “Invalid or missing API key” answer (HTTP 200) is an error, not an empty storage level', refused);
+// A key that AGSI+ does not accept: every country answers 200 with that body. The map layer and the
+// profile say so, with the key to check, instead of an empty map or a blank block.
+{
+  process.env.AGSI_API_KEY = 'not-a-valid-key'; NETe.resetHosts();
+  route(/agsi\.gie\.eu\/api\?country=/, () => ({ body: fx('reserves', 'agsi-no-key.json'), headers: { 'content-type': 'application/json' } }));
+  const layer = await R.gasLayer();
+  const de = await R.reservesFor('country:DEU');
+  ok(!Object.keys(layer.values).length && /AGSI\+ refused the request: Invalid or missing API key\. Check AGSI_API_KEY \(free: agsi\.gie\.eu\/account\)/.test(layer.error || '') && /Check AGSI_API_KEY/.test(de.gasError || '') && !de.gas && !de.gasNeedsKey,
+    'a key AGSI+ refuses (HTTP 200, “Invalid or missing API key”): the map layer and the profile say so and name the key to check, instead of an empty map', { layer: layer.error, profile: de.gasError });
+  routes.shift(); delete process.env.AGSI_API_KEY; NETe.resetHosts();
+}
 ok(R.oilProgramme('USA')[0]?.asOf === R.PROGRAMMES_AS_OF && /^\d{4}-\d{2}-\d{2}$/.test(B.fiscalYear('USA').checked), 'hand-written notes carry the date they were written (shown as “as of”)');
 SCr._test.reset();
 
