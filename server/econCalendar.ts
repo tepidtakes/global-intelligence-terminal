@@ -35,7 +35,7 @@ import { policyRateDaily, parseCsv, EURO_AREA, OFFICIAL_RATES, officialRates, sa
 import { netFetch } from './net.js';
 import { USER_AGENT } from './config.js';
 import { recordChange, emitNew, kvGet, kvSet, lateChange, type Change } from './changes.js';
-import { registerJob, type JobContext, type JobResult } from './schedule.js';
+import { registerJob, jobStatus, type JobContext, type JobResult } from './schedule.js';
 import {
   zonedToUtc, parseIcs, US_RELEASES, READERS, reading as readerReading, startReleaseCalendars, usIcsDates, fredDates, postJson,
   type IcsEvent, type ReadDate, type Reading, type SeriesSpec, type Transform,
@@ -962,6 +962,13 @@ const LATE_AFTER_MS = 30 * 60_000;
 const OUT_AFTER_MS = 2 * 60_000;
 /** How long after a release the version before this one looked for its result (every source). */
 const PREVIOUS_WINDOW_DAYS = 10;
+/** The agencies' calendars (reader ids) a result source's releases are listed from. A source counts as
+ *  read on this database only from a build that holds each of them (or whose job has tried and read
+ *  nothing): before that the calendar lacks their past releases, and seeding the source then would
+ *  announce those releases as new once a calendar lists them (a partial snapshot is not a baseline).
+ *  The BIS's decisions come from the banks' pages, read by the build itself. */
+const SOURCE_CALENDARS: Partial<Record<ResultSource, string[]>> = { fred: ['bls-pages', 'bls', 'bea', 'census'], eurostat: ['eurostat'], 'ons-cpi': ['ons'], 'statcan-cpi': ['statcan'] };
+const calendarsRead = (src: ResultSource) => (SOURCE_CALENDARS[src] || []).every((id) => !!lastBuild?.readers.find((r) => r.id === id)?.readAt || (!readerReading(id) && (jobStatus(`cal-${id}`)?.runs ?? 0) > 0));
 /** Results posted this run, sources read, events overdue: what the job reports. */
 interface ResultsRun { recorded: number; corrected: number; seededSilently: number; failed: string[]; reads: Map<ResultSource, RunRead>; missed: number; /** The events whose result was looked for. */ attempted: string[]; }
 /** Fetch results for events that have happened and record them as changes. Each source is looked
@@ -969,7 +976,7 @@ interface ResultsRun { recorded: number; corrected: number; seededSilently: numb
  *  the BIS 30, as it lags), measured from the last successful run: a release whose window closed while
  *  the terminal was not running is labelled as not read, and summarised in one change. A source that
  *  has never been read on this database is filled in silently (a fresh install does not announce the
- *  last ten days). A stored central-bank result that later data contradicts is replaced, and the
+ *  last ten days), and counts as read only once the build holds the calendars its releases come from. A stored central-bank result that later data contradicts is replaced, and the
  *  correction recorded. A result found on the first run after a gap is marked late. */
 export async function updateResults(ctx: Partial<JobContext> = {}): Promise<ResultsRun> {
   const nowMs = ctx.now ?? Date.now(); const stored = resultsStore();
@@ -1053,10 +1060,10 @@ export async function updateResults(ctx: Partial<JobContext> = {}): Promise<Resu
   for (const [src, r] of reads) {
     st[src] = { ...(st[src] || {}), ...(r.ok ? { lastReadAt: new Date(nowMs).toISOString(), newest: r.newest ?? st[src]?.newest, error: undefined } : { error: r.error, errorAt: new Date(nowMs).toISOString() }) };
     if (!r.ok) run.failed.push(`${RESULT_SOURCES[src].label}: ${r.error}`);
-    else if (!seeded.has(src)) seeded.add(src);
+    else if (!seeded.has(src) && calendarsRead(src)) seeded.add(src);
   }
   // Sources nothing needed this run count as read for seeding: there was nothing to announce.
-  for (const src of Object.keys(RESULT_SOURCES) as ResultSource[]) if (!failedSources.has(src) && reads.get(src)?.ok !== false) seeded.add(src);
+  for (const src of Object.keys(RESULT_SOURCES) as ResultSource[]) if (!failedSources.has(src) && reads.get(src)?.ok !== false && calendarsRead(src)) seeded.add(src);
   kvSet(SOURCES_KV, st); kvSet('econ:results-seeded', [...seeded]);
   if (newlyMissed.length) {
     kvSet('econ:results-missed', Object.fromEntries(Object.entries(missed).filter(([, at]) => nowMs - Date.parse(at) < 120 * DAY)));

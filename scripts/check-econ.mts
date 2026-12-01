@@ -571,6 +571,32 @@ await EC.updateResults(ctxAt({ maxAgeSec: 800 }));
 ok(holdDec.result?.headline === 'Held at 4.00%' && holdDec.result.sourceId === 'boe-bank-rate' && changesOf("key = 'econ:cb:GBR:2026-11-26'").length === 1, 'the next day the series goes past it: “Held at 4.00%”, from the bank’s series, once', holdDec.result);
 ok(['ecb-key-rates', 'boe-bank-rate', 'boc-policy-rate', 'fred'].every((id) => G.sources.has(id)) && ['ecb-key-rates', 'boe-bank-rate', 'boc-policy-rate'].every((id) => EC.calendarSourceIds().includes(id)), 'the banks’ own series the results read are in the source list, and among the sources the calendar cites', EC.calendarSourceIds());
 
+console.log('\nResults: a fresh install whose release calendars are read after its first results run');
+// As in the integration run of 1 December 2026: the results job's first run (10 minutes after start)
+// came before the agencies' calendars had been read (their jobs waited for a free slot), so the calendar
+// did not list the GDP second estimate of 25 November yet. FRED was counted as read from that partial
+// calendar, and the six-day-old estimate was announced as new once the BEA calendar was read.
+setClock('2026-12-01T12:15:00Z'); CACHE.retryFailedNow(); NET.resetHosts();
+SC._test.reset(); // a fresh install: no job has run yet
+const US_CALS = ['bls-pages', 'bls', 'bea', 'census'];
+const savedReadings = Object.fromEntries(US_CALS.map((id) => [id, CH.kvGet(RC.readingKey(id), null)]));
+for (const k of [...US_CALS.map((id) => RC.readingKey(id)), 'econ:results', 'econ:results-seeded', 'econ:result-sources', 'econ:results-missed', 'econ:results-upgraded-at']) dbRun('DELETE FROM kv WHERE k = ?', k);
+dbRun("DELETE FROM change_feed WHERE key = 'econ:rel:us-gdp:2026-11-25'"); // recorded by an earlier step of this check
+serve(GDP_URL, { body: gdpCsv('4.3'), type: 'text/csv', headers: { 'last-modified': 'Wed, 25 Nov 2026 13:55:45 GMT' } });
+dropDisk(`fred:result:A191RL1Q225SBEA:${new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 27, 1)).toISOString().slice(0, 10)}`);
+await EC.buildCalendar(); // the first build: banks' pages and the calendars read so far (no US one)
+EC._test.setCalendar([]);
+await EC.updateResults(ctxAt({ maxAgeSec: 800 }));
+const seededFirst = CH.kvGet('econ:results-seeded', []);
+ok(!seededFirst.includes('fred') && seededFirst.includes('bis-policy'), 'the first results run, before any US release calendar is read: FRED is not counted as read on this database yet (the BIS is: its decisions come from the banks’ pages)', seededFirst);
+for (const id of US_CALS) CH.kvSet(RC.readingKey(id), savedReadings[id]);
+await EC.buildCalendar(); // the US calendars are read: the build lists the second estimate of 25 November
+EC._test.setCalendar(EC._test.calendar().filter((e: any) => e.id === 'rel:us-gdp:2026-11-25'));
+const gdpLate = await EC.updateResults(ctxAt({ maxAgeSec: 800 }));
+const gdp2 = ev('rel:us-gdp:2026-11-25');
+ok(gdp2?.result?.headline?.startsWith('real GDP +4.3%') && gdpLate.recorded === 0 && gdpLate.seededSilently === 1 && changesOf("key = 'econ:rel:us-gdp:2026-11-25'").length === 0 && CH.kvGet('econ:results-seeded', []).includes('fred'),
+  'once the BEA calendar is read, the six-day-old second estimate is filled in silently, not announced; FRED now counts as read', [gdp2?.result?.headline, gdpLate.recorded, gdpLate.seededSilently, CH.kvGet('econ:results-seeded', [])]);
+
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll econ checks passed');
 process.exit(failures ? 1 : 0);
