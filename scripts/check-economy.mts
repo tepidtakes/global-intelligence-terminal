@@ -170,6 +170,15 @@ cofogAnswer = () => JSON.stringify(with2025);
 clearKey('eurostat:cofog:EU27_2020:v2');
 const eu2 = await B.refreshEuSpending({ maxAgeSec: 600 });
 ok(eu1.recorded === 0 && eu1.year === '2024' && eu2.year === '2025' && eu2.recorded === 1 && !!CH.getChange('cofog:eu:2025'), 'the weekly EU job: a first reading announces nothing; the year Eurostat fills in 2025 is one change', { eu1: [eu1.year, eu1.recorded], eu2: [eu2.year, eu2.recorded] });
+ok(!/Found after/.test(CH.getChange('cofog:eu:2025')?.detail || ''), 'found on time: not marked late');
+// The same, found by a round that came more than a week after the last fresh one (the terminal was off).
+const with2026 = JSON.parse(JSON.stringify(with2025)); for (const [k, v] of Object.entries<any>(with2025.value)) { const i = Number(k); if (i % 3 === 2) { with2026.value[String(i)] = v; with2026.value[String(i - 1)] = v - 0.1; } }
+with2026.dimension = { ...with2025.dimension, time: { ...with2025.dimension.time, category: { index: { 2024: 0, 2025: 1, 2026: 2 }, label: { 2024: '2024', 2025: '2025', 2026: '2026' } } } };
+cofogAnswer = () => JSON.stringify(with2026); clearKey('eurostat:cofog:EU27_2020:v2');
+const offSince = Date.now() - 9 * 86400_000;
+const eu3 = await B.refreshEuSpending({ maxAgeSec: 600, lateSince: offSince });
+const late26 = CH.getChange('cofog:eu:2026');
+ok(eu3.year === '2026' && eu3.recorded === 1 && /Found after the terminal was not running/.test(late26?.detail || '') && late26?.importance === 2, 'a new year found after the terminal was off for more than a week: one change, marked as found late, one point less important', { year: eu3.year, detail: late26?.detail, importance: late26?.importance });
 
 console.log('\nUS fiscal: read within the round, pages told only when the figures change');
 LIVE.flush();
@@ -263,6 +272,19 @@ clearKey('wb:countrymeta');
 await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
 const moved = CH.recentChanges({ kinds: ['data'], limit: 500 }).filter((c: any) => c.key.startsWith('wb-income:'));
 ok(moved.length === 1 && moved[0].entityIds.includes('country:IND') && /now classifies it as high income \(was upper middle income\)/.test(moved[0].title), 'a country moved to another income group: one change; the others, unchanged, none', moved.map((c: any) => c.title));
+// The IMF's projections could not be read at the first reading: the round is not fresh, and the next
+// round takes them (the starting point for naming the next edition's revisions).
+{
+  const saved = CH.kvGet(RW.STATE_KV, {});
+  CH.kvSet(RW.STATE_KV, { ...saved, imf: undefined });
+  routes.unshift([/www\.imf\.org\/external\/datamapper\/api\/v1\/NGDP_RPCH$/, () => ({ status: 503, body: 'down' })]); clearKey('imf:NGDP_RPCH'); NETe.resetHosts();
+  const first = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
+  const noSnap = !CH.kvGet(RW.STATE_KV, {}).imf?.snap;
+  routes.shift(); NETe.resetHosts(); clearKey('imf:NGDP_RPCH');
+  const next = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
+  const snap = CH.kvGet(RW.STATE_KV, {}).imf?.snap;
+  ok(!first.fresh && /IMF projections \(growth, inflation\) not read/.test(first.detail) && noSnap && next.fresh && !!snap?.years?.['2027']?.growth?.USA, 'the IMF’s projections not read at the first reading: the round is not fresh, and the next round keeps them as the starting point', { first: first.detail, fresh: next.fresh, years: Object.keys(snap?.years || {}) });
+}
 // A family that fails: named, the round not fresh.
 routes.unshift([/www\.imf\.org\/external\/datamapper\/api\/v1\/indicators$/, () => ({ status: 503, body: 'down' })]); clearKey('imf:meta'); NETe.resetHosts();
 const rw6 = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
@@ -296,15 +318,25 @@ jodiLm = 'Mon, 21 Dec 2026 06:02:39 GMT';
 await ageCopy('reserves:jodi:v1', 4 * 3600_000);
 await runReserves();
 ok(bodies.jodi === 2 && bodies.usda === 1, 'a new JODI file (a new Last-Modified): downloaded once', bodies);
+// A new month found by a round that came later than 3 hours after the last fresh one (the terminal was off).
+{
+  const month = CH.kvGet('reserves:jodi:month', null) as string;
+  CH.kvSet('reserves:jodi:month', `${Number(month.slice(0, 4)) - 1}${month.slice(4)}`); // the month before was the newest
+  const st = SCr._test.state('reserves'); st.lastFreshAt = Date.now() - 30 * 3600_000; st.lastOkAt = st.lastFreshAt;
+  await ageCopy('reserves:jodi:v1', 4 * 3600_000);
+  await SCr.runJobNow('reserves');
+  const jc = CH.getChange(`jodi:${month}`);
+  ok(!!jc && /Found after the terminal was not running/.test(jc.detail || '') && jc.importance === 2, 'a JODI month found after the terminal was off for more than the 3-hour interval: one change, marked as found late', { key: `jodi:${month}`, detail: jc?.detail, importance: jc?.importance });
+}
 
 console.log('\nUS crude stocks without a key: the EIA’s weekly table');
 const wpsr = R.parseWpsrTable4(fx('reserves', 'wpsr-table4.csv'));
 ok(wpsr.week === '2026-11-20' && wpsr.spr === 273465 && wpsr.sprPrev === 276361 && wpsr.sprYearAgo === 411424 && wpsr.commercial === 418906 && wpsr.yearAgoWeek === '2025-11-21', 'table 4: SPR 273.465 million barrels in the week to 20 Nov 2026, the week before and a year earlier; commercial crude', wpsr);
-let wpsrLm = 'Wed, 25 Nov 2026 14:46:06 GMT'; let wpsrBodies = 0; let wpsrDown = false;
+let wpsrLm = 'Wed, 25 Nov 2026 14:46:06 GMT'; let wpsrBodies = 0; let wpsrDown = false; let wpsrBody = () => fx('reserves', 'wpsr-table4.csv');
 route(/ir\.eia\.gov\/wpsr\/table4\.csv/, (_u, init) => {
   if (wpsrDown) return { status: 503, body: 'down' };
   if (hdr(init, 'if-modified-since') === wpsrLm) return { status: 304, body: '', headers: { 'last-modified': wpsrLm } };
-  wpsrBodies++; return { body: fx('reserves', 'wpsr-table4.csv'), headers: { 'last-modified': wpsrLm, 'content-type': 'text/plain' } };
+  wpsrBodies++; return { body: wpsrBody(), headers: { 'last-modified': wpsrLm, 'content-type': 'text/plain' } };
 });
 delete process.env.EIA_API_KEY; clearKey('reserves:eia-wpsr:v1'); asked.length = 0;
 let us = await SCr.runJobNow('us-oil-stocks');
@@ -316,6 +348,14 @@ await ageCopy('reserves:eia-wpsr:v1', 4 * 3600_000);
 us = await SCr.runJobNow('us-oil-stocks');
 ok(us.lastOutcome === 'stale' && /older copy/.test(us.detail || '') && us.retryAt, 'the EIA not answering: the last copy is served, labelled as older, and the job is tried again soon', { outcome: us.lastOutcome, detail: us.detail, retryAt: us.retryAt });
 wpsrDown = false; NETe.resetHosts();
+// The next week's table, a 6-million-barrel release, found by a round long after the last fresh one.
+wpsrBody = () => fx('reserves', 'wpsr-table4.csv').replace('"STUB_1","11/20/26","11/13/26"', '"STUB_1","11/27/26","11/20/26"').replace('"SPR","273.465","276.361"', '"SPR","267.400","273.465"');
+wpsrLm = 'Wed, 02 Dec 2026 15:30:00 GMT';
+{ const st = SCr._test.state('us-oil-stocks'); st.lastFreshAt = Date.now() - 30 * 3600_000; st.lastOkAt = st.lastFreshAt; }
+await ageCopy('reserves:eia-wpsr:v1', 4 * 3600_000);
+us = await SCr.runJobNow('us-oil-stocks');
+const sprCh = CH.getChange('spr:2026-11-27');
+ok(us.lastOutcome === 'fresh' && /down 6\.1 million barrels in the week to 2026-11-27/.test(sprCh?.title || '') && /Found after the terminal was not running/.test(sprCh?.detail || '') && sprCh?.importance === 3, 'a 6-million-barrel weekly SPR release found after a missed interval: one change, marked as found late', { title: sprCh?.title, detail: sprCh?.detail });
 
 console.log('\nGas storage: the key it needs, said where the figures would be');
 const deRes = await R.reservesFor('country:DEU');

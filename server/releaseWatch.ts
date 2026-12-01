@@ -146,9 +146,12 @@ export async function watchReleases(ctx: Partial<JobContext> = {}): Promise<Watc
     if (r.stale) problems.push(`IMF catalogue: an older copy (read ${r.fetchedAt.slice(0, 16).replace('T', ' ')} UTC) is in use`);
     else if (!st.imf) {
       // The starting point: the edition and the projections now held, to compare the next edition with.
+      // Without the projections it is no whole starting point: the round is not fresh, and the next one
+      // takes them (below), so the next edition's revisions can be named.
       const snap = await weoSnapshot(edition, { grace: 0 }).catch(() => undefined);
       st.imf = { edition, modified, ...(snap ? { snap } : {}) };
       lines.push(`${edition || 'IMF World Economic Outlook'} (first reading)`);
+      if (!snap) problems.push('IMF projections (growth, inflation) not read: taken at the next round, as the starting point for the next edition');
     } else {
       const changedCodes = featured.filter((c) => modified[c] && modified[c] !== st.imf!.modified?.[c]);
       const newEdition = !!edition && edition !== st.imf.edition;
@@ -184,7 +187,14 @@ export async function watchReleases(ctx: Partial<JobContext> = {}): Promise<Watc
           st.imf = { edition, modified, ...(snap ? { snap } : {}) };
           lines.push(`${edition || 'IMF World Economic Outlook'}: ${changedCodes.length} series revised and read again`);
         }
-      } else lines.push(edition || 'IMF World Economic Outlook');
+      } else {
+        // The same edition, but no projections kept yet (they could not be read at the first reading).
+        if (!st.imf.snap && (!edition || edition === st.imf.edition)) {
+          const snap = await weoSnapshot(edition, { grace: 0 }).catch(() => undefined);
+          if (snap) st.imf = { ...st.imf, snap }; else problems.push('IMF projections (growth, inflation) still not read: tried again at the next round');
+        }
+        lines.push(edition || 'IMF World Economic Outlook');
+      }
     }
   } catch (e: any) { problems.push(`IMF catalogue: ${String(e?.message || e).slice(0, 140)}`); }
 

@@ -18,7 +18,7 @@ import zlib from 'node:zlib';
 import { Readable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { cached, fetchJson, fetchConditional, requireRows, NOT_MODIFIED, type Conditional, type NotModified } from './cache.js';
-import { kvGet, kvSet, recordChange } from './changes.js';
+import { kvGet, kvSet, recordChange, lateChange, type Change } from './changes.js';
 import { needsKey, keySet } from './keys.js';
 import crypto from 'node:crypto';
 import { getEntity, membersByName } from './graph.js';
@@ -383,9 +383,14 @@ export async function gasLayer() {
 
 // ───────────────────────── New releases, as changes ─────────────────────────
 const monthWords = (ym: string) => new Date(`${ym}-15T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+/** A release found by a round that ran later than its interval after the last fresh one (the terminal
+ *  was off or the source failed): said so, one point less important (rule 5). `lateSince`: that fresh run. */
+const recordRelease = (c: Change, lateSince?: number) => (recordChange(lateSince != null ? lateChange(c, lateSince) : c) ? 1 : 0);
+/** The time of the last fresh run when this round is later than one interval after it, else undefined. */
+export const lateSinceOf = (ctx: { gapMs?: number; lastSuccessAt?: number }) => (ctx.lastSuccessAt != null && (ctx.gapMs ?? 0) > 0 ? ctx.lastSuccessAt : undefined);
 /** A new month in the JODI file is one change, naming the largest reporters' moves from the month
  *  before; the first file ever read is the starting point. */
-export function noteJodiRelease(data: NonNullable<typeof oil>['data'], fetchedAt: string) {
+export function noteJodiRelease(data: NonNullable<typeof oil>['data'], fetchedAt: string, lateSince?: number) {
   const months = Object.values(data).map((v) => v.latest.month).sort();
   const newest = months.at(-1); if (!newest) return 0;
   const prev = kvGet<string | null>('reserves:jodi:month', null);
@@ -396,12 +401,12 @@ export function noteJodiRelease(data: NonNullable<typeof oil>['data'], fetchedAt
     const before = v.history.at(-2); const pct = before?.stocks ? ((v.latest.stocks! / before.stocks) - 1) * 100 : undefined;
     return `${getEntity(`country:${iso3}`)?.name || iso3} ${(v.latest.stocks! / 1000).toFixed(1)} m barrels${pct != null ? ` (${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}% on the month)` : ''}`;
   });
-  return recordChange({ key: `jodi:${newest}`, kind: 'econ', entityIds: reporters.map(([iso3]) => `country:${iso3}`).slice(0, 40), title: `JODI: crude-oil stocks for ${monthWords(newest)} published (${reporters.length} countries so far)`,
+  return recordRelease({ key: `jodi:${newest}`, kind: 'econ', entityIds: reporters.map(([iso3]) => `country:${iso3}`).slice(0, 40), title: `JODI: crude-oil stocks for ${monthWords(newest)} published (${reporters.length} countries so far)`,
     detail: `Closing crude stocks as each government reported them to the Joint Organisations Data Initiative: ${big.join('; ')}. Read ${fetchedAt.slice(0, 10)}. Importance 3: monthly statistics.`,
-    url: 'https://www.jodidata.org/oil/', sourceId: 'jodi-oil', quality: 'official', importance: 3, at: fetchedAt }) ? 1 : 0;
+    url: 'https://www.jodidata.org/oil/', sourceId: 'jodi-oil', quality: 'official', importance: 3, at: fetchedAt }, lateSince);
 }
 /** A new USDA file (a new WASDE month) is one change, with the world ending stocks before and after. */
-export function noteUsdaRelease(data: NonNullable<typeof grains>['data'], fetchedAt: string) {
+export function noteUsdaRelease(data: NonNullable<typeof grains>['data'], fetchedAt: string, lateSince?: number) {
   const world = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, { year: v.year, stocks: v.world.stocks }]));
   const sig = crypto.createHash('sha1').update(JSON.stringify(world)).digest('hex').slice(0, 12);
   const prev = kvGet<{ sig: string; world: typeof world } | null>('reserves:usda:world', null);
@@ -411,9 +416,9 @@ export function noteUsdaRelease(data: NonNullable<typeof grains>['data'], fetche
     const b = prev.world[k]; const same = b && b.year === w.year;
     return `${GRAINS[k]?.label || k} ${w.year}: ${(w.stocks / 1000).toFixed(1)} m t${same && b.stocks ? ` (${w.stocks >= b.stocks ? '+' : '−'}${Math.abs((w.stocks / b.stocks - 1) * 100).toFixed(1)}%)` : b ? ` (was ${b.year})` : ''}`;
   });
-  return recordChange({ key: `usda-psd:${sig}`, kind: 'econ', entityIds: Object.values(GRAINS).map((g) => g.commodity), title: 'USDA revised its world grain stock projections',
+  return recordRelease({ key: `usda-psd:${sig}`, kind: 'econ', entityIds: Object.values(GRAINS).map((g) => g.commodity), title: 'USDA revised its world grain stock projections',
     detail: `World ending stocks as now projected by the USDA’s Production, Supply and Distribution database (revised with each WASDE report): ${parts.join('; ')}. Read ${fetchedAt.slice(0, 10)}. Importance 4: the monthly world supply estimate.`,
-    url: 'https://apps.fas.usda.gov/psdonline/app/index.html', sourceId: 'usda-psd', quality: 'official', importance: 4, at: fetchedAt }) ? 1 : 0;
+    url: 'https://apps.fas.usda.gov/psdonline/app/index.html', sourceId: 'usda-psd', quality: 'official', importance: 4, at: fetchedAt }, lateSince);
 }
 let reservesSig: string | null = null;
 
@@ -430,8 +435,9 @@ export function startReserves() {
       const [, listing] = await Promise.allSettled([refreshReserves(opts), agsiCountries({ maxAgeSec: 7 * 86400 - 600, grace: 0 })]);
       if (!oil && !grains) throw new Error(`JODI: ${oilError || 'not read'}; USDA: ${grainError || 'not read'}`.slice(0, 300));
       let recorded = 0;
-      if (oil && !oil.stale) recorded += noteJodiRelease(oil.data, oil.fetchedAt);
-      if (grains && !grains.stale) recorded += noteUsdaRelease(grains.data, grains.fetchedAt);
+      const lateSince = lateSinceOf(ctx);
+      if (oil && !oil.stale) recorded += noteJodiRelease(oil.data, oil.fetchedAt, lateSince);
+      if (grains && !grains.stale) recorded += noteUsdaRelease(grains.data, grains.fetchedAt, lateSince);
       // Open pages are told only when the figures changed, not after every check.
       const sig = crypto.createHash('sha1').update(JSON.stringify([oil && [Object.keys(oil.data).length, Object.values(oil.data).map((v) => [v.latest.month, v.latest.stocks])], grains && Object.values(grains.data).map((v) => [v.year, v.world])])).digest('hex');
       const changed = reservesSig !== null && sig !== reservesSig; reservesSig = sig;
@@ -455,10 +461,10 @@ export function startReserves() {
       if (!u.stale && lastWeek !== u.week) {
         kvSet('reserves:spr:announced', u.week);
         const move = u.sprPrev != null ? u.spr - u.sprPrev : undefined;
-        if (lastWeek && move != null && Math.abs(move) >= SPR_MOVE_KBBL && recordChange({ key: `spr:${u.week}`, kind: 'econ', entityIds: ['country:USA', 'commodity:crude-oil'],
+        if (lastWeek && move != null && Math.abs(move) >= SPR_MOVE_KBBL && recordRelease({ key: `spr:${u.week}`, kind: 'econ', entityIds: ['country:USA', 'commodity:crude-oil'],
           title: `US Strategic Petroleum Reserve ${move > 0 ? 'up' : 'down'} ${(Math.abs(move) / 1000).toFixed(1)} million barrels in the week to ${u.week}`,
           detail: `${(u.spr / 1000).toFixed(1)} million barrels on ${u.week}, from ${(u.sprPrev! / 1000).toFixed(1)} the week before (${u.via}). Importance 4: a weekly move of ${SPR_MOVE_KBBL / 1000} million barrels or more is a release or a refill, not drift.`,
-          url: 'https://www.eia.gov/petroleum/supply/weekly/', sourceId: 'eia-spr', quality: 'official', importance: 4, at: `${u.week}T00:00:00Z` })) recorded++;
+          url: 'https://www.eia.gov/petroleum/supply/weekly/', sourceId: 'eia-spr', quality: 'official', importance: 4, at: `${u.week}T00:00:00Z` }, lateSinceOf(ctx))) recorded++;
       }
       return { detail: `SPR ${(u.spr / 1000).toFixed(1)} million barrels in the week to ${u.week}${u.commercial ? `; commercial crude ${(u.commercial / 1000).toFixed(1)} million` : ''} (${u.via})${u.stale ? '; an older copy is in use' : ''}`, fresh: !u.stale, fetchedAt: u.fetchedAt, newest: u.week, recorded, changed: recorded > 0 };
     },

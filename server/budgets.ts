@@ -11,7 +11,7 @@ import { publishRun } from './live.js';
 import { cached, fetchJson } from './cache.js';
 import { getEntity, membersByName } from './graph.js';
 import { fredSeries } from './markets.js';
-import { recordChange, kvGet, kvSet } from './changes.js';
+import { recordChange, kvGet, kvSet, lateChange, type Change } from './changes.js';
 import { wbCountrySeries, BUDGET_INDICATORS } from './providers.js';
 import { registerJob } from './schedule.js';
 
@@ -134,17 +134,19 @@ export async function cofogFor(placeId: string, opts: { maxAgeSec?: number; grac
 }
 
 /** The EU aggregate's spending by function, kept current by the weekly 'eu-spending' job; a year new to
- *  the terminal (Eurostat publishes each year's figures about ten months after it ends) is one change. */
-export async function refreshEuSpending(ctx: { maxAgeSec?: number } = {}) {
+ *  the terminal (Eurostat publishes each year's figures about ten months after it ends) is one change,
+ *  marked as found late when the round came later than a week after the last fresh one (`lateSince`). */
+export async function refreshEuSpending(ctx: { maxAgeSec?: number; lateSince?: number } = {}) {
   const c = await cofogFor('igo:eu', { maxAgeSec: ctx.maxAgeSec, grace: 0 });
   if (!c) throw new Error('The EU aggregate is not covered');
   const prev = kvGet<string | null>('cofog:eu:year', null);
   let recorded = 0;
   if (!c.stale && prev && c.year > prev) {
     const total = c.items.find((i) => i.code === 'TOTAL');
-    if (recordChange({ key: `cofog:eu:${c.year}`, kind: 'econ', entityIds: ['igo:eu'], title: `Eurostat: EU government spending by function for ${c.year} published${total ? ` (total ${total.value.toFixed(1)}% of GDP)` : ''}`,
+    const change: Change = { key: `cofog:eu:${c.year}`, kind: 'econ', entityIds: ['igo:eu'], title: `Eurostat: EU government spending by function for ${c.year} published${total ? ` (total ${total.value.toFixed(1)}% of GDP)` : ''}`,
       detail: `General government spending of the 27 members combined, by function (COFOG), for ${c.year}${c.provisional ? ', provisional' : ''}; the terminal had ${prev} before. Updated by Eurostat on ${c.updated || 'a date it does not give'}. Importance 3: annual figures, published once a year.`,
-      url: 'https://ec.europa.eu/eurostat/databrowser/view/gov_10a_exp/default/table', sourceId: 'eurostat-cofog', quality: 'official', importance: 3, at: `${c.updated || c.fetchedAt.slice(0, 10)}T00:00:00Z` })) recorded++;
+      url: 'https://ec.europa.eu/eurostat/databrowser/view/gov_10a_exp/default/table', sourceId: 'eurostat-cofog', quality: 'official', importance: 3, at: `${c.updated || c.fetchedAt.slice(0, 10)}T00:00:00Z` };
+    if (recordChange(ctx.lateSince != null ? lateChange(change, ctx.lateSince) : change)) recorded++;
   }
   if (!c.stale && (!prev || c.year > prev)) kvSet('cofog:eu:year', c.year);
   return { ...c, recorded };
@@ -268,7 +270,7 @@ export function startBudgets() {
     id: 'eu-spending', label: 'EU government spending by function (Eurostat COFOG)', group: 'markets', everyMs: 7 * 86400_000, firstDelayMs: 120_000, sourceIds: ['eurostat-cofog'],
     rhythm: 'once a year (each year’s figures about ten months after it ends), with revisions', expectNewestDays: 400,
     run: async (ctx) => {
-      const c = await refreshEuSpending({ maxAgeSec: ctx.maxAgeSec });
+      const c = await refreshEuSpending({ maxAgeSec: ctx.maxAgeSec, lateSince: ctx.lastSuccessAt != null && ctx.gapMs > 0 ? ctx.lastSuccessAt : undefined });
       const total = c.items.find((i) => i.code === 'TOTAL');
       return { detail: `EU aggregate ${c.year}${c.provisional ? ' (provisional)' : ''}: total spending ${total ? `${total.value.toFixed(1)}% of GDP` : 'not given'}, ${c.items.length} functions; Eurostat updated ${c.updated || '—'}${c.stale ? '; an older copy is in use' : ''}${c.recorded ? '; a new year recorded' : ''}`,
         fresh: !c.stale, fetchedAt: c.fetchedAt, newest: c.updated, recorded: c.recorded, changed: c.recorded > 0 };
