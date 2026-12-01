@@ -80,7 +80,7 @@ export function EconCalendarView({ fixedPlace }: { fixedPlace?: string }) {
         {KINDS.map(([k, l, i]) => <button key={k} className={`btn sm${kinds.includes(k) ? ' primary' : ''}`} aria-pressed={kinds.includes(k)} onClick={() => setKinds(kinds.includes(k) ? kinds.filter((x) => x !== k) : [...kinds, k])}>{i} {l}</button>)}
         {kinds.length > 0 && <button className="linkish small" onClick={() => setKinds([])}>Show all kinds</button>}
       </div>
-      {loading && !data ? <Loading lines={6} /> : error ? <Unavailable>{error.message}</Unavailable> : !days.length ? <Unavailable>Nothing scheduled{place ? ` for ${placeName || 'this place'}` : ''} in this period at importance {min}+.</Unavailable> : (
+      {loading && !data ? <Loading lines={6} /> : error ? <Unavailable>{error.message}</Unavailable> : !days.length ? <Unavailable>{data && !data.status ? 'The calendar is still being put together: the terminal reads the banks’ pages and the agencies’ calendars when it starts. It appears here within a minute.' : <>Nothing scheduled{place ? ` for ${placeName || 'this place'}` : ''} in this period at importance {min}+.</>}</Unavailable> : (
         days.map(([day, list]) => (
           <Card key={day} title={<span>{day === today ? 'Today · ' : day === addDays(today, 1) ? 'Tomorrow · ' : ''}{new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</span>} className="calDay">
             <div style={{ overflowX: 'auto' }}>
@@ -99,7 +99,7 @@ export function EconCalendarView({ fixedPlace }: { fixedPlace?: string }) {
                       {e.note && <div className="tiny muted">{e.note}</div>}
                     </td>
                     <td className="small" style={{ minWidth: 200 }}>
-                      {e.result ? <><strong title={[e.result.computed, e.result.readNote].filter(Boolean).join(' · ') || undefined}>{e.result.headline}</strong><div className="tiny muted"><SourceRef id={e.result.sourceId} prefix="" />{e.result.effective && <> · in effect from {fmtDate(e.result.effective)}</>}{e.result.retrievedAt && <> · retrieved {ago(e.result.retrievedAt)}</>}</div></>
+                      {e.result ? <><strong title={[e.result.computed, e.result.readNote].filter(Boolean).join(' · ') || undefined}>{e.result.headline}</strong><div className="tiny muted"><SourceRef id={e.result.sourceId} prefix="" />{e.result.effective && <> · in effect from {fmtDate(e.result.effective)}</>}{e.result.retrievedAt && <> · retrieved {ago(e.result.retrievedAt)}</>}</div>{e.result.computed && <div className="tiny muted">{e.result.computed}</div>}</>
                         : <span className="muted">{noResult(e, today)}</span>}
                     </td>
                   </tr>
