@@ -321,6 +321,16 @@ stubs = [wikiArticles];
 // A completed election from before (a national result) that a first start would otherwise announce.
 const bol = G.upsertEntity({ id: 'event:test-bol-2025', type: 'event', name: '2025 Bolivian general election', depth: 'baseline', facts: [], attrs: { category: 'election', date: '2026-12-20', endDate: '2026-12-20', status: 'outcome-not-recorded', article: '2025 Bolivian general election' }, sources: ['wikipedia-elections'] });
 G.setLiveRels('test-bol', [{ from: bol.id, to: 'country:BOL', type: 'affects' }]);
+{ // The live-data chain's calendar step has not loaded in this process (Wikipedia refused it): results
+  // read now are no baseline, or every result of the elections loaded later would arrive as news.
+  const at = new Date().toISOString();
+  A.liveStatus['elections'] = { ok: false, at, detail: 'offline check: the calendars were not read' };
+  A.liveStatus['local-elections'] = { ok: true, at, detail: 'offline check' };
+  const n0 = await E.refreshElectionDetails(ctxOf(30 * 60_000));
+  ok(n0.recorded === 0 && CH.kvGet('seen:elections', null) === null && !changes('election').some((c: any) => c.key.startsWith('election:')),
+    'with the national calendars not loaded yet, the first run of a fresh database records nothing and takes no baseline (it is taken once every election is loaded)', { recorded: n0.recorded, seen: CH.kvGet('seen:elections', null) });
+  A.liveStatus['elections'] = { ok: true, at, detail: 'offline check' };
+}
 const n1 = await E.refreshElectionDetails(ctxOf(30 * 60_000));
 ok(n1.night >= 1 && n1.nextInMs && n1.nextInMs <= 10 * 60_000, 'with an election on polling day, the run asks to run again within 10 minutes', { night: n1.night, nextInMs: n1.nextInMs });
 ok(n1.recorded === 0 && G.getEntity('event:test-bol-2025').attrs.status === 'completed' && !changes('election').some((c: any) => c.key.startsWith('election:')), 'a fresh database: the first run is a silent baseline that includes the national result already declared', { recorded: n1.recorded });

@@ -326,7 +326,11 @@ export async function refreshElectionDetails(ctx?: JobContext): Promise<DetailsR
   flushCandidateRels();
   const stale = !!problem;
   if (!stale) kvSet(LAST_CHECK_KV, checkedAt);
-  const rec = emitElectionChanges(stale, ctx);
+  // A first baseline needs every election followed: national ones come from the live-data chain's
+  // calendar step, state and city ones from its local step. Until both have loaded in this process, no
+  // baseline is taken, or the results of elections loaded later would be announced as news.
+  const listsLoaded = !!liveStatus['elections']?.ok && !!liveStatus['local-elections']?.ok;
+  const rec = emitElectionChanges(stale || !listsLoaded, ctx);
   normalizeEventStatus();
   // Changed = an article was revised (or an election entered or left the window) since the last run,
   // judged against the last run kept across restarts.
