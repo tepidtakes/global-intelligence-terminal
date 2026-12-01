@@ -402,6 +402,28 @@ await D.runUn({ reason: 'manual', now: jan, gapMs: 0, maxAgeSec: 60, lastSuccess
 const unS = D.dueState('un');
 ok(unS.deadlines.find((d: any) => d.item === 'un:acr:CTED' && d.date === '2029-01-05' && !d.outcome) && requests.includes(D.unUrl(2027)) && !unS.deadlines.some((d: any) => !d.outcome && d.date < '2026-01-04'),
   'January 2027: 2026 and 2027 are read; CTED’s 5 January 2029, set in December 2025, stays as read; open dates more than a year past are no longer listed', unS.deadlines.filter((d: any) => d.item === 'un:acr:CTED'));
+// Later that month the Council renews CTED (synthetic: S/RES/2899 (2027), to 31 December 2030): its resolution of 2025 is no
+// longer among the years read, so the renewal is told by the date it replaces, carried from the earlier reading.
+serve(D.unUrl(2027), unWith('<?xml version="1.0" encoding="UTF-8"?>\n<!-- Search-Engine-Total-Number-Of-Results: 0 -->\n<collection xmlns="http://www.loc.gov/MARC21/slim">\n</collection>', { id: '4199902', symbol: 'S/RES/2899 (2027)', voted: '2027-01-20', subject: 'TERRORISM',
+  title: 'Security Council resolution 2899 (2027) [on extension of the mandate of the Counter-Terrorism Committee Executive Directorate (CTED) as special political mission under the policy guidance of the Counter-Terrorism Committee (CTC) until 31 Dec. 2030]' }), 200, 'application/xml');
+CACHE._test.forget('due:un-res:2027'); fs.rmSync(cacheFile('due:un-res:2027'), { force: true });
+const jan2 = RealDate.parse('2027-01-22T10:00:00Z'); setClock(jan2);
+await D.runUn({ reason: 'manual', now: jan2, gapMs: 0, maxAgeSec: 60, lastSuccessAt: jan });
+const cted = D.dueState('un').deadlines.filter((d: any) => d.item === 'un:acr:CTED');
+const ctedCh = change('deadline:renewed:un:acr:CTED:2029-01-05:2030-12-31');
+ok(cted.length === 2 && cted[0].date === '2029-01-05' && cted[0].outcome?.text === 'Renewed until 31 December 2030 by S/RES/2899 (2027)' && cted[0].outcome.at === '2027-01-20' && !cted[1].outcome && cted[1].date === '2030-12-31'
+  && ctedCh && ctedCh.at === '2027-01-20' && ctedCh.sourceId === 'un-digital-library' && /^Renewed until 31 December 2030: UN Security Council — /.test(ctedCh.title),
+  'a mandate set for longer, renewed after its resolution left the years read: “Renewed until 31 December 2030 by S/RES/2899 (2027)”, recorded once, dated by the vote, not dropped unannounced', cted.map((d: any) => [d.date, d.outcome?.text]));
+await D.runUn({ reason: 'manual', now: jan2 + 86400_000, gapMs: 0, maxAgeSec: 60, lastSuccessAt: jan2 });
+ok(D.dueState('un').deadlines.filter((d: any) => d.item === 'un:acr:CTED').length === 2 && changes('key LIKE ?', 'deadline:%CTED%').length === 1, 'the next day: kept with its outcome, nothing recorded twice');
+// The library then corrects that title to 1 January 2031: the same resolution read with another date is a correction of the catalogue, not a renewal.
+serve(D.unUrl(2027), unWith('<?xml version="1.0" encoding="UTF-8"?>\n<!-- Search-Engine-Total-Number-Of-Results: 0 -->\n<collection xmlns="http://www.loc.gov/MARC21/slim">\n</collection>', { id: '4199902', symbol: 'S/RES/2899 (2027)', voted: '2027-01-20', subject: 'TERRORISM',
+  title: 'Security Council resolution 2899 (2027) [on extension of the mandate of the Counter-Terrorism Committee Executive Directorate (CTED) as special political mission under the policy guidance of the Counter-Terrorism Committee (CTC) until 1 Jan. 2031]' }), 200, 'application/xml');
+CACHE._test.forget('due:un-res:2027'); fs.rmSync(cacheFile('due:un-res:2027'), { force: true });
+await D.runUn({ reason: 'manual', now: jan2 + 2 * 86400_000, gapMs: 0, maxAgeSec: 60, lastSuccessAt: jan2 + 86400_000 });
+const cted2 = D.dueState('un').deadlines.filter((d: any) => d.item === 'un:acr:CTED');
+ok(cted2.some((d: any) => d.date === '2031-01-01' && !d.outcome) && !cted2.some((d: any) => d.date === '2030-12-31') && changes('key LIKE ?', 'deadline:%CTED%').length === 1,
+  'a date the library corrects in the same resolution’s title is taken as corrected: no “renewed” for it', cted2.map((d: any) => [d.date, d.outcome?.text]));
 
 // A source that answers but has stopped updating: frozen.
 SC._test.reset({ keepKv: true }); D._test.reset();

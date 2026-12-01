@@ -733,12 +733,23 @@ export async function runUn(ctx: JobContext): Promise<JobResult> {
   const keepFirst = new Map((prev?.deadlines || []).map((d) => [`${d.item}:${d.date}`, d.firstSeen]));
   for (const d of u.deadlines) d.firstSeen = keepFirst.get(`${d.item}:${d.date}`) || today;
   // A date read earlier whose resolution has since left the two years read (a mandate set for longer:
-  // CTED's runs to 5 January 2029 under S/RES/2810 (2025)) stays as read; a later resolution on it would
-  // be among the years read and continues its chain there. A date that passed more than a year ago with
-  // nothing new read is no longer listed.
+  // CTED's runs to 5 January 2029 under S/RES/2810 (2025)) stays as read. When a resolution of the years
+  // read then sets a later date for it, that resolution renewed it: the old date is resolved ("renewed
+  // until …", dated by the vote) and kept with its outcome, rather than dropped unannounced. A date that
+  // passed more than a year ago with nothing new read is no longer listed.
   const read = new Set(u.deadlines.map((d) => d.item));
-  u.deadlines = keepRecent([...u.deadlines.filter((d) => d.outcome || d.date >= addDays(today, -365)),
-    ...(prev?.deadlines || []).filter((d) => !read.has(d.item) && !d.outcome && d.date >= addDays(today, -365))], today);
+  const has = new Set(u.deadlines.map((d) => `${d.item}:${d.date}`));
+  const firstOf = new Map<string, Deadline>();
+  for (const d of u.deadlines) { const f = firstOf.get(d.item); if (!f || d.date < f.date) firstOf.set(d.item, d); }
+  const carried = (prev?.deadlines || []).filter((d) => !has.has(`${d.item}:${d.date}`)).flatMap((d): Deadline[] => {
+    if (!read.has(d.item)) return !d.outcome && d.date >= addDays(today, -365) ? [d] : [];
+    if (d.outcome) return [d]; // resolved earlier, by a resolution since left the years read: history
+    const n = firstOf.get(d.item)!;
+    // The same resolution read with another date is a correction of the catalogue, not a renewal.
+    if (n.date <= d.date || n.act?.label === d.act?.label) return [];
+    return [{ ...d, outcome: { kind: 'renewed', text: `Renewed until ${longDay(n.date)} by ${n.act?.label}`, newDate: n.date, at: n.last?.date || today, url: n.url, act: n.act?.label } }];
+  });
+  u.deadlines = keepRecent([...u.deadlines.filter((d) => d.outcome || d.date >= addDays(today, -365)), ...carried], today);
   const gapsIn = [...missingNumbers(records, year - 1).map((n) => `S/RES/${n} (${year - 1})`), ...missingNumbers(records, year).map((n) => `S/RES/${n} (${year})`)];
   const newest = records.map((r) => r.voted).filter((x): x is string => !!x).sort().at(-1);
   const stale = a.stale || b.stale; const fetchedAt = [a.fetchedAt, b.fetchedAt].sort()[0]; const why = [a.why, b.why].filter(Boolean).join('; ') || undefined;
