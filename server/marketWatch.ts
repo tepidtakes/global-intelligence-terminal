@@ -438,7 +438,7 @@ export function startMarketWatch() {
   // quotes are announced by the cache, each when it happens. Delayed quotes move all trading day.
   registerJob({
     id: 'market-watch', label: 'Moves of the main share indices, commodities, currencies and 10-year yields; watched companies', group: 'markets', everyMs: 10 * MIN, firstDelayMs: 60_000,
-    sourceIds: ['yahoo-finance', 'us-treasury', 'bank-of-canada', 'mof-japan', 'bank-of-england'], expectNewestDays: 7,
+    sourceIds: ['yahoo-finance', 'us-treasury', 'bank-of-canada', 'mof-japan', 'bank-of-england'], expectNewestDays: NEWEST_DAYS.markets,
     rhythm: 'delayed quotes through each trading day; official 10-year closes once a day (read within the hour)',
     run: async (ctx) => {
       const recorded = await checkMarkets(ctx);
@@ -457,7 +457,7 @@ export function startMarketWatch() {
   });
   registerJob({
     id: 'policy-rates', label: 'Policy-rate decisions the day they apply (Fed, ECB, Bank of England, Bank of Canada, RBA)', group: 'markets', everyMs: HOUR, firstDelayMs: 50_000,
-    sourceIds: OFFICIAL_RATES.map((o) => o.sourceId).concat('bis-policy'), expectNewestDays: 6,
+    sourceIds: OFFICIAL_RATES.map((o) => o.sourceId).concat('bis-policy'), expectNewestDays: NEWEST_DAYS.policyRates,
     rhythm: 'each bank’s own series from the day a new rate applies (the Bank of Canada a business day or two later); the BIS weekly, for the calendar',
     run: async (ctx) => {
       const r = await checkOfficialRates(ctx);
@@ -472,6 +472,11 @@ export function startMarketWatch() {
   });
   startTenYear();
 }
+/** How old the newest day of the market and policy-rate sources may be before the Data page calls them
+ *  frozen: the Bank of Canada's series and the Bank of England's and Bank of Canada's curves run two
+ *  business days behind (on Tuesday 1 Dec 2026 their newest day was Friday 27 Nov), so over Christmas or
+ *  Easter their newest day is about seven days old (23 Dec on 30 Dec 2026). Nine days leaves no false alarm. */
+export const NEWEST_DAYS = { markets: 9, policyRates: 9 };
 /** The monthly 10-year yields (OECD via FRED, ECB) kept current by a daily job, which also says which
  *  countries FRED has no series for (tested monthly; server/markets.ts). */
 function startTenYear() {
