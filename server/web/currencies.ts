@@ -192,6 +192,10 @@ export async function refreshCurrencies(ctx?: Pick<JobContext, 'maxAgeSec'>) {
       const before = store[d.iso3];
       if (!before || !sameSet(before.codes.map((c) => c.code), a.codes.map((c) => c.code))) changed++;
       applyOne(d.iso3, a); nextStore[d.iso3] = a;
+    } else if (!d.wd.length && store[d.iso3] && sameSet(store[d.iso3].codes.map((c) => c.code), d.iso)) {
+      // Wikidata gave no codes for this country this time (no answer for it, not a disagreement): the last
+      // agreed reading stays while ISO 4217 still lists the same codes, rather than the package's old ones.
+      nextStore[d.iso3] = store[d.iso3];
     }
   }
   // Applied before and not now (the two sources no longer agree, or the dataset caught up): back to the
@@ -217,7 +221,8 @@ export async function refreshCurrencies(ctx?: Pick<JobContext, 'maxAgeSec'>) {
       url: ISO_PAGE, sourceId: 'iso-4217', quality: 'official', importance: 5, at: `${reading.published || r.fetchedAt.slice(0, 10)}T00:00:00Z` } satisfies Change;
   });
   const fed = emitNew('currencies', items, 1000, { minBaseline: 150 });
-  const disagree = reading.decisions.filter((d) => !d.agree && !sameSet(d.iso, d.dataset));
+  // A country kept on its last agreed reading (Wikidata silent this time) is no disagreement for the audit.
+  const disagree = reading.decisions.filter((d) => !d.agree && !sameSet(d.iso, d.dataset) && !(!d.wd.length && nextStore[d.iso3]));
   state = { reading: { published: reading.published, fetchedAt: reading.fetchedAt, wdAt, unmatched: reading.unmatched, disagree, applied: Object.keys(nextStore), agreeCount: reading.decisions.filter((d) => d.agree).length }, euro, euroAdded: state.euroAdded };
   kvSet(STATE_KV, state);
   return { waiting: false as const, fetchedAt: r.fetchedAt, stale: r.stale, published: reading.published, reading, applied: Object.keys(nextStore), changed, disagree, euro, recorded: fed.recorded, baseline: fed.baseline };

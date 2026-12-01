@@ -515,6 +515,10 @@ await CUR.refreshCurrencies({ maxAgeSec: 600 });
 ok(cur('BGR') === 'BGN' && fact('BGR')?.sourceId === 'world-countries' && CO.audit(true).some((i: any) => i.entityId === 'country:BGR' && i.severity === 'info'), 'when the two sources stop agreeing, the country goes back to the dataset’s code, and the audit says why', { cur: cur('BGR'), fact: fact('BGR') });
 wd.BGR = ['EUR']; setWd(); clearKey('iso4217:list-one'); await CUR.refreshCurrencies({ maxAgeSec: 600 });
 ok(cur('BGR') === 'EUR', 'and agrees again: the euro');
+// Wikidata gives no codes for Bulgaria this time (no answer for it, not other codes): the euro stays, and the audit is silent about it.
+wd.BGR = []; setWd(); clearKey('iso4217:list-one'); await CUR.refreshCurrencies({ maxAgeSec: 600 });
+ok(cur('BGR') === 'EUR' && fact('BGR')?.sourceId === 'iso-4217' && !CO.audit(true).some((i: any) => i.entityId === 'country:BGR' && i.category === 'fact-conflict'), 'Wikidata silent on a country (no codes, rather than other codes): the last agreed currency stays, with no audit line', { cur: cur('BGR'), fact: fact('BGR')?.sourceId });
+wd.BGR = ['EUR']; setWd(); clearKey('iso4217:list-one'); await CUR.refreshCurrencies({ maxAgeSec: 600 });
 // Wikidata not loaded yet: nothing changes, the run says it waits.
 const saved = G.listByType('country').filter((e: any) => e.attrs?.currencyCodesWd);
 for (const e of saved) G.upsertEntity({ id: e.id, type: e.type, name: e.name, depth: e.depth, attrs: { currencyCodesWd: undefined } });
