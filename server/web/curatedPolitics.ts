@@ -19,9 +19,9 @@ import { registerConnector, onConnectorRun } from './connectors.js';
 import { sparql, qidOf, countryCodeGaps } from './wikidata.js';
 import { entities, getEntity, relsOfType, listByType, normName, currentRels } from '../graph.js';
 import { AS_OF, AS_OF_TEXT, VERIFIED_THROUGH } from '../data/curated.js';
-import { emitNew, getChange, type Change } from '../changes.js';
+import { emitNew, type Change } from '../changes.js';
 import { registerAuditCheck, CATEGORY_LABEL, type Issue } from '../consistency.js';
-import { congressData, onLiveRefresh } from '../augment.js';
+import { congressData, onLiveRefresh, seenKeys } from '../augment.js';
 import { runJobSoon, type JobContext } from '../schedule.js';
 import type { Entity, Relationship } from '../../shared/types.js';
 
@@ -262,11 +262,14 @@ export async function checkCuratedPolitics(ctx?: JobContext) {
   // Closures are changes ('leader'); the first run is a silent baseline, and "nothing closed" is a real state,
   // but not when a source could not be read (a partial snapshot is never a baseline). A new head of an
   // organisation is announced by the Wikidata connector that loads the link (producer 'org-leaders'):
-  // closing the hand-checked term then adds no second announcement of the same event.
+  // closing the hand-checked term then adds no second announcement of the same event. Judged by what
+  // that producer has seen (kept for good), not by its change, which the feed drops after 120 days
+  // while this closed link is checked again every day.
+  const orgSeen = seenKeys('org-leaders');
   const announcedByOrgs = (f: Finding) => {
     if (f.link.kind !== 'igo' || !f.successor?.id || !f.successor.start) return false;
     const org = f.link.place.attrs?.wikidata; const person = getEntity(f.successor.id)?.attrs?.wikidata;
-    return !!org && !!person && !!getChange(`orgleader:${org}:${person}:${f.successor.start}`);
+    return !!org && !!person && !!orgSeen?.has(`orgleader:${org}:${person}:${f.successor.start}`);
   };
   const items: Change[] = findings.filter((f) => f.status === 'closed' && !announcedByOrgs(f)).map((f) => ({
     key: `officeholder:${f.link.kind}:${f.link.place.id}:${slug(f.link.rel.role || '')}:${f.link.person.id}:${f.end}`, kind: 'leader',

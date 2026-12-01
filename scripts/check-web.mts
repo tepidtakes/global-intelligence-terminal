@@ -358,6 +358,11 @@ ok(CH.recentChanges({ kinds: ['leader'] }).filter((c: any) => c.key.startsWith('
   const rutte = G.relsOfType('igo:nato', 'leads', 'in').find((r: any) => r.from === 'person:mark-rutte' && !r.origin);
   ok(rutte?.validTo === '2027-01-01' && /from 1 January 2027/.test(rutte.note || '') && !/Invalid/.test(`${rutte.note} ${G.getEntity('person:mark-rutte')?.attrs?.staleNote}`), 'the hand-checked term is closed on the successor’s first day, written as a date (the connector stores a 1 January start as its year)', { validTo: rutte?.validTo, note: rutte?.note, detail: cpN.detail });
   ok(natoNews().length === 1, 'closing the hand-checked term adds no second announcement of the same new Secretary-General', natoNews().map((c: any) => c.title));
+  // 120 days on, the feed drops the announcement (pruneChanges); the closed term is checked again every
+  // day and must still not be announced as news.
+  (await imp('server/db.ts')).run('DELETE FROM change_feed WHERE key = ?', 'orgleader:Q7184:Q999002:2027-01-01');
+  await CON.runConnector('curated-politics');
+  ok(natoNews().length === 0, 'once the feed has dropped that announcement (after 120 days), the daily check of the closed term does not announce it again', natoNews().map((c: any) => c.title));
   W.applyOrganizations({ memberships: memUN, orgs, leaders: W.parseHolders(rows('orgLeaders'), 'org') }, new Date().toISOString()); // back to the sample data
 }
 { // A first run that could not read one of its sources is not the baseline: a run that reads both is.

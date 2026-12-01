@@ -617,8 +617,9 @@ export async function loadElections(ctx?: JobContext): Promise<LoadResult> {
  *  are announced by one summary change: each is still recorded, below the alerts' default threshold. */
 const CALENDAR_BURST = 15;
 /** The keys a producer has recorded or taken as its baseline (null before its first reading): emitNew's
- *  own store (server/changes.ts), read to size a burst before anything is recorded. */
-function seenKeys(producer: string): Set<string> | null {
+ *  own store (server/changes.ts), kept across restarts and never pruned by age. Read to size a burst
+ *  before anything is recorded, or to tell whether another producer already covered an event. */
+export function seenKeys(producer: string): Set<string> | null {
   const s = kvGet<string[] | { keys?: string[] } | null>(`seen:${producer}`, null);
   return s === null ? null : new Set(Array.isArray(s) ? s : s.keys || []);
 }
