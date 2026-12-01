@@ -309,6 +309,20 @@ clock = clock - DAY + 2 * HOUR + DAY; calls.length = 0; await AL.flushOutbox();
 const digest = calls.filter((c) => c.url.includes('slack')).map((c) => JSON.parse(c.body).text);
 ok(digest.length === 1 && /25 alerts/.test(digest[0]) && /\+20 more in the inbox/.test(digest[0]) && DB.all("SELECT * FROM alert_outbox WHERE change_key LIKE 'cl2:%' AND sent_at IS NOT NULL").length === 25, 'when a slot frees, one digest carries all 25 (the five most important listed)', digest);
 
+console.log('\nThe destination says how many messages are left');
+// ntfy counts messages per visitor (the network's address, shared with anything else on it): when it
+// answers that one message is left, the next one carries everything still waiting, as a digest.
+addUser('u8');
+DB.run('INSERT INTO alert_rules (id, user_id, name, config, enabled, created_at, updated_at) VALUES (?,?,?,?,1,?,?)', 'lastOne', 'u8', 'Everything in Peru', JSON.stringify({ entities: ['country:PER'], minImportance: 1, webhook: { url: 'https://ntfy.sh/u8-topic', format: 'ntfy' } }), iso(clock), iso(clock));
+AL.invalidateRules();
+calls.length = 0; answer = () => new Response('{"id":"x"}', { status: 200, headers: { 'RateLimit-Policy': '"messages";q=250;w=86400', RateLimit: '"messages";r=1;t=3600' } });
+for (let i = 0; i < 25; i++) CH.recordChange(change({ key: `per:${i}`, kind: 'econ', entityIds: ['country:PER'], title: `Peru item ${i}`, importance: 3 }));
+await AL.flushOutbox();
+const perCalls = calls.filter((c) => c.url.startsWith('https://ntfy.sh')).map((c) => JSON.parse(c.body));
+ok(perCalls.length === 2 && !/alerts since/.test(perCalls[0].message) && /^25 alerts|15 alerts since/.test(perCalls[1].message.split('\n')[0]) && DB.all("SELECT * FROM alert_outbox WHERE change_key LIKE 'per:%' AND sent_at IS NOT NULL").length === 25,
+  'one message left after the first ten: the second message is a digest of the other fifteen, and all 25 count as delivered', perCalls.map((b: any) => b.message.split('\n')[0]));
+DB.run("UPDATE alert_rules SET enabled = 0 WHERE user_id = 'u8'"); AL.invalidateRules();
+
 console.log('\nTold by default');
 addUser('u4');
 const job = SC.jobStatus('alert-delivery');

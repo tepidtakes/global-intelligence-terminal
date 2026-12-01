@@ -331,7 +331,6 @@ function failed(rows: Row[], err: string, t: number, waitMs?: number) {
   }
   return { next, gaveUp };
 }
-const chunk = <T,>(xs: T[], n: number) => { const out: T[][] = []; for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n)); return out; };
 
 export async function flushOutbox(t = Date.now()) {
   const due = all<Row>('SELECT * FROM alert_outbox WHERE sent_at IS NULL AND given_up_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY created_at, id LIMIT 5000', iso(t));
@@ -364,19 +363,17 @@ export async function flushOutbox(t = Date.now()) {
       const gone = pairs.filter((p) => !p.c).map((p) => p.r);
       if (gone.length) { giveUp(gone, 'not sent: the change is no longer stored', t); gaveUp += gone.length; }
       const ok = pairs.filter((p) => p.c) as { r: Row; c: StoredChange }[];
-      if (!ok.length) continue;
-      if (stop || avail <= 0) {
+      // Ten to a message while the destination allows more messages; its last allowed message (by its own
+      // count, or ntfy's RateLimit answer, which also counts other senders on this network) carries
+      // everything still waiting, as a digest. A failed message stops the rest until its retry.
+      let rest = ok;
+      while (rest.length) {
+        if (stop) { deferTo(rest.map((p) => p.r), resumeAt); held += rest.length; break; }
         // Over the daily budget: everything waits for one digest when the count allows a message.
-        const at = stop ? resumeAt : slotFreesAt(s, t);
-        if (!stop) { s.heldSince ??= t; s.heldUntil = at; }
-        deferTo(ok.map((p) => p.r), at); held += ok.length; continue;
-      }
-      const chunks = chunk(ok, PER_MESSAGE);
-      const plan: { pairs: typeof ok; digest?: boolean }[] = chunks.length <= avail ? chunks.map((pairs) => ({ pairs })) : [...chunks.slice(0, avail - 1).map((pairs) => ({ pairs })), { pairs: chunks.slice(avail - 1).flat(), digest: true }];
-      let left = ok.length;
-      for (const step of plan) {
-        if (stop) { deferTo(step.pairs.map((p) => p.r), resumeAt); held += step.pairs.length; continue; }
-        left -= step.pairs.length;
+        if (avail <= 0) { const at = slotFreesAt(s, t); s.heldSince ??= t; s.heldUntil = at; deferTo(rest.map((p) => p.r), at); held += rest.length; break; }
+        const step = avail === 1 && rest.length > PER_MESSAGE ? { pairs: rest, digest: true } : { pairs: rest.slice(0, PER_MESSAGE), digest: false };
+        rest = rest.slice(step.pairs.length);
+        const left = rest.length;
         const top = step.digest ? [...step.pairs].sort((a, b) => b.c.importance - a.c.importance || b.c.createdAt.localeCompare(a.c.createdAt)).slice(0, 5) : step.pairs;
         const m: Message = step.digest
           ? { items: top.map((p) => p.c), more: step.pairs.length - top.length, digest: { total: step.pairs.length, since: iso(s.heldSince ?? Date.parse(step.pairs[0].r.created_at)) } }
@@ -389,7 +386,7 @@ export async function flushOutbox(t = Date.now()) {
           if (lim.quota != null) s.quota = lim.quota;
           if (lim.remaining != null) { s.remaining = lim.remaining; s.resetAt = lim.resetSec != null ? t + lim.resetSec * 1000 : undefined; }
           if (res.ok) {
-            markSent(rows, t); sent += rows.length; s.sent.push(t); avail--;
+            markSent(rows, t); sent += rows.length; s.sent.push(t); avail = Math.min(avail - 1, lim.remaining ?? Infinity);
             s.heldSince = undefined; s.heldUntil = undefined; // a message went: any hold is over (a new one starts afresh)
             if (s.failingRecorded && deliveryChange('back', key, s, t, s.rules || [])) recorded++;
             s.lastOkAt = t; s.failingSince = undefined; s.failingRecorded = false; s.waitUntil = undefined; s.retryAt = undefined;
