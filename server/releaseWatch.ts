@@ -44,7 +44,9 @@ export interface WeoYear { growth: Record<string, number>; inflation: Record<str
 export interface WeoSnap { edition?: string; years: Record<string, WeoYear> }
 export interface ReleaseState {
   wb?: Record<string, string>;
-  imf?: { edition?: string; modified: Record<string, string>; snap?: WeoSnap };
+  /** `pending`: a new edition whose projections could not be read yet, with the edition before's for the
+   *  same year: the next round reads them and names the revisions (see watchReleases). */
+  imf?: { edition?: string; modified: Record<string, string>; snap?: WeoSnap; pending?: { year: string; before: WeoYear } };
   sep?: { lastModified: string; values?: Record<string, number> };
 }
 export const STATE_KV = 'release:state';
@@ -57,6 +59,10 @@ const editionYear = (label?: string, fallback = new Date().getUTCFullYear()) => 
  *  copies held now. */
 async function weoSnapshot(edition: string | undefined, opts: { maxAgeSec?: number; grace?: number } = {}): Promise<WeoSnap> {
   const [g, i] = await Promise.all([imfIndicator('NGDP_RPCH', opts), imfIndicator('PCPIPCH', opts)]);
+  // Only figures read now: when the IMF does not answer, the cache serves the copy held, marked stale, and
+  // after a new edition that copy is the edition before's. Taken as the new projections it would hide every
+  // revision and become the next starting point, so it fails the snapshot (the round is tried again).
+  if (g.stale || i.stale) throw new Error('The IMF’s growth and inflation series could not be read again: only older copies');
   const y = Number(editionYear(edition));
   const pick = (t: Record<string, Record<string, number>>, year: string) => Object.fromEntries(Object.entries(t).flatMap(([iso3, ys]) => (typeof ys[year] === 'number' ? [[iso3, ys[year]]] : [])));
   return { edition, years: Object.fromEntries([String(y), String(y + 1)].map((year) => [year, { growth: pick(g.data, year), inflation: pick(i.data, year) }])) };
@@ -143,6 +149,16 @@ export async function watchReleases(ctx: Partial<JobContext> = {}): Promise<Watc
     const featured = Object.keys(IMF_INDICATORS);
     const newestMod = featured.map((c) => modified[c]).filter(Boolean).sort().at(-1);
     if (newestMod) dates.push({ what: edition || 'IMF World Economic Outlook', day: newestMod.slice(0, 10) });
+    // The source's own date for an edition and its revisions: the day the catalogue says the series last
+    // changed ("2027-04-14 15:00:00", no time zone given, so the day only); the round's time without it.
+    const editionAt = newestMod && /^\d{4}-\d{2}-\d{2}/.test(newestMod) ? `${newestMod.slice(0, 10)}T00:00:00Z` : nowIso;
+    /** The large economies whose projection for `year` moved between the edition before and `after`, each recorded once. */
+    const revisions = async (ed: string, year: string, before: WeoYear, after: WeoSnap) => {
+      const ranked = (await gdpRanking()).map((x) => x.iso3);
+      const got = after.years[year] ? weoMoves(before, after.years[year], ranked) : { moves: [] as WeoMove[], all: 0 };
+      for (const m of got.moves) recorded += rec(weoChange(m, ed, year, editionAt));
+      return got;
+    };
     if (r.stale) problems.push(`IMF catalogue: an older copy (read ${r.fetchedAt.slice(0, 16).replace('T', ' ')} UTC) is in use`);
     else if (!st.imf) {
       // The starting point: the edition and the projections now held, to compare the next edition with.
@@ -167,33 +183,43 @@ export async function watchReleases(ctx: Partial<JobContext> = {}): Promise<Watc
           editions.push(edition!);
           const year = editionYear(edition);
           const after = await weoSnapshot(edition, { grace: 0 }).catch(() => undefined);
-          const ranked = (await gdpRanking()).map((x) => x.iso3);
           // Like with like: the edition before gave projections for this year too (its own year or its next).
           const before = st.imf.snap?.years?.[year];
-          const { moves, all } = after?.years[year] && before ? weoMoves(before, after.years[year], ranked) : { moves: [] as WeoMove[], all: 0 };
-          for (const m of moves) recorded += rec(weoChange(m, edition!, year, nowIso));
+          const { moves, all } = after && before ? await revisions(edition!, year, before, after) : { moves: [] as WeoMove[], all: 0 };
           const list = moves.slice(0, 8).map((m) => `${getEntity(`country:${m.iso3}`)?.name || m.iso3} ${m.what} ${fmt1(m.from)} → ${fmt1(m.to)}`);
           recorded += rec({
             key: `release:imf:${hash(edition!)}`, kind: 'data', entityIds: getEntity('igo:imf') ? ['igo:imf'] : [],
             title: `IMF: ${edition} published`,
-            detail: `The IMF’s DataMapper now gives the ${edition} (the edition before: ${st.imf.edition || 'not recorded'}). ${after && before ? `${all} projection${all === 1 ? '' : 's'} of growth or inflation for ${year} moved by half a point or more${moves.length ? `; among the ${WEO_MOVES.economies} largest economies: ${list.join('; ')}` : ''}. ` : ''}The terminal re-read its ${rewarmed} featured series; the economy weights, the World Bank–IMF checks and the indicator catalog run again soon. Importance 5: a new edition of the IMF’s forecasts.`,
-            url: 'https://www.imf.org/en/Publications/WEO', sourceId: 'imf-weo', quality: 'official', importance: 5, at: nowIso,
+            detail: `The IMF’s DataMapper now gives the ${edition} (the edition before: ${st.imf.edition || 'not recorded'}). ${after && before ? `${all} projection${all === 1 ? '' : 's'} of growth or inflation for ${year} moved by half a point or more${moves.length ? `; among the ${WEO_MOVES.economies} largest economies: ${list.join('; ')}` : ''}. ` : !after && before ? 'Its growth and inflation projections could not be read yet: the revisions for the largest economies follow when they are. ' : ''}The terminal re-read its ${rewarmed} featured series; the economy weights, the World Bank–IMF checks and the indicator catalog run again soon. Importance 5: a new edition of the IMF’s forecasts.`,
+            url: 'https://www.imf.org/en/Publications/WEO', sourceId: 'imf-weo', quality: 'official', importance: 5, at: editionAt,
           });
-          st.imf = { edition, modified, ...(after ? { snap: after } : {}) };
+          // Projections not read: the edition is announced now, and the edition before's projections are kept,
+          // so the next round (tried again within minutes) reads the new ones and names the revisions.
+          st.imf = { edition, modified, ...(after ? { snap: after } : before ? { pending: { year, before } } : {}) };
+          if (!after) problems.push(`IMF: the projections of the ${edition} could not be read yet${before ? '; the revisions for the largest economies follow at the next round' : ''}`);
           lines.push(`${edition} (new)`);
         } else {
           // The same edition, revised: the copies are read again; no change is announced for a revision.
-          const snap = await weoSnapshot(edition, { grace: 0 }).catch(() => st.imf!.snap);
-          st.imf = { edition, modified, ...(snap ? { snap } : {}) };
+          const pending = st.imf.pending;
+          const read = await weoSnapshot(edition, { grace: 0 }).catch(() => undefined);
+          if (read && pending && edition) await revisions(edition, pending.year, pending.before, read);
+          const snap = read ?? st.imf.snap;
+          st.imf = { edition, modified, ...(snap ? { snap } : {}), ...(!read && pending ? { pending } : {}) };
+          if (!read && pending) problems.push(`IMF projections of the ${edition} still not read: tried again at the next round`);
           lines.push(`${edition || 'IMF World Economic Outlook'}: ${changedCodes.length} series revised and read again`);
         }
       } else {
         // The same edition, but no projections kept yet (they could not be read at the first reading).
+        // After a new edition whose projections could not be read: read now, and the revisions named.
         if (!st.imf.snap && (!edition || edition === st.imf.edition)) {
           const snap = await weoSnapshot(edition, { grace: 0 }).catch(() => undefined);
-          if (snap) st.imf = { ...st.imf, snap }; else problems.push('IMF projections (growth, inflation) still not read: tried again at the next round');
-        }
-        lines.push(edition || 'IMF World Economic Outlook');
+          const pending = st.imf.pending;
+          if (snap) {
+            if (pending && edition) { const got = await revisions(edition, pending.year, pending.before, snap); lines.push(`${edition}: projections now read, ${got.moves.length} revision${got.moves.length === 1 ? '' : 's'} among the ${WEO_MOVES.economies} largest economies`); }
+            else lines.push(edition || 'IMF World Economic Outlook');
+            st.imf = { edition: st.imf.edition, modified: st.imf.modified, snap };
+          } else { problems.push('IMF projections (growth, inflation) still not read: tried again at the next round'); lines.push(edition || 'IMF World Economic Outlook'); }
+        } else lines.push(edition || 'IMF World Economic Outlook');
       }
     }
   } catch (e: any) { problems.push(`IMF catalogue: ${String(e?.message || e).slice(0, 140)}`); }

@@ -279,6 +279,7 @@ ok(weoEd?.sourceId === 'imf-weo' && econ.length === 2 && econ.some((c: any) => c
   'a new Outlook: one change for the edition, and one per large economy whose projection for the year moved by half a point or more (not the small one: it is counted in the edition’s change)', { edition: weoEd?.title, econ: econ.map((c: any) => c.title), recorded: rw4.recorded });
 ok(/3 projections of growth or inflation for 2027 moved by half a point or more/.test(weoEd?.detail || ''), 'the edition’s change counts every economy that moved', weoEd?.detail);
 ok((await Mk.imfIndicator('NGDP_RPCH')).data.USA['2027'] === 1.4, 'IMF copies of the older edition count as expired: the new figures are what pages read');
+ok(weoEd?.at.startsWith('2027-04-14') && econ.every((c: any) => c.at.startsWith('2027-04-14')), 'the edition and its revisions carry the IMF’s own date (the catalogue’s last-modified day), not the time of the round', [weoEd?.at, ...econ.map((c: any) => c.at)]);
 // A new Summary of Economic Projections.
 sepLm = 'Wed, 16 Dec 2026 19:05:00 GMT'; sepCsv = 'observation_date,FEDTARMD\n2026-01-01,3.6\n2027-01-01,3.4\n2028-01-01,3.1\n2029-01-01,3.1\n';
 const rw5 = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
@@ -302,6 +303,27 @@ ok(moved.length === 1 && moved[0].entityIds.includes('country:IND') && /now clas
   const next = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
   const snap = CH.kvGet(RW.STATE_KV, {}).imf?.snap;
   ok(!first.fresh && /IMF projections \(growth, inflation\) not read/.test(first.detail) && noSnap && next.fresh && !!snap?.years?.['2027']?.growth?.USA, 'the IMF’s projections not read at the first reading: the round is not fresh, and the next round keeps them as the starting point', { first: first.detail, fresh: next.fresh, years: Object.keys(snap?.years || {}) });
+}
+// A new Outlook while the IMF's growth series does not answer (the edition before's copy is held, and the
+// cache serves it marked stale): the edition is announced at once, and its revisions at the next round.
+{
+  imfCatNow = imfCat.replaceAll('World Economic Outlook (October 2026)', 'World Economic Outlook (October 2027)').replace(/"last-modified":"2026-10-08 14:43:3\d"/g, '"last-modified":"2027-10-14 15:00:00"');
+  weo = (code, iso) => ({ '2027': code === 'NGDP_RPCH' ? (iso === 'USA' ? 0.6 : iso === 'CHN' ? 3.0 : iso === 'DEU' ? 2.8 : iso === 'SGP' ? 3.5 : 2.3) : 2.5, '2028': code === 'NGDP_RPCH' ? 2.0 : 2.2 });
+  clearKey('imf:meta'); NETe.resetHosts();
+  routes.unshift([/www\.imf\.org\/external\/datamapper\/api\/v1\/NGDP_RPCH$/, () => ({ status: 503, body: 'down' })]);
+  const edKey = CH.recentChanges({ kinds: ['data'], limit: 500 }).filter((c: any) => c.title === 'IMF: World Economic Outlook (October 2027) published');
+  const a = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
+  const oct = CH.recentChanges({ kinds: ['data'], limit: 500 }).find((c: any) => c.title === 'IMF: World Economic Outlook (October 2027) published');
+  const octEcon = () => CH.recentChanges({ kinds: ['econ'], limit: 500 }).filter((c: any) => / \(World Economic Outlook \(October 2027\)\)$/.test(c.title));
+  ok(!edKey.length && !!oct && /could not be read yet: the revisions for the largest economies follow/.test(oct.detail || '') && oct.at.startsWith('2027-10-14') && !octEcon().length && !a.fresh && /projections of the World Economic Outlook \(October 2027\) could not be read yet/.test(a.detail),
+    'a new Outlook whose growth series does not answer (only the edition before’s copy, served stale): the edition is announced at once and says so; no revision is taken from the old copy; the round is not fresh', { detail: a.detail, oct: oct?.detail, econ: octEcon().map((c: any) => c.title) });
+  routes.shift(); NETe.resetHosts(); CAe.retryFailedNow('imf');
+  const b = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
+  const got = octEcon();
+  ok(b.fresh && got.length === 2 && got.some((c: any) => c.entityIds.includes('country:USA') && /cut its 2027 growth projection for United States to 0\.6% from 1\.4%/.test(c.title)) && got.some((c: any) => c.entityIds.includes('country:CHN') && /raised its 2027 growth projection for China to 3\.0% from 2\.3%/.test(c.title)) && /projections now read, 2 revisions/.test(b.detail),
+    'the next round reads the projections and names the revisions against the edition before (once each)', { detail: b.detail, econ: got.map((c: any) => c.title) });
+  const c = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
+  ok(c.recorded === 0 && octEcon().length === 2 && CH.kvGet(RW.STATE_KV, {}).imf?.snap?.years?.['2027']?.growth?.USA === 0.6 && !CH.kvGet(RW.STATE_KV, {}).imf?.pending, 'and the round after records nothing more; the new projections are the next starting point', { recorded: c.recorded });
 }
 // A family that fails: named, the round not fresh.
 routes.unshift([/www\.imf\.org\/external\/datamapper\/api\/v1\/indicators$/, () => ({ status: 503, body: 'down' })]); clearKey('imf:meta'); NETe.resetHosts();
