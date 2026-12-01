@@ -1,0 +1,908 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Search-Engine-Total-Number-Of-Results: 26 -->
+<collection xmlns="http://www.loc.gov/MARC21/slim">
+<record>
+  <controlfield tag="001">4133822</controlfield>
+  <controlfield tag="005">20261128000442.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2838 (2026) [on extension of the mandate of the UN Interim Security Force for Abyei (UNISFA) until 15 Nov. 2027]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2838(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">Reports of the Secretary-General on the Sudan and South Sudan.</subfield>
+    <subfield code="0">(DHLAUTH)921219</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[217]</subfield>
+    <subfield code="d">UN INTERIM SECURITY FORCE FOR ABYEI</subfield>
+    <subfield code="0">(DHLAUTH)946079</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[160]</subfield>
+    <subfield code="d">SUDAN--POLITICAL CONDITIONS</subfield>
+    <subfield code="0">(DHLAUTH)946064</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[223]</subfield>
+    <subfield code="d">SOUTH SUDAN--POLITICAL CONDITIONS</subfield>
+    <subfield code="0">(DHLAUTH)946084</subfield>
+  </datafield>
+
+
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-11-13</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4132844</controlfield>
+  <controlfield tag="005">20261128000437.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2837 (2026) [on renewal of sanctions against Yemen imposed by Security Council resolution 2140 (2014) and extension of the mandate of the Panel of Experts until 14 Nov. 2027]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2837(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">The situation in the Middle East.</subfield>
+    <subfield code="0">(DHLAUTH)921221</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[58]</subfield>
+    <subfield code="d">YEMEN--POLITICAL CONDITIONS</subfield>
+    <subfield code="0">(DHLAUTH)946038</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[38]</subfield>
+    <subfield code="d">SANCTIONS COMPLIANCE</subfield>
+    <subfield code="0">(DHLAUTH)946024</subfield>
+  </datafield>
+
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-11-12</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4132830</controlfield>
+  <controlfield tag="005">20261128000344.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2836 (2026) [on extension of the mandate of the UN Multidimensional Integrated Stabilization Mission in the Central African Republic (MINUSCA) until 15 Nov. 2027]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2836(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">The situation in the Central African Republic.</subfield>
+    <subfield code="0">(DHLAUTH)921365</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[227]</subfield>
+    <subfield code="d">UN MULTIDIMENSIONAL INTEGRATED STABILIZATION MISSION IN THE CENTRAL AFRICAN REPUBLIC</subfield>
+    <subfield code="0">(DHLAUTH)946087</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[181]</subfield>
+    <subfield code="d">CENTRAL AFRICAN REPUBLIC SITUATION</subfield>
+    <subfield code="0">(DHLAUTH)946066</subfield>
+  </datafield>
+
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-11-12</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4131902</controlfield>
+  <controlfield tag="005">20261128000341.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2835 (2026) [on extension of the mandate of the UN Support Mission in Libya (UNSMIL) until 31 Oct. 2027]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2835(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">The situation in Libya.</subfield>
+    <subfield code="0">(DHLAUTH)920219</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[220]</subfield>
+    <subfield code="d">UN SUPPORT MISSION IN LIBYA</subfield>
+    <subfield code="0">(DHLAUTH)946082</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[219]</subfield>
+    <subfield code="d">LIBYA SITUATION</subfield>
+    <subfield code="0">(DHLAUTH)946081</subfield>
+  </datafield>
+
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-10-30</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4131900</controlfield>
+  <controlfield tag="005">20261128000338.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2834 (2026) [on renewal of the authorization of the European Union-led Multinational Stabilization Force (EUFOR ALTHEA) in Bosnia and Herzegovina for a period of 12 months]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2834(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">The situation in Bosnia and Herzegovina.</subfield>
+    <subfield code="0">(DHLAUTH)921716</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[62]</subfield>
+    <subfield code="d">BOSNIA AND HERZEGOVINA SITUATION</subfield>
+    <subfield code="0">(DHLAUTH)946041</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[60]</subfield>
+    <subfield code="d">FORMER YUGOSLAVIA SITUATION</subfield>
+    <subfield code="0">(DHLAUTH)946040</subfield>
+  </datafield>
+
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-10-30</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4131648</controlfield>
+  <controlfield tag="005">20261128000335.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2833 (2026) [on extension of the mandate of the UN Verification Mission in Colombia until 31 Oct. 2027]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2833(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">Identical letters dated 19 January 2016 from the Permanent Representative of Colombia to the United Nations addressed to the Secretary-General and the President of the Security Council (S/2016/53).</subfield>
+    <subfield code="0">(DHLAUTH)921718</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[302]</subfield>
+    <subfield code="d">COLOMBIA--POLITICAL CONDITIONS</subfield>
+    <subfield code="0">(DHLAUTH)946091</subfield>
+  </datafield>
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-10-30</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4130924</controlfield>
+  <controlfield tag="005">20261128000331.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2832 (2026) [on protection of children in armed conflict from violations and abuses committed, facilitated or amplified through digital technologies]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2832(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">Children and armed conflict.</subfield>
+    <subfield code="0">(DHLAUTH)922105</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[313]</subfield>
+    <subfield code="d">DIGITAL TECHNOLOGY</subfield>
+    <subfield code="0">(DHLAUTH)946094</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[187]</subfield>
+    <subfield code="d">CHILDREN IN ARMED CONFLICTS</subfield>
+    <subfield code="0">(DHLAUTH)946068</subfield>
+  </datafield>
+
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-10-19</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4130455</controlfield>
+  <controlfield tag="005">20261128000328.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2831 (2026) [on extension of the measures imposed by Security Council resolution 2653 (2022) and extension of the mandate of the Panel of Experts concerning Haiti for a period of 13 months]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2831(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">The question concerning Haiti.</subfield>
+    <subfield code="0">(DHLAUTH)921638</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[138]</subfield>
+    <subfield code="d">HAITI--POLITICAL CONDITIONS</subfield>
+    <subfield code="0">(DHLAUTH)946062</subfield>
+  </datafield>
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-10-14</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4129552</controlfield>
+  <controlfield tag="005">20261128000322.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2829 (2026) [on extension of the mandate of Gang Suppression Force (GSF) in Haiti until 31 March 2027]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2829(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">The question concerning Haiti.</subfield>
+    <subfield code="0">(DHLAUTH)921638</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[138]</subfield>
+    <subfield code="d">HAITI--POLITICAL CONDITIONS</subfield>
+    <subfield code="0">(DHLAUTH)946062</subfield>
+  </datafield>
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-09-29</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4128055</controlfield>
+  <controlfield tag="005">20261128000319.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2828 (2026) [on extension of the mandate of the UN Panel of Experts Established pursuant to Security Council Resolution 1591 (2005) on the Sudan until 9 Nov. 2026]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2828(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[160]</subfield>
+    <subfield code="d">SUDAN--POLITICAL CONDITIONS</subfield>
+    <subfield code="0">(DHLAUTH)946064</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">Reports of the Secretary-General on the Sudan and South Sudan.</subfield>
+    <subfield code="0">(DHLAUTH)921219</subfield>
+  </datafield>
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-09-11</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4123081</controlfield>
+  <controlfield tag="005">20261128000316.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2827 (2026) [on renewal of sanctions against armed groups and associated individuals in the Central African Republic until 31 July 2027 and extension of the mandate of the Panel of Experts Established pursuant to Resolution 2745 (2024) until 31 Aug. 2027]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2827(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[181]</subfield>
+    <subfield code="d">CENTRAL AFRICAN REPUBLIC SITUATION</subfield>
+    <subfield code="0">(DHLAUTH)946066</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[38]</subfield>
+    <subfield code="d">SANCTIONS COMPLIANCE</subfield>
+    <subfield code="0">(DHLAUTH)946024</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">Peace and security in Africa.</subfield>
+    <subfield code="0">(DHLAUTH)922134</subfield>
+  </datafield>
+
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-07-29</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4121240</controlfield>
+  <controlfield tag="005">20261019152145.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2826 (2026) [on extension of the reporting request in para. 10 of resolution 2722 (2024) on Houthi attacks on merchant and commercial vessels in the Red Sea until 15 Jan. 2027]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2826(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[58]</subfield>
+    <subfield code="d">YEMEN--POLITICAL CONDITIONS</subfield>
+    <subfield code="0">(DHLAUTH)946038</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">Maintenance of international peace and security.</subfield>
+    <subfield code="0">(DHLAUTH)921222</subfield>
+  </datafield>
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-07-14</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4119989</controlfield>
+  <controlfield tag="005">20261128000313.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2825 (2026) [on renewal of measures on arms embargo against the Democratic Republic of the Congo imposed by Security Council resolution 2293 (2016) until 1 July 2027 and extension of the mandate of the Group of Experts Established pursuant to Resolution 1533 (2004) until 1 Aug. 2027]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2825(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">The situation concerning the Democratic Republic of the Congo.</subfield>
+    <subfield code="0">(DHLAUTH)921714</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[102]</subfield>
+    <subfield code="d">DEMOCRATIC REPUBLIC OF THE CONGO SITUATION</subfield>
+    <subfield code="0">(DHLAUTH)946053</subfield>
+  </datafield>
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-06-29</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4119780</controlfield>
+  <controlfield tag="005">20261128000310.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2824 (2026) [on extension of the mandate of the UN Disengagement Observer Force (UNDOF) until 31 Dec. 2026]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2824(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[55]</subfield>
+    <subfield code="d">UN DISENGAGEMENT OBSERVER FORCE</subfield>
+    <subfield code="0">(DHLAUTH)946035</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[54]</subfield>
+    <subfield code="d">MIDDLE EAST SITUATION</subfield>
+    <subfield code="0">(DHLAUTH)946034</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">The situation in the Middle East.</subfield>
+    <subfield code="0">(DHLAUTH)921221</subfield>
+  </datafield>
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-06-25</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4119733</controlfield>
+  <controlfield tag="005">20261128000307.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2823 (2026) [on safety and security of peacekeepers]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2823(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[18]</subfield>
+    <subfield code="d">PEACEKEEPING OPERATIONS</subfield>
+    <subfield code="0">(DHLAUTH)946013</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">United Nations peacekeeping operations.</subfield>
+    <subfield code="0">(DHLAUTH)922106</subfield>
+  </datafield>
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-06-23</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4118679</controlfield>
+  <controlfield tag="005">20261128000302.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2822 (2026) [on extension of the mandate of the UN Assistance Mission in Afghanistan (UNAMA) until 17 June 2027]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2822(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[46]</subfield>
+    <subfield code="d">AFGHANISTAN SITUATION</subfield>
+    <subfield code="0">(DHLAUTH)946029</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[47]</subfield>
+    <subfield code="d">UN ASSISTANCE MISSION IN AFGHANISTAN</subfield>
+    <subfield code="0">(DHLAUTH)946030</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">The situation in Afghanistan.</subfield>
+    <subfield code="0">(DHLAUTH)922104</subfield>
+  </datafield>
+
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-06-15</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4115074</controlfield>
+  <controlfield tag="005">20261128000259.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2821 (2026) [on renewal of sanctions imposed by Security Council resolution 2428 (2018) until 31 May 2027 and extension of the mandate of the Panel of Experts on South Sudan until 1 July 2027]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2821(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[223]</subfield>
+    <subfield code="d">SOUTH SUDAN--POLITICAL CONDITIONS</subfield>
+    <subfield code="0">(DHLAUTH)946084</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[216]</subfield>
+    <subfield code="d">UN MISSION IN SOUTH SUDAN</subfield>
+    <subfield code="0">(DHLAUTH)946078</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">Reports of the Secretary-General on the Sudan and South Sudan.</subfield>
+    <subfield code="0">(DHLAUTH)921219</subfield>
+  </datafield>
+
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-05-29</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4111274</controlfield>
+  <controlfield tag="005">20261128000256.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2820 (2026) [on extension of the mandate of the UN Mission in South Sudan (UNMISS) until 30 Apr. 2027]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2820(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[216]</subfield>
+    <subfield code="d">UN MISSION IN SOUTH SUDAN</subfield>
+    <subfield code="0">(DHLAUTH)946078</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[223]</subfield>
+    <subfield code="d">SOUTH SUDAN--POLITICAL CONDITIONS</subfield>
+    <subfield code="0">(DHLAUTH)946084</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">Reports of the Secretary-General on the Sudan and South Sudan.</subfield>
+    <subfield code="0">(DHLAUTH)921219</subfield>
+  </datafield>
+
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-04-30</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4108711</controlfield>
+  <controlfield tag="005">20261128000253.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2819 (2026) [on extension of the authorizations provided by and the measures imposed by Security Council resolution 2146 (2014) and extension of the mandate of the Panel of Experts concerning Libya until 15 Aug. 2027]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2819(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[219]</subfield>
+    <subfield code="d">LIBYA SITUATION</subfield>
+    <subfield code="0">(DHLAUTH)946081</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">The situation in Libya.</subfield>
+    <subfield code="0">(DHLAUTH)920219</subfield>
+  </datafield>
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-04-14</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4105786</controlfield>
+  <controlfield tag="005">20261128000250.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2818 (2026) [on extension of the mandate of the UN Assistance Mission in Afghanistan (UNAMA) until 17 June 2026]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2818(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[46]</subfield>
+    <subfield code="d">AFGHANISTAN SITUATION</subfield>
+    <subfield code="0">(DHLAUTH)946029</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[47]</subfield>
+    <subfield code="d">UN ASSISTANCE MISSION IN AFGHANISTAN</subfield>
+    <subfield code="0">(DHLAUTH)946030</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">The situation in Afghanistan.</subfield>
+    <subfield code="0">(DHLAUTH)922104</subfield>
+  </datafield>
+
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-03-16</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4105562</controlfield>
+  <controlfield tag="005">20261128000247.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2817 (2026) [on condemning attacks by the Islamic Republic of Iran against Bahrain, Kuwait, Oman, Qatar, Saudi Arabia, the United Arab Emirates and Jordan]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2817(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[54]</subfield>
+    <subfield code="d">MIDDLE EAST SITUATION</subfield>
+    <subfield code="0">(DHLAUTH)946034</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[132]</subfield>
+    <subfield code="d">IRAN (ISLAMIC REPUBLIC OF)--UNITED STATES</subfield>
+    <subfield code="0">(DHLAUTH)946060</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">The situation in the Middle East.</subfield>
+    <subfield code="0">(DHLAUTH)921221</subfield>
+  </datafield>
+
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-03-11</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4102722</controlfield>
+  <controlfield tag="005">20261128000244.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2816 (2026) [on extension of measures imposed by Security Council resolution 2255 (2015) and extension of the mandate of the Analytical Support and Sanctions Monitoring Team for a period of 12 months]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2816(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[31]</subfield>
+    <subfield code="d">TERRORISM</subfield>
+    <subfield code="0">(DHLAUTH)946020</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[46]</subfield>
+    <subfield code="d">AFGHANISTAN SITUATION</subfield>
+    <subfield code="0">(DHLAUTH)946029</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[38]</subfield>
+    <subfield code="d">SANCTIONS COMPLIANCE</subfield>
+    <subfield code="0">(DHLAUTH)946024</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">Threats to international peace and security caused by terrorist acts.</subfield>
+    <subfield code="0">(DHLAUTH)920220</subfield>
+  </datafield>
+
+
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-02-12</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4101174</controlfield>
+  <controlfield tag="005">20261128000241.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2815 (2026) [on extension of the mandate of the UN Peacekeeping Force in Cyprus (UNFICYP) until 31 Jan. 2027]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2815(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[43]</subfield>
+    <subfield code="d">UN PEACEKEEPING FORCE IN CYPRUS</subfield>
+    <subfield code="0">(DHLAUTH)946026</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[42]</subfield>
+    <subfield code="d">CYPRUS QUESTION</subfield>
+    <subfield code="0">(DHLAUTH)946025</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">The situation in Cyprus.</subfield>
+    <subfield code="0">(DHLAUTH)920223</subfield>
+  </datafield>
+
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-01-30</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4101172</controlfield>
+  <controlfield tag="005">20261128000238.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2814 (2026) [on extension of the mandate of the UN Integrated Office in Haiti (BINUH) until 31 Jan. 2027]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2814(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/80</subfield>
+    <subfield code="b">[140]</subfield>
+    <subfield code="d">UN INTEGRATED OFFICE IN HAITI</subfield>
+    <subfield code="0">(DHLAUTH)942412</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/80</subfield>
+    <subfield code="b">[138]</subfield>
+    <subfield code="d">HAITI--POLITICAL CONDITIONS</subfield>
+    <subfield code="0">(DHLAUTH)942411</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">The question concerning Haiti.</subfield>
+    <subfield code="0">(DHLAUTH)921638</subfield>
+  </datafield>
+
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-01-29</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4100560</controlfield>
+  <controlfield tag="005">20261128001122.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2813 (2026) [on final extension of the mandate of the UN Mission to Support the Hodeidah Agreement (UNMHA) until 31 Mar. 2026]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2813(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[58]</subfield>
+    <subfield code="d">YEMEN--POLITICAL CONDITIONS</subfield>
+    <subfield code="0">(DHLAUTH)946038</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">The situation in the Middle East.</subfield>
+    <subfield code="0">(DHLAUTH)921221</subfield>
+  </datafield>
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-01-27</subfield>
+  </datafield>
+</record>
+<record>
+  <controlfield tag="001">4099099</controlfield>
+  <controlfield tag="005">20261128000234.0</controlfield>
+  <datafield tag="245" ind1=" " ind2=" ">
+    <subfield code="a">Security Council resolution 2812 (2026) [on extension of the reporting request in para. 10 of resolution 2722 (2024) on Houthi attacks on merchant and commercial vessels in the Red Sea until 15 July 2026]</subfield>
+  </datafield>
+  <datafield tag="791" ind1=" " ind2=" ">
+    <subfield code="a">S/RES/2812(2026)</subfield>
+    <subfield code="b">S/</subfield>
+    <subfield code="c">81</subfield>
+    <subfield code="0">(DHLAUTH)946001</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/81</subfield>
+    <subfield code="b">[58]</subfield>
+    <subfield code="d">YEMEN--POLITICAL CONDITIONS</subfield>
+    <subfield code="0">(DHLAUTH)946038</subfield>
+  </datafield>
+  <datafield tag="991" ind1=" " ind2=" ">
+    <subfield code="a">S/</subfield>
+    <subfield code="b">X</subfield>
+    <subfield code="c">Maintenance of international peace and security.</subfield>
+    <subfield code="0">(DHLAUTH)921222</subfield>
+  </datafield>
+
+
+  <datafield tag="992" ind1=" " ind2=" ">
+    <subfield code="a">2026-01-14</subfield>
+  </datafield>
+</record>
+
+</collection>

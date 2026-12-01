@@ -1,0 +1,808 @@
+// Policy deadlines (DUE): the dates on which policies lapse unless renewed, as the calendar kind
+// 'deadline', with one warning seven days before each and the outcome posted after it.
+//   EU — the EU Sanctions Map's regimes (www.sanctionsmap.eu/api/v1/regime, keyless): each regime's
+//        expiry date, its full name, the measures it imposes and its Council Decision on EUR-Lex. The
+//        API's timestamps are midnight Brussels time, so they are read in Europe/Brussels: Venezuela's
+//        1799535600 is 10 January 2027 ("applies until 10 January 2027"), not 9 January. A date more
+//        than 18 months away is flagged "to verify" against the Council decision. Regimes the UN
+//        adopted have no EU expiry: "set by the UN".
+//   US — the national emergencies behind US sanctions (and some tariff) programmes, from the Federal
+//        Register's "Continuation of the National Emergency" notices (public domain). Under the
+//        National Emergencies Act (50 U.S.C. 1622(d)) an emergency ends on its anniversary unless the
+//        President publishes a continuation notice in the 90 days before it. Each emergency is keyed
+//        by its declaring order (two Iran emergencies share a title: Executive Order 12170 of
+//        14 November 1979 and 12957 of 15 March 1995).
+//   UN — Security Council mandates and sanctions renewals, from the UN Digital Library's voting data
+//        (keyless): the catalogue title of each resolution carries the date ("… UNISFA until
+//        15 Nov. 2027"). A resolution that gives no date ("for a period of 12 months") is listed as
+//        such; nothing is computed in its place.
+// Each source is a job of its own, read daily (none sends validators, so a conditional request would
+// download the same answer). A reading is compared with the one before: a new deadline, a renewal
+// ("renewed until …", dated by the source), a regime no longer listed and a mandate the Council called
+// final are recorded as 'deadline' changes; the first reading of a source is a silent baseline. A past
+// deadline with no new date reads "no new date read yet" — never "lapsed" unless the source says so.
+// The light job 'deadline-warnings' records one warning when a deadline enters its last seven days.
+import type { Router } from 'express';
+import { cached, fetchJson, fetchText, requireRows, nameProvider } from './cache.js';
+import { registerJob, runJobSoon, gaps, jobStatus, type JobContext, type JobResult } from './schedule.js';
+import { registerChangeKind, recordChange, kvGet, kvSet, lateChange, type Change } from './changes.js';
+import { countryIdByName, getEntity, stub } from './graph.js';
+import { countryIso, sanctionsFor, sanctionsStatus, regimesOf } from './sanctions.js';
+import { grade, type CalEvent } from './econCalendar.js';
+import { publish } from './live.js';
+
+registerChangeKind('deadline', 'Policy deadlines', '⏳');
+nameProvider('due', 'Policy deadlines (EU Sanctions Map, Federal Register notices, UN Digital Library)', 'eu-sanctions-map');
+
+const DAY = 86400_000, HOUR = 3600_000;
+const DAY_S = 86400;
+export type DueSource = 'eu' | 'us' | 'un';
+export const DUE_SOURCES: Record<DueSource, { label: string; sourceId: string; imposer: string; job: string; rule: string; publisher: string }> = {
+  eu: { label: 'EU Sanctions Map', sourceId: 'eu-sanctions-map', imposer: 'igo:eu', job: 'due-eu', publisher: 'the EU',
+    rule: 'An EU sanctions regime applies until the date its Council Decision sets, unless all 27 governments agree to renew it before then (usually for 6 or 12 months).' },
+  us: { label: 'Federal Register', sourceId: 'federal-register-emergencies', imposer: 'country:USA', job: 'due-us', publisher: 'the United States',
+    rule: 'Under the National Emergencies Act (50 U.S.C. 1622(d)) a national emergency ends on its anniversary unless the President publishes a continuation notice in the Federal Register in the 90 days before it.' },
+  un: { label: 'UN Digital Library', sourceId: 'un-digital-library', imposer: 'igo:un', job: 'due-un', publisher: 'the UN Security Council',
+    rule: 'A Security Council mandate or sanctions measure runs until the date its resolution sets, unless the Council adopts a new resolution before then (any permanent member can veto it).' },
+};
+/** Every source a deadline can cite (the data audit checks each is in the source list). */
+export const DEADLINE_SOURCE_IDS = ['eu-sanctions-map', 'federal-register-emergencies', 'un-digital-library'];
+export const EU_MAP_DISCLAIMER = 'The EU Sanctions Map is for information: only the Official Journal of the European Union contains the legally binding acts (linked on EUR-Lex).';
+
+// ───────────────────────── Dates ─────────────────────────
+const pad = (n: number) => String(n).padStart(2, '0');
+/** A calendar date, or undefined when the day does not exist in that month. */
+function ymd(y: number, m: number, d: number) { const t = new Date(Date.UTC(y, m, d)); return t.getUTCMonth() === m && t.getUTCDate() === d ? `${y}-${pad(m + 1)}-${pad(d)}` : undefined; }
+const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const dayMs = (d: string) => Date.parse(`${d.slice(0, 10)}T00:00:00Z`);
+const addDays = (d: string, n: number) => isoDay(dayMs(d) + n * DAY);
+/** "10 January 2027". */
+export const longDay = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const BRUSSELS = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels', year: 'numeric', month: '2-digit', day: '2-digit' });
+/** The EU Sanctions Map's timestamps (seconds) are midnight in Brussels: the date there. */
+export const brusselsDay = (epochSec: number) => BRUSSELS.format(new Date(epochSec * 1000));
+const MONTH: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+/** "November 14, 1979" or "Nov. 14, 1979" → 1979-11-14. */
+export function proseDate(s: string) {
+  const m = /^([A-Z][a-z]+)\.? (\d{1,2}), (\d{4})$/.exec(s.trim()); if (!m) return undefined;
+  const mi = MONTH[m[1].slice(0, 3).toLowerCase()]; return mi === undefined ? undefined : ymd(Number(m[3]), mi, Number(m[2]));
+}
+/** "15 Nov. 2027", "31 July 2027" → 2027-11-15 / 2027-07-31. */
+function dmyDate(d: string, mon: string, y: string) { const mi = MONTH[mon.slice(0, 3).toLowerCase()]; return mi === undefined ? undefined : ymd(Number(y), mi, Number(d)); }
+
+/** Adjectives that stand for a country in these titles ("Russian-Affiliated Vessels"): the names of
+ *  the countries are matched first, these only where no name is. */
+const DEMONYMS: Record<string, string> = { russian: 'RUS', iranian: 'IRN', syrian: 'SYR', chinese: 'CHN', venezuelan: 'VEN', cuban: 'CUB', belarusian: 'BLR', 'north korean': 'PRK', burmese: 'MMR', libyan: 'LBY', sudanese: 'SDN', yemeni: 'YEM', somali: 'SOM', iraqi: 'IRQ', afghan: 'AFG', haitian: 'HTI', malian: 'MLI', nicaraguan: 'NIC' };
+/** Countries named in a text (longest names first: "South Sudan" before "Sudan"). */
+export function countriesIn(text: string): string[] {
+  const words = text.replace(/[’]/g, "'").split(/[^A-Za-zÀ-ÿ']+/).filter(Boolean);
+  const out: string[] = [];
+  for (let i = 0; i < words.length; i++) {
+    for (let n = Math.min(7, words.length - i); n >= 1; n--) {
+      const phrase = words.slice(i, i + n).join(' ');
+      if (n === 1 && phrase.length < 4) continue; // "US", "UN", "EU", "the": not a country here
+      const id = countryIdByName(phrase) || (n <= 2 && DEMONYMS[phrase.toLowerCase()] ? `country:${DEMONYMS[phrase.toLowerCase()]}` : undefined);
+      if (id) { if (!out.includes(id)) out.push(id); i += n - 1; break; }
+    }
+  }
+  return out;
+}
+
+// ───────────────────────── What a deadline holds ─────────────────────────
+export interface Outcome {
+  kind: 'renewed' | 'ended' | 'removed' | 'changed';
+  /** What happened, as the calendar shows it ("Renewed until 31 July 2027"). */ text: string;
+  newDate?: string;
+  /** The source's own date for it: the regime's amendment, the notice's publication, the vote. */ at: string;
+  url?: string; act?: string;
+}
+/** One deadline: an item (a regime, an emergency, a mandate) and a date on which it lapses unless renewed. */
+export interface Deadline {
+  src: DueSource;
+  /** eu:44, us:EO-12170, un:acr:UNISFA */ item: string;
+  /** The date it applies until (EU), its anniversary (US) or the date the resolution sets (UN). */ date: string;
+  /** The regime's full specification, the emergency, the mandate. */ name: string;
+  short?: string;
+  targets: string[];
+  /** EU: listings | sectoral | thematic; US: emergency; UN: mission | sanctions | panel | reporting | authorization. */ kind: string;
+  codes?: string[];
+  measures?: string[];
+  adoptedBy?: string;
+  /** The act that sets the date: the Council Decision, the declaring order, the resolution. */ act?: { label: string; url?: string };
+  /** The latest act behind this date: the last amendment, the continuation notice, the resolution. */ last?: { label: string; date?: string; url?: string };
+  /** US: the day the emergency was declared. */ declared?: string;
+  /** 'far': more than 18 months ahead when read (EU). */ flags: string[];
+  /** The usual outcome: 'renewal', or 'end' when the Council called an extension final. */ expected: 'renewal' | 'end';
+  outcome?: Outcome;
+  /** The day the terminal first read this date. */ firstSeen: string;
+  url: string;
+}
+/** What the client gets with each calendar event of kind 'deadline'. */
+export type DeadlineInfo = Omit<Deadline, 'firstSeen'> & { imposer: string; rule: string; readAt?: string; fetchedAt?: string; stale?: boolean; windowOpens?: string; noticeDays?: string };
+/** Something read that sets no date: a regime without an EU expiry, a resolution with no date, an emergency not continued. */
+export interface NoDeadline { src: DueSource; item: string; name: string; why: string; targets: string[]; url?: string; date?: string; }
+interface SourceState {
+  readAt?: string; fetchedAt?: string; stale?: boolean; error?: string; errorAt?: string; newest?: string;
+  deadlines: Deadline[]; noDeadline: NoDeadline[]; notes: string[]; counts: Record<string, number>;
+  /** EU: readings in a row each regime was missing from. */ missing?: Record<string, number>;
+  /** US: the spread of days between notices and their anniversaries, as read. */ noticeDays?: [number, number];
+}
+const stateKey = (src: DueSource) => `due:state:${src}`;
+const emptyState = (): SourceState => ({ deadlines: [], noDeadline: [], notes: [], counts: {} });
+export const dueState = (src: DueSource) => kvGet<SourceState | null>(stateKey(src), null);
+const saveState = (src: DueSource, s: SourceState) => kvSet(stateKey(src), s);
+/** Resolved dates are kept this long after the date (history for the DUE view and its outcomes). */
+const KEEP_DAYS = 400;
+/** The calendar shows deadlines from this many days back (with their outcome), as it does other events. */
+const LOOK_BACK_DAYS = 45;
+/** An EU date further ahead than this when read is flagged for checking against the Council decision. */
+const FAR_MONTHS = 18;
+
+// ───────────────────────── EU: the Sanctions Map ─────────────────────────
+export const EU_MAP_URL = 'https://www.sanctionsmap.eu/api/v1/regime';
+export const euMapPage = (id: number) => `https://www.sanctionsmap.eu/#/main/details/${id}/`;
+/** The regimes as last read (the sanctions sections show their measures and dates). */
+const EU_REGIMES_KV = 'due:eu:regimes';
+export interface EuRegime {
+  id: number; name: string; short?: string; codes: string[]; countryId?: string; countryName?: string; thematic: boolean;
+  adoptedBy: string; until?: string; amended?: string; measures: string[]; act?: { label: string; url: string }; underConstruction?: boolean;
+}
+const isEuLaw = (u?: string) => !!u && /^https?:\/\/(eur-lex\.europa\.eu|data\.europa\.eu\/eli)\//i.test(u);
+/** A legal act as the Sanctions Map lists it, in words: "EU Council Decision" and "17.12.2025
+ *  consolidated basic legal act - (CFSP) 2017/2074" give "Council Decision (CFSP) 2017/2074,
+ *  consolidated text of 17 December 2025". */
+export function actLabel(type: string, number?: string) {
+  const t = type.replace(/\s+/g, ' ').trim().replace(/^(EU|EC)\s+/, '') || 'Legal act';
+  const n = String(number || '').replace(/\s+/g, ' ').trim();
+  const m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})\s*-?\s*(consolidated(?: basic)? legal act|amendments? not yet included[^-]*?)\s*-\s*(.+)$/i.exec(n);
+  if (!m) return n ? `${t}: ${n}` : t;
+  const day = ymd(Number(m[3]), Number(m[2]) - 1, Number(m[1])); const ref = m[5].trim();
+  return /^consolidated/i.test(m[4]) ? `${t} ${ref}${day ? `, consolidated text of ${longDay(day)}` : ''}` : `${t} ${ref}${day ? ` of ${longDay(day)}` : ''} (not yet in the consolidated text)`;
+}
+/** The Sanctions Map's regimes: full name, programme codes, target, who adopted it, the expiry date in
+ *  Brussels time, the last amendment, the kinds of measure and the Council Decision on EUR-Lex. */
+export function parseEuRegimes(j: any): EuRegime[] {
+  const rows: any[] = Array.isArray(j?.data) ? j.data : [];
+  const out: EuRegime[] = [];
+  for (const r of rows) {
+    const id = Number(r?.id); const name = String(r?.specification || '').replace(/\s+/g, ' ').trim();
+    if (!Number.isFinite(id) || !name) continue;
+    const c = r?.country?.data; const country = c && !Array.isArray(c) && c.code ? c : undefined;
+    const iso3 = country ? countryIso(String(country.code), true) || countryIso(String(country.title || '')) : undefined;
+    const measures: string[] = [];
+    for (const m of r?.measures?.data || []) { const t = String(m?.type?.data?.title || '').replace(/\s+/g, ' ').trim(); const label = t && m?.suspend ? `${t} (suspended)` : t; if (label && !measures.includes(label)) measures.push(label); }
+    const acts: any[] = r?.legal_acts?.data || [];
+    const type = (a: any) => String(a?.type?.data?.title || '');
+    const consolidated = (a: any) => /consolidated/i.test(a?.number || '') && !/not yet included/i.test(a?.number || '');
+    const act = acts.find((a) => /Council Decision/i.test(type(a)) && consolidated(a) && isEuLaw(a?.url)) || acts.find((a) => /Council Decision/i.test(type(a)) && isEuLaw(a?.url)) || acts.find((a) => isEuLaw(a?.url));
+    const exp = Number(r?.expiration), amd = Number(r?.amendment);
+    out.push({
+      id, name, short: r?.acronym ? String(r.acronym) : undefined, codes: (Array.isArray(r?.programme) ? r.programme : []).map(String).filter(Boolean),
+      countryId: iso3 ? `country:${iso3}` : undefined, countryName: country?.title ? String(country.title) : undefined, thematic: Number(r?.type) === 1 || !country,
+      adoptedBy: String(r?.adopted_by?.data?.title || 'EU'), until: r?.expiration != null && Number.isFinite(exp) && exp > 0 ? brusselsDay(exp) : undefined,
+      amended: Number.isFinite(amd) && amd > 0 ? brusselsDay(amd) : undefined, measures,
+      act: act ? { label: actLabel(type(act), act.number), url: String(act.url) } : undefined,
+      underConstruction: !!r?.under_construction,
+    });
+  }
+  return out;
+}
+/** Measures that come with listing people and entities (asset freezes, travel bans, arms embargoes):
+ *  the others are trade, finance, energy and transport measures. */
+const LISTING_MEASURES = new Set(['Asset freeze and prohibition to make funds available', 'Restrictions on admission', 'Arms export', 'Arms import', 'Restrictions on equipment used for internal repression', 'Telecommunications equipment', 'Prohibition to satisfy claims']);
+const otherMeasures = (m: string[] = []) => m.map((x) => x.replace(/ \(suspended\)$/, '')).filter((x) => !LISTING_MEASURES.has(x));
+/** Why a regime read without an EU expiry has none. */
+export const noExpiryWhy = (r: Pick<EuRegime, 'adoptedBy'>) => (/\bUN\b/.test(r.adoptedBy) ? 'No EU expiry date: set by the UN' : 'No expiry date on the Sanctions Map');
+const euKind = (r: EuRegime) => (r.thematic && !r.countryId ? 'thematic' : otherMeasures(r.measures).length >= 3 ? 'sectoral' : 'listings');
+function euDeadline(r: EuRegime, readDay: string): Deadline {
+  const far = dayMs(r.until!) > Date.UTC(Number(readDay.slice(0, 4)), Number(readDay.slice(5, 7)) - 1 + FAR_MONTHS, Number(readDay.slice(8, 10)));
+  return {
+    src: 'eu', item: `eu:${r.id}`, date: r.until!, name: r.name, short: r.short, targets: r.countryId ? [r.countryId] : [], kind: euKind(r), codes: r.codes, measures: r.measures, adoptedBy: r.adoptedBy,
+    act: r.act, last: r.amended ? { label: 'Last amended (Sanctions Map)', date: r.amended, url: euMapPage(r.id) } : undefined,
+    flags: far ? ['far'] : [], expected: 'renewal', firstSeen: readDay, url: euMapPage(r.id),
+  };
+}
+/** Merge a Sanctions Map reading into what earlier readings established. A regime whose date moved has
+ *  its old date resolved ("renewed until …", dated by the regime's amendment); a regime absent from
+ *  two readings in a row is "no longer on the Sanctions Map"; a date that passed with nothing new stays
+ *  open ("no new date read yet"). */
+export function mergeEu(prev: SourceState | null, regimes: EuRegime[], readDay: string): SourceState {
+  const s: SourceState = { ...emptyState(), missing: { ...(prev?.missing || {}) } };
+  const byItem = new Map<string, Deadline[]>();
+  for (const d of prev?.deadlines || []) (byItem.get(d.item) || byItem.set(d.item, []).get(d.item)!).push({ ...d, outcome: d.outcome ? { ...d.outcome } : undefined, flags: [...d.flags] });
+  const seen = new Set<string>();
+  for (const r of regimes) {
+    const item = `eu:${r.id}`; seen.add(item); delete s.missing![item];
+    const had = byItem.get(item) || []; byItem.delete(item);
+    if (!r.until) {
+      for (const d of had) if (!d.outcome) d.outcome = { kind: 'changed', text: `The Sanctions Map shows no expiry date any more (${noExpiryWhy(r).toLowerCase()})`, at: r.amended || readDay, url: euMapPage(r.id) };
+      s.deadlines.push(...had);
+      s.noDeadline.push({ src: 'eu', item, name: r.name, why: noExpiryWhy(r), targets: r.countryId ? [r.countryId] : [], url: euMapPage(r.id) });
+      continue;
+    }
+    for (const d of had) {
+      if (d.outcome || d.date === r.until) continue;
+      d.outcome = r.until > d.date
+        ? { kind: 'renewed', text: `Renewed until ${longDay(r.until)}`, newDate: r.until, at: r.amended || readDay, url: r.act?.url || euMapPage(r.id), act: r.act?.label }
+        : { kind: 'changed', text: `Date brought forward to ${longDay(r.until)}`, newDate: r.until, at: r.amended || readDay, url: r.act?.url || euMapPage(r.id), act: r.act?.label };
+    }
+    const fresh = euDeadline(r, readDay);
+    const cur = had.find((d) => d.date === r.until && (!d.outcome || d.outcome.kind === 'removed'));
+    // The same date read again: the latest reading's name, measures and act, the first day it was read.
+    if (cur) Object.assign(cur, { ...fresh, firstSeen: cur.firstSeen, outcome: cur.outcome?.kind === 'removed' ? undefined : cur.outcome, flags: cur.flags.includes('far') && !fresh.flags.includes('far') ? fresh.flags : cur.flags.length ? cur.flags : fresh.flags });
+    s.deadlines.push(...had, ...(cur ? [] : [fresh]));
+  }
+  // Absent from this reading: once from two readings in a row, the open date is resolved as "no longer listed".
+  for (const [item, list] of byItem) {
+    const n = (s.missing![item] || 0) + 1; s.missing![item] = n;
+    if (n >= 2) for (const d of list) if (!d.outcome) d.outcome = { kind: 'removed', text: `No longer on the EU Sanctions Map (absent from two readings in a row, the last on ${longDay(readDay)})`, at: readDay, url: d.url };
+    s.deadlines.push(...list);
+  }
+  s.deadlines = keepRecent(s.deadlines, readDay);
+  return s;
+}
+const keepRecent = (list: Deadline[], today: string) => list.filter((d) => !d.outcome || d.date >= addDays(today, -KEEP_DAYS)).sort((a, b) => a.date.localeCompare(b.date) || a.item.localeCompare(b.item));
+
+/** A daily read through the cache; when an older copy is served instead, why the source could not be read. */
+async function readDaily<T>(key: string, maxAgeSec: number, fetch: () => Promise<T>) {
+  let why: string | undefined;
+  const r = await cached(key, DAY_S, async () => { try { return await fetch(); } catch (e: any) { why = String(e?.message || e).slice(0, 200); throw e; } }, { maxAgeSec, grace: 0 });
+  return { ...r, why: r.stale ? why || 'the source could not be read moments ago' : undefined };
+}
+async function readEu(ctx: Pick<JobContext, 'maxAgeSec'>) {
+  return readDaily('due:eu-regimes', ctx.maxAgeSec, async () => {
+    const regimes = parseEuRegimes(await fetchJson(EU_MAP_URL, { Accept: 'application/json' }, 45000));
+    requireRows(regimes, 30, 'EU Sanctions Map regimes');
+    requireRows(regimes.filter((r) => r.until), 10, 'EU Sanctions Map regimes with an expiry date');
+    return regimes;
+  });
+}
+
+// ───────────────────────── US: continuation notices in the Federal Register ─────────────────────────
+const FR_API = 'https://www.federalregister.gov/api/v1/documents.json';
+/** Continuation notices published since `since` (newest first). */
+export const frNoticesUrl = (since: string) => `${FR_API}?conditions%5Btype%5D%5B%5D=PRESDOCU&conditions%5Bpresidential_document_type%5D%5B%5D=notice&conditions%5Bterm%5D=%22Continuation+of+the+National+Emergency%22&conditions%5Bpublication_date%5D%5Bgte%5D=${since}&order=newest&per_page=1000&fields%5B%5D=document_number&fields%5B%5D=title&fields%5B%5D=publication_date&fields%5B%5D=signing_date&fields%5B%5D=excerpts&fields%5B%5D=html_url`;
+export const frOrdersUrl = (numbers: string[]) => `${FR_API}?per_page=100&${numbers.map((n) => `conditions%5Bexecutive_order_numbers%5D%5B%5D=${n}`).join('&')}&fields%5B%5D=executive_order_number&fields%5B%5D=html_url&fields%5B%5D=signing_date&fields%5B%5D=title`;
+export interface Notice { doc: string; title: string; published: string; signed?: string; url: string; order?: { type: 'Executive Order' | 'Proclamation'; number: string; declared: string }; }
+const DECLARED = [
+  /declared on ([A-Z][a-z]+\.? \d{1,2}, \d{4}),? (?:in|by) (Proclamation|Executive Order) (\d{3,5})/,
+  /On ([A-Z][a-z]+\.? \d{1,2}, \d{4}),[\s\S]{0,320}?(Executive Order|Proclamation) (\d{3,5})/,
+];
+const stripTags = (s: string) => s.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/\s+/g, ' ').trim();
+/** The declaring order and its date, as each notice's own summary states them ("On November 14, 1979,
+ *  by Executive Order 12170, the President declared a national emergency…"). */
+export function declaringOrder(text: string): Notice['order'] {
+  for (const re of DECLARED) {
+    const m = re.exec(text); if (!m) continue;
+    const declared = proseDate(m[1]); if (!declared) continue;
+    return { type: m[2] as 'Executive Order' | 'Proclamation', number: m[3], declared };
+  }
+  return undefined;
+}
+export function parseNotices(j: any): Notice[] {
+  const out: Notice[] = [];
+  for (const r of Array.isArray(j?.results) ? j.results : []) {
+    const published = String(r?.publication_date || ''); const title = String(r?.title || '').replace(/\s+/g, ' ').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(published) || !/national emergency/i.test(title)) continue;
+    const text = stripTags(String(r?.excerpts || ''));
+    out.push({ doc: String(r?.document_number || ''), title, published, signed: /^\d{4}-\d{2}-\d{2}$/.test(r?.signing_date || '') ? r.signing_date : undefined, url: String(r?.html_url || ''), order: declaringOrder(text) });
+  }
+  return out;
+}
+/** The anniversary of a declaration in a given year. */
+const anniversaryIn = (declared: string, year: number) => isoDay(Date.UTC(year, Number(declared.slice(5, 7)) - 1, Number(declared.slice(8, 10))));
+/** The anniversary a notice continues the emergency beyond: the first one on or after 30 days before
+ *  it was published (notices come in the 90 days before an anniversary; read since 2020, 1 to 27 days
+ *  before). */
+export function continuedBeyond(declared: string, published: string) {
+  const from = dayMs(published) - 30 * DAY; const y = Number(published.slice(0, 4));
+  for (let year = y - 1; year <= y + 1; year++) { const a = anniversaryIn(declared, year); if (dayMs(a) >= from) return a; }
+  return anniversaryIn(declared, y + 1);
+}
+const nextYear = (a: string, declared: string) => anniversaryIn(declared, Number(a.slice(0, 4)) + 1);
+export const orderKey = (o: NonNullable<Notice['order']>) => `${o.type === 'Proclamation' ? 'Proc' : 'EO'}-${o.number}`;
+const orderLabel = (o: NonNullable<Notice['order']>) => `${o.type} ${o.number} of ${longDay(o.declared)}`;
+/** "Iran" from "Continuation of the National Emergency With Respect to Iran". */
+const emergencyOf = (title: string) => title.replace(/^Continuation of the National Emergency\s*/i, '').replace(/^(With (Respect|Regard) to|Related to|Concerning)\s+/i, '').trim();
+/** "National emergency with respect to Iran", as the notice's title names it. */
+const emergencyName = (title: string) => title.replace(/^Continuation of (the )?/i, '').replace(/^National Emergency\b/i, 'National emergency').replace(/\bWith (Respect|Regard) to\b/, (m) => m.toLowerCase()).replace(/\s+/g, ' ').trim();
+/** Archives.gov keeps the text of executive orders up to 1989; later ones are on the Federal Register. */
+const ARCHIVE_EO = (n: string) => `https://www.archives.gov/federal-register/codification/executive-order/${n}.html`;
+type OrderLinks = Record<string, { url?: string; signed?: string; title?: string }>;
+const ORDER_LINKS_KV = 'due:us:order-links';
+
+/** Every emergency the notices continue: its deadlines (each anniversary a notice resolved, and the
+ *  next one), and the notices that could not be tied to a declaring order. */
+export function usDeadlines(notices: Notice[], today: string, links: OrderLinks = {}) {
+  const deadlines: Deadline[] = []; const noDeadline: NoDeadline[] = []; const spread: number[] = [];
+  const groups = new Map<string, Notice[]>();
+  const unread: Notice[] = [];
+  for (const n of notices) { if (!n.order) { unread.push(n); continue; } const k = orderKey(n.order); (groups.get(k) || groups.set(k, []).get(k)!).push(n); }
+  // A notice whose summary does not name the order: tied to one with the same title, if only one has it.
+  for (const n of unread) {
+    const same = [...groups.entries()].filter(([, l]) => l.some((x) => x.title === n.title));
+    if (same.length === 1) same[0][1].push({ ...n, order: same[0][1][0].order });
+    else noDeadline.push({ src: 'us', item: `us:doc-${n.doc}`, name: n.title, why: 'The notice’s summary does not name the declaring order, so its anniversary cannot be placed', targets: countriesIn(emergencyOf(n.title)).filter((x) => x !== 'country:USA'), url: n.url, date: n.published });
+  }
+  for (const [key, list] of groups) {
+    list.sort((a, b) => a.published.localeCompare(b.published));
+    const latest = list.at(-1)!; const o = latest.order!;
+    const subject = emergencyOf(latest.title);
+    // The United States sets the deadline: it is never its target ("United States Goods Trade Deficits", "United States Elections").
+    const targets = countriesIn(subject).filter((x) => x !== 'country:USA');
+    const link = o.type !== 'Executive Order' ? undefined : links[o.number]?.url || (Number(o.number) < 12700 ? ARCHIVE_EO(o.number) : undefined);
+    const base = {
+      src: 'us' as const, item: `us:${key}`, name: emergencyName(latest.title), targets, kind: 'emergency',
+      act: { label: `Declared by ${orderLabel(o)}`, url: link }, declared: o.declared, flags: [] as string[], expected: 'renewal' as const,
+    };
+    // Each notice resolved the anniversary it came before: continued for one year beyond it.
+    const resolved = new Map<string, Notice>();
+    for (const n of list) { const a = continuedBeyond(o.declared, n.published); if (!resolved.has(a)) resolved.set(a, n); spread.push(Math.round((dayMs(a) - dayMs(n.published)) / DAY)); }
+    for (const [a, n] of resolved) {
+      const until = nextYear(a, o.declared);
+      deadlines.push({ ...base, date: a, last: { label: 'Continuation notice', date: n.published, url: n.url }, url: n.url, firstSeen: today,
+        outcome: { kind: 'renewed', text: `Continued until ${longDay(until)} (notice published ${longDay(n.published)})`, newDate: until, at: n.published, url: n.url, act: `Notice of ${longDay(n.signed || n.published)}` } });
+    }
+    const lastA = [...resolved.keys()].sort().at(-1)!; const open = nextYear(lastA, o.declared); const n = resolved.get(lastA)!;
+    deadlines.push({ ...base, date: open, last: { label: 'Last continuation notice', date: n.published, url: n.url }, url: n.url, firstSeen: today });
+    if (open < addDays(today, -LOOK_BACK_DAYS)) noDeadline.push({ src: 'us', item: base.item, name: base.name, targets, url: n.url, date: open,
+      why: `No continuation notice read for the anniversary of ${longDay(open)} (the last was published ${longDay(n.published)}): under the Act it ended then unless continued, or it was ended sooner` });
+  }
+  return { deadlines: keepRecent(deadlines, today), noDeadline, spread: spread.length ? [Math.min(...spread), Math.max(...spread)] as [number, number] : undefined, unread: noDeadline.filter((x) => x.item.startsWith('us:doc-')).length };
+}
+/** Read from two years before the current one: enough to see each emergency's last notice and the one
+ *  before it, whatever the date (computed when the job runs). */
+export const usSince = (nowMs: number) => `${new Date(nowMs).getUTCFullYear() - 2}-01-01`;
+async function readUs(ctx: Pick<JobContext, 'maxAgeSec' | 'now'>) {
+  const since = usSince(ctx.now);
+  return readDaily(`due:fr-continuations:${since}`, ctx.maxAgeSec, async () => {
+    const j = await fetchJson(frNoticesUrl(since), { Accept: 'application/json' }, 45000);
+    const notices = parseNotices(j);
+    requireRows(notices, 20, 'Federal Register continuation notices');
+    requireRows(notices.filter((n) => n.order), 15, 'Federal Register continuation notices naming their declaring order');
+    return notices;
+  });
+}
+/** Links to the declaring executive orders the Federal Register has (1994 on), asked once per new order
+ *  in one request; its signing date cross-checks the date read from the notices. */
+async function orderLinks(numbers: string[]): Promise<{ links: OrderLinks; error?: string }> {
+  const links = kvGet<OrderLinks>(ORDER_LINKS_KV, {});
+  const ask = [...new Set(numbers)].filter((n) => Number(n) >= 12890 && !(n in links)).sort();
+  if (!ask.length) return { links };
+  try {
+    const j = await fetchJson(frOrdersUrl(ask), { Accept: 'application/json' }, 30000);
+    for (const n of ask) links[n] = {};
+    for (const r of Array.isArray(j?.results) ? j.results : []) { const n = String(r?.executive_order_number || ''); if (n && ask.includes(n)) links[n] = { url: String(r?.html_url || '') || undefined, signed: r?.signing_date || undefined, title: r?.title || undefined }; }
+    kvSet(ORDER_LINKS_KV, links);
+    return { links };
+  } catch (e: any) { return { links, error: `links to the declaring orders not read: ${String(e?.message || e).slice(0, 120)}` }; }
+}
+
+// ───────────────────────── UN: Security Council resolutions in the Digital Library ─────────────────────────
+export const unUrl = (year: number, from = 1) => `https://digitallibrary.un.org/search?ln=en&cc=Voting+Data&p=791__a%3AS%2FRES%2F*%28${year}%29&rg=100${from > 1 ? `&jrec=${from}` : ''}&of=xm&ot=001,005,245,791,991,992`;
+export const unRecordUrl = (id: string) => `https://digitallibrary.un.org/record/${id}`;
+const undocs = (symbol: string) => `https://undocs.org/${symbol.replace(/\s+/g, '')}`;
+export interface UnRecord { id: string; symbol: string; number: number; year: number; title: string; voted?: string; edited?: string; subjects: string[]; }
+const xmlText = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&amp;/g, '&');
+/** MARCXML records: 001 id, 005 last edit, 245 title, 791 symbol, 991 subjects, 992 vote date. */
+export function parseUnXml(xml: string): { records: UnRecord[]; total?: number } {
+  const total = /Search-Engine-Total-Number-Of-Results:\s*(\d+)/.exec(xml)?.[1];
+  const records: UnRecord[] = [];
+  for (const chunk of xml.split('<record>').slice(1)) {
+    const fields = (tag: string, code: string) => [...chunk.matchAll(new RegExp(`<datafield tag="${tag}"[^>]*>([\\s\\S]*?)</datafield>`, 'g'))].map((m) => new RegExp(`<subfield code="${code}">([^<]*)</subfield>`).exec(m[1])?.[1]).filter((x): x is string => !!x).map(xmlText);
+    const control = (tag: string) => new RegExp(`<controlfield tag="${tag}">([^<]*)</controlfield>`).exec(chunk)?.[1];
+    const symbol = fields('791', 'a')[0] || ''; const m = /^S\/RES\/(\d+)\s*\((\d{4})\)$/.exec(symbol.replace(/\s+/g, ''));
+    const title = fields('245', 'a')[0];
+    if (!m || !title) continue;
+    const voted = fields('992', 'a')[0]; const edited = control('005');
+    records.push({ id: control('001') || '', symbol: `S/RES/${m[1]} (${m[2]})`, number: Number(m[1]), year: Number(m[2]), title: title.replace(/\s+/g, ' ').trim(), voted: /^\d{4}-\d{2}-\d{2}$/.test(voted || '') ? voted : undefined,
+      edited: edited && /^\d{8}/.test(edited) ? `${edited.slice(0, 4)}-${edited.slice(4, 6)}-${edited.slice(6, 8)}` : undefined, subjects: fields('991', 'd') });
+  }
+  return { records, total: total ? Number(total) : undefined };
+}
+export type UnKind = 'mission' | 'sanctions' | 'panel' | 'reporting' | 'authorization';
+export interface UnItem { phrase: string; until: string; final: boolean; kind: UnKind; key: string; targets: string[]; }
+const UNTIL = /\buntil (\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? (\d{4})/gi;
+const PERIOD = /\bfor (?:a|an initial|a further) period of (\w+) months?\b/i;
+const unKind = (seg: string): UnKind => (/\bsanctions?\b|\bmeasures\b|arms embargo/i.test(seg) ? 'sanctions' : /panel of experts|group of experts|monitoring team/i.test(seg) ? 'panel'
+  : /reporting request/i.test(seg) ? 'reporting' : /authori[sz]ation/i.test(seg) ? 'authorization' : 'mission');
+const slug = (s: string) => s.toLowerCase().replace(/\b(the|of|on|in|for|and|un|united nations|extension|renewal|final|mandate)\b/g, ' ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+/** A dated phrase is a deadline only when it names something that lapses unless renewed: a mandate,
+ *  sanctions or other measures, an authorization, a panel, a reporting request, a mission or force.
+ *  "Appointment of the Prosecutor … until 30 June 2026" (S/RES/2740 (2024)) is a term of office. */
+const LAPSES = /\b(mandates?|sanctions?|measures|embargo|authori[sz]ations?|reporting request|panel|group of experts|monitoring team|mission|force|office|operation)\b/i;
+/** Countries a resolution concerns, from its subject headings ("SUDAN--POLITICAL CONDITIONS"). */
+const subjectCountries = (subjects: string[]) => [...new Set(subjects.flatMap((s) => s.split(/--|-(?=[A-Z])/).map((x) => x.replace(/\b(SITUATION|QUESTION|POLITICAL CONDITIONS)\b/g, '').trim())).flatMap((x) => (countryIdByName(x) ? [countryIdByName(x)!] : [])))];
+/** The deadlines a resolution's title sets: each "until <date>" with what it extends. A title with no
+ *  date says so (`noDate`: "for a period of 12 months", or an extension with no date); a resolution
+ *  that extends nothing sets no deadline. */
+export function unItems(title: string, subjects: string[] = []): { items: UnItem[]; noDate?: string } {
+  const inner = (/\[(.*)\]\s*$/.exec(title)?.[1] || title).replace(/^on\s+/i, '');
+  const items: UnItem[] = []; let prev = 0;
+  const subj = subjectCountries(subjects);
+  const titleRes = /resolution (\d{3,4}) \(\d{4}\)/i.exec(inner)?.[1];
+  for (const m of inner.matchAll(UNTIL)) {
+    const until = dmyDate(m[1], m[2], m[3]); let seg = inner.slice(prev, m.index).replace(/^\s*(?:and\s+)?(?:of\s+)?/i, '').trim(); prev = m.index! + m[0].length;
+    // "degrading the threat posed by Al-Shabaab and extension of the mandate of …": the date is the extension's.
+    const parts = seg.split(/\s+and\s+(?=(?:final\s+)?(?:extension|renewal)\s+of\s)/i);
+    if (parts.length > 1 && !/^(?:final\s+)?(?:extension|renewal)\s+of\s/i.test(parts[0])) seg = parts.slice(1).join(' and ');
+    if (!until || !seg || !LAPSES.test(seg)) continue;
+    const kind = unKind(seg); const named = countriesIn(seg); const targets = named.length ? named : subj;
+    const acr = /\(([A-Z][A-Z0-9]*(?: [A-Z][A-Z0-9]*)?)\)/.exec(seg)?.[1];
+    const res = /resolution (\d{3,4}) \(\d{4}\)/i.exec(seg)?.[1] || titleRes;
+    const iso = targets.length === 1 ? targets[0].slice(8) : undefined;
+    const key = acr ? `acr:${acr}` : (kind === 'sanctions' || kind === 'panel' || kind === 'authorization') && iso ? `${kind}:${iso}` : kind === 'reporting' && res ? `reporting:${res}` : res ? `${kind}:res${res}` : `${kind}:${slug(seg)}`;
+    const phrase = seg.replace(/^(?:final\s+)?(?:extension|renewal)\s+of\s+/i, '');
+    items.push({ phrase: phrase.charAt(0).toUpperCase() + phrase.slice(1), until, final: /\bfinal extension\b/i.test(seg), kind, key, targets });
+  }
+  if (items.length) return { items };
+  const period = PERIOD.exec(inner)?.[0];
+  if (period) return { items, noDate: `“${period}”: the title gives no end date` };
+  if (/\b(extension|renewal|extends?|renews?)\b/i.test(inner)) return { items, noDate: 'an extension with no end date in the title' };
+  return { items };
+}
+/** Every mandate the resolutions read set a date for: each date a later resolution replaced
+ *  ("renewed until …"), the latest one open, an extension the Council called final ended once its date
+ *  passed; and the resolutions that give no date. */
+export function unDeadlines(records: UnRecord[], today: string) {
+  const deadlines: Deadline[] = []; const noDeadline: NoDeadline[] = []; let thematic = 0;
+  const byKey = new Map<string, { item: UnItem; r: UnRecord }[]>();
+  for (const r of [...records].sort((a, b) => (a.voted || '').localeCompare(b.voted || '') || a.number - b.number)) {
+    const { items, noDate } = unItems(r.title, r.subjects);
+    // Listed for a year after the vote: an older one ("for a period of 12 months") has been replaced or run out.
+    if (noDate && (r.voted || '') >= addDays(today, -365)) noDeadline.push({ src: 'un', item: `un:${r.symbol}`, name: `${r.symbol}: ${(/\[(.*)\]\s*$/.exec(r.title)?.[1] || r.title).replace(/^on\s+/i, '')}`, why: `No date to read: ${noDate}`, targets: subjectCountries(r.subjects), url: unRecordUrl(r.id), date: r.voted });
+    if (!items.length && !noDate) thematic++;
+    for (const it of items) (byKey.get(it.key) || byKey.set(it.key, []).get(it.key)!).push({ item: it, r });
+  }
+  for (const [key, chain] of byKey) {
+    const dates = new Map<string, { item: UnItem; r: UnRecord }>();
+    for (const x of chain) dates.set(x.item.until, x); // the same date set again: the latest resolution
+    const list = [...dates.values()];
+    list.forEach((x, i) => {
+      const next = list[i + 1];
+      const kind: UnKind = x.item.kind;
+      const d: Deadline = {
+        src: 'un', item: `un:${key}`, date: x.item.until, name: x.item.phrase, targets: x.item.targets, kind, flags: [], expected: x.item.final ? 'end' : 'renewal',
+        act: { label: x.r.symbol, url: undocs(x.r.symbol.replace(' ', '')) }, last: { label: `Resolution ${x.r.symbol}, adopted`, date: x.r.voted, url: unRecordUrl(x.r.id) }, url: unRecordUrl(x.r.id), firstSeen: today,
+      };
+      if (next) d.outcome = next.item.until > x.item.until
+        ? { kind: 'renewed', text: `Renewed until ${longDay(next.item.until)} by ${next.r.symbol}`, newDate: next.item.until, at: next.r.voted || today, url: unRecordUrl(next.r.id), act: next.r.symbol }
+        : { kind: 'changed', text: `Date changed to ${longDay(next.item.until)} by ${next.r.symbol}`, newDate: next.item.until, at: next.r.voted || today, url: unRecordUrl(next.r.id), act: next.r.symbol };
+      else if (x.item.final && x.item.until < today) d.outcome = { kind: 'ended', text: `Ended: ${x.r.symbol} called the extension to ${longDay(x.item.until)} final`, at: x.item.until, url: unRecordUrl(x.r.id), act: x.r.symbol };
+      deadlines.push(d);
+    });
+  }
+  return { deadlines: keepRecent(deadlines, today), noDeadline, thematic };
+}
+/** Numbers missing from a year's run of resolutions (the library catalogues each within days to weeks). */
+export function missingNumbers(records: UnRecord[], year: number) {
+  const nums = records.filter((r) => r.year === year).map((r) => r.number).sort((a, b) => a - b);
+  const out: number[] = []; for (let i = 1; i < nums.length; i++) for (let n = nums[i - 1] + 1; n < nums[i] && out.length < 20; n++) out.push(n);
+  return out;
+}
+async function readUnYear(year: number, ctx: Pick<JobContext, 'maxAgeSec'>) {
+  return readDaily(`due:un-res:${year}`, ctx.maxAgeSec, async () => {
+    const first = parseUnXml(await fetchText(unUrl(year), { Accept: 'application/xml' }, 45000));
+    const records = [...first.records];
+    for (let from = 101; first.total && records.length < first.total && from <= 401; from += 100) records.push(...parseUnXml(await fetchText(unUrl(year, from), { Accept: 'application/xml' }, 45000)).records);
+    if (first.total && records.length < first.total) throw new Error(`UN Digital Library ${year}: ${records.length} of ${first.total} records read; the last good copy stays in use`);
+    return records;
+  });
+}
+
+// ───────────────────────── Grading ─────────────────────────
+// Importance = what lapses (base) + how much the target economy matters (its share of world GDP, as
+// every calendar event: 0 to +3; graded by the target, never by the EU, the UN or the United States
+// that set the deadline) + the largest of: the breadth of an EU regime's trade, finance and energy
+// measures (+1 for 3 kinds or more, +2 for 10 or more), the listings under it (+1 from 100, +2 from
+// 1,000 on the imposer's own list) and +1 for a thematic regime that applies worldwide.
+function baseOf(d: Pick<Deadline, 'src' | 'kind'>): [number, string] {
+  if (d.src === 'eu') return [4, 'EU sanctions regime: lapses unless all 27 governments agree to renew it'];
+  if (d.src === 'us') return [4, 'US national emergency (most are the legal basis of a sanctions or tariff programme): ends unless the President continues it'];
+  if (d.kind === 'mission') return [4, 'UN mandate: ends unless the Security Council renews it'];
+  if (d.kind === 'sanctions') return [4, 'UN sanctions measures: end unless the Security Council renews them'];
+  if (d.kind === 'authorization') return [3, 'Security Council authorization: ends unless renewed'];
+  return [2, d.kind === 'panel' ? 'Mandate of a UN panel of experts' : 'Security Council reporting request'];
+}
+type Listings = { n: number; what: string } | null | undefined;
+/** Offline checks: listings as the sanctions lists would give them. */
+let listingsStub: ((d: Pick<Deadline, 'src' | 'codes' | 'targets'>) => Listings) | null = null;
+function listingsOf(d: Pick<Deadline, 'src' | 'codes' | 'targets'>): Listings {
+  if (listingsStub) return listingsStub(d);
+  if (!sanctionsStatus()) return null; // the lists have not been read since the start
+  if (d.src === 'eu') {
+    if (!d.codes?.length) return undefined;
+    const n = regimesOf('EU').filter((r) => d.codes!.includes(r.program)).reduce((a, r) => a + r.count, 0);
+    return n ? { n, what: `entries on the EU consolidated list under ${d.codes.join(', ')}` } : undefined;
+  }
+  const iso = d.targets[0]?.slice(8); if (!iso) return undefined;
+  const list = d.src === 'us' ? 'US' : 'UN'; const n = sanctionsFor(iso)?.listings?.[list] || 0;
+  return n ? { n, what: `${list === 'US' ? 'OFAC' : 'UN'} listings connected to ${getEntity(d.targets[0])?.name || iso}` } : undefined;
+}
+export function gradeDeadline(d: Pick<Deadline, 'src' | 'kind' | 'codes' | 'targets' | 'measures'>) {
+  const [base, why] = baseOf(d);
+  const reach: [number, string][] = [];
+  const other = otherMeasures(d.measures).length;
+  if (other >= 10) reach.push([2, `Broad trade, finance and energy measures (${other} kinds)`]); else if (other >= 3) reach.push([1, `Trade or finance measures (${other} kinds)`]);
+  const l = listingsOf(d);
+  if (l) { if (l.n >= 1000) reach.push([2, `${l.n.toLocaleString('en-US')} ${l.what}`]); else if (l.n >= 100) reach.push([1, `${l.n.toLocaleString('en-US')} ${l.what}`]); }
+  if ((d.src === 'eu' && d.kind === 'thematic') || (d.src === 'us' && !d.targets.length)) reach.push([1, 'Applies worldwide (thematic, aimed at no one country)']);
+  const best = reach.sort((a, b) => b[0] - a[0])[0];
+  const extra: [number, string][] = best ? [best] : l === null && d.targets.length ? [[0, 'Listings not counted: the sanctions lists have not been read since the terminal started']] : [];
+  return grade(base, why, d.targets, extra);
+}
+
+// ───────────────────────── Calendar events ─────────────────────────
+const SRC_TITLE: Record<DueSource, string> = { eu: 'EU sanctions', us: 'US', un: 'UN Security Council' };
+export function deadlineTitle(d: Deadline) {
+  if (d.src === 'eu') return `${SRC_TITLE.eu}: ${d.name} — applies until ${longDay(d.date)} unless renewed`;
+  if (d.src === 'us') return `${SRC_TITLE.us}: ${d.name} (${d.act?.label.replace(/^Declared by /, '')}) — ends on ${longDay(d.date)} unless the President continues it`;
+  return `${SRC_TITLE.un}: ${d.name} — until ${longDay(d.date)}${d.expected === 'end' ? ', an extension the Council called final' : ' unless renewed'}`;
+}
+const expectedText = (d: Pick<Deadline, 'expected'>) => (d.expected === 'end' ? 'Expected: end (the Council called this extension final)' : 'Expected: renewal');
+/** What the calendar says of a past deadline with no outcome: no new date read yet. */
+export const pendingText = (d: Pick<Deadline, 'src'>) => (d.src === 'us' ? 'No continuation notice read yet' : 'No new date read yet');
+const toInfo = (d: Deadline, s: SourceState): DeadlineInfo => {
+  const { firstSeen: _f, ...rest } = d;
+  return { ...rest, imposer: DUE_SOURCES[d.src].imposer, rule: DUE_SOURCES[d.src].rule, readAt: s.readAt, fetchedAt: s.fetchedAt, stale: s.stale,
+    ...(d.src === 'us' ? { windowOpens: addDays(d.date, -90), noticeDays: s.noticeDays ? `${s.noticeDays[0]} to ${s.noticeDays[1]} days` : undefined } : {}) };
+};
+/** Every deadline as a calendar event: from 45 days back (with its outcome) to the furthest date read
+ *  (EU expiry dates run to 2031: a window of their own, not the calendar's 120 days). */
+export function deadlineEvents(nowMs = Date.now()): CalEvent[] {
+  const today = isoDay(nowMs); const from = addDays(today, -LOOK_BACK_DAYS);
+  const out: CalEvent[] = [];
+  for (const src of Object.keys(DUE_SOURCES) as DueSource[]) {
+    const s = dueState(src); if (!s) continue;
+    for (const d of s.deadlines) {
+      if (d.date < from) continue;
+      const g = gradeDeadline(d);
+      const asRead = s.stale && s.fetchedAt ? `as read on ${s.fetchedAt.slice(0, 10)}: the source could not be read since` : `read ${s.readAt?.slice(0, 10) || '—'}`;
+      // The expected outcome is the calendar's result column until there is one (and the warning's first words).
+      const note = [
+        d.flags.includes('far') ? `More than ${FAR_MONTHS} months ahead when read: check the date against the Council decision` : undefined,
+        d.measures?.length ? `Measures: ${d.measures.slice(0, 8).join(', ')}${d.measures.length > 8 ? `, and ${d.measures.length - 8} more` : ''}` : undefined,
+        d.act ? d.act.label : undefined,
+        d.src === 'us' && !d.outcome ? `A continuation notice can be published from ${longDay(addDays(d.date, -90))}` : undefined,
+      ].filter(Boolean).join(' · ');
+      out.push({
+        id: `due:${d.item}:${d.date}`, kind: 'deadline', title: deadlineTitle(d), placeIds: [...new Set([...d.targets, DUE_SOURCES[src].imposer])], start: d.date, allDay: true,
+        basis: d.flags.includes('far') ? 'to-verify' : 'official-live', basisNote: `${DUE_SOURCES[src].label} (${asRead}). ${DUE_SOURCES[src].rule}`, sourceId: DUE_SOURCES[src].sourceId, url: d.act?.url || d.url,
+        ...g, status: d.outcome ? 'released' : d.date < today ? 'result-pending' : 'scheduled',
+        result: d.outcome ? { headline: d.outcome.text, sourceId: DUE_SOURCES[src].sourceId, retrievedAt: s.fetchedAt || s.readAt || '', url: d.outcome.url, readNote: `Dated ${longDay(d.outcome.at)} by the ${DUE_SOURCES[src].label}${d.outcome.act ? ` (${d.outcome.act})` : ''}` } : undefined,
+        note: note || undefined, deadline: toInfo(d, s),
+      } as CalEvent);
+    }
+  }
+  return out;
+}
+
+// ───────────────────────── Changes ─────────────────────────
+const entitiesOf = (d: Pick<Deadline, 'targets' | 'src'>) => [...new Set([...d.targets, DUE_SOURCES[d.src].imposer])];
+/** Changes a source's deadlines carry: one for each outcome, and one when an item is first read (a new
+ *  EU regime with an expiry date, a new UN mandate). A US emergency is first read from its first
+ *  continuation notice, whose "continued until" change says it all: no second change for it. */
+export function outcomeChanges(src: DueSource, deadlines: Deadline[]): Change[] {
+  const out: Change[] = []; const first = new Map<string, Deadline>();
+  if (src !== 'us') for (const d of deadlines) if (!first.has(d.item) || d.date < first.get(d.item)!.date) first.set(d.item, d);
+  for (const d of deadlines) {
+    if (!d.outcome) continue;
+    const g = gradeDeadline(d); const o = d.outcome;
+    const importance = o.kind === 'renewed' ? g.importance - 1 : o.kind === 'removed' || o.kind === 'ended' ? g.importance + 1 : g.importance;
+    const what = d.src === 'eu' ? `EU sanctions — ${d.name}` : d.src === 'us' ? `US — ${d.name} (${d.act?.label.replace(/^Declared by /, '')})` : `UN Security Council — ${d.name}`;
+    out.push({
+      key: `deadline:${o.kind}:${d.item}:${d.date}${o.newDate ? `:${o.newDate}` : ''}`, kind: 'deadline', entityIds: entitiesOf(d), grp: `deadline-outcome:${d.item}:${d.date}`,
+      title: `${o.kind === 'renewed' ? (d.src === 'us' ? `Continued until ${longDay(o.newDate!)}` : `Renewed until ${longDay(o.newDate!)}`) : o.kind === 'changed' ? 'Date changed' : o.kind === 'removed' ? 'No longer listed' : 'Ended'}: ${what}`,
+      detail: `${o.text}. It was due ${longDay(d.date)}.${o.act ? ` ${o.act}.` : ''} Importance ${Math.max(1, Math.min(10, importance))}/10 · ${g.importanceWhy.join(' · ')}${o.kind === 'renewed' ? ' (one lower: the usual outcome)' : o.kind === 'removed' || o.kind === 'ended' ? ' (one higher: a lapse is not the usual outcome)' : ''}`,
+      url: o.url || d.url, sourceId: DUE_SOURCES[src].sourceId, quality: 'official', importance, at: o.at,
+    });
+  }
+  for (const d of first.values()) {
+    const g = gradeDeadline(d);
+    out.push({
+      key: `deadline:new:${d.item}`, kind: 'deadline', entityIds: entitiesOf(d), grp: `deadline-new:${d.item}`,
+      title: `New deadline: ${deadlineTitle(d)}`, detail: `${DUE_SOURCES[src].rule} Importance ${g.importance}/10 · ${g.importanceWhy.join(' · ')}`,
+      url: d.act?.url || d.url, sourceId: DUE_SOURCES[src].sourceId, quality: 'official', importance: Math.max(1, g.importance - 1), at: d.last?.date || d.firstSeen,
+    });
+  }
+  return out;
+}
+/** Record the items this producer has not posted before. Its first call is a silent baseline (called
+ *  only after a complete reading). At most `cap` are recorded one by one in a run, the rest as one
+ *  summary; a run after the terminal was off marks them late. */
+export function postNew(producer: string, items: Change[], o: { lateSince?: number; cap?: number; summary: (rest: Change[]) => Change }) {
+  const k = `due:posted:${producer}`;
+  const seen = kvGet<string[] | null>(k, null);
+  const current = items.map((c) => c.key);
+  if (seen === null) { kvSet(k, current); return { baseline: true, recorded: 0 }; }
+  const set = new Set(seen); const fresh = items.filter((c) => !set.has(c.key));
+  const cap = o.cap ?? 20; let recorded = 0;
+  for (const c of fresh.slice(0, cap)) if (recordChange(o.lateSince !== undefined ? lateChange(c, o.lateSince) : c)) recorded++;
+  if (fresh.length > cap && recordChange(o.summary(fresh.slice(cap)))) recorded++;
+  const cur = new Set(current);
+  kvSet(k, [...current, ...seen.filter((x) => !cur.has(x)), ...fresh.map((c) => c.key).filter((x) => !cur.has(x))].slice(0, 20000));
+  return { baseline: false, recorded };
+}
+const summaryOf = (src: DueSource, what: string, lateSince?: number) => (rest: Change[]): Change => ({
+  key: `deadline:summary:${src}:${what}:${rest[0].key}:${rest.length}`, kind: 'deadline', entityIds: [...new Set(rest.flatMap((c) => c.entityIds))].slice(0, 40),
+  title: `${rest.length} more ${what} from the ${DUE_SOURCES[src].label} in one reading`, detail: `${rest.slice(0, 8).map((c) => c.title).join('; ')}${rest.length > 8 ? '…' : ''}. The DUE view lists each.${lateSince !== undefined ? ` Found after the terminal was not running, since ${new Date(lateSince).toISOString().slice(0, 16).replace('T', ' ')} UTC.` : ''}`,
+  sourceId: DUE_SOURCES[src].sourceId, quality: 'official', importance: 4, at: new Date().toISOString(),
+});
+/** Since the last good run, was the terminal off or asleep? Then what a run finds is marked late. */
+const lateSince = (ctx: Pick<JobContext, 'lastSuccessAt'>) => (ctx.lastSuccessAt !== undefined && gaps().some((g) => Date.parse(g.to) > ctx.lastSuccessAt!) ? ctx.lastSuccessAt : undefined);
+
+// ───────────────────────── The jobs ─────────────────────────
+/** `stale`: the data is an older copy (labelled with its date); `incomplete`: a secondary part (the links to the
+ *  declaring orders) could not be read. Either way the run is not fresh and is tried again soon. */
+type Reading = { state: SourceState; fetchedAt: string; stale: boolean; why?: string; incomplete?: boolean; newest?: string; detail: string; counts: Record<string, number> };
+async function finishRead(src: DueSource, ctx: JobContext, r: Reading): Promise<JobResult> {
+  const prev = dueState(src);
+  const changes = outcomeChanges(src, r.state.deadlines);
+  const late = lateSince(ctx);
+  const posted = postNew(`due-${src}`, changes, { lateSince: late, summary: summaryOf(src, 'deadline changes', late) });
+  const s: SourceState = { ...r.state, readAt: new Date(ctx.now).toISOString(), fetchedAt: r.fetchedAt, stale: r.stale, newest: r.newest, counts: r.counts, error: r.why, errorAt: r.why ? new Date(ctx.now).toISOString() : undefined };
+  saveState(src, s);
+  const sig = (x: SourceState | null) => JSON.stringify((x?.deadlines || []).map((d) => [d.item, d.date, d.outcome?.kind, d.outcome?.newDate, d.name, d.measures?.length, d.flags.join()]));
+  const changed = sig(prev) !== sig(s) || posted.recorded > 0;
+  if (changed) { runJobSoon('calendar', 30_000); runJobSoon('deadline-warnings', 60_000); publish('deadlines'); }
+  return { detail: `${r.detail}${posted.baseline ? '; first reading on this database: recorded silently' : posted.recorded ? `; ${posted.recorded} change${posted.recorded === 1 ? '' : 's'} recorded${late !== undefined ? ' (late)' : ''}` : ''}`.slice(0, 600),
+    fresh: !r.stale && !r.incomplete, fetchedAt: r.fetchedAt, newest: r.newest, recorded: posted.recorded, changed: posted.recorded > 0, counts: r.counts };
+}
+function failed(src: DueSource, e: unknown): never {
+  const s = dueState(src) || emptyState(); s.error = String((e as any)?.message || e).slice(0, 300); s.errorAt = new Date().toISOString(); saveState(src, s);
+  throw e;
+}
+
+export async function runEu(ctx: JobContext): Promise<JobResult> {
+  let r: Awaited<ReturnType<typeof readEu>>;
+  try { r = await readEu(ctx); } catch (e) { failed('eu', e); }
+  const today = isoDay(ctx.now); const prev = dueState('eu');
+  // A copy older than this run (the source failed): the deadlines stay as last read, labelled with that date.
+  const state = r.stale && prev?.deadlines.length ? { ...prev } : mergeEu(prev, r.data, today);
+  kvSet(EU_REGIMES_KV, { fetchedAt: r.fetchedAt, regimes: r.data });
+  const withDate = r.data.filter((x) => x.until);
+  const newest = r.data.map((x) => x.amended).filter((x): x is string => !!x).sort().at(-1);
+  const far = state.deadlines.filter((d) => !d.outcome && d.flags.includes('far'));
+  const passed = state.deadlines.filter((d) => !d.outcome && d.date < today);
+  state.notes = [EU_MAP_DISCLAIMER, ...(far.length ? [`More than ${FAR_MONTHS} months ahead, to verify against the Council decision: ${far.map((d) => `${d.name} (${longDay(d.date)})`).join('; ')}`] : [])];
+  return finishRead('eu', ctx, { state, fetchedAt: r.fetchedAt, stale: r.stale, why: r.why, newest,
+    detail: `${r.data.length} regimes, ${withDate.length} with an expiry date${passed.length ? `; ${passed.length} past with no new date read yet` : ''}${far.length ? `; ${far.length} more than ${FAR_MONTHS} months ahead, to verify` : ''}${newest ? `; last amendment ${newest}` : ''}${r.stale ? `; older copy of ${r.fetchedAt.slice(0, 10)} (${r.why})` : ''}`,
+    counts: { regimes: r.data.length, withExpiry: withDate.length, pastNoNewDate: passed.length, toVerify: far.length } });
+}
+
+export async function runUs(ctx: JobContext): Promise<JobResult> {
+  let r: Awaited<ReturnType<typeof readUs>>;
+  try { r = await readUs(ctx); } catch (e) { failed('us', e); }
+  const today = isoDay(ctx.now);
+  const numbers = [...new Set(r.data.filter((n) => n.order?.type === 'Executive Order').map((n) => n.order!.number))];
+  const { links, error: linkError } = await orderLinks(numbers);
+  const u = usDeadlines(r.data, today, links);
+  // The Federal Register's own date for an order it has: a disagreement with the date read from the notice is flagged.
+  for (const d of u.deadlines) { const n = d.item.startsWith('us:EO-') ? d.item.slice(6) : ''; const signed = n ? links[n]?.signed : undefined; if (signed && d.declared && signed !== d.declared && !d.flags.includes('date-differs')) d.flags.push('date-differs'); }
+  const prev = dueState('us');
+  const keepFirst = new Map((prev?.deadlines || []).map((d) => [`${d.item}:${d.date}`, d.firstSeen]));
+  for (const d of u.deadlines) d.firstSeen = keepFirst.get(`${d.item}:${d.date}`) || today;
+  const open = u.deadlines.filter((d) => !d.outcome);
+  const passed = open.filter((d) => d.date < today && d.date >= addDays(today, -LOOK_BACK_DAYS));
+  const newest = r.data.map((n) => n.published).sort().at(-1);
+  const state: SourceState = { ...emptyState(), deadlines: u.deadlines, noDeadline: u.noDeadline, noticeDays: u.spread,
+    notes: [...(linkError ? [linkError] : []), ...(u.unread ? [`${u.unread} notice${u.unread === 1 ? '' : 's'} could not be tied to a declaring order`] : [])] };
+  // The links to the declaring orders are part of the reading: when they could not be read, the run is
+  // tried again soon (only orders not asked before are asked, so a retry costs one small request).
+  return finishRead('us', ctx, { state, fetchedAt: r.fetchedAt, stale: r.stale, why: r.why, incomplete: !!linkError, newest,
+    detail: `${r.data.length} continuation notices since ${usSince(ctx.now)}; ${open.filter((d) => d.date >= today).length} emergencies continued to a coming anniversary${passed.length ? `; ${passed.length} anniversary passed with no notice read yet` : ''}${u.spread ? `; notices came ${u.spread[0]} to ${u.spread[1]} days before their anniversary` : ''}${newest ? `; newest notice ${newest}` : ''}${linkError ? `; ${linkError}` : ''}${r.stale ? `; older copy of ${r.fetchedAt.slice(0, 10)} (${r.why})` : ''}`,
+    counts: { notices: r.data.length, emergencies: new Set(u.deadlines.map((d) => d.item)).size, pastNoNotice: passed.length } });
+}
+
+export async function runUn(ctx: JobContext): Promise<JobResult> {
+  const year = new Date(ctx.now).getUTCFullYear();
+  let a: Awaited<ReturnType<typeof readUnYear>>, b: Awaited<ReturnType<typeof readUnYear>>;
+  try { a = await readUnYear(year - 1, ctx); b = await readUnYear(year, ctx); } catch (e) { failed('un', e); }
+  const records = [...a.data, ...b.data];
+  try { requireRows(records, 20, `UN Digital Library resolutions of ${year - 1} and ${year}`); } catch (e) { failed('un', e); }
+  const today = isoDay(ctx.now);
+  const u = unDeadlines(records, today);
+  const prev = dueState('un');
+  const keepFirst = new Map((prev?.deadlines || []).map((d) => [`${d.item}:${d.date}`, d.firstSeen]));
+  for (const d of u.deadlines) d.firstSeen = keepFirst.get(`${d.item}:${d.date}`) || today;
+  // A date read earlier whose resolution has since left the two years read (a mandate set for longer:
+  // CTED's runs to 5 January 2029 under S/RES/2810 (2025)) stays as read; a later resolution on it would
+  // be among the years read and continues its chain there. A date that passed more than a year ago with
+  // nothing new read is no longer listed.
+  const read = new Set(u.deadlines.map((d) => d.item));
+  u.deadlines = keepRecent([...u.deadlines.filter((d) => d.outcome || d.date >= addDays(today, -365)),
+    ...(prev?.deadlines || []).filter((d) => !read.has(d.item) && !d.outcome && d.date >= addDays(today, -365))], today);
+  const gapsIn = [...missingNumbers(records, year - 1).map((n) => `S/RES/${n} (${year - 1})`), ...missingNumbers(records, year).map((n) => `S/RES/${n} (${year})`)];
+  const newest = records.map((r) => r.voted).filter((x): x is string => !!x).sort().at(-1);
+  const stale = a.stale || b.stale; const fetchedAt = [a.fetchedAt, b.fetchedAt].sort()[0]; const why = [a.why, b.why].filter(Boolean).join('; ') || undefined;
+  const open = u.deadlines.filter((d) => !d.outcome);
+  const state: SourceState = { ...emptyState(), deadlines: u.deadlines, noDeadline: u.noDeadline,
+    notes: gapsIn.length ? [`Not in the library yet: ${gapsIn.join(', ')}`] : [] };
+  return finishRead('un', ctx, { state, fetchedAt, stale, why, newest,
+    detail: `${records.length} resolutions of ${year - 1} and ${year}; ${open.filter((d) => d.date >= today).length} mandates and measures with a coming date; ${u.noDeadline.length} with no date to read; ${u.thematic} set no deadline${gapsIn.length ? `; not in the library yet: ${gapsIn.slice(0, 4).join(', ')}` : ''}${newest ? `; newest vote ${newest}` : ''}${stale ? `; older copy of ${fetchedAt.slice(0, 10)} (${why})` : ''}`,
+    counts: { resolutions: records.length, deadlines: u.deadlines.length, noDate: u.noDeadline.length } });
+}
+
+/** One warning when a deadline enters its last seven days: per source, seeded silently at the first
+ *  run after that source was first read (a deadline already within seven days then is not announced),
+ *  never from a source not read yet. A warning found after the terminal was off is marked late. */
+export function runWarnings(ctx: Pick<JobContext, 'now' | 'lastSuccessAt'>): JobResult {
+  const today = isoDay(ctx.now), until = addDays(today, 7);
+  const events = deadlineEvents(ctx.now).filter((e) => e.deadline && !e.result && e.start > today && e.start <= until);
+  let recorded = 0; const waiting: string[] = []; let baseline = 0;
+  for (const src of Object.keys(DUE_SOURCES) as DueSource[]) {
+    if (!dueState(src)?.readAt) { waiting.push(DUE_SOURCES[src].label); continue; }
+    const items = events.filter((e) => e.deadline!.src === src).map((e): Change => {
+      const opens = dayMs(e.start) - 7 * DAY;
+      const c: Change = { key: `deadline:warn:${e.deadline!.item}:${e.start}`, kind: 'deadline', entityIds: e.placeIds, grp: `deadline-warn:${e.deadline!.item}:${e.start}`,
+        title: `Seven days to go: ${e.title}`, detail: [expectedText(e.deadline!), ...e.importanceWhy, e.note, e.basisNote].filter(Boolean).join(' · '),
+        url: e.url, sourceId: e.sourceId, quality: 'official', importance: e.importance, at: e.start };
+      return ctx.lastSuccessAt !== undefined && ctx.lastSuccessAt < opens && ctx.now - opens > 2 * HOUR ? lateChange(c, ctx.lastSuccessAt) : c;
+    });
+    const r = postNew(`warn-${src}`, items, { summary: summaryOf(src, 'deadline warnings') });
+    if (r.baseline) baseline++; recorded += r.recorded;
+  }
+  return { detail: `${events.length} deadline${events.length === 1 ? '' : 's'} within seven days${recorded ? `; ${recorded} warning${recorded === 1 ? '' : 's'} recorded` : ''}${baseline ? `; ${baseline} source${baseline === 1 ? '' : 's'} seeded silently` : ''}${waiting.length ? `; waiting for the first reading of ${waiting.join(', ')}` : ''}`, recorded, changed: recorded > 0 };
+}
+
+let started = false;
+/** Called by startCalendar (server/econCalendar.ts): the three sources daily, the warnings hourly. */
+export function startDeadlines() {
+  if (started) return; started = true;
+  // The Council amends regimes several times a month; an expiry date moves when a regime is renewed.
+  registerJob({ id: 'due-eu', label: 'Policy deadlines: EU sanctions regimes (EU Sanctions Map)', group: 'calendar', everyMs: 24 * HOUR, firstDelayMs: 2 * 60_000, sourceIds: ['eu-sanctions-map'],
+    rhythm: 'the Council amends regimes several times a month and renews each every 6 or 12 months; read daily (the API sends no validators)', expectNewestDays: 90, run: runEu });
+  // 34 to 42 continuation notices a year since 2020, never more than 55 days apart.
+  registerJob({ id: 'due-us', label: 'Policy deadlines: US national emergencies (Federal Register continuation notices)', group: 'calendar', everyMs: 24 * HOUR, firstDelayMs: 3 * 60_000, sourceIds: ['federal-register-emergencies'],
+    rhythm: '34 to 42 continuation notices a year, each published in the 90 days before its anniversary; read daily', expectNewestDays: 75, run: runUs });
+  // About 45 resolutions a year; the library catalogues each within days to weeks.
+  registerJob({ id: 'due-un', label: 'Policy deadlines: UN mandates and sanctions renewals (UN Digital Library)', group: 'calendar', everyMs: 24 * HOUR, firstDelayMs: 4 * 60_000, sourceIds: ['un-digital-library'],
+    rhythm: 'about 45 Security Council resolutions a year, catalogued within days to weeks; read daily', expectNewestDays: 75, run: runUn });
+  registerJob({ id: 'deadline-warnings', label: 'Policy deadline warnings (seven days before)', group: 'calendar', everyMs: HOUR, firstDelayMs: 6 * 60_000, light: true, sourceIds: [],
+    rhythm: 'local: a deadline entering its last seven days', run: async (ctx) => runWarnings(ctx) });
+}
+
+// ───────────────────────── For the pages ─────────────────────────
+/** The Sanctions Map's regimes for the sanctions sections: measures and dates, joined to the EU list's
+ *  programme codes on the page. */
+export function euRegimesView(nowMs = Date.now()) {
+  const s = dueState('eu'); const today = isoDay(nowMs);
+  const regimes = kvGet<{ fetchedAt: string; regimes: EuRegime[] } | null>(EU_REGIMES_KV, null)?.regimes || [];
+  const open = new Map((s?.deadlines || []).filter((d) => !d.outcome).map((d) => [d.item, d]));
+  return {
+    sourceId: 'eu-sanctions-map', readAt: s?.readAt, fetchedAt: s?.fetchedAt, stale: s?.stale, error: s?.error, disclaimer: EU_MAP_DISCLAIMER,
+    regimes: regimes.map((r) => {
+      const d = open.get(`eu:${r.id}`);
+      return { id: r.id, name: r.name, codes: r.codes, countryId: r.countryId, country: r.countryId ? stub(r.countryId) : undefined, adoptedBy: r.adoptedBy, thematic: r.thematic, measures: r.measures, act: r.act, amended: r.amended, url: euMapPage(r.id),
+        appliesUntil: r.until, noExpiry: r.until ? undefined : noExpiryWhy(r), toVerify: !!d?.flags.includes('far'), passed: !!(r.until && r.until < today), pending: r.until && r.until < today ? pendingText({ src: 'eu' }) : undefined };
+    }),
+  };
+}
+/** The state of each source, what was read without a date, and the places with deadlines. */
+export function deadlinesStatus(place?: string, nowMs = Date.now()) {
+  const today = isoDay(nowMs);
+  const sources = (Object.keys(DUE_SOURCES) as DueSource[]).map((src) => {
+    const s = dueState(src); const j = jobStatus(DUE_SOURCES[src].job);
+    return { src, label: DUE_SOURCES[src].label, sourceId: DUE_SOURCES[src].sourceId, rule: DUE_SOURCES[src].rule, readAt: s?.readAt, fetchedAt: s?.fetchedAt, stale: s?.stale, error: s?.error, errorAt: s?.errorAt, newest: s?.newest,
+      counts: s?.counts || {}, notes: s?.notes || [], noticeDays: s?.noticeDays, nextAt: j?.nextAt, state: j?.state };
+  });
+  const matches = (ids: string[], imposer: string) => !place || ids.includes(place) || imposer === place;
+  const noDeadline = (Object.keys(DUE_SOURCES) as DueSource[]).flatMap((src) => (dueState(src)?.noDeadline || []).filter((x) => matches(x.targets, DUE_SOURCES[src].imposer)).map((x) => ({ ...x, places: x.targets.map((t) => stub(t)).filter(Boolean) })));
+  // Dates that passed with nothing new read, older than the calendar's look-back (those within it are on the calendar).
+  const from = addDays(today, -LOOK_BACK_DAYS);
+  const pending = (Object.keys(DUE_SOURCES) as DueSource[]).flatMap((src) => (dueState(src)?.deadlines || []).filter((d) => !d.outcome && d.date < from && (src !== 'us') && matches(d.targets, DUE_SOURCES[src].imposer))
+    .map((d) => ({ src, item: d.item, name: d.name, date: d.date, why: pendingText(d), url: d.act?.url || d.url, places: d.targets.map((t) => stub(t)).filter(Boolean) })));
+  const counts = new Map<string, number>();
+  for (const src of Object.keys(DUE_SOURCES) as DueSource[]) for (const d of dueState(src)?.deadlines || []) {
+    if (d.outcome || d.date < today) continue;
+    for (const p of new Set([...d.targets, DUE_SOURCES[src].imposer])) counts.set(p, (counts.get(p) || 0) + 1);
+  }
+  const places = [...counts].map(([id, count]) => ({ ...stub(id), id, count })).filter((p) => p.name).sort((a, b) => b.count - a.count || String(a.name).localeCompare(String(b.name)));
+  return { sources, noDeadline, pending, places, disclaimer: EU_MAP_DISCLAIMER };
+}
+export function registerDeadlineRoutes(api: Router) {
+  api.get('/deadlines/eu', (_req, res) => res.json(euRegimesView()));
+  api.get('/deadlines/status', (req, res) => res.json(deadlinesStatus(req.query.place ? String(req.query.place) : undefined)));
+}
+
+export const _test = { reset: () => { started = false; }, FAR_MONTHS, LOOK_BACK_DAYS, setListings: (fn: typeof listingsStub) => { listingsStub = fn; } };

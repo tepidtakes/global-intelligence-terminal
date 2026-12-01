@@ -53,6 +53,7 @@ import { resolveCommandEntities } from './command.js';
 import { indexBoard, fxMatrix } from './marketBoards.js';
 import { overlaysData, overlayIds, registeredLayer } from './mapRegistry.js';
 import './hazards.js';
+import { registerDeadlineRoutes } from './deadlines.js';
 import './web/curatedPolitics.js';
 import { startPredictionMarkets } from './predictionMarkets.js';
 import { registerRiskRoutes, RISK_ON_VIEW } from './risk.js';
@@ -967,6 +968,7 @@ registerCentralBankRoutes(api);
 registerTravelRoutes(api);
 registerUnrestRoutes(api);
 registerLeadersRoutes(api, () => liveStatus.leaders);
+registerDeadlineRoutes(api);
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
 // ───────────── Front end ─────────────
