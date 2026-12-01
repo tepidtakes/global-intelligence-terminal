@@ -436,6 +436,16 @@ const o5 = DB.all("SELECT change_key FROM alert_matches WHERE rule_id = 'news5'"
 const o7 = DB.all("SELECT change_key FROM alert_matches WHERE rule_id = 'news7'").map((r: any) => r.change_key).filter((k: string) => k.startsWith(`news:${ocid}`));
 ok(o5.join() === `news:${ocid}:official` && o7.join() === `news:${ocid}:official-3+`, 'the importance-5 rule heard it once (alone), the importance-7 rule once (when the press carried it)', { o5, o7 });
 
+// A story one outlet carried before the gap, and a second outlet's earlier headline that only the
+// catch-up found: it became a story because of the time off, so it is recorded as found late.
+const ferry = 'Malta and Cyprus agree new ferry link';
+N._test.ingest(pubFeed('bbc-world'), one(ferry, 'https://www.bbc.com/news/articles/malta-cyprus-ferry', clock - 2 * HOUR));
+clock += 2 * DAY;
+N._test.ingest(N.FEEDS.find((f: any) => f.id === 'reuters-wire'), channel([item(`${ferry} deal`, 'https://www.reuters.com/world/malta-cyprus-ferry-2026', clock - 2 * DAY - 3 * HOUR, { name: 'Reuters', url: 'https://www.reuters.com' })]), { since: iso(clock - 2 * DAY - 4 * HOUR), before: clock - 30 * MIN });
+N._test.emitNewsChanges(clock);
+const ferryChange = changesLike('news:%').find((c: any) => c.title.startsWith(ferry));
+ok(ferryChange && /Found after the terminal was not running/.test(ferryChange.detail || '') && ferryChange.importance === 4, 'a story that only the catch-up’s headline made a story is found late, even when the earlier outlet’s headline is the later one', ferryChange && [ferryChange.importance, ferryChange.detail]);
+
 console.log('\nThe upgrade from stories recorded once');
 const stepsNow = CH.kvGet('news:steps', {});
 DB.run("DELETE FROM kv WHERE k = 'news:steps'");

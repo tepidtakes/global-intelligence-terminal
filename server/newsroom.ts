@@ -834,7 +834,7 @@ const STEPS_KV = 'news:steps';
 type Steps = Record<string, { key: string; imp: number; at: string; rec?: boolean }>;
 const titleTags = (list: StoredArticle[]) => [...new Set(list.flatMap((a) => a.tags.filter((t) => t.in === 'title').map((t) => t.id)))];
 function emitNewsChanges(t = Date.now()) {
-  const cutoff = iso(t - 72 * HOUR);
+  const cutoff = iso(t - 72 * HOUR), now = iso(t);
   const clusters = clusterInfo();
   const outlet = (a: StoredArticle) => a.publisherId || a.publisher;
   const cands: { cid: string; c: Change; imp: number; late?: string }[] = [];
@@ -851,9 +851,16 @@ function emitNewsChanges(t = Date.now()) {
     const byTime = [...recent].sort((a, b) => a.published.localeCompare(b.published));
     let reached = byTime[byTime.length - 1]; const seen = new Set<string>(); let off = false;
     for (const a of byTime) { seen.add(outlet(a)); off ||= a.tier === 'official'; if ((seen.size >= 2 || off) && newsStep(seen.size, off).step === step) { reached = a; break; } }
+    // Found late: the story reaches this step only with headlines this run found from the time off (by
+    // a catch-up search). Which headline is the earlier one does not matter: one carried before the gap
+    // and one only the catch-up found make a story because of the time off.
+    const foundLate = recent.filter((a) => a.late && a.firstSeen === now);
+    const without = recent.filter((a) => !(a.late && a.firstSeen === now));
+    const wPubs = new Set(without.map(outlet)).size, wOff = without.some((a) => a.tier === 'official');
+    const late = foundLate.length && (wPubs >= 2 || wOff ? newsStep(wPubs, wOff).importance : 0) < importance ? foundLate[0].late : undefined;
     const lead = [...recent].sort((a, b) => TIER_INFO[a.tier].rank - TIER_INFO[b.tier].rank || a.published.localeCompare(b.published))[0];
     const names = [...new Set(recent.map((a) => a.publisher))];
-    cands.push({ cid, imp: importance, late: reached.late, c: {
+    cands.push({ cid, imp: importance, late, c: {
       key: `news:${cid}:${step}`, kind: 'news', entityIds: tags, title: lead.title,
       detail: `Reported by ${listNames(names.slice(0, 5))}${names.length > 5 ? ` and ${names.length - 5} more` : ''}; first reported ${fmtTime(byTime[0].published)}`,
       url: lead.url, sourceId: 'trusted-news', quality: official ? 'official' : 'reported', importance, magnitude: pubs.size, grp: `news:${cid}`, at: reached.published,
