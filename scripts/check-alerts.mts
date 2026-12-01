@@ -228,6 +228,21 @@ const qd = AL.deliveriesFor('u6').find((d: any) => d.ruleId === 'quota');
 ok(qd.waitUntil && Date.parse(qd.waitUntil) === tq + 22406_000 && qd.lastError === 'HTTP 429 Too Many Requests: limit reached: daily message quota reached', 'the rule says when it is tried again and shows the destination’s answer in its own words', qd);
 DB.run("UPDATE alert_rules SET enabled = 0 WHERE user_id = 'u6'"); DB.run("DELETE FROM alert_outbox WHERE user_id = 'u6'"); AL.invalidateRules();
 
+console.log('\nTwo rules, one failing destination');
+// A rule whose alert waits behind another rule's failed alert at the same destination shows that answer.
+addUser('u7');
+DB.run('INSERT INTO alert_rules (id, user_id, name, config, enabled, created_at, updated_at) VALUES (?,?,?,?,1,?,?)', 'pA', 'u7', 'Argentina', JSON.stringify({ entities: ['country:ARG'], minImportance: 5, webhook: { url: 'https://ntfy.sh/u7-topic', format: 'ntfy' } }), iso(clock), iso(clock));
+DB.run('INSERT INTO alert_rules (id, user_id, name, config, enabled, created_at, updated_at) VALUES (?,?,?,?,1,?,?)', 'pB', 'u7', 'Conflicts', JSON.stringify({ kinds: ['conflict'], anyOfKinds: true, minImportance: 5, webhook: { url: 'https://ntfy.sh/u7-topic', format: 'ntfy' } }), iso(clock), iso(clock));
+AL.invalidateRules();
+answer = () => new Response('<html>Bad gateway</html>', { status: 502, statusText: 'Bad Gateway' });
+CH.recordChange(change({ key: 'econ:arg:1', kind: 'econ', entityIds: ['country:ARG'], title: 'Argentina: inflation', importance: 6 }));
+await AL.flushOutbox();
+CH.recordChange(change({ key: 'conflict:chl:1', kind: 'conflict', entityIds: ['country:CHL'], title: 'Chile: clashes', importance: 6 }));
+clock += 20_000; await AL.flushOutbox();
+const pB = AL.deliveriesFor('u7').find((d: any) => d.ruleId === 'pB');
+ok(pB.pending === 1 && pB.failingSince && pB.lastError === 'HTTP 502 Bad Gateway: Bad gateway', 'the rule whose alert waits behind the failing destination shows its answer too', pB);
+DB.run("UPDATE alert_rules SET enabled = 0 WHERE user_id = 'u7'"); DB.run("DELETE FROM alert_outbox WHERE user_id = 'u7'"); AL.invalidateRules();
+
 console.log('\n24 hours of failures');
 const failingAt = clock;
 answer = () => new Response('<html>Bad gateway</html>', { status: 502, statusText: 'Bad Gateway' });

@@ -527,11 +527,15 @@ export function deliveriesFor(userId: string, t = Date.now()) {
     const err = get<any>('SELECT last_error, last_attempt_at, given_up_at FROM alert_outbox WHERE rule_id = ? AND last_error IS NOT NULL ORDER BY COALESCE(last_attempt_at, given_up_at) DESC LIMIT 1', rule.id);
     const errAt = err?.last_attempt_at || err?.given_up_at;
     const d = hook?.url ? loadDest(destKey(hook.url)) : undefined;
+    // The rule's own last failed answer; else, while its destination fails (its alerts wait behind
+    // another rule's failed one), the destination's answer.
+    const own = err && (!s.lastSentAt || errAt > s.lastSentAt) ? { text: err.last_error as string, at: errAt as string } : null;
+    const shown = own || (d?.failingSince !== undefined && d.lastError ? { text: d.lastError, at: d.lastErrorAt !== undefined ? iso(d.lastErrorAt) : null } : null);
     return {
       ruleId: rule.id, name: rule.name, destination: hook?.url ? destLabel(destKey(hook.url)) : null, format: hook?.format ?? null,
       pending: s.pending || 0, failing: s.failing || 0, givenUp: s.givenUp || 0, sent24h: s.sent24h || 0,
       lastAttemptAt: s.lastAttemptAt || null, lastSentAt: s.lastSentAt || null, nextAttemptAt: s.nextAttemptAt || null,
-      lastError: err && (!s.lastSentAt || errAt > s.lastSentAt) ? err.last_error : null, lastErrorAt: err && (!s.lastSentAt || errAt > s.lastSentAt) ? errAt : null,
+      lastError: shown?.text ?? null, lastErrorAt: shown?.at ?? null,
       failingSince: d?.failingSince !== undefined ? iso(d.failingSince) : null, waitUntil: d?.waitUntil && d.waitUntil > t ? iso(d.waitUntil) : null,
       digestAt: d?.heldUntil && d.heldUntil > t ? iso(d.heldUntil) : null, usedToday: d ? d.sent.filter((x) => x > t - DAY).length : 0, dailyLimit: Math.min(DAILY_LIMIT, d?.quota ?? Infinity),
     };
