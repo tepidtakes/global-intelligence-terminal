@@ -399,6 +399,29 @@ const upgradeRun = await EC.updateResults(ctxAt({ maxAgeSec: 800 }));
 ok(pce?.status === 'released' && pce.result?.period === '2026-10' && upgradeRun.recorded === 0 && changesOf("key = 'econ:rel:us-pce:2026-11-25'").length === 0 && !upgradeRun.attempted.includes('rel:us-pce:2026-11-25'),
   'the PCE result stored under its old usual-timing id is carried to the BEA’s date: the first run after the upgrade records nothing', [pce?.status, upgradeRun.recorded, upgradeRun.attempted]);
 
+console.log('\nResults: the first run after upgrading from the version that looked 10 days back');
+// As the live upgrade of 1 December 2026 left it: the previous version kept one result (PCE, under its
+// usual-timing id) and no record of the sources it read. This version looks 30 days back for the BIS:
+// the Bank of England's decision of 5 November (26 days ago, never looked for before) is filled in
+// silently; the euro-area flash of this morning (which the previous version could not read) is news.
+setClock('2026-12-01T11:00:00Z');
+const keptResults = CH.kvGet('econ:results', {}), keptSources = CH.kvGet('econ:result-sources', {});
+dbRun("DELETE FROM kv WHERE k IN ('econ:results-seeded', 'econ:results-upgraded-at', 'econ:results-missed')");
+CH.kvSet('econ:results', { 'usual:us-pce:2026-11-27': st0['usual:us-pce:2026-11-27'] });
+for (const k of ['fred', 'ons-cpi', 'statcan-cpi']) keptSources[k] = { ...(keptSources[k] || {}), lastReadAt: new Date().toISOString() }; // read this morning
+CH.kvSet('econ:result-sources', keptSources);
+dropDisk('bis:policy:daily'); dropDisk('econ:ea-hicp-fpd'); CACHE.retryFailedNow(); NET.resetHosts();
+dbRun("DELETE FROM change_feed WHERE key = 'econ:rel:ea-hicp-flash:2026-12-01'"); // recorded by an earlier step of this check
+const boeNov ={ id: 'cb:GBR:2026-11-05', kind: 'central-bank', title: 'Bank of England (MPC) rate decision', placeIds: ['country:GBR'], start: '2026-11-05T12:00:00.000Z', allDay: false, basis: 'official-live', sourceId: 'boe-mpc', importance: 8, importanceWhy: ['x'], status: 'scheduled', resultFrom: 'bis-policy' };
+const flashUp = { ...flashEv, result: undefined, status: 'scheduled', note: undefined, resultFrom: 'eurostat' };
+EC._test.setCalendar([boeNov, flashUp]);
+const upgraded = await EC.updateResults(ctxAt({ maxAgeSec: 800 }));
+const boeHeld = CH.kvGet('econ:results', {})['cb:GBR:2026-11-05'];
+ok(boeHeld?.headline === 'Raised 25 bp to 4.00%' && changesOf("key = 'econ:cb:GBR:2026-11-05'").length === 0 && upgraded.seededSilently === 1, 'the Bank of England’s decision of 26 days ago is filled in silently (older than the 10 days the previous version looked back)', [boeHeld?.headline, upgraded]);
+ok(upgraded.recorded === 1 && changesOf("key = 'econ:rel:ea-hicp-flash:2026-12-01'").length === 1 && flashUp.result?.headline?.startsWith('Inflation 3.7%'), 'the euro-area flash of this morning, which the previous version could not read, is announced', [upgraded.recorded, flashUp.result?.headline]);
+dbRun("DELETE FROM kv WHERE k IN ('econ:results-upgraded-at')");
+CH.kvSet('econ:results', { ...keptResults, ...CH.kvGet('econ:results', {}) });
+
 console.log('\nResults: a later estimate of a quarter FRED already has (GDP third estimate)');
 // FRED's GDP series as served on 1 December 2026: the third quarter from the second estimate, with the
 // time FRED last changed the series (25 November, 13:55 UTC) in its Last-Modified header. The third

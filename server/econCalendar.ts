@@ -928,6 +928,8 @@ const LATE_AFTER_MS = 30 * 60_000;
 /** A release's figure is looked for from this long after its time: Eurostat, the ONS and Statistics
  *  Canada publish on the minute; FRED a few minutes to an hour later (read again each round). */
 const OUT_AFTER_MS = 2 * 60_000;
+/** How long after a release the version before this one looked for its result (every source). */
+const PREVIOUS_WINDOW_DAYS = 10;
 /** Results posted this run, sources read, events overdue: what the job reports. */
 interface ResultsRun { recorded: number; corrected: number; seededSilently: number; failed: string[]; reads: Map<ResultSource, RunRead>; missed: number; /** The events whose result was looked for. */ attempted: string[]; }
 /** Fetch results for events that have happened and record them as changes. Each source is looked
@@ -946,6 +948,12 @@ export async function updateResults(ctx: Partial<JobContext> = {}): Promise<Resu
   const run: ResultsRun = { recorded: 0, corrected: 0, seededSilently: 0, failed: [], reads, missed: 0, attempted: [] };
   // Which sources have been read on this database: an existing install already ran FRED, Eurostat and the BIS.
   const seeded = new Set(kvGet<string[] | null>('econ:results-seeded', null) ?? (kvGet<Record<string, CalResult> | null>('econ:results', null) ? ['fred', 'eurostat', 'bis-policy'] : []));
+  // A database the previous version kept results in: when this version first ran on it. That version
+  // looked for results during 10 days only, so a result released more than 10 days before the upgrade
+  // was never news on this install: it is filled in silently, as on a fresh install. (One that version
+  // posted is held already, under the same id or carried over from a usual-timing one.)
+  let upgradedAt = kvGet<number | null>('econ:results-upgraded-at', null);
+  if (upgradedAt === null && kvGet<string[] | null>('econ:results-seeded', null) === null && kvGet<Record<string, CalResult> | null>('econ:results', null) !== null) { upgradedAt = nowMs; kvSet('econ:results-upgraded-at', nowMs); }
   const missed = missedStore(); const newlyMissed: CalEvent[] = [];
   const failedSources = new Set<ResultSource>();
   for (const e of calendar) {
@@ -983,7 +991,9 @@ export async function updateResults(ctx: Partial<JobContext> = {}): Promise<Resu
     const recordLast = () => { const st = sourceStates(); st[src] = { ...(st[src] || {}), lastResult: { id: e.id, title: e.title.replace(/^≈ /, ''), at: new Date(nowMs).toISOString() } }; kvSet(SOURCES_KV, st); };
     if (had && had.headline === res.headline && had.actual === res.actual) continue; // the same verdict again
     stored[e.id] = res; e.result = res; e.status = 'released'; composeNote(e); recordLast();
-    if (!seeded.has(src)) { run.seededSilently++; continue; } // a source read for the first time on this database: no announcement
+    // A source read for the first time on this database, or a release older than the window the
+    // previous version used when this one took over: filled in, not announced.
+    if (!seeded.has(src) || (!had && upgradedAt !== null && t < upgradedAt - PREVIOUS_WINDOW_DAYS * DAY)) { run.seededSilently++; continue; }
     const code = bankCode(bankArea(e));
     const bp = isCb && res.previous != null && res.actual != null ? Math.round((res.actual - res.previous) * 100) : undefined;
     const base: Change = {
