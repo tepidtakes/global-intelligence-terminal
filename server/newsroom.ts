@@ -9,7 +9,7 @@
 //     compared with the graph. A signal reported by two or more independent trusted outlets
 //     (or by an official source) is shown on the profile as a "reported" fact and flags the
 //     record it contradicts. It never deletes or rewrites a curated record.
-import { publishRun } from './live.js';
+import { publish, publishRun } from './live.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -18,13 +18,16 @@ import { DATA_DIR } from './db.js';
 import { fetchText } from './cache.js';
 import { entities, getEntity, relsOfType, normName, stub } from './graph.js';
 import {
-  parseFeed, canonicalUrl, stripPublisherSuffix, titleKey, sameStory, Tagger, extractSignals, roleLabel,
-  type TermSpec, type Tag, type SignalKind, type RoleClass,
+  parseFeed, canonicalUrl, stripPublisherSuffix, titleKey, sameStory, Tagger, extractSignals, roleLabel, feedSpacing, frozenAfter, feedLinks, newsStep,
+  type TermSpec, type Tag, type SignalKind, type RoleClass, type FeedItem, type Spacing, type LearntSpacing,
 } from './newsParse.js';
 import { publisherById, publisherForDomain, publisherForName, tierForDomain, TIER_INFO, isTrusted, cleanDomain, type PublisherTier } from '../shared/newsSources.js';
 import type { Entity, Fact } from '../shared/types.js';
-import { emitNew, type Change } from './changes.js';
-import { registerJob } from './schedule.js';
+import { emitNew, recordChange, lateChange, addEntities, getChange, kvGet, kvSet, type Change } from './changes.js';
+import { registerJob, runJobSoon } from './schedule.js';
+import { onConnectorRun } from './web/connectors.js';
+import { centralBankOf } from './web/wikidata.js';
+import { run as dbRun } from './db.js';
 
 const require = createRequire(import.meta.url);
 const worldCountries: any[] = require('world-countries');
@@ -34,16 +37,19 @@ export type FeedTopic = 'world' | 'business' | 'official';
 /** `fallbacks`: other official addresses for the same feed (publishers move them); tried in order.
  *  `paywalled`: articles need a subscription — headlines and summaries come from the publisher's own
  *  feed, and links open in your browser, where your own subscription applies. The terminal never
- *  logs in to a publisher and never stores article text. */
-export interface FeedDef { id: string; name: string; url: string; topic: FeedTopic; publisherId?: string; kind: 'publisher' | 'search'; fallbacks?: string[]; paywalled?: boolean; }
+ *  logs in to a publisher and never stores article text. `site`: what a Google News search of the
+ *  publisher reads (a domain, or a domain and path such as imf.org/en/News); `wire`: one of the five
+ *  wire searches, searched again day by day after time off. */
+export interface FeedDef { id: string; name: string; url: string; topic: FeedTopic; publisherId?: string; kind: 'publisher' | 'search'; fallbacks?: string[]; paywalled?: boolean; site?: string; wire?: boolean; }
 const gn = (q: string) => `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-US&gl=US&ceid=US:en`;
+const search = (site: string, o: Omit<FeedDef, 'url' | 'kind' | 'site'>): FeedDef => ({ ...o, url: gn(`site:${site} when:1d`), kind: 'search', site });
 export const FEEDS: FeedDef[] = [
   // Wire services and paywalled papers publish no open feed: their headlines come via a Google News site search.
-  { id: 'reuters-wire', name: 'Reuters (via Google News)', url: gn('site:reuters.com when:1d'), topic: 'world', kind: 'search' },
-  { id: 'ap-wire', name: 'Associated Press (via Google News)', url: gn('site:apnews.com when:1d'), topic: 'world', kind: 'search' },
-  { id: 'bloomberg-wire', name: 'Bloomberg (via Google News)', url: gn('site:bloomberg.com when:1d'), topic: 'business', kind: 'search' },
-  { id: 'ft-wire', name: 'Financial Times (via Google News)', url: gn('site:ft.com when:1d'), topic: 'business', kind: 'search' },
-  { id: 'wsj-wire', name: 'Wall Street Journal (via Google News)', url: gn('site:wsj.com when:1d'), topic: 'business', kind: 'search' },
+  search('reuters.com', { id: 'reuters-wire', name: 'Reuters (via Google News)', topic: 'world', wire: true }),
+  search('apnews.com', { id: 'ap-wire', name: 'Associated Press (via Google News)', topic: 'world', wire: true }),
+  search('bloomberg.com', { id: 'bloomberg-wire', name: 'Bloomberg (via Google News)', topic: 'business', wire: true }),
+  search('ft.com', { id: 'ft-wire', name: 'Financial Times (via Google News)', topic: 'business', wire: true }),
+  search('wsj.com', { id: 'wsj-wire', name: 'Wall Street Journal (via Google News)', topic: 'business', wire: true }),
   // Publishers' own feeds
   { id: 'bbc-world', name: 'BBC News — World', url: 'https://feeds.bbci.co.uk/news/world/rss.xml', topic: 'world', publisherId: 'bbc', kind: 'publisher' },
   { id: 'bbc-business', name: 'BBC News — Business', url: 'https://feeds.bbci.co.uk/news/business/rss.xml', topic: 'business', publisherId: 'bbc', kind: 'publisher' },
@@ -64,15 +70,18 @@ export const FEEDS: FeedDef[] = [
   { id: 'fed-press', name: 'Federal Reserve — press releases', url: 'https://www.federalreserve.gov/feeds/press_all.xml', topic: 'official', publisherId: 'fed', kind: 'publisher' },
   { id: 'ecb-press', name: 'European Central Bank — press', url: 'https://www.ecb.europa.eu/rss/press.html', topic: 'official', publisherId: 'ecb', kind: 'publisher' },
   { id: 'boe-news', name: 'Bank of England — news', url: 'https://www.bankofengland.co.uk/rss/news', topic: 'official', publisherId: 'boe', kind: 'publisher' },
-  { id: 'imf-news', name: 'IMF — news', url: 'https://www.imf.org/en/News/RSS?Language=ENG', topic: 'official', publisherId: 'imf', kind: 'publisher' },
+  // Its feed refuses automated readers (403): read through a search of its news section only (the
+  // whole site would bring pages such as its business hours).
+  { id: 'imf-news', name: 'IMF — news', url: 'https://www.imf.org/en/News/RSS?Language=ENG', topic: 'official', publisherId: 'imf', kind: 'publisher', site: 'imf.org/en/News' },
   { id: 'un-news', name: 'UN News', url: 'https://news.un.org/feed/subscribe/en/news/all/rss.xml', topic: 'official', publisherId: 'un-news', kind: 'publisher' },
   { id: 'sec-press', name: 'SEC — press releases', url: 'https://www.sec.gov/news/pressreleases.rss', topic: 'official', kind: 'publisher' },
   { id: 'wto-news', name: 'WTO — latest news', url: 'https://www.wto.org/library/rss/latest_news_e.xml', topic: 'official', publisherId: 'wto', kind: 'publisher' },
   // Publishers' own feeds for subscription outlets (headline + summary; the article opens on the publisher's site).
-  { id: 'wsj-world', name: 'The Wall Street Journal — World', url: 'https://feeds.a.dj.com/rss/RSSWorldNews.xml', fallbacks: ['https://feeds.content.dowjones.io/public/rss/RSSWorldNews'], topic: 'world', publisherId: 'wsj', kind: 'publisher', paywalled: true },
-  { id: 'wsj-markets', name: 'The Wall Street Journal — Markets', url: 'https://feeds.a.dj.com/rss/RSSMarketsMain.xml', fallbacks: ['https://feeds.content.dowjones.io/public/rss/RSSMarketsMain'], topic: 'business', publisherId: 'wsj', kind: 'publisher', paywalled: true },
-  { id: 'wsj-business', name: 'The Wall Street Journal — Business', url: 'https://feeds.a.dj.com/rss/WSJcomUSBusiness.xml', fallbacks: ['https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness'], topic: 'business', publisherId: 'wsj', kind: 'publisher', paywalled: true },
-  { id: 'wsj-tech', name: 'The Wall Street Journal — Technology', url: 'https://feeds.a.dj.com/rss/RSSWSJD.xml', fallbacks: ['https://feeds.content.dowjones.io/public/rss/RSSWSJD'], topic: 'business', publisherId: 'wsj', kind: 'publisher', paywalled: true },
+  // The Journal's feeds moved to feeds.content.dowjones.io; the feeds.a.dj.com copies stopped on 27 January 2025 (checked 1 December 2026).
+  { id: 'wsj-world', name: 'The Wall Street Journal — World', url: 'https://feeds.content.dowjones.io/public/rss/RSSWorldNews', fallbacks: ['https://feeds.a.dj.com/rss/RSSWorldNews.xml'], topic: 'world', publisherId: 'wsj', kind: 'publisher', paywalled: true },
+  { id: 'wsj-markets', name: 'The Wall Street Journal — Markets', url: 'https://feeds.content.dowjones.io/public/rss/RSSMarketsMain', fallbacks: ['https://feeds.a.dj.com/rss/RSSMarketsMain.xml'], topic: 'business', publisherId: 'wsj', kind: 'publisher', paywalled: true },
+  { id: 'wsj-business', name: 'The Wall Street Journal — Business', url: 'https://feeds.content.dowjones.io/public/rss/WSJcomUSBusiness', fallbacks: ['https://feeds.a.dj.com/rss/WSJcomUSBusiness.xml'], topic: 'business', publisherId: 'wsj', kind: 'publisher', paywalled: true },
+  { id: 'wsj-tech', name: 'The Wall Street Journal — Technology', url: 'https://feeds.content.dowjones.io/public/rss/RSSWSJD', fallbacks: ['https://feeds.a.dj.com/rss/RSSWSJD.xml'], topic: 'business', publisherId: 'wsj', kind: 'publisher', paywalled: true },
   { id: 'marketwatch', name: 'MarketWatch — Top stories', url: 'https://feeds.content.dowjones.io/public/rss/mw_topstories', fallbacks: ['https://feeds.marketwatch.com/marketwatch/topstories/'], topic: 'business', publisherId: 'marketwatch', kind: 'publisher' },
   { id: 'ft-world', name: 'Financial Times — World', url: 'https://www.ft.com/world?format=rss', topic: 'world', publisherId: 'ft', kind: 'publisher', paywalled: true },
   { id: 'ft-markets', name: 'Financial Times — Markets', url: 'https://www.ft.com/markets?format=rss', topic: 'business', publisherId: 'ft', kind: 'publisher', paywalled: true },
@@ -99,7 +108,8 @@ export const FEEDS: FeedDef[] = [
   { id: 'lemonde-en', name: 'Le Monde (English)', url: 'https://www.lemonde.fr/en/rss/une.xml', topic: 'world', publisherId: 'lemonde', kind: 'publisher' },
   { id: 'spiegel-intl', name: 'Der Spiegel International', url: 'https://www.spiegel.de/international/index.rss', topic: 'world', publisherId: 'spiegel', kind: 'publisher' },
   { id: 'euronews', name: 'Euronews', url: 'https://www.euronews.com/rss?format=mrss&level=theme&name=news', topic: 'world', publisherId: 'euronews', kind: 'publisher' },
-  { id: 'kyivindependent', name: 'The Kyiv Independent', url: 'https://kyivindependent.com/feed/', topic: 'world', publisherId: 'kyivindependent', kind: 'publisher' },
+  // The address its homepage advertises (the old /feed/ answers 404).
+  { id: 'kyivindependent', name: 'The Kyiv Independent', url: 'https://kyivindependent.com/news-archive/rss/', topic: 'world', publisherId: 'kyivindependent', kind: 'publisher' },
   { id: 'timesofisrael', name: 'The Times of Israel', url: 'https://www.timesofisrael.com/feed/', topic: 'world', publisherId: 'timesofisrael', kind: 'publisher' },
   { id: 'foreignpolicy', name: 'Foreign Policy', url: 'https://foreignpolicy.com/feed/', topic: 'world', publisherId: 'foreignpolicy', kind: 'publisher' },
   { id: 'diplomat', name: 'The Diplomat', url: 'https://thediplomat.com/feed/', topic: 'world', publisherId: 'diplomat', kind: 'publisher' },
@@ -107,7 +117,8 @@ export const FEEDS: FeedDef[] = [
   // More official sources
   { id: 'whitehouse', name: 'The White House — news', url: 'https://www.whitehouse.gov/news/feed/', topic: 'official', kind: 'publisher' },
   { id: 'eu-council', name: 'Council of the EU — press releases', url: 'https://www.consilium.europa.eu/en/rss/pressreleases.ashx', topic: 'official', publisherId: 'eu', kind: 'publisher' },
-  { id: 'nato-news', name: 'NATO — news', url: 'https://www.nato.int/cps/rss/en/natohq/rssFeed.xsl/rssFeed.xml', topic: 'official', kind: 'publisher' },
+  // NATO's own feed answers 404 and its homepage advertises none: its news through a Google News search.
+  search('nato.int', { id: 'nato-news', name: 'NATO — news (via Google News)', topic: 'official' }),
   { id: 'boj-news', name: 'Bank of Japan — what’s new', url: 'https://www.boj.or.jp/en/rss/whatsnew.xml', topic: 'official', publisherId: 'boj', kind: 'publisher' },
   { id: 'rba-media', name: 'Reserve Bank of Australia — media releases', url: 'https://www.rba.gov.au/rss/rss-cb-media-releases.xml', topic: 'official', kind: 'publisher' },
 ];
@@ -116,6 +127,7 @@ const REFRESH_MS = 30 * 60_000;
 const KEEP_DAYS = 14;
 const MAX_ARTICLES = 6000;
 const SIGNAL_KEEP_DAYS = 120;
+const HOUR = 3600_000, DAY = 86400_000;
 
 // ───────────────────────── Store ─────────────────────────
 export interface StoredArticle {
@@ -123,8 +135,17 @@ export interface StoredArticle {
   publisher: string; publisherId?: string; domain: string; tier: PublisherTier;
   published: string; firstSeen: string; feeds: string[]; topics: FeedTopic[];
   tags: Tag[]; key: string[]; cluster: string;
+  /** First seen on the first run after the terminal was not running (or asleep) since this time. */ late?: string;
 }
-export interface FeedHealth { id: string; name: string; url: string; topic: FeedTopic; kind: FeedDef['kind']; ok?: boolean; lastAttempt?: string; lastOk?: string; lastError?: string; items?: number; added?: number; }
+/** How a feed was read this time: its listed address, an official fallback, an address its publisher's
+ *  homepage advertises (found automatically), or a Google News search for its site (headline search). */
+export type FeedVia = 'listed' | 'fallback' | 'found automatically' | 'headline search';
+export interface FeedHealth {
+  id: string; name: string; url: string; topic: FeedTopic; kind: FeedDef['kind']; ok?: boolean; lastAttempt?: string; lastOk?: string; lastError?: string; items?: number; added?: number;
+  via?: FeedVia; newestItemAt?: string; frozen?: boolean; staleSince?: string; staleRuns?: number; discoveryAt?: string;
+  /** No current headline from it since then (failing or frozen); `stoppedRecorded`: the change saying so is in the feed. */
+  stoppedSince?: string; stoppedRecorded?: boolean;
+}
 export interface Evidence { articleId: string; title: string; url: string; publisher: string; tier: PublisherTier; date: string; }
 export type SignalStatus = 'consistent' | 'differs-from-record' | 'not-in-record' | 'outcome-reported';
 export interface NewsSignal {
@@ -132,11 +153,20 @@ export interface NewsSignal {
   evidence: Evidence[]; publishers: string[]; strength: 'single-source' | 'corroborated' | 'official';
   firstSeen: string; lastSeen: string; status?: SignalStatus; recordHolders?: string[]; relatedIds?: string[]; summary?: string;
 }
+/** What the first run after time off searched again, for the newsroom's status and the job's line. */
+export interface Backfill {
+  at: string; gapFrom: string; days: string[]; notSearched?: { from: string; to: string; days: number };
+  windows: { day: string; feed: string; items: number; added: number; truncated: boolean; error?: string }[];
+  sites: { site: string; from: string; to: string; items: number; added: number; truncated: boolean; error?: string }[];
+  added: number; complete: boolean;
+}
 
 const articles = new Map<string, StoredArticle>();
 const signals = new Map<string, NewsSignal>();
-const health = new Map<string, FeedHealth>(FEEDS.map((f) => [f.id, { id: f.id, name: f.name, url: f.url, topic: f.topic, kind: f.kind }]));
+const baseHealth = (f: FeedDef): FeedHealth => ({ id: f.id, name: f.name, url: f.url, topic: f.topic, kind: f.kind });
+const health = new Map<string, FeedHealth>(FEEDS.map((f) => [f.id, baseHealth(f)]));
 let lastRun: { at: string; ok: number; failed: number; added: number } | null = null;
+let lastBackfill: Backfill | null = null;
 const STORE = path.join(DATA_DIR, 'news', 'store.json');
 // Word → article ids, so clustering only compares headlines that share words.
 const wordIndex = new Map<string, Set<string>>();
@@ -148,14 +178,21 @@ function load() {
     const j = JSON.parse(fs.readFileSync(STORE, 'utf8'));
     for (const a of j.articles || []) articles.set(a.id, a);
     for (const s of j.signals || []) signals.set(s.key, s);
-    for (const h of j.feeds || []) if (health.has(h.id)) health.set(h.id, { ...health.get(h.id)!, ...h, url: health.get(h.id)!.url, name: health.get(h.id)!.name });
+    // A feed read another way last time (an address found automatically, a headline search) shows that
+    // address until it is read again; its name and topic always come from the list.
+    for (const h of j.feeds || []) {
+      const base = health.get(h.id); if (!base) continue;
+      const other = h.via && h.via !== 'listed' && h.via !== 'fallback';
+      health.set(h.id, { ...base, ...h, name: h.via === 'found automatically' ? h.name : base.name, topic: base.topic, url: other ? h.url : base.url, kind: h.via === 'headline search' ? 'search' : base.kind });
+    }
     lastRun = j.lastRun || null;
+    lastBackfill = j.backfill || null;
   } catch { /* first run */ }
   rebuildIndex();
 }
 function save() {
   fs.mkdirSync(path.dirname(STORE), { recursive: true });
-  const body = JSON.stringify({ version: 1, savedAt: new Date().toISOString(), lastRun, feeds: [...health.values()], articles: [...articles.values()], signals: [...signals.values()] });
+  const body = JSON.stringify({ version: 1, savedAt: new Date().toISOString(), lastRun, backfill: lastBackfill, feeds: [...health.values()], articles: [...articles.values()], signals: [...signals.values()] });
   fs.writeFile(STORE + '.tmp', body, (err) => { if (!err) fs.rename(STORE + '.tmp', STORE, () => {}); });
 }
 
@@ -276,9 +313,15 @@ export function buildTagger(): Tagger {
 // ───────────────────────── Ingest ─────────────────────────
 const idFor = (url: string) => crypto.createHash('sha1').update(url).digest('hex').slice(0, 16);
 const hostOf = (u?: string) => { try { return u ? cleanDomain(new URL(u).hostname) : ''; } catch { return ''; } };
+const iso = (ms: number) => new Date(ms).toISOString();
+const dayOf = (ms: number) => iso(ms).slice(0, 10);
+const nextDay = (d: string) => dayOf(Date.parse(`${d}T00:00:00Z`) + DAY);
+const fmtTime = (s: string | number) => `${iso(typeof s === 'number' ? s : Date.parse(s)).slice(0, 16).replace('T', ' ')} UTC`;
 
-function ingest(feed: FeedDef, xml: string, now: string) {
-  const items = parseFeed(xml);
+/** Store a feed's headlines. `late`: this run follows time off; headlines published before `before`
+ *  were missed while the terminal was not running, and are marked so. */
+function ingest(feed: FeedDef, body: string | FeedItem[], now: string, late?: { since: string; before: number }) {
+  const items = typeof body === 'string' ? parseFeed(body) : body;
   const cutoff = Date.now() - KEEP_DAYS * 86400_000;
   let added = 0;
   const fixed = feed.publisherId ? publisherById.get(feed.publisherId) : undefined;
@@ -299,6 +342,7 @@ function ingest(feed: FeedDef, xml: string, now: string) {
     const summary = feed.kind === 'search' ? undefined : it.summary && it.summary !== title ? it.summary.slice(0, 320) : undefined;
     const key = titleKey(title);
     const a: StoredArticle = { id, url: it.url, title, summary, publisher, publisherId: pub?.id, domain, tier, published, firstSeen: now, feeds: [feed.id], topics: [feed.topic], tags: tagger ? tagger.tag(title, summary) : [], key, cluster: id };
+    if (late && Date.parse(published) < late.before) a.late = late.since;
     // Same story already stored (another outlet, or a re-worded headline)? Join its cluster.
     const t = Date.parse(published);
     const shared = new Map<string, number>();
@@ -325,54 +369,216 @@ function prune() {
   rebuildIndex();
 }
 
+// ───────────────────────── Reading a feed: frozen, moved and refused feeds ─────────────────────────
+// A feed is read from the address found automatically (if one was), then its listed address, then its
+// official fallbacks. An answer whose newest headline is older than the feed's own rhythm allows
+// (frozenAfter) is frozen: the next address is tried. A feed that moved (404 or 410), or stayed frozen
+// for three runs, gets RSS autodiscovery on its publisher's homepage, at most once a day; an address
+// found is kept and labelled "found automatically". A feed its publisher's CDN refuses (403) is read
+// through a Google News search for its site instead, labelled "headline search".
+const ACCEPT = { Accept: 'application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5' };
+const GAPS_KV = 'news:feed-gaps';
+const foundKv = (id: string) => `news:feed-url:${id}`;
+const statusOf = (e: any) => Number(/^(\d{3}) from /.exec(String(e?.message || ''))?.[1]) || undefined;
+/** The site a feed's publisher is on (for autodiscovery and site: searches). */
+const siteOf = (f: FeedDef) => f.site || (f.publisherId && publisherById.get(f.publisherId)?.domains[0]) || hostOf(f.url);
+interface RunCtx { t: number; gaps: Record<string, LearntSpacing>; memo: Map<string, Promise<string>>; }
+interface Read { url: string; via: FeedVia; items: FeedItem[]; sp: Spacing; kind: FeedDef['kind']; }
+type ReadResult = { ok: true; read: Read } | { ok: false; error: string; frozen?: { url: string; newest: number } };
+/** One request per address per run, however many feeds share it (CNBC's two feeds, one site search). */
+const fetchFeed = (ctx: RunCtx, url: string, headers: Record<string, string> = ACCEPT) => { let p = ctx.memo.get(url); if (!p) { p = fetchText(url, headers, 20000); ctx.memo.set(url, p); } return p; };
+async function tryAddress(ctx: RunCtx, f: FeedDef, url: string): Promise<{ items: FeedItem[]; sp: Spacing; frozen: boolean } | { error: string; status?: number }> {
+  let xml: string;
+  try { xml = await fetchFeed(ctx, url); } catch (e: any) { return { error: String(e?.message || e).slice(0, 200), status: statusOf(e) }; }
+  const items = parseFeed(xml);
+  if (!items.length) return { error: 'No items in feed' };
+  const sp = feedSpacing(items, ctx.t);
+  // Undated headlines (a few feeds have none) say nothing about whether a feed still updates.
+  return { items, sp, frozen: sp.newest !== undefined && ctx.t - sp.newest > frozenAfter(sp, ctx.gaps[f.id]) };
+}
+/** Learnt from a current answer: the feed's usual gap and longest quiet spell (feeds listing one or
+ *  two headlines: the time between their newest headlines over the runs). */
+function learnSpacing(ctx: RunCtx, id: string, sp: Spacing) {
+  const prev = ctx.gaps[id] && ctx.t - ctx.gaps[id].at < 180 * DAY ? ctx.gaps[id] : undefined;
+  const spell = sp.n < 3 && prev?.newest && sp.newest && sp.newest > prev.newest ? sp.newest - prev.newest : 0;
+  ctx.gaps[id] = { median: sp.median ?? prev?.median, longest: Math.max(sp.longest ?? 0, prev?.longest ?? 0, spell) || undefined, newest: sp.newest ?? prev?.newest, at: ctx.t };
+}
+async function discover(ctx: RunCtx, f: FeedDef, tried: Set<string>): Promise<{ read: Read; homepage: string } | undefined> {
+  const homepage = `https://${siteOf(f).split('/')[0]}/`;
+  let html: string;
+  try { html = await fetchFeed(ctx, homepage, { Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5' }); } catch { return undefined; }
+  for (const url of feedLinks(html, homepage).filter((u) => !tried.has(u)).slice(0, 3)) {
+    const r = await tryAddress(ctx, f, url);
+    if (!('error' in r) && !r.frozen) return { homepage, read: { url, via: 'found automatically', items: r.items, sp: r.sp, kind: f.kind } };
+  }
+  return undefined;
+}
+async function readFeed(ctx: RunCtx, f: FeedDef, h: FeedHealth): Promise<ReadResult> {
+  const addrs: { url: string; via: FeedVia }[] = [];
+  const add = (url: string | undefined, via: FeedVia) => { if (url && !addrs.some((a) => a.url === url)) addrs.push({ url, via }); };
+  add(kvGet<{ url?: string } | null>(foundKv(f.id), null)?.url, 'found automatically');
+  add(f.url, 'listed'); for (const u of f.fallbacks || []) add(u, 'fallback');
+  let error = '', gone = false, refused = false; let frozen: { url: string; newest: number } | undefined;
+  for (const a of addrs) {
+    const r = await tryAddress(ctx, f, a.url);
+    if ('error' in r) { error = r.error; gone ||= r.status === 404 || r.status === 410; refused ||= r.status === 403; continue; }
+    if (r.frozen) { if (!frozen || r.sp.newest! > frozen.newest) frozen = { url: a.url, newest: r.sp.newest! }; continue; }
+    return { ok: true, read: { url: a.url, via: a.via, items: r.items, sp: r.sp, kind: f.kind } };
+  }
+  if (f.kind === 'publisher' && (gone || (frozen && (h.staleRuns ?? 0) + 1 >= 3)) && (!h.discoveryAt || ctx.t - Date.parse(h.discoveryAt) >= DAY)) {
+    h.discoveryAt = iso(ctx.t);
+    const d = await discover(ctx, f, new Set(addrs.map((a) => a.url)));
+    if (d) { kvSet(foundKv(f.id), { url: d.read.url, foundAt: iso(ctx.t), homepage: d.homepage }); return { ok: true, read: d.read }; }
+  }
+  if (f.kind === 'publisher' && refused) {
+    const url = gn(`site:${siteOf(f)} when:1d`);
+    const r = await tryAddress(ctx, f, url);
+    if (!('error' in r) && !r.frozen) return { ok: true, read: { url, via: 'headline search', items: r.items, sp: r.sp, kind: 'search' } };
+    error = `${error}; its headline search: ${'error' in r ? r.error : 'no current headline'}`;
+  }
+  if (frozen) return { ok: false, frozen, error: `frozen since ${dayOf(frozen.newest)}: its newest headline is from ${fmtTime(frozen.newest)}${addrs.length > 1 ? `; ${addrs.length} addresses tried` : ''}` };
+  return { ok: false, error: error || 'Feed unavailable' };
+}
+
+// ───────────────────────── Catch-up after time off ─────────────────────────
+// The wire searches ask Google News for the last day and publisher feeds list their latest 10–100
+// headlines, so after the terminal was off or asleep for more than 2 hours the first run searches the
+// gap again: each of the five wire searches for each whole day of it (after:/before:, newest day first,
+// at most 5 days; Google reads those dates as US Pacific days), and one site search over the gap for
+// each publisher whose feed no longer reaches back to its start (at most 20, the most trusted first).
+// Headlines found this way are marked found late; a day or site searched is not searched again.
+const BACKFILL_DAYS = 5, BACKFILL_SITES = 20, LATE_CAP = 60;
+const DAYS_KV = 'news:backfill-days', SITES_KV = 'news:backfill-sites';
+async function backfill(ctx: RunCtx, gapFrom: number, answers: Map<string, { oldest?: number; read: boolean }>, late: { since: string; before: number }): Promise<Backfill> {
+  const t = ctx.t, now = iso(t);
+  const days: string[] = [];
+  for (let d = dayOf(t - DAY); d >= dayOf(gapFrom); d = dayOf(Date.parse(`${d}T00:00:00Z`) - DAY)) days.push(d); // newest first; the regular search covers the last 24 hours
+  const searched = days.slice(0, BACKFILL_DAYS), skipped = days.slice(BACKFILL_DAYS);
+  const doneDays = new Set(kvGet<string[]>(DAYS_KV, [])), doneSites = new Set(kvGet<string[]>(SITES_KV, []));
+  const r: Backfill = { at: now, gapFrom: iso(gapFrom), days: searched.filter((d) => !doneDays.has(d)), windows: [], sites: [], added: 0, complete: true };
+  const wires = FEEDS.filter((f) => f.wire && f.site);
+  const tasks: { url: string; feed: FeedDef; done: (items: number, added: number, error?: string) => void }[] = [];
+  for (const d of r.days) for (const f of wires) {
+    tasks.push({ url: gn(`site:${f.site} after:${d} before:${nextDay(d)}`), feed: { ...f, kind: 'search' }, done: (items, added, error) => r.windows.push({ day: d, feed: f.id, items, added, truncated: items >= 100, error }) });
+  }
+  // Publisher feeds whose oldest headline this run is newer than the gap start (or that could not be read).
+  const from = searched.length ? searched.at(-1)! : dayOf(gapFrom);
+  const wireSites = new Set(wires.map((f) => f.site));
+  const sites = new Map<string, { f: FeedDef; to: string; rank: number }>();
+  for (const f of FEEDS) {
+    if (f.wire) continue;
+    const a = answers.get(f.id); const site = siteOf(f);
+    if (!a || !site || wireSites.has(site) || (a.read && a.oldest !== undefined && a.oldest <= gapFrom)) continue;
+    const to = a.read && a.oldest !== undefined ? nextDay(dayOf(a.oldest)) : nextDay(dayOf(t));
+    const prev = sites.get(site);
+    const rank = TIER_INFO[(f.publisherId && publisherById.get(f.publisherId)?.tier) || tierForDomain(site)].rank;
+    if (!prev || to > prev.to) sites.set(site, { f, to, rank });
+  }
+  const siteKey = (site: string) => `${site}|${r.gapFrom}`;
+  for (const [site, x] of [...sites].filter(([site]) => !doneSites.has(siteKey(site))).sort((a, b) => a[1].rank - b[1].rank).slice(0, BACKFILL_SITES)) {
+    tasks.push({ url: gn(`site:${site} after:${from} before:${x.to}`), feed: { ...x.f, kind: 'search' }, done: (items, added, error) => { r.sites.push({ site, from, to: x.to, items, added, truncated: items >= 100, error }); if (!error) doneSites.add(siteKey(site)); } });
+  }
+  // Two at a time (news.google.com's own limit in server/net.ts paces them further).
+  const queue = [...tasks];
+  await Promise.all([0, 1].map(async () => {
+    for (let k = queue.shift(); k; k = queue.shift()) {
+      try { const g = ingest(k.feed, await fetchFeed(ctx, k.url), now, late); r.added += g.added; k.done(g.items, g.added); }
+      catch (e: any) { r.complete = false; k.done(0, 0, String(e?.message || e).slice(0, 160)); }
+    }
+  }));
+  for (const d of r.days) if (r.windows.filter((w) => w.day === d && !w.error).length === wires.length) doneDays.add(d);
+  kvSet(DAYS_KV, [...doneDays].sort().slice(-40)); kvSet(SITES_KV, [...doneSites].slice(-400));
+  if (skipped.length) {
+    r.notSearched = { from: skipped.at(-1)!, to: skipped[0], days: skipped.length };
+    recordChange({ key: `source:news-backfill:not-searched:${r.gapFrom}`, kind: 'source', entityIds: [], sourceId: 'terminal-audit', quality: 'live', importance: 4, at: now,
+      title: `News from ${skipped.at(-1)} to ${skipped[0]} was not searched again: the terminal was not running for ${days.length + 1} days, and only the last ${BACKFILL_DAYS} are searched`,
+      detail: `Not running since ${fmtTime(gapFrom)}. The ${BACKFILL_DAYS} most recent days were searched again through the wire searches; headlines from before them may be missing. Importance 4: a gap in the news record.` });
+  }
+  return r;
+}
+
+// ───────────────────────── The run ─────────────────────────
 let running: Promise<void> | null = null;
-export function refreshNews() {
+/** Read every feed (and, after time off, search the gap again), then update stories, signals and the
+ *  change feed. `gapFrom`: the start of the last run that worked, when the terminal was off since. */
+export function refreshNews(o: { gapFrom?: number } = {}) {
   if (running) return running;
   running = (async () => {
     if (!tagger) tagger = buildTagger();
-    const now = new Date().toISOString();
+    const t = Date.now(); const now = iso(t);
+    const ctx: RunCtx = { t, gaps: kvGet<Record<string, LearntSpacing>>(GAPS_KV, {}), memo: new Map() };
+    const late = o.gapFrom !== undefined ? { since: iso(o.gapFrom), before: t - REFRESH_MS } : undefined;
     let ok = 0, failed = 0, added = 0;
+    const answers = new Map<string, { oldest?: number; read: boolean }>();
     const queue = [...FEEDS];
     const worker = async () => {
       for (let f = queue.shift(); f; f = queue.shift()) {
-        const h = health.get(f.id)!; h.lastAttempt = new Date().toISOString();
-        try {
-          // The primary address, then any official fallbacks (publishers move their feeds).
-          let xml = ''; let lastErr: any;
-          for (const url of [f.url, ...(f.fallbacks || [])]) {
-            try { xml = await fetchText(url, { Accept: 'application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8, */*;q=0.5' }, 20000); if (/<(item|entry)\b/i.test(xml)) break; lastErr = new Error('No items in feed'); xml = ''; }
-            catch (e) { lastErr = e; }
-          }
-          if (!xml) throw lastErr || new Error('Feed unavailable');
-          const r = ingest(f, xml, now);
-          if (!r.items) throw new Error('Feed returned no items');
-          Object.assign(h, { ok: true, lastOk: h.lastAttempt, lastError: undefined, items: r.items, added: r.added });
-          ok++; added += r.added;
-        } catch (e: any) {
-          Object.assign(h, { ok: false, lastError: String(e.message || e).slice(0, 200) });
+        const h = health.get(f.id)!; h.lastAttempt = iso(Date.now());
+        const r = await readFeed(ctx, f, h);
+        if (r.ok) {
+          const g = ingest({ ...f, kind: r.read.kind }, r.read.items, now, late);
+          learnSpacing(ctx, f.id, r.read.sp);
+          Object.assign(h, { ok: true, lastOk: h.lastAttempt, lastError: undefined, items: g.items, added: g.added, via: r.read.via, url: r.read.url, kind: r.read.kind,
+            name: r.read.via === 'found automatically' ? `${f.name} · address found automatically` : f.name,
+            newestItemAt: r.read.sp.newest !== undefined ? iso(r.read.sp.newest) : undefined, frozen: false, staleSince: undefined, staleRuns: 0 });
+          answers.set(f.id, { oldest: r.read.sp.oldest, read: true });
+          ok++; added += g.added;
+        } else {
+          Object.assign(h, { ok: false, lastError: r.error, frozen: !!r.frozen, name: f.name, url: f.url, kind: f.kind, via: undefined });
+          if (r.frozen) { h.staleSince ??= now; h.staleRuns = (h.staleRuns ?? 0) + 1; h.newestItemAt = iso(r.frozen.newest); h.url = r.frozen.url; }
+          answers.set(f.id, { read: false });
           failed++;
         }
       }
     };
     await Promise.all(Array.from({ length: 6 }, () => worker()));
+    kvSet(GAPS_KV, ctx.gaps);
+    if (late) { lastBackfill = await backfill(ctx, o.gapFrom!, answers, late); added += lastBackfill.added; }
     prune();
     lastRun = { at: now, ok, failed, added };
     reconcileSignals();
-    emitNewsChanges();
+    emitNewsChanges(t);
+    feedChanges(t);
     save();
-    console.log(`[news] ${ok}/${FEEDS.length} feeds ok, ${added} new headlines, ${articles.size} stored, ${signals.size} signals`);
+    console.log(`[news] ${ok}/${FEEDS.length} feeds ok, ${added} new headlines${late ? ` (${lastBackfill?.added ?? 0} from searching the time off since ${late.since})` : ''}, ${articles.size} stored, ${signals.size} signals`);
   })().finally(() => { running = null; });
   return running;
+}
+
+/** A feed with no current headline for 24 hours (failing, or frozen) is said once in the change feed,
+ *  and again when it comes back. More than three at once are one change (the network, not each feed). */
+function feedChanges(t: number) {
+  const now = iso(t); const stopped: FeedHealth[] = [], back: FeedHealth[] = [];
+  for (const h of health.values()) {
+    if (h.ok) { if (h.stoppedRecorded) back.push({ ...h }); h.stoppedSince = undefined; h.stoppedRecorded = false; continue; }
+    h.stoppedSince ??= h.lastOk || now;
+    if (!h.stoppedRecorded && t - Date.parse(h.stoppedSince) > DAY) { stopped.push(h); h.stoppedRecorded = true; }
+  }
+  const base = { kind: 'source', entityIds: [] as string[], sourceId: 'terminal-audit', quality: 'live' as const, at: now };
+  const what = (h: FeedHealth) => (h.frozen ? `frozen: its newest headline is from ${h.newestItemAt?.slice(0, 10)}` : `not read: ${h.lastError}`);
+  if (stopped.length && stopped.length <= 3) for (const h of stopped) recordChange({ ...base, importance: 5, key: `source:news-feed-stopped:${h.id}:${h.stoppedSince}`,
+    title: h.frozen ? `News feed frozen: ${h.name} still answers, but its newest headline is from ${h.newestItemAt?.slice(0, 10)}` : `News feed not read since ${fmtTime(h.stoppedSince!)}: ${h.name}`,
+    detail: `${h.frozen ? 'Its listed address and any fallbacks were tried' : `Its answer: ${h.lastError}`}${h.discoveryAt ? `; its publisher's homepage was checked for a new address on ${fmtTime(h.discoveryAt)}` : ''}. The other news feeds are read as usual. Importance 5: a news source the terminal reads stopped.` });
+  else if (stopped.length) recordChange({ ...base, importance: 5, key: `source:news-feeds-stopped:${now}`, title: `${stopped.length} news feeds stopped: ${stopped.map((h) => h.name).slice(0, 6).join(', ')}${stopped.length > 6 ? '…' : ''}`,
+    detail: `${stopped.map((h) => `${h.name} (${what(h)})`).join('; ').slice(0, 900)}. Several at once usually means the network or this computer had a problem. The Data page lists each feed.` });
+  if (back.length && back.length <= 3) for (const h of back) recordChange({ ...base, importance: 3, key: `source:news-feed-back:${h.id}:${h.stoppedSince}`,
+    title: `News feed back: ${h.name} has current headlines again${h.via && h.via !== 'listed' ? ` (${h.via})` : ''}`, detail: `It had none from ${fmtTime(h.stoppedSince!)} to ${fmtTime(t)}. Importance 3: a recovery.` });
+  else if (back.length) recordChange({ ...base, importance: 3, key: `source:news-feeds-back:${now}`, title: `${back.length} news feeds have current headlines again: ${back.map((h) => h.name).slice(0, 6).join(', ')}${back.length > 6 ? '…' : ''}`, detail: 'Importance 3: a recovery.' });
 }
 
 /** The current entity tagger (built on first use). Also used to match prediction markets to elections. */
 export function getTagger() { return tagger ||= buildTagger(); }
 
-/** Rebuild the tagger after the graph changes (live leaders, conflicts…) and re-tag stored headlines. */
+/** Rebuild the tagger after the graph changes (live leaders, conflicts, the knowledge web's countries,
+ *  organisations, central banks and companies), re-tag stored headlines, re-check news signals, and
+ *  attach the entities a recorded story gained to its change (rules watching them then hear it once). */
 export function retagAll() {
   tagger = buildTagger();
   for (const a of articles.values()) a.tags = tagger.tag(a.title, a.summary);
   reconcileSignals();
+  const attached = attachEntities();
+  if (attached) publish('changes');
+  return { articles: articles.size, attached };
 }
 
 /** Whether a news run is fresh: at least nine in ten of the feeds that answered within the last week
@@ -382,28 +588,53 @@ export function newsFreshness(ok: number, feeds: Pick<FeedHealth, 'ok' | 'lastOk
   const alive = feeds.filter((h) => h.ok || (!!h.lastOk && h.lastOk >= weekAgo)).length;
   return { fresh: ok > 0 && ok >= 0.9 * alive, alive, dead: feeds.length - alive };
 }
+/** The connectors whose new entities a stored headline can name: re-tagged soon after they change. */
+const RETAG_AFTER = new Set(['wikidata-countries', 'wikidata-organizations', 'wikidata-central-banks', 'wikidata-companies']);
+let started = false;
 export function startNews() {
+  if (started) return; started = true;
   load();
   // Open pages are told when a refresh brought new headlines (and after the first one, which ends
   // "still loading"); new signals announce themselves through the change feed. Feeds publish all day.
   // A run counts as fresh when nine in ten of the feeds that answered within the last week were read:
   // some publishers' feeds are down for good (moved, or closed to readers like this one; the Data page
   // lists each), and counting them would leave the job never fresh, retried every few minutes and
-  // reported as stopped while the news flows.
+  // reported as stopped while the news flows. Its newest date is the newest headline of all; a single
+  // feed that froze is named in the line and said once in the change feed after 24 hours.
   registerJob({
     id: 'news', label: 'Trusted news feeds', group: 'news', everyMs: REFRESH_MS, firstDelayMs: 2000, priority: 1, sourceIds: ['trusted-news'],
     rhythm: 'publishers post all day', expectNewestDays: 1,
-    run: async () => {
-      await refreshNews();
+    run: async (ctx) => {
+      // More than 2 hours behind: the time off is searched again (ctx.lastSuccessAt, kept across restarts).
+      const gapFrom = ctx.gapMs > 2 * HOUR && ctx.lastSuccessAt !== undefined ? ctx.lastSuccessAt : undefined;
+      await refreshNews({ gapFrom });
       const r = lastRun || { at: undefined, ok: 0, failed: 0, added: 0 }; // feeds are read afresh on every run (no cache)
       publishRun('news', r.added > 0);
+      // The news web's links come from these headlines: worked out again right after them.
+      runJobSoon('news-web', 1000);
       if (!r.ok) throw new Error(`none of the ${FEEDS.length} feeds could be read`);
       const soon = new Date(Date.now() + 3600_000).toISOString(); // a feed dated in the future is not the newest news
       let newest = ''; for (const a of articles.values()) if (a.published > newest && a.published <= soon) newest = a.published;
       const f = newsFreshness(r.ok, [...health.values()]);
-      return { detail: `${r.ok} of ${FEEDS.length} feeds read${f.dead ? ` (${f.dead} not read in the last week)` : ''}, ${r.added} new headlines, ${articles.size.toLocaleString('en-US')} stored`, fresh: f.fresh, fetchedAt: r.at, newest: newest || undefined, changed: r.added > 0, counts: { feeds: r.ok, failed: r.failed, added: r.added, notReadForAWeek: f.dead } };
+      const frozen = [...health.values()].filter((h) => h.frozen);
+      const b = gapFrom !== undefined ? lastBackfill : null;
+      const caught = b ? `; after time off since ${fmtTime(b.gapFrom)}: ${b.days.length} day${b.days.length === 1 ? '' : 's'} and ${b.sites.length} site${b.sites.length === 1 ? '' : 's'} searched again, ${b.added} headlines found${b.windows.some((w) => w.truncated) || b.sites.some((s) => s.truncated) ? ' (at least: some searches hit the 100-headline limit)' : ''}${b.notSearched ? `, ${b.notSearched.days} earlier day${b.notSearched.days === 1 ? '' : 's'} not searched` : ''}${b.complete ? '' : ', some searches failed and are tried again'}` : '';
+      return {
+        detail: `${r.ok} of ${FEEDS.length} feeds read${frozen.length ? `, ${frozen.length} frozen (${frozen.map((h) => `${h.name} since ${h.newestItemAt?.slice(0, 10)}`).slice(0, 3).join('; ')}${frozen.length > 3 ? '…' : ''})` : ''}${f.dead ? ` (${f.dead} not read in the last week)` : ''}, ${r.added} new headlines, ${articles.size.toLocaleString('en-US')} stored${caught}`,
+        fresh: f.fresh && (!b || b.complete), fetchedAt: r.at, newest: newest || undefined, changed: r.added > 0,
+        counts: { feeds: r.ok, failed: r.failed, added: r.added, notReadForAWeek: f.dead, frozen: frozen.length, ...(b ? { backfilled: b.added } : {}) },
+      };
     },
   });
+  // Stored headlines are tagged against the graph: when the web learns new countries, organisations,
+  // central banks or companies, they are tagged again 10 seconds later (several connectors finishing
+  // together make one run), and recorded stories gain the entities they name.
+  registerJob({
+    id: 'news-retag', label: 'News tagged again after the knowledge web changed', group: 'news', everyMs: DAY, firstDelayMs: 15 * 60_000, light: true, sourceIds: [],
+    rhythm: 'soon after the Wikidata countries, organisations, central banks or companies change',
+    run: async () => { const r = retagAll(); return { detail: `${r.articles.toLocaleString('en-US')} headlines tagged again; ${r.attached} recorded stor${r.attached === 1 ? 'y' : 'ies'} gained entities`, changed: r.attached > 0, counts: r }; },
+  });
+  onConnectorRun((id, ok, changed) => { if (ok && changed && RETAG_AFTER.has(id)) runJobSoon('news-retag', 10_000); });
 }
 
 // ───────────────────────── Signals ─────────────────────────
@@ -423,13 +654,19 @@ function samePerson(name: string, personId: string) {
 
 /** Current officeholders for a role, from curated and live (Wikidata) records. */
 function holders(entityId: string, role?: RoleClass): string[] {
-  const cur = (t: Parameters<typeof relsOfType>[1], re?: RegExp) => relsOfType(entityId, t, 'in').filter((r) => !r.validTo && (!re || re.test(r.role || ''))).map((r) => r.from);
+  const today = new Date().toISOString().slice(0, 10);
+  const current = (r: { validTo?: string }) => !r.validTo || r.validTo.slice(0, 10) > today;
+  const cur = (t: Parameters<typeof relsOfType>[1], re?: RegExp) => relsOfType(entityId, t, 'in').filter((r) => current(r) && (!re || re.test(r.role || ''))).map((r) => r.from);
   switch (role) {
     case 'ceo': return cur('leads', /CEO|chief executive/i);
     case 'chair': return cur('leads', /chair/i);
     case 'head-of-government': return cur('head_of_government');
     case 'head-of-state': return cur('head_of_state');
     case 'finance-minister': return cur('holds_office', /financ|treasury|exchequer/i);
+    // Whoever currently leads the country's central bank (its governor, from Wikidata or the record).
+    case 'central-bank-governor': { const bank = centralBankOf(entityId); return bank ? relsOfType(bank, 'leads', 'in').filter(current).map((r) => r.from) : []; }
+    // A party's current leader.
+    case 'leader': return cur('leads');
     default: return [];
   }
 }
@@ -542,24 +779,92 @@ export function reconcileSignals() {
   })), undefined, { minBaseline: articles.size ? 0 : 1 });
 }
 
-/** Change feed: a story becomes a change once two independent trusted outlets (or an official
- *  source) carry it within 72 hours; importance grows with corroboration. */
-function emitNewsChanges() {
-  const cutoff = new Date(Date.now() - 72 * 3600_000).toISOString();
-  const items: Change[] = [];
-  for (const [cid, list] of clusterInfo()) {
-    const recent = list.filter((a) => a.published >= cutoff && isTrusted(a.tier));
+/** Change feed: a story becomes a change once two independent trusted outlets (or an official source)
+ *  carry it within 72 hours, and again each time its importance rises: three outlets, four or more, an
+ *  official source. Each step is its own change (news:<story>:2, :3, :4+, :official) in one group
+ *  (news:<story>), its size the number of outlets: the feed shows the latest, and an alert rule hears
+ *  the story once, at the first step that reaches its minimum importance. Fewer outlets as headlines
+ *  age out of the 72 hours is not news. Stories that reached a step while the terminal was off are
+ *  recorded as found late, the 60 most important one by one and the rest in one summary. */
+const STEPS_KV = 'news:steps';
+type Steps = Record<string, { key: string; imp: number; at: string; rec?: boolean }>;
+const titleTags = (list: StoredArticle[]) => [...new Set(list.flatMap((a) => a.tags.filter((t) => t.in === 'title').map((t) => t.id)))];
+function emitNewsChanges(t = Date.now()) {
+  const cutoff = iso(t - 72 * HOUR);
+  const clusters = clusterInfo();
+  const outlet = (a: StoredArticle) => a.publisherId || a.publisher;
+  const cands: { cid: string; c: Change; imp: number; late?: string }[] = [];
+  for (const [cid, list] of clusters) {
+    const recent = list.filter((a) => isTrusted(a.tier) && (a.published >= cutoff || a.late));
     if (!recent.length) continue;
-    const pubs = new Set(recent.map((a) => a.publisherId || a.publisher));
+    const pubs = new Set(recent.map(outlet));
     const official = recent.some((a) => a.tier === 'official');
     if (pubs.size < 2 && !official) continue;
-    const tags = [...new Set(list.flatMap((a) => a.tags.filter((t) => t.in === 'title').map((t) => t.id)))];
+    const tags = titleTags(list);
     if (!tags.length) continue;
+    const { step, importance } = newsStep(pubs.size, official);
+    // When it reached this step: the headline that brought the outlet (or the official source) that made it.
+    const byTime = [...recent].sort((a, b) => a.published.localeCompare(b.published));
+    let reached = byTime[byTime.length - 1]; const seen = new Set<string>(); let off = false;
+    for (const a of byTime) { seen.add(outlet(a)); off ||= a.tier === 'official'; if ((seen.size >= 2 || off) && newsStep(seen.size, off).step === step) { reached = a; break; } }
     const lead = [...recent].sort((a, b) => TIER_INFO[a.tier].rank - TIER_INFO[b.tier].rank || a.published.localeCompare(b.published))[0];
-    items.push({ key: `news:${cid}`, kind: 'news', entityIds: tags, title: lead.title, detail: `Reported by ${[...new Set(recent.map((a) => a.publisher))].slice(0, 5).join(', ')}`,
-      url: lead.url, sourceId: 'trusted-news', quality: official ? 'official' : 'reported', importance: Math.min(8, (official ? 6 : 4) + Math.min(3, pubs.size - 1)), at: lead.published });
+    const names = [...new Set(recent.map((a) => a.publisher))];
+    cands.push({ cid, imp: importance, late: reached.late, c: {
+      key: `news:${cid}:${step}`, kind: 'news', entityIds: tags, title: lead.title,
+      detail: `Reported by ${listNames(names.slice(0, 5))}${names.length > 5 ? ` and ${names.length - 5} more` : ''}; first reported ${fmtTime(byTime[0].published)}`,
+      url: lead.url, sourceId: 'trusted-news', quality: official ? 'official' : 'reported', importance, magnitude: pubs.size, grp: `news:${cid}`, at: reached.published,
+    } });
   }
-  emitNew('news', items);
+  // Earlier versions recorded a story once, as news:<story> (producer "news"): a story already
+  // announced then is taken as seen at its current step, so an upgrade announces nothing again.
+  const legacyRaw = kvGet<string[] | { keys?: string[] } | null>('seen:news', null);
+  const legacy = legacyRaw ? new Set(Array.isArray(legacyRaw) ? legacyRaw : legacyRaw.keys || []) : null;
+  let steps = kvGet<Steps | null>(STEPS_KV, null);
+  if (steps === null && legacy === null) {
+    // The first run is a silent baseline, never from nothing (a run that read no feed has seen no news).
+    if (!cands.length) return { recorded: 0, baseline: false, waiting: true };
+    steps = {}; for (const x of cands) steps[x.cid] = { key: x.c.key, imp: x.imp, at: x.c.at };
+    kvSet(STEPS_KV, steps);
+    return { recorded: 0, baseline: true };
+  }
+  steps ??= {};
+  let migrated = 0;
+  for (const x of cands) if (!steps[x.cid] && legacy?.has(`news:${x.cid}`)) { steps[x.cid] = { key: x.c.key, imp: x.imp, at: x.c.at }; migrated++; }
+  const rising = cands.filter((x) => { const s = steps![x.cid]; return !s || (x.imp > s.imp && x.c.key !== s.key); });
+  let recorded = 0;
+  for (const x of rising.filter((y) => !y.late)) { if (recordChange(x.c)) recorded++; steps[x.cid] = { key: x.c.key, imp: x.imp, at: x.c.at, rec: true }; }
+  const lateOnes = rising.filter((y) => y.late).sort((a, b) => b.imp - a.imp || b.c.at.localeCompare(a.c.at));
+  lateOnes.forEach((x, i) => {
+    if (i < LATE_CAP && recordChange(lateChange(x.c, x.late!))) recorded++;
+    steps![x.cid] = { key: x.c.key, imp: x.imp, at: x.c.at, rec: i < LATE_CAP || undefined };
+  });
+  if (lateOnes.length > LATE_CAP) {
+    const n = lateOnes.length - LATE_CAP; const since = lateOnes[0].late!;
+    if (recordChange({ key: `news:late-summary:${since}`, kind: 'news', entityIds: [], sourceId: 'trusted-news', quality: 'reported', importance: 4, at: iso(t),
+      title: `${n} more corroborated stories from while the terminal was not running are in the newsroom`,
+      detail: `Not running since ${fmtTime(since)}. The ${LATE_CAP} carried by the most outlets were recorded one by one; these ${n} were not, so the feed and your alerts are not flooded.` })) recorded++;
+  }
+  // Stories whose headlines have all left the store are forgotten a little after them.
+  const forget = iso(t - (KEEP_DAYS + 2) * DAY);
+  for (const [cid, s] of Object.entries(steps)) if (!clusters.has(cid) && s.at < forget) delete steps[cid];
+  kvSet(STEPS_KV, steps);
+  if (legacy && ![...clusters.keys()].some((cid) => legacy.has(`news:${cid}`))) dbRun('DELETE FROM kv WHERE k = ?', 'seen:news');
+  return { recorded, baseline: false, migrated, late: lateOnes.length };
+}
+
+/** Entities a recorded story's headlines name now but its change does not (the tagger learnt them
+ *  since): attached to its latest step, so its entities' pages list it and rules watching them hear it. */
+function attachEntities() {
+  const steps = kvGet<Steps | null>(STEPS_KV, null); if (!steps) return 0;
+  const clusters = clusterInfo(); let n = 0;
+  for (const [cid, s] of Object.entries(steps)) {
+    if (!s.rec) continue;
+    const list = clusters.get(cid); if (!list) continue;
+    const c = getChange(s.key); if (!c) continue;
+    const gained = titleTags(list).filter((id) => !c.entityIds.includes(id));
+    if (gained.length && addEntities(s.key, gained).length) n++;
+  }
+  return n;
 }
 
 const signalView = (s: NewsSignal) => ({ key: s.key, kind: s.kind, entityId: s.entityId, entityName: s.entityName, person: s.person, role: s.role, roleLabel: s.role ? roleLabel[s.role] : undefined, status: s.status, strength: s.strength, publishers: s.publishers, firstSeen: s.firstSeen, lastSeen: s.lastSeen, summary: s.summary, recordHolders: s.recordHolders, relatedIds: s.relatedIds, evidence: s.evidence.slice(0, 6) });
@@ -647,9 +952,14 @@ export function newsStatus() {
   return {
     lastRun, refreshMinutes: REFRESH_MS / 60_000, keepDays: KEEP_DAYS, articles: articles.size, stories: clusterInfo().size, tagged, byTier,
     signals: { total: signals.size, corroborated: [...signals.values()].filter((s) => s.strength !== 'single-source').length, differsFromRecord: [...signals.values()].filter((s) => s.status === 'differs-from-record' && s.strength !== 'single-source').length },
-    feeds: [...health.values()],
+    feeds: [...health.values()], frozen: [...health.values()].filter((h) => h.frozen).length, lateStories: [...articles.values()].filter((a) => a.late).length, backfill: lastBackfill,
   };
 }
 
-/** For tests: ingest a feed body without the network. */
-export const _test = { save, ingest: (feed: FeedDef, xml: string) => { if (!tagger) tagger = buildTagger(); return ingest(feed, xml, new Date().toISOString()); }, articles, signals, reconcileSignals, clear: () => { articles.clear(); signals.clear(); wordIndex.clear(); } };
+/** For tests: ingest a feed body without the network, and the run's parts. */
+export const _test = {
+  save, ingest: (feed: FeedDef, xml: string, late?: { since: string; before: number }) => { if (!tagger) tagger = buildTagger(); return ingest(feed, xml, new Date().toISOString(), late); },
+  articles, signals, health, reconcileSignals, emitNewsChanges, attachEntities, holders, load,
+  clear: () => { articles.clear(); signals.clear(); wordIndex.clear(); for (const f of FEEDS) health.set(f.id, baseHealth(f)); lastRun = null; lastBackfill = null; },
+  reset: () => { started = false; },
+};
