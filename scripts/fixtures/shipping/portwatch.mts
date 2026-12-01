@@ -38,6 +38,9 @@ export function envelope(fields: unknown[], rows: Record<string, unknown>[], exc
 }
 const statFields = (names: [string, string][]) => names.map(([n, t]) => F(n, t));
 export const latestStats = (date: string) => envelope(statFields([['latest', 'DateOnly']]), [{ latest: date }]);
+/** The newest row of a daily layer, as a query ordered by date (newest first) with one record answers:
+ *  how the newest day is read where the layer refuses the max(date) statistic. */
+export const newestRow = (date: string) => envelope([F('date', 'DateOnly', { sqlType: 'sqlTypeDate' })], [{ date }]);
 
 // ───────────── Chokepoints ─────────────
 type Split = [tanker: number, container: number, dry_bulk: number, general_cargo: number, roro: number];
@@ -205,7 +208,12 @@ export const COUNTRY_AGG: Record<'now' | 'before', Record<string, unknown>[]> = 
 export const countryAgg = (which: 'now' | 'before') => envelope([...AGG_FIELDS, F('ISO3', 'String')], COUNTRY_AGG[which]);
 export const countriesBundle = () => ({ latest: latestStats(PORTS_LATEST), now: [countryAgg('now')], before: [countryAgg('before')] });
 
+/** PortWatch's ArcGIS services directory: on 30 Nov 2026 it answered with no services at all; the checks
+ *  also use one that lists look-alike layers. */
+export const servicesDirectory = (names: string[]) => ({ currentVersion: 12, services: names.map((name) => ({ name, type: 'FeatureServer' })) });
+
 // ───────────── What ArcGIS sends (with HTTP 200) when a layer is gone or a query is refused ─────────────
+// `badUrl` is the answer Daily_Chokepoints_Data gave every query on 30 Nov 2026 (its description still answered).
 export const ARCGIS_ERRORS = {
   missing: { error: { code: 499, message: 'Item does not exist or is inaccessible.', messageCode: 'CONT_0001', details: ['Item does not exist or is inaccessible.'] } },
   badUrl: { error: { code: 400, message: 'Invalid URL', details: ['Invalid URL'] } },

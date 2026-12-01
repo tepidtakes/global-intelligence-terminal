@@ -171,7 +171,8 @@ console.log('Alerts: a chokepoint’s traffic collapses');
 const changes = S.fallChanges(view);
 ok(changes.map((c: any) => c.key).join() === 'shipping:fall30:chokepoint4:2026-W47,shipping:fall30:chokepoint5:2026-W46', 'a fall of 30% or more after four quiet weeks, keyed by chokepoint and week; a fall that started a week earlier keeps its own week', changes.map((c: any) => c.key));
 const bab = changes[0];
-ok(bab.title === 'Bab el-Mandeb Strait: ships a day down 40% on a year earlier' && bab.kind === 'shipping' && bab.importance === 7 && bab.entityIds.length === 0 && bab.at === '2026-11-22T12:00:00Z' && bab.magnitude === 40, 'importance 7, the chokepoint named in the title, no countries (PortWatch names none)', bab);
+ok(bab.title === 'Bab el-Mandeb Strait: ships a day down 40% on a year earlier' && bab.kind === 'shipping' && bab.importance === 7 && bab.at === '2026-11-22T12:00:00Z' && bab.magnitude === 40, 'importance 7, the chokepoint named in the title', bab);
+ok(bab.entityIds.join() === 'country:YEM,country:ERI,country:DJI' && /Countries on its shores, as the terminal reckons them from PortWatch’s position and Natural Earth borders: Yemen, Eritrea, Djibouti\./.test(bab.detail), 'PortWatch names no country: the countries on its shores (Yemen, Eritrea, Djibouti) are worked out from its position, so the alert reaches those who follow them, and the detail says how', bab.entityIds);
 ok(/^24 ships a day in the week to 22 Nov 2026 \(7-day average\), against 40 in the same days of 2025\./.test(bab.detail) && bab.detail.includes('TEST-SEA-23 (red alert, from 16 Dec 2023, no end date)') && bab.detail.includes(S.CITATION) && bab.sourceId === 'imf-portwatch' && bab.quality === 'estimate' && /^https:\/\/portwatch\.imf\.org\//.test(bab.url), 'the detail: both averages, the register’s own event, the citation; sourced and marked as an estimate', bab.detail);
 ok(changes[1].at === '2026-11-15T12:00:00Z' && changes[1].title === 'Malacca Strait: ships a day down 40% on a year earlier', 'the catch-up is dated to the week of the fall', changes[1]);
 ok(!changes.some((c: any) => /chokepoint6|chokepoint7|chokepoint26/.test(c.key)), 'no alert for a long collapse (Hormuz), a noisy fall (Cape of Good Hope) or a tiny chokepoint (Bering)');
@@ -297,7 +298,7 @@ ok(run2.latestDate === X.LATEST && run2.baseline === false && run2.recorded === 
 const run3 = await S.refreshShipping();
 ok(run3.recorded === 0 && run3.published === false, 'the same data again: nothing recorded, nobody told');
 const stored = Ch.recentChanges({ kinds: ['shipping'] });
-ok(stored.length === 1 && stored[0].key === 'shipping:fall30:chokepoint4:2026-W47' && stored[0].importance === 7 && stored[0].entityIds.length === 0 && stored[0].sourceId === 'imf-portwatch', 'the change feed holds the alert once', stored.map((c: any) => c.key));
+ok(stored.length === 1 && stored[0].key === 'shipping:fall30:chokepoint4:2026-W47' && stored[0].importance === 7 && [...stored[0].entityIds].sort().join() === 'country:DJI,country:ERI,country:YEM' && stored[0].sourceId === 'imf-portwatch', 'the change feed holds the alert once, filed under the countries on the strait’s shores', stored.map((c: any) => [c.key, c.entityIds]));
 Ch.recordChange(s15[0]); Ch.recordChange(s22[0]);
 const grouped = Ch.recentChanges({ kinds: ['shipping'] }).filter((c: any) => c.grp === s15[0].grp);
 ok(grouped.length === 1 && grouped[0].key === 'shipping:fall50:chokepoint1:2026-W46', 'in the change feed, the two steps of one fall show as the deeper one', grouped.map((c: any) => c.key));
@@ -399,6 +400,213 @@ globalThis.fetch = (async () => answer(X.envelope([], [{ portid: 'port1', portna
 ok(await rejects(S.fetchPortNames(), /more rows than this query expects/), 'a layer that never stops sending pages is a failure after a few pages');
 globalThis.fetch = (async (input: unknown) => (layerOf(new URL(String(input))) === 'PortWatch_chokepoints_database' ? answer(X.ARCGIS_ERRORS.missing) : fakeArcgis(input))) as any;
 ok(await rejects(S.fetchChokepoints(), /PortWatch_chokepoints_database is missing or inaccessible/), 'the chokepoint list gone: the chokepoints fail, naming the layer');
+globalThis.fetch = offline;
+
+// ───────────────────────── The countries on a chokepoint's shores ─────────────────────────
+console.log('The countries on a chokepoint’s shores (PortWatch names none)');
+const shore = (lat: number, lon: number) => [...S.coastalCountries(lat, lon).ids].sort().join();
+ok(shore(30.59334599, 32.43688221) === 'country:EGY', 'the Suez Canal (PortWatch’s own position): Egypt alone, as the canal lies inside it', shore(30.59334599, 32.43688221));
+ok(shore(12.78859715, 43.34954476) === 'country:DJI,country:ERI,country:YEM', 'Bab el-Mandeb: Yemen, Eritrea and Djibouti (Ethiopia, landlocked and 111 km away, is not one)', shore(12.78859715, 43.34954476));
+ok(shore(26.29685349, 56.85984844) === 'country:ARE,country:IRN,country:OMN', 'the Strait of Hormuz: Iran, Oman and the United Arab Emirates', shore(26.29685349, 56.85984844));
+ok(shore(21.8152541926988, -85.6472792223515) === 'country:CUB,country:MEX', 'the Yucatán Channel: Cuba within 100 km, and Mexico as the other shore (127 km)', shore(21.8152541926988, -85.6472792223515));
+ok(shore(41.16928167, 29.09150126) === 'country:TUR', 'the Bosporus: Turkey alone (the strait lies inside it)', shore(41.16928167, 29.09150126));
+ok(shore(47.6, 9.4) === 'country:DEU', 'landlocked countries are never shores (on Lake Constance: Germany, not Austria or Switzerland)', shore(47.6, 9.4));
+ok(S.coastalCountries(10.45, 45.0).unnamed.includes('Somaliland') && !S.coastalCountries(10.45, 45.0).ids.some((id: string) => /SOM/.test(id) === false && id === 'Somaliland'), 'a shape without a country code (Somaliland) is named as such, never filed under a country', S.coastalCountries(10.45, 45.0));
+ok(S.coastalCountries(55.5, 500).ids.length === 0 && S.coastalCountries(undefined, undefined).ids.length === 0, 'a position off the globe, or none: no country');
+ok(s15[0].entityIds.join() === 'country:EGY', 'the Suez fall change carries Egypt', s15[0].entityIds);
+
+// ───────────────────────── The newest day when PortWatch refuses its statistic ─────────────────────────
+console.log('The newest day when PortWatch refuses the statistic (as Daily_Chokepoints_Data did on 30 Nov 2026)');
+sent = [];
+const isCpQuery = (u: URL) => layerOf(u) === 'Daily_Chokepoints_Data' && u.pathname.endsWith('/query');
+globalThis.fetch = (async (input: unknown) => {
+  const u = new URL(String(input));
+  if (isCpQuery(u) && statsOf(u).some((st) => st.statisticType === 'max')) { sent.push(u); return answer(X.ARCGIS_ERRORS.badUrl); }
+  if (isCpQuery(u) && u.searchParams.get('orderByFields') === 'date DESC') { sent.push(u); return answer(X.newestRow(X.LATEST)); }
+  return fakeArcgis(input);
+}) as any;
+const viaRow = await S.fetchChokepoints();
+const asked = sent.find((u) => u.searchParams.get('orderByFields') === 'date DESC');
+ok(S.latestOf(viaRow.latest) === X.LATEST && viaRow.latest.via === 'newest row' && asked?.searchParams.get('resultRecordCount') === '1' && asked?.searchParams.get('outFields') === 'date', 'a refused max(date) statistic: the newest day is read from the newest row (one record, ordered by date)', { latest: S.latestOf(viaRow.latest), via: viaRow.latest.via });
+ok(JSON.stringify(S.buildChokepoints(viaRow, events).chokepoints) === JSON.stringify(S.buildChokepoints(X.chokepointBundle(), events).chokepoints), 'and the figures are the same as with the statistic');
+globalThis.fetch = (async (input: unknown) => (isCpQuery(new URL(String(input))) ? answer(X.ARCGIS_ERRORS.badUrl) : fakeArcgis(input))) as any;
+ok(await rejects(S.fetchChokepoints(), /Daily_Chokepoints_Data refused the query \(ArcGIS 400: Invalid URL\)/), 'every query refused (the outage itself): a failure that says the layer refused the query, not that it is gone');
+ok(throws(() => S.checkArcgis('Daily_Chokepoints_Data', X.ARCGIS_ERRORS.badUrl), /refused the query/) && S.checkArcgis.length === 2, '“Invalid URL” from a layer whose description still answers is a refusal, not a missing layer');
+globalThis.fetch = offline;
+
+// ───────────────────────── The hourly check of PortWatch's edit dates ─────────────────────────
+console.log('Every hour: the edit dates are read; the counts only when PortWatch edited them');
+let cpEdited = X.CP_EDITED, regEdited = X.REG_EDITED, cpLatest: string = X.LATEST, cpRows = () => X.chokepointDayRows(), regRows: Record<string, unknown>[] = X.EVENT_ROWS;
+let dirNames: string[] = []; let cpGone = false;
+const regFields = X.disruptionEvents().fields;
+const pw = (async (input: unknown) => {
+  const u = new URL(String(input)); sent.push(u);
+  const layer = layerOf(u);
+  if (u.pathname.endsWith('/arcgis/rest/services')) return answer(X.servicesDirectory(dirNames));
+  if (!u.pathname.endsWith('/query')) {
+    if (layer === 'Daily_Chokepoints_Data') return answer(cpGone ? X.ARCGIS_ERRORS.missing : { ...X.chokepointInfo(), editingInfo: { lastEditDate: cpEdited, dataLastEditDate: cpEdited, schemaLastEditDate: cpEdited } });
+    if (layer === 'portwatch_disruptions_database') return answer({ ...X.disruptionInfo(), editingInfo: { lastEditDate: regEdited, dataLastEditDate: regEdited } });
+    return answer(X.ARCGIS_ERRORS.missing);
+  }
+  if (layer === 'Daily_Chokepoints_Data') {
+    const st = statsOf(u);
+    if (st.some((x) => x.statisticType === 'max')) return answer(X.latestStats(cpLatest));
+    if (st.some((x) => x.statisticType === 'avg')) return answer(X.baselineStats(Number(/DATE '(\d{4})/.exec(whereOf(u))?.[1])));
+    return answer(paged(u, cpRows(), X.dayPage));
+  }
+  if (layer === 'portwatch_disruptions_database') return answer(X.envelope(regFields, regRows, false, 'esriGeometryPolygon'));
+  return fakeArcgis(input);
+}) as any;
+globalThis.fetch = pw;
+const resetShipping = () => { for (const k of [S.KEYS.chokepoints, S.KEYS.disruptions]) { Ca._test.forget(k); try { fs.rmSync(cacheFile(k)); } catch { /* none */ } } };
+resetShipping();
+for (const k of ['seen:shipping', 'seen:portwatch-register', 'shipping:lastWeek', 'shipping:lastLatest']) Ch.kvSet(k, null);
+const hourly = { maxAgeSec: 0, now: Date.now() };
+sent = [];
+const h1 = await S.refreshShipping(hourly);
+ok(h1.latestDate === X.LATEST && h1.baseline === true && h1.recorded === 0 && sent.some((u) => isCpQuery(u)), 'the first check fetches everything and records what is there as the baseline', { latest: h1.latestDate, baseline: h1.baseline, recorded: h1.recorded });
+ok(Ch.kvGet('shipping:lastWeek', null) === '2026-11-22', 'and keeps the last week it evaluated (kv shipping:lastWeek)', Ch.kvGet('shipping:lastWeek', null));
+sent = [];
+const h2 = await S.refreshShipping(hourly);
+ok(sent.length === 2 && sent.every((u) => !u.pathname.endsWith('/query')) && h2.stale === false && h2.recorded === 0, 'an hour later, unedited: two requests, the two layers’ descriptions (about 10 KB each), and no counts', sent.map((u) => `${layerOf(u)}${u.pathname.endsWith('/query') ? '/query' : ''}`));
+ok(Date.parse(h2.fetchedAt) >= Date.parse(h1.fetchedAt) && h2.changed === false && h2.published === false, 'the copy counts as read again (its retrieval time moves), and nothing is announced to open pages', { h1: h1.fetchedAt, h2: h2.fetchedAt });
+// PortWatch publishes the next week (Tuesday 1 Dec): Suez falls 35% in the week to 29 Nov.
+const NEXT = '2026-11-29';
+cpEdited = Date.UTC(2026, 11, 1, 11, 18); cpLatest = NEXT;
+cpRows = () => X.chokepointDayRows(S.addDays(NEXT, -S.FETCH_DAYS), NEXT).map((r: any) => (r.portid === 'chokepoint1' && typeof r.date === 'string' && r.date >= '2026-11-23' ? { ...r, n_total: 26 } : r));
+sent = [];
+const h3 = await S.refreshShipping(hourly);
+const suez48 = Ch.getChange('shipping:fall30:chokepoint1:2026-W48');
+ok(h3.latestDate === NEXT && h3.recorded === 1 && suez48 && suez48.entityIds.join() === 'country:EGY' && !/not running/.test(suez48.detail), 'a new edit date: the counts are fetched again and the new fall is recorded once, for Egypt', { recorded: h3.recorded, keys: Ch.recentChanges({ kinds: ['shipping'] }).slice(0, 3).map((c: any) => c.key) });
+ok(sent.some((u) => isCpQuery(u) && /DATE '2025-01-01'/.test(whereOf(u))), 'the baseline year is worked out from the data (2025, the year before the latest day’s)');
+sent = [];
+const h4 = await S.refreshShipping(hourly);
+ok(h4.recorded === 0 && sent.length === 2, 'the next hour: the same edit date, nothing fetched but the descriptions, nothing recorded again', { recorded: h4.recorded, sent: sent.length });
+
+// ───────────────────────── After the terminal was off for five weeks ─────────────────────────
+console.log('After five weeks off: the weeks not evaluated are caught up once, marked as found late');
+Ch.kvSet('seen:shipping', { v: 2, keys: [] }); Ch.kvSet('shipping:lastWeek', '2026-10-25');
+const off5 = { maxAgeSec: 0, now: Date.now(), lastSuccessAt: Date.parse('2026-10-27T12:00:00Z'), gapMs: 34 * 86400_000 };
+const late = await S.refreshShipping(off5);
+const malacca = Ch.getChange('shipping:fall30:chokepoint5:2026-W46');
+ok(late.missed === 4 && late.lookback === 5 && malacca && /Found after the terminal was not running, since 2026-10-27 12:00 UTC\./.test(malacca.detail) && malacca.importance === 6, 'Malacca’s fall, which began in the week to 15 Nov while the terminal was off, is recorded with the late note and one point less', { missed: late.missed, lookback: late.lookback, malacca });
+ok(malacca && [...malacca.entityIds].sort().join() === 'country:IDN,country:MYS', 'and it reaches those who follow Indonesia and Malaysia', malacca?.entityIds);
+const again5 = await S.refreshShipping({ ...off5, gapMs: 0 });
+ok(again5.recorded === 0 && Ch.kvGet('shipping:lastWeek', null) === NEXT, 'the next run records nothing more: the fall is reported once', again5.recorded);
+Ch.kvSet('seen:shipping', { v: 2, keys: [] }); Ch.kvSet('shipping:lastWeek', null);
+const fresh0 = await S.refreshShipping(hourly);
+ok(fresh0.lookback === S.ALERT_LOOKBACK && !Ch.recentChanges({ kinds: ['shipping'] }).filter((c: any) => c.key === 'shipping:fall30:chokepoint5:2026-W46').length === false && fresh0.missed === 0, 'with no week kept (the first run after this rule arrived), the old two-week lookback: falls older than that stay quiet', { lookback: fresh0.lookback, missed: fresh0.missed });
+ok(S.lookbackSince('2026-08-02', NEXT).lookback === S.ALERT_EPISODE_WEEKS && S.lookbackSince(NEXT, NEXT).lookback === S.ALERT_LOOKBACK && S.lookbackSince('2026-11-22', NEXT).missed === 0, 'the catch-up is capped at the 12 weeks a fall is followed; a normal week misses nothing', [S.lookbackSince('2026-08-02', NEXT), S.lookbackSince('2026-11-22', NEXT)]);
+
+// ───────────────────────── The disruption register's events ─────────────────────────
+console.log('PortWatch’s disruption register: new events and ends are recorded');
+const regItems = S.registerChanges(S.parseDisruptions({ events: [X.disruptionEvents()] }, S.parsePortNames(X.portNamesPages())), (id: string) => (id === 'chokepoint6' ? ['country:IRN', 'country:OMN', 'country:ARE'] : []));
+ok(regItems.map((c: any) => c.key).sort().join() === 'shipping:register:9000001:2026-03-01,shipping:register:9000002:2023-12-16,shipping:register:9000005:2023-11-03,shipping:register:9000005:end:2024-08-05', 'other events (closures, strikes, conflicts) and their ends; the Orange storm and the Green earthquake are not announced', regItems.map((c: any) => c.key));
+const strait26 = regItems.find((c: any) => c.key === 'shipping:register:9000001:2026-03-01');
+ok(strait26.entityIds.join() === 'country:IRN,country:OMN,country:ARE' && strait26.kind === 'shipping' && strait26.sourceId === 'imf-portwatch-disruptions' && strait26.importance === 7 && strait26.at === '2026-03-01T12:00:00Z' && strait26.grp === 'shipping:register:9000001' && /Strait of Hormuz/.test(strait26.title) && strait26.detail.includes(S.DISRUPTION_CITATION), 'an event at a chokepoint (like HORMUZ-26): the countries on its shores, its own date, the register’s citation', strait26);
+regRows = [...X.EVENT_ROWS,
+  { eventid: 9000010, eventtype: 'OT', eventname: 'TEST-SUEZ-26', htmlname: 'Test: canal closure', alertlevel: 'RED', country: null, fromdate: Date.UTC(2026, 10, 27), todate: null, severitytext: null, editdate: Date.now() - 600_000, affectedports: 'chokepoint1', n_affectedports: 1, pageid: null },
+  { eventid: 9000011, eventtype: 'TC', eventname: 'TESTSTORM-27', htmlname: 'Tropical Cyclone TESTSTORM-27', alertlevel: 'RED', country: 'Egypt', fromdate: Date.UTC(2026, 10, 28), todate: null, severitytext: 'Category 3', editdate: Date.now() - 600_000, affectedports: 'port9001', n_affectedports: 1, pageid: null },
+  { eventid: 9000012, eventtype: 'OT', eventname: 'TEST-OLD-26', htmlname: 'Test: strike at a port', alertlevel: 'RED', country: 'Egypt', fromdate: Date.UTC(2026, 10, 2), todate: null, severitytext: null, editdate: Date.now() - 5 * 86400_000, affectedports: 'port9003', n_affectedports: 1, pageid: null }];
+// PortWatch gives the strait event an end date minutes ago (its edit date moves with it).
+regRows = regRows.map((r: any) => (r.eventid === 9000001 && r.eventname === 'TEST-STRAIT-26' ? { ...r, todate: Date.UTC(2026, 10, 26), editdate: Date.now() - 600_000 } : r));
+regEdited = Date.now() - 300_000;
+Ch.kvSet('shipping:registerReadAt', Date.now() - 6 * 86400_000); // the register was last read six days ago: the terminal was off
+const rg = await S.refreshShipping({ maxAgeSec: 0, now: Date.now(), lastSuccessAt: Date.now() - 6 * 86400_000, gapMs: 6 * 86400_000 - 3600_000 });
+const got = (k: string) => Ch.getChange(k);
+ok(rg.register.recorded === 4 && got('shipping:register:9000010:2026-11-27')?.entityIds.join() === 'country:EGY' && got('shipping:register:9000011:2026-11-28')?.entityIds.join() === 'country:EGY', 'a new closure at the Suez Canal and a Red storm at an Egyptian port are recorded for Egypt (the canal’s shore; the port’s country)', { recorded: rg.register.recorded, keys: Ch.recentChanges({ kinds: ['shipping'] }).filter((c: any) => c.key.includes('register')).map((c: any) => c.key) });
+const ended = got('shipping:register:9000001:end:2026-11-26');
+ok(ended && /ended 26 Nov 2026/.test(ended.title) && ended.importance === 5 && ended.grp === 'shipping:register:9000001', 'an event given an end date: one more change, in the same group', ended);
+const oldOne = got('shipping:register:9000012:2026-11-02');
+ok(oldOne && /Found after the terminal was not running/.test(oldOne.detail) && oldOne.importance === 6 && !/not running/.test(got('shipping:register:9000010:2026-11-27')?.detail || ''), 'after six days off, an event PortWatch added five days ago is marked as found late; one added minutes ago is not', oldOne?.detail);
+const rg2 = await S.refreshShipping(hourly);
+ok(rg2.register.recorded === 0 && rg2.recorded === 0, 'the same register again records nothing', rg2.register);
+
+// ───────────────────────── The baseline year moves on by itself ─────────────────────────
+console.log('The baseline year is worked out from the data');
+const ny = S.buildChokepoints({ ...X.chokepointBundle(), baseYear: undefined, latest: X.latestStats('2027-01-03'), days: [X.dayPage(X.chokepointDayRows(S.addDays('2027-01-03', -S.FETCH_DAYS), '2027-01-03'), false)], base: X.baselineStats(2026) });
+ok(ny.baseYear === 2026 && ny.chokepoints[0].baseline.year === 2026 && S.methodText(ny.baseYear)[0].includes('the 2026 daily average') && S.baselineYearOf('2026-12-31') === 2025, 'once PortWatch’s latest day is in 2027, the baseline is 2026, and the method says so', { year: ny.baseYear, method: S.methodText(ny.baseYear)[0].slice(0, 120) });
+const ov2 = await S.shippingOverview();
+ok(ov2.baselineYear === 2025 && ov2.method[0].includes('the 2025 daily average') && !/2025/.test(S.methodText(2031).join(' ')), 'the page names the year of the copy it shows; nothing in the method is typed in', ov2.baselineYear);
+
+// ───────────────────────── A pinned layer that disappears ─────────────────────────
+console.log('A pinned layer that disappears: the last good copy stays, look-alikes are named, none is used');
+cpGone = true; dirNames = ['Daily_Chokepoints_Data_v2', 'PortWatch_chokepoints_database', 'Daily_Ports_Data', 'Shipping_Lanes'];
+sent = [];
+const gone = await S.refreshShipping(hourly);
+const srcCh = Ch.recentChanges({ kinds: ['source'] }).filter((c: any) => c.key.startsWith('source:portwatch-layer:Daily_Chokepoints_Data:'));
+ok(gone.stale === true && gone.latestDate === NEXT && srcCh.length === 1 && /is missing: shipping figures stay on the last good copy/.test(srcCh[0].title) && /Daily_Chokepoints_Data_v2/.test(srcCh[0].detail) && !/PortWatch_chokepoints_database|Shipping_Lanes/.test(srcCh[0].detail) && /not replaced by a guess/.test(srcCh[0].detail), 'one “source” change: the layer is missing, the look-alike in the directory is named, and the copy held stays in use', srcCh.map((c: any) => [c.title, c.detail]));
+ok(!sent.some((u) => /Daily_Chokepoints_Data_v2/.test(u.pathname)), 'the look-alike layer is never read: no switch to a guess');
+await S.refreshShipping(hourly);
+ok(Ch.recentChanges({ kinds: ['source'] }).filter((c: any) => c.key.startsWith('source:portwatch-layer:Daily_Chokepoints_Data:')).length === 1, 'the next check does not record it again');
+cpGone = false; Ca.retryFailedNow('portwatch'); // the next try comes minutes later, after the cache's 30-second memory of the failure
+const back = await S.refreshShipping(hourly);
+ok(back.stale === false && Ch.kvGet('shipping:missing:Daily_Chokepoints_Data', 'x') === null, 'the layer answers again: the copy is current, and a later disappearance would be recorded afresh', { stale: back.stale });
+
+// ───────────────────────── The counts refused, the register read on its own ─────────────────────────
+console.log('The daily counts refused (as on 30 Nov 2026): the register is read on its own');
+{
+const refuseCounts = (async (input: unknown) => {
+  const u = new URL(String(input));
+  if (layerOf(u) === 'Daily_Chokepoints_Data' && u.pathname.endsWith('/query')) { sent.push(u); return answer(X.ARCGIS_ERRORS.badUrl); }
+  return pw(input);
+}) as any;
+globalThis.fetch = refuseCounts;
+resetShipping(); Ca.retryFailedNow('portwatch');
+regRows = [...regRows, { eventid: 9000020, eventtype: 'OT', eventname: 'TEST-SUEZ-27', htmlname: 'Test: canal blocked', alertlevel: 'RED', country: null, fromdate: Date.UTC(2026, 10, 29), todate: null, severitytext: null, editdate: Date.now() - 300_000, affectedports: 'chokepoint1', n_affectedports: 1, pageid: null }];
+regEdited = Date.now() - 200_000; cpEdited = Date.now() - 100_000;
+let err = '';
+try { await S.refreshShipping(hourly); } catch (e: any) { err = String(e?.message || e); }
+const blocked = Ch.getChange('shipping:register:9000020:2026-11-29');
+ok(/Daily_Chokepoints_Data refused the query/.test(err) && blocked && blocked.entityIds.join() === 'country:EGY' && /Suez/.test(blocked.title), 'no counts and no copy: the run fails (retried within minutes), but a new closure in the register is still recorded for Egypt, the canal’s shore', { err, blocked: blocked && [blocked.title, blocked.entityIds] });
+// Two days into such an outage (the job not fresh since): the register was read a quarter of an hour ago, so an
+// event PortWatch dated two hours back (its edit date comes before the layer shows it) is news, not found late.
+regRows = [...regRows, { eventid: 9000021, eventtype: 'OT', eventname: 'TEST-PORT-27', htmlname: 'Test: port closed', alertlevel: 'RED', country: 'Egypt', fromdate: Date.UTC(2026, 10, 30), todate: null, severitytext: null, editdate: Date.now() - 2 * 3600_000, affectedports: 'port9003', n_affectedports: 1, pageid: null }];
+regEdited = Date.now() - 100_000; Ch.kvSet('shipping:registerReadAt', Date.now() - 15 * 60_000); Ca.retryFailedNow('portwatch');
+try { await S.refreshShipping({ maxAgeSec: 0, now: Date.now(), lastSuccessAt: Date.now() - 2 * 86400_000, gapMs: 2 * 86400_000 - 3600_000 }); } catch { /* the counts are still refused */ }
+const during = Ch.getChange('shipping:register:9000021:2026-11-30');
+ok(during && !/not running/.test(during.detail) && during.importance === 7 && Ch.kvGet('shipping:registerReadAt', 0) > Date.now() - 60_000, 'while the counts are refused for days, a register event found within the quarter hour is news (not “found late”), and the register’s read time moves', during && [during.detail, during.importance]);
+globalThis.fetch = pw; Ca.retryFailedNow('portwatch');
+}
+
+// ───────────────────────── The job, with no page request ─────────────────────────
+console.log('The job runs on its own: no page is opened');
+const SC = await imp('server/schedule.ts');
+SC._test.reset(); const T0 = Date.UTC(2026, 11, 1, 12, 0); SC._test.pin(T0); SC._test.only(['shipping']);
+S.registerShippingRoutes(express.Router());
+const job = SC.jobStatus('shipping');
+ok(job && job.everyMs === 3600_000 && job.expectNewestDays === S.OVERDUE_DAYS && /edit dates checked hourly/.test(job.rhythm), 'the shipping job checks every hour, and says why', job && { every: job.everyMs, rhythm: job.rhythm });
+resetShipping(); Ch.kvSet('seen:shipping', null); cpEdited = Date.UTC(2026, 11, 1, 11, 20);
+SC.startScheduler();
+await SC._test.tick(T0 + 90_000); await SC._test.idle();
+const js = SC.jobStatus('shipping');
+ok(js.state === 'ok' && js.newest === NEXT && /^Counts to 2026-11-29 \(PortWatch updated them 2026-12-01 11:20 UTC\); the register is current/.test(js.detail) && js.fetchedAt, 'started by the scheduler 90 seconds after start, it reads PortWatch and reports the newest day and when PortWatch updated it', { state: js.state, detail: js.detail });
+// A page with no copy while PortWatch refuses every query: the answer says when the job asks again by itself.
+{
+  globalThis.fetch = (async (input: unknown) => {
+    const u = new URL(String(input));
+    if (u.pathname.endsWith('/query')) return answer(X.ARCGIS_ERRORS.badUrl);
+    return pw(input);
+  }) as any;
+  resetShipping(); Ca.retryFailedNow('portwatch'); cpEdited = Date.UTC(2026, 11, 1, 12, 40);
+  await SC._test.tick(T0 + 3600_000 + 90_000); await SC._test.idle();
+  const failed = SC.jobStatus('shipping');
+  const api3 = express.Router(); S.registerShippingRoutes(api3, { refresh: false });
+  const app3 = express(); app3.use('/api', api3);
+  const srv3 = app3.listen(0); await new Promise((r) => srv3.once('listening', r));
+  const get3 = (p: string) => new Promise<{ status: number; body: any }>((resolve, reject) => {
+    http.get({ host: '127.0.0.1', port: (srv3.address() as AddressInfo).port, path: p }, (res) => { let t = ''; res.on('data', (c) => { t += c; }); res.on('end', () => { try { resolve({ status: res.statusCode!, body: JSON.parse(t) }); } catch (e) { reject(e); } }); }).on('error', reject);
+  });
+  const [ov, one, ports] = await Promise.all(['/api/shipping', '/api/shipping/chokepoint/chokepoint6', '/api/shipping/country/FRA'].map(get3));
+  const when = failed?.nextAt ? `asks again by itself at ${failed.nextAt.slice(11, 16)} UTC on ${S.fmtDay(failed.nextAt.slice(0, 10))}` : 'no next try';
+  ok(failed?.state === 'retrying' || failed?.lastOutcome === 'failed', 'the job’s run fails while PortWatch refuses the counts', failed && { state: failed.state, outcome: failed.lastOutcome });
+  ok(ov.status === 502 && /refused the query \(ArcGIS 400: Invalid URL\)\. The terminal /.test(ov.body.error) && ov.body.error.includes(when) && one.status === 502 && one.body.error.includes(when),
+    'a page with no copy while PortWatch refuses: the answer says why and when the terminal asks again by itself (the job’s next try)', [ov.body.error, when]);
+  ok(ports.status === 502 && /refused the query/.test(ports.body.error) && !/asks again/.test(ports.body.error), 'a country’s ports (read when its profile opens, not kept by the job) failing: the reason, without the job’s next try', ports.body);
+  srv3.close();
+}
+
+SC._test.reset();
 globalThis.fetch = offline;
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll shipping checks passed');

@@ -403,7 +403,7 @@ function KeysCard({ keys }: { keys: any[] }) {
       <div className="stack" style={{ gap: 8 }}>
         {keys.map((k) => (
           <div key={k.env} className="small">
-            <div><code>{k.env}</code> <span className={k.set ? 'good' : k.required ? 'bad' : 'muted'}>{k.set ? '✓ set' : '✕ not set'}</span> <span className="tiny muted">· {k.kind === 'terms' ? 'terms to accept' : k.required ? 'needed for this source' : 'optional'}</span></div>
+            <div><code>{k.env}</code> <span className={k.set ? 'good' : k.required ? 'bad' : 'muted'}>{k.kind === 'terms' ? (k.set ? '✓ on' : '✕ off') : k.set ? '✓ set' : '✕ not set'}</span> <span className="tiny muted">· {k.kind === 'terms' ? (k.set ? 'terms accepted' : 'terms to accept') : k.required ? 'needed for this source' : 'optional'}</span></div>
             <div className="tiny">{k.label}: {k.unlocks}</div>
             {!k.set && <div className="tiny"><a href={k.signup} target="_blank" rel="noreferrer">{k.kind === 'terms' ? 'Read the terms' : 'Get a free key'}</a></div>}
           </div>

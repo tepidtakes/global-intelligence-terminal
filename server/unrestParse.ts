@@ -62,7 +62,8 @@ export interface RsuiData {
   /** Series that were not usable (unknown indicator, other frequency, bad code) and observations that could not be read. */
   skipped: { series: string[]; obs: number };
   /** What the IMF says about the dataset in the answer itself. */
-  meta: { license?: string; citation?: string; description?: string; prepared?: string };
+  meta: { license?: string; citation?: string; description?: string; prepared?: string;
+    /** The dataflow version the IMF answered with (the request asks for the latest): "1.0.0". */ version?: string };
 }
 
 const decodeXml = (s: string) => s.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (_m, e: string) => {
@@ -87,8 +88,9 @@ export function parseRsuiXml(xml: string): RsuiData {
   const ds = /<(?:\w+:)?DataSet\b((?:[^>"]|"[^"]*")*)>/.exec(text);
   const da = ds ? attrsOf(ds[1]) : {};
   const prepared = /<(?:\w+:)?Prepared>\s*([^<]+?)\s*</.exec(text)?.[1];
+  const version = /<(?:\w+:)?Ref\b(?=[^>]*\bid="RSUI")[^>]*\bversion="([^"]+)"/.exec(text)?.[1] || /Dataflow=IMF\.WHD:RSUI\(([^)]+)\)/.exec(text)?.[1];
   const out: RsuiData = { countries: {}, skipped: { series: [], obs: 0 },
-    meta: { license: da.LICENSE || undefined, citation: da.SUGGESTED_CITATION || undefined, description: da.FULL_DESCRIPTION || undefined, prepared } };
+    meta: { license: da.LICENSE || undefined, citation: da.SUGGESTED_CITATION || undefined, description: da.FULL_DESCRIPTION || undefined, prepared, ...(version ? { version } : {}) } };
   for (const m of text.matchAll(/<(?:\w+:)?Series\b((?:[^>"]|"[^"]*")*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?Series>)/g)) {
     const a = attrsOf(m[1]);
     const code = (a.COUNTRY || '').trim().toUpperCase(); const ind = (a.INDICATOR || '').trim().toUpperCase();
@@ -284,6 +286,32 @@ export function parseCoupCsv(text: string, opts: { nameToIso3?: (name: string) =
 /** Newest first; a month-only date sorts before the days of that month. */
 export const byDateDesc = (a: CoupRow, b: CoupRow) => (b.date + (b.precision === 'month' ? '-00' : '')).localeCompare(a.date + (a.precision === 'month' ? '-00' : '')) || a.country.localeCompare(b.country);
 export const coupCounts = (rows: CoupRow[]) => ({ successful: rows.filter((r) => r.outcome === 'successful').length, failed: rows.filter((r) => r.outcome === 'failed').length });
+
+// ───────────────────────── A spreadsheet version (.xlsx) ─────────────────────────
+/** The rows of a workbook's sheet, from its XML parts (xl/sharedStrings.xml and xl/worksheets/sheetN.xml):
+ *  text cells through the shared strings, inline strings, numbers as written. Cells are placed by their
+ *  column letters, so an empty cell stays empty. */
+export function xlsxSheetRows(sharedXml: string, sheetXml: string): string[][] {
+  const tText = (x: string) => [...x.matchAll(/<(?:\w+:)?t\b[^>]*>([\s\S]*?)<\/(?:\w+:)?t>/g)].map((t) => decodeXml(t[1])).join('');
+  const strings = [...String(sharedXml || '').matchAll(/<(?:\w+:)?si\b[^>]*>([\s\S]*?)<\/(?:\w+:)?si>/g)].map((m) => tText(m[1]));
+  const colIndex = (letters: string) => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+  const rows: string[][] = [];
+  for (const r of String(sheetXml || '').matchAll(/<(?:\w+:)?row\b[^>]*>([\s\S]*?)<\/(?:\w+:)?row>/g)) {
+    const cells: string[] = [];
+    for (const c of r[1].matchAll(/<(?:\w+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g)) {
+      const attrs = c[1]; const inner = c[2] || '';
+      const ref = /\br="([A-Z]+)\d+"/.exec(attrs)?.[1];
+      const t = /\bt="(\w+)"/.exec(attrs)?.[1];
+      const v = /<(?:\w+:)?v>([\s\S]*?)<\/(?:\w+:)?v>/.exec(inner)?.[1];
+      const val = t === 's' ? strings[Number(v)] ?? '' : t === 'inlineStr' ? tText(inner) : decodeXml(v ?? '');
+      cells[ref ? colIndex(ref) : cells.length] = val;
+    }
+    rows.push(Array.from(cells, (x) => x ?? ''));
+  }
+  return rows;
+}
+/** Rows as CSV text (quoted where needed), for the same reader as the CSV versions. */
+export const rowsToCsv = (rows: string[][]) => rows.map((r) => r.map((x) => (/[",\r\n]/.test(x) ? `"${x.replace(/"/g, '""')}"` : x)).join(',')).join('\n');
 
 // ───────────────────────── The dataset page ─────────────────────────
 export interface DataLink { url: string; file: string; ext: 'csv' | 'xlsx' | 'xls'; date?: string; text: string; }

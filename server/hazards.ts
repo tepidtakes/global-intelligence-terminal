@@ -18,13 +18,14 @@
 // when a copy is held (the copy is used while a fresh one loads), the long 90-day list of Green alerts
 // is searched in ten-day blocks that load one at a time, and the list is rebuilt when a search lands.
 import type express from 'express';
+import crypto from 'node:crypto';
 import { cached, fetchJson, fetchText, nameProvider } from './cache.js';
 import { netFetch } from './net.js';
 import { USER_AGENT } from './config.js';
 import { registerOverlay, registerLayer, validLonLat, type MapPoint, type OverlayPayload } from './mapRegistry.js';
-import { registerChangeKind, emitNew, kvGet, kvSet, type Change } from './changes.js';
+import { registerChangeKind, emitNew, lateChange, kvGet, kvSet, type Change } from './changes.js';
 import { publishRun } from './live.js';
-import { registerJob, runJobSoon, removeJob, sleep, type JobResult } from './schedule.js';
+import { registerJob, runJobSoon, removeJob, sleep, type JobResult, type JobContext } from './schedule.js';
 import { byIso3, countryIdByName, stub } from './graph.js';
 import * as P from './hazardParse.js';
 
@@ -121,7 +122,9 @@ const SEARCH_GRACE = 3;
 /** The first build waits this long for a search that has no copy yet, then goes on without it. */
 let firstBudgetMs = 5000;
 export const DISCLAIMER = 'GDACS alerts are automated estimates from computer models, made minutes to hours after an event starts. They can be wrong, and they do not replace official warnings from national authorities.';
-export const MAPPING_CREDIT = `Copernicus Emergency Management Service On-Demand Mapping (© European Union, 2012–${new Date().getUTCFullYear()})`;
+/** The credit Copernicus asks for, with the current year (worked out for each answer, so it moves on at
+ *  New Year without a restart). */
+export const mappingCredit = (now = clock()) => `Copernicus Emergency Management Service On-Demand Mapping (© European Union, 2012–${new Date(now).getUTCFullYear()})`;
 
 // Tests set the clock; everything that decides "recent" or "current" reads it.
 let fixedNow: number | null = null;
@@ -291,6 +294,9 @@ export interface HazardState {
   /** Retrieval time of the copy the list is built on. */
   fetchedAt?: string;
   stale: boolean;
+  /** Places the terminal could not tie to a country: GDACS alerts whose places matched none (their
+   *  names), country codes GDACS used that the terminal does not know, and Copernicus country names. */
+  unresolved: { gdacs: string[]; codes: string[]; cems: string[] };
 }
 
 let state: HazardState | null = null;
@@ -359,6 +365,12 @@ async function build(opts: { wait?: boolean } = {}): Promise<HazardState> {
   for (const [id, g] of [['rss-eq', rssEq], ['rss-tc', rssTc], ['rss-current', rssCurrent]] as const) if (g?.ok) { const r = P.parseRssEvents(g.data, resolveCountry, g.fetchedAt); rss.push(...r.events); skipped[id] = r.skipped; read[id] = r.events.length; }
   const events = P.mergeEvents(api, rss).map(fixIso).filter((e) => !P.isNoise(e) && (P.within(e, now, P.COUNTRY_DAYS) || P.isOngoing(e, now)));
   const mapping = cems.ok ? P.parseActivations(cems.data, resolveCountry).filter((a) => Date.parse(a.activated) >= now - P.COUNTRY_DAYS * DAY) : [];
+  // What could not be tied to a country is counted (the Data page shows it), never guessed.
+  const unresolved = {
+    gdacs: [...new Set(events.filter((e) => !e.countries.length && e.countryNames?.length).flatMap((e) => e.countryNames))].slice(0, 20),
+    codes: [...new Set(events.flatMap((e) => e.countries).filter((c) => !byIso3.has(c)))].slice(0, 20),
+    cems: [...new Set(mapping.flatMap((a) => a.countryNames.filter((n) => !resolveCountry(n))))].slice(0, 20),
+  };
 
   const core = orangeRed.ok ? orangeRed : rssCurrent?.ok ? rssCurrent : null;
   const count = (g: Got<any>) => (g.ok ? (g.data as any)?.features?.length : undefined);
@@ -389,6 +401,7 @@ async function build(opts: { wait?: boolean } = {}): Promise<HazardState> {
     blocks: { held: current.length, total: blocks.length },
     fetchedAt: core?.ok ? core.fetchedAt : undefined,
     stale: !core || old(core),
+    unresolved,
   };
   if (!events.length && !orangeRed.ok && !rssCurrent?.ok) {
     if (state) return state; // keep showing what was there
@@ -456,13 +469,20 @@ export function toChange(c: P.HazardChange, now: number): Change {
   };
 }
 
+/** When the last round with GDACS's Orange and Red list in hand (from the event search, current) ran. */
+const LAST_ROUND = 'hazards:lastRound';
+/** The shortest window for news: an alert GDACS lists late (its search was busy) is still news within it. */
+const NEWS_DAYS = 3;
 /** After a refresh: new Orange and Red alerts and upgrades into the change feed (the first run only
- *  records what exists), the observed history, and the highest level seen per event. Only alerts
- *  GDACS issued or changed in the last three days count as news: an older alert that appears late
- *  (the event search coming back after an outage, say) is listed but not announced, and is
- *  remembered, so a routine update of it later (a drought re-assessed every ten days) is not news
+ *  records what exists), the observed history, and the highest level seen per event. An alert counts as
+ *  news when GDACS issued or changed it since the last round (an hour's margin for GDACS's own
+ *  timestamps) or in the last three days, whichever reaches further back, and within the 30-day list:
+ *  so after the terminal was off for a week, the alerts of that week are announced, marked as found
+ *  late, and on a first run ever only those of the last three days. An older alert that appears late
+ *  (the event search coming back after an outage, say) is listed but not announced, and remembered
+ *  (hazards:quiet), so a routine update of it later (a drought re-assessed every ten days) is not news
  *  either. An upgrade has its own key, so it still is. */
-export function afterRefresh(s: HazardState) {
+export function afterRefresh(s: HazardState, ctx: Partial<Pick<JobContext, 'lastSuccessAt' | 'gapMs'>> = {}) {
   const now = clock();
   const list = s.events.filter((e) => P.keepForList(e, now));
   const { changes, peaks } = P.alertChanges(s.events, kvGet<Record<string, P.AlertLevel>>('hazards:peaks', {}), now);
@@ -474,15 +494,22 @@ export function afterRefresh(s: HazardState) {
   kvSet('hazards:peaks', Object.fromEntries(Object.entries(peaks).filter(([id]) => !prune || held.has(id)).slice(-20_000)));
   recordHistory(list, held, s.builtAt, prune);
   const quiet = new Set(kvGet<string[]>('hazards:quiet', []));
+  const lastRound = kvGet<number | null>(LAST_ROUND, null) ?? ctx.lastSuccessAt ?? null;
+  const since = Math.max(now - P.RECENT_DAYS * DAY, Math.min(now - NEWS_DAYS * DAY, lastRound != null ? lastRound - 3600_000 : Infinity));
+  // A round after the job fell an hour or more behind (the terminal was off or asleep): alerts changed
+  // before the last interval would have been announced then, so they say they were found late.
+  const late = lastRound != null && (ctx.gapMs ?? 0) >= 3600_000 && now - lastRound > 2 * REFRESH_MS;
   const news: Change[] = [];
   for (const c of changes) {
     if (quiet.has(c.key)) continue;
-    const fresh = Math.max(Date.parse(c.event.modified || '') || 0, Date.parse(c.event.to)) >= now - 3 * DAY;
-    if (fresh) news.push(toChange(c, now)); else quiet.add(c.key);
+    const when = Math.max(Date.parse(c.event.modified || '') || 0, Date.parse(c.event.to));
+    if (when < since) { quiet.add(c.key); continue; }
+    news.push(late && when < now - REFRESH_MS ? lateChange(toChange(c, now), lastRound!) : toChange(c, now));
   }
   kvSet('hazards:quiet', [...quiet].slice(-5000));
-  // No alert changed in the last three days is a real first state once the alert list was read
-  // (often so); with no alert read at all it is not one.
+  if (s.mode === 'api' && s.parts.orangeRed && !s.stale) kvSet(LAST_ROUND, now);
+  // No alert changed in the window is a real first state once the alert list was read (often so);
+  // with no alert read at all it is not one.
   return emitNew('gdacs-alerts', news, undefined, { minBaseline: s.events.length ? 0 : 1 });
 }
 
@@ -629,7 +656,7 @@ export function registerHazardRoutes(api: express.Router, opts: { start?: boolea
         // Complete: the list shown (it does not need the 90-day list of Green alerts).
         mode: s.mode, complete: listComplete(s), parts: s.parts, coverage: listCoverage(s), feeds: s.feeds,
         fetchedAt: s.fetchedAt, stale: s.stale, builtAt: s.builtAt, recentDays: P.RECENT_DAYS,
-        sourceIds: ['gdacs', 'usgs-earthquakes', 'cems-rapid-mapping'], disclaimer: DISCLAIMER, mappingCredit: MAPPING_CREDIT,
+        sourceIds: ['gdacs', 'usgs-earthquakes', 'cems-rapid-mapping'], disclaimer: DISCLAIMER, mappingCredit: mappingCredit(now),
       });
     } catch (e) { answerError(res, e); }
   });
@@ -650,7 +677,7 @@ export function registerHazardRoutes(api: express.Router, opts: { start?: boolea
         events: list.map((e) => eventView(e, s, now, history)), counts,
         mapping: s.mapping.filter((a) => a.countries.includes(iso)),
         mode: s.mode, complete: s.complete, parts: s.parts, coverage: coverageNote(s, P.COUNTRY_DAYS),
-        fetchedAt: s.fetchedAt, stale: s.stale, sourceIds: ['gdacs', 'cems-rapid-mapping'], disclaimer: DISCLAIMER, mappingCredit: MAPPING_CREDIT,
+        fetchedAt: s.fetchedAt, stale: s.stale, sourceIds: ['gdacs', 'cems-rapid-mapping'], disclaimer: DISCLAIMER, mappingCredit: mappingCredit(now),
       });
     } catch (e) { answerError(res, e); }
   });
@@ -658,18 +685,29 @@ export function registerHazardRoutes(api: express.Router, opts: { start?: boolea
 }
 
 let started = false;
-let lastSig = '';
+/** A fingerprint of the list last announced to open pages, kept across restarts (so the first round after
+ *  a restart is not "new information" when nothing changed). */
+const SIG_KV = 'hazards:sig';
 /** One round: rebuild, record changes, and tell open pages when the list changed. */
-async function cycle(): Promise<JobResult> {
+async function cycle(ctx: Partial<Pick<JobContext, 'lastSuccessAt' | 'gapMs'>> = {}): Promise<JobResult> {
   try {
     const s = await refresh();
-    const r = afterRefresh(s);
-    const sig = JSON.stringify(s.events.map((e) => [e.id, e.level, e.episodeLevel, e.episodeId, e.modified, e.current, !!e.exposure]).sort()) + s.mapping.length + s.mode + s.complete + s.blocks.held;
-    const changed = sig !== lastSig || r.recorded > 0;
+    const r = afterRefresh(s, ctx);
+    const sig = crypto.createHash('sha1').update(JSON.stringify(s.events.map((e) => [e.id, e.level, e.episodeLevel, e.episodeId, e.modified, e.current, !!e.exposure]).sort()) + s.mapping.length + s.mode + s.complete + s.blocks.held).digest('hex');
+    const lastSig = kvGet<string | null>(SIG_KV, null);
+    const changed = (lastSig !== null && sig !== lastSig) || r.recorded > 0;
     publishRun('hazards', changed);
-    lastSig = sig;
+    if (sig !== lastSig) kvSet(SIG_KV, sig);
+    // The newest date is GDACS's (it updates alerts many times a day); Copernicus activations come only
+    // with disasters, weeks apart, so theirs is named but not judged.
     const newest = s.events.map((e) => e.modified || e.to).filter(Boolean).sort().at(-1);
-    return { detail: `${s.events.length} alerts held (${s.mode === 'api' ? 'event search' : 'RSS feeds only'}${s.complete ? ', complete' : ''})${s.stale ? '; older copy' : ''}`, fresh: !s.stale, fetchedAt: s.fetchedAt, newest, recorded: r.recorded, changed };
+    const act = s.mapping.map((a) => a.activated).sort().at(-1);
+    const u = s.unresolved;
+    const notMatched = [u.gdacs.length ? `${u.gdacs.length} GDACS place${u.gdacs.length === 1 ? '' : 's'} (${u.gdacs.slice(0, 3).join('; ')})` : '', u.codes.length ? `GDACS codes ${u.codes.join(', ')}` : '', u.cems.length ? `${u.cems.length} Copernicus name${u.cems.length === 1 ? '' : 's'} (${u.cems.slice(0, 3).join('; ')})` : ''].filter(Boolean);
+    return {
+      detail: `${s.events.length} alerts held (${s.mode === 'api' ? 'event search' : 'RSS feeds only'}${s.complete ? ', complete' : ''})${s.stale ? '; older copy' : ''}${r.recorded ? `; ${r.recorded} new alert${r.recorded === 1 ? '' : 's'} recorded` : ''}${act ? `; newest Copernicus mapping ${act.slice(0, 10)}` : ''}${notMatched.length ? `; not matched to a country: ${notMatched.join(', ')}` : ''}`,
+      fresh: !s.stale, fetchedAt: s.fetchedAt, newest, recorded: r.recorded, changed,
+    };
   } catch (e: any) { console.warn('[hazards]', e?.message || e); publishRun('hazards', false); throw e; }
   finally {
     // The blocks of the 90-day list of Green alerts that are missing or due, in the background.
@@ -688,10 +726,10 @@ export function startHazards() {
   if (started) return; started = true;
   registerJob({
     id: 'hazards', label: 'Disaster alerts (GDACS, Copernicus mapping)', group: 'world', everyMs: REFRESH_MS, firstDelayMs: 8000, priority: 1, sourceIds: ['gdacs', 'cems-rapid-mapping'],
-    rhythm: 'GDACS updates alerts as events develop, many times a day',
+    rhythm: 'GDACS updates alerts as events develop, many times a day; Copernicus maps when a disaster strikes', expectNewestDays: 3,
     run: async (ctx) => {
       if (ctx.reason === 'soon' && building) await building.then(() => undefined, () => undefined);
-      return cycle();
+      return cycle(ctx);
     },
   });
 }
@@ -706,4 +744,5 @@ export const _test = {
    *  until the scheduler starts. */
   setStarted: (on: boolean) => { if (on) startHazards(); else { started = false; removeJob('hazards'); } },
   state: () => state,
+  cycle,
 };
