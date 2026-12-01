@@ -1,0 +1,320 @@
+{
+ "_about": "Sudan (Q1049): its head-of-state (P35) and head-of-government (P6) statements, and Abdalla Hamdok's (Q27654948) own positions held (P39) as Prime Minister of Sudan (Q30100623), transcribed on 2026-11-30 from Wikidata's entity data (Special:EntityData, CC0) into the row shape of termsQuery and titlesQuery. The country item keeps Hamdok's term open and preferred; his own record ends it on 2 January 2022.",
+ "p6": [
+  {
+   "iso": {
+    "type": "literal",
+    "value": "SDN"
+   },
+   "st": {
+    "type": "uri",
+    "value": "http://www.wikidata.org/entity/statement/Q1049-37818f8b-4f28-b437-6667-12a06381afed"
+   },
+   "person": {
+    "type": "uri",
+    "value": "http://www.wikidata.org/entity/Q15700032"
+   },
+   "en": {
+    "xml:lang": "en",
+    "type": "literal",
+    "value": "Bakri Hassan Saleh"
+   },
+   "rank": {
+    "type": "uri",
+    "value": "http://wikiba.se/ontology#NormalRank"
+   },
+   "start": {
+    "type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+    "value": "2017-03-02T00:00:00Z"
+   },
+   "startPrec": {
+    "type": "literal",
+    "value": "11"
+   },
+   "end": {
+    "type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+    "value": "2018-09-09T00:00:00Z"
+   },
+   "endPrec": {
+    "type": "literal",
+    "value": "11"
+   }
+  },
+  {
+   "iso": {
+    "type": "literal",
+    "value": "SDN"
+   },
+   "st": {
+    "type": "uri",
+    "value": "http://www.wikidata.org/entity/statement/Q1049-30a561e6-48f5-fd2c-0087-5a82fa203c16"
+   },
+   "person": {
+    "type": "uri",
+    "value": "http://www.wikidata.org/entity/Q27654948"
+   },
+   "en": {
+    "xml:lang": "en",
+    "type": "literal",
+    "value": "Abdalla Hamdok"
+   },
+   "rank": {
+    "type": "uri",
+    "value": "http://wikiba.se/ontology#PreferredRank"
+   },
+   "start": {
+    "type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+    "value": "2019-08-21T00:00:00Z"
+   },
+   "startPrec": {
+    "type": "literal",
+    "value": "11"
+   }
+  },
+  {
+   "iso": {
+    "type": "literal",
+    "value": "SDN"
+   },
+   "st": {
+    "type": "uri",
+    "value": "http://www.wikidata.org/entity/statement/Q1049-5ef793f9-4f3d-e7bd-df40-c4c40daafb98"
+   },
+   "person": {
+    "type": "uri",
+    "value": "http://www.wikidata.org/entity/Q56556415"
+   },
+   "en": {
+    "xml:lang": "en",
+    "type": "literal",
+    "value": "Motazz Moussa"
+   },
+   "rank": {
+    "type": "uri",
+    "value": "http://wikiba.se/ontology#NormalRank"
+   },
+   "start": {
+    "type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+    "value": "2018-09-10T00:00:00Z"
+   },
+   "startPrec": {
+    "type": "literal",
+    "value": "11"
+   },
+   "end": {
+    "type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+    "value": "2019-02-23T00:00:00Z"
+   },
+   "endPrec": {
+    "type": "literal",
+    "value": "11"
+   }
+  },
+  {
+   "iso": {
+    "type": "literal",
+    "value": "SDN"
+   },
+   "st": {
+    "type": "uri",
+    "value": "http://www.wikidata.org/entity/statement/Q1049-5c0f5752-4754-77a4-36c9-a7d5c1c2ef8f"
+   },
+   "person": {
+    "type": "uri",
+    "value": "http://www.wikidata.org/entity/Q48728938"
+   },
+   "en": {
+    "xml:lang": "en",
+    "type": "literal",
+    "value": "Mohamed Tahir Ayala"
+   },
+   "rank": {
+    "type": "uri",
+    "value": "http://wikiba.se/ontology#NormalRank"
+   },
+   "start": {
+    "type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+    "value": "2019-02-20T00:00:00Z"
+   },
+   "startPrec": {
+    "type": "literal",
+    "value": "11"
+   },
+   "end": {
+    "type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+    "value": "2019-04-11T00:00:00Z"
+   },
+   "endPrec": {
+    "type": "literal",
+    "value": "11"
+   }
+  }
+ ],
+ "p35": [
+  {
+   "iso": {
+    "type": "literal",
+    "value": "SDN"
+   },
+   "st": {
+    "type": "uri",
+    "value": "http://www.wikidata.org/entity/statement/q1049$D0FA83EC-5D4A-4EAF-A958-5473A2CC1379"
+   },
+   "person": {
+    "type": "uri",
+    "value": "http://www.wikidata.org/entity/Q57265"
+   },
+   "en": {
+    "xml:lang": "en",
+    "type": "literal",
+    "value": "Omar al-Bashir"
+   },
+   "rank": {
+    "type": "uri",
+    "value": "http://wikiba.se/ontology#NormalRank"
+   },
+   "start": {
+    "type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+    "value": "1989-06-30T00:00:00Z"
+   },
+   "startPrec": {
+    "type": "literal",
+    "value": "11"
+   },
+   "end": {
+    "type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+    "value": "2019-04-11T00:00:00Z"
+   },
+   "endPrec": {
+    "type": "literal",
+    "value": "11"
+   }
+  },
+  {
+   "iso": {
+    "type": "literal",
+    "value": "SDN"
+   },
+   "st": {
+    "type": "uri",
+    "value": "http://www.wikidata.org/entity/statement/Q1049-1f5a4e40-4c6f-bbc6-c7eb-8c60ff92dadd"
+   },
+   "person": {
+    "type": "uri",
+    "value": "http://www.wikidata.org/entity/Q22949078"
+   },
+   "en": {
+    "xml:lang": "en",
+    "type": "literal",
+    "value": "Ahmed Awad Ibn Auf"
+   },
+   "rank": {
+    "type": "uri",
+    "value": "http://wikiba.se/ontology#NormalRank"
+   },
+   "start": {
+    "type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+    "value": "2019-04-11T00:00:00Z"
+   },
+   "startPrec": {
+    "type": "literal",
+    "value": "11"
+   },
+   "end": {
+    "type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+    "value": "2019-04-12T00:00:00Z"
+   },
+   "endPrec": {
+    "type": "literal",
+    "value": "11"
+   }
+  },
+  {
+   "iso": {
+    "type": "literal",
+    "value": "SDN"
+   },
+   "st": {
+    "type": "uri",
+    "value": "http://www.wikidata.org/entity/statement/Q1049-daa17cff-480d-6997-6157-2c25e9c648f4"
+   },
+   "person": {
+    "type": "uri",
+    "value": "http://www.wikidata.org/entity/Q63111184"
+   },
+   "en": {
+    "xml:lang": "en",
+    "type": "literal",
+    "value": "Abdel Fattah al-Burhan"
+   },
+   "rank": {
+    "type": "uri",
+    "value": "http://wikiba.se/ontology#PreferredRank"
+   },
+   "start": {
+    "type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+    "value": "2019-04-12T00:00:00Z"
+   },
+   "startPrec": {
+    "type": "literal",
+    "value": "11"
+   }
+  }
+ ],
+ "titlesP6": [
+  {
+   "st": {
+    "type": "uri",
+    "value": "http://www.wikidata.org/entity/statement/Q1049-30a561e6-48f5-fd2c-0087-5a82fa203c16"
+   },
+   "label": {
+    "xml:lang": "en",
+    "type": "literal",
+    "value": "Prime Minister of Sudan"
+   },
+   "ps": {
+    "type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+    "value": "2019-08-21T00:00:00Z"
+   },
+   "pe": {
+    "type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+    "value": "2021-10-25T00:00:00Z"
+   }
+  },
+  {
+   "st": {
+    "type": "uri",
+    "value": "http://www.wikidata.org/entity/statement/Q1049-30a561e6-48f5-fd2c-0087-5a82fa203c16"
+   },
+   "label": {
+    "xml:lang": "en",
+    "type": "literal",
+    "value": "Prime Minister of Sudan"
+   },
+   "ps": {
+    "type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+    "value": "2021-11-21T00:00:00Z"
+   },
+   "pe": {
+    "type": "literal",
+    "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+    "value": "2022-01-02T00:00:00Z"
+   }
+  }
+ ]
+}

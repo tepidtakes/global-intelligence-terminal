@@ -118,14 +118,44 @@ ok(L.titleOf(dTitled, { title: 'X' }, 'KOR', 'hog') === 'X' && L.titleOf(dTitled
 console.log('Who is in office now');
 const holders = (d: any, o: 'hos' | 'hog', iso: string) => L.pickHolders(L.openTerms(d, o)).get(iso);
 ok(holders(dTitled, 'hos', 'MWI')?.best.name === 'Peter Mutharika', 'Malawi: the president Wikidata ranks first (no start date) is the holder, not his predecessor whose statement starts later and was never closed', holders(dTitled, 'hos', 'MWI')?.best.name);
-ok(holders(dTitled, 'hog', 'PSE')?.best.name === 'Mohammad Mustafa' && holders(dTitled, 'hog', 'PSE')?.others.some((t: any) => t.name === 'Mohammad Shtayyeh'), 'Palestine: the prime minister ranked first is the holder; the earlier one left open is listed to verify');
-ok(holders(dTitled, 'hog', 'THA')?.best.name === 'Phumtham Wechayachai', 'Thailand: a statement ranked first that a later one has overtaken (the rank was not moved) loses to the later start', holders(dTitled, 'hog', 'THA')?.best.name);
+// The ranking rules on their own, without the holders' own records (recordEnd, checked below).
+const noRecords = (d: any) => ({ ...d, hos: d.hos.map((t: any) => ({ ...t, recordEnd: undefined })), hog: d.hog.map((t: any) => ({ ...t, recordEnd: undefined })) });
+ok(holders(noRecords(dTitled), 'hog', 'PSE')?.best.name === 'Mohammad Mustafa' && holders(noRecords(dTitled), 'hog', 'PSE')?.others.some((t: any) => t.name === 'Mohammad Shtayyeh'), 'Palestine: the prime minister ranked first is the holder; the earlier one left open is listed to verify');
+ok(holders(noRecords(dTitled), 'hog', 'THA')?.best.name === 'Phumtham Wechayachai', 'Thailand: a statement ranked first that a later one has overtaken (the rank was not moved) loses to the later start', holders(noRecords(dTitled), 'hog', 'THA')?.best.name);
+// The holder's own record of the office (P39) ends it: Palestine's former prime minister, both of
+// Thailand's open statements (Paetongtarn Shinawatra, suspended July 2025; Phumtham Wechayachai,
+// acting until September 2025) and Barbados's former president are leftovers, for every country.
+const shtayyeh = t6.find((t: any) => t.key === 'PSE' && t.name === 'Mohammad Shtayyeh');
+ok(shtayyeh?.recordEnd === '2024-03-31' && /own record says the office ended on 31 March 2024/.test(L.staleReason(dTitled, shtayyeh, 'hog') || '') && holders(dTitled, 'hog', 'PSE')?.best.name === 'Mohammad Mustafa' && !holders(dTitled, 'hog', 'PSE')?.others.length,
+  'Palestine: the former prime minister whose own record ends the office on 31 March 2024 is a leftover, not a second holder', [shtayyeh?.recordEnd, L.staleReason(dTitled, shtayyeh, 'hog')]);
+ok(!holders(dTitled, 'hog', 'THA') && t6.filter((t: any) => t.key === 'THA' && !t.end).every((t: any) => L.staleReason(dTitled, t, 'hog')), 'Thailand: both open head-of-government statements end on their holders’ own records, so nobody is shown rather than a former acting prime minister', holders(dTitled, 'hog', 'THA')?.best.name);
+ok(!holders(dTitled, 'hos', 'BRB') && /ended on 30 November 2025/.test(L.staleReason(dTitled, t35.find((t: any) => t.key === 'BRB' && t.name === 'Sandra Mason'), 'hos') || ''), 'Barbados: the former president whose own record ends the office is not shown as head of state', L.staleReason(dTitled, t35.find((t: any) => t.key === 'BRB' && t.name === 'Sandra Mason'), 'hos'));
+{
+  // A spell that ends the day a new statement starts is the previous term (a re-appointment the
+  // person's record does not list yet): the new term stays in office (written here).
+  const t = [{ key: 'ZZR', statement: 'r1', qid: 'Q71', name: 'Reappointed', start: '2022-05-10', preferred: true }];
+  L.applyTitles(t, [{ st: { value: 'x/r1' }, label: { type: 'literal', value: 'Prime Minister of Z' }, ps: { type: 'literal', value: '2019-01-01T00:00:00Z' }, pe: { type: 'literal', value: '2022-05-10T00:00:00Z' } }]);
+  ok(!t[0].recordEnd, 'a record spell ending the day the term starts does not end the term', t[0]);
+}
 const lungu = t6.find((t: any) => t.key === 'ZMB' && t.name === 'Edgar Lungu');
 ok(!holders(dTitled, 'hog', 'ZMB') && /24 August 2021/.test(L.staleReason(dTitled, lungu, 'hog') || ''), 'Zambia: a statement without dates for a president whose term ended in 2021, a successor after him, is a leftover, not the head of government', L.staleReason(dTitled, lungu, 'hog'));
 ok(!holders(dOld, 'hog', 'ZMB'), '… also for data loaded before titles were (the two offices share today’s name)');
 const chakweraHog = t6.find((t: any) => t.key === 'MWI' && t.name === 'Lazarus Chakwera');
 ok(/ranks Peter Mutharika first/.test(L.staleReason(dTitled, chakweraHog, 'hog') || '') && holders(dTitled, 'hog', 'PRY')?.best.name === 'Pedro Alliana', 'Malawi and Paraguay: an undated head-of-government statement for a president who left is a leftover too', [L.staleReason(dTitled, chakweraHog, 'hog'), holders(dTitled, 'hog', 'PRY')?.best.name]);
 ok(holders(dTitled, 'hos', 'RUS')?.best.name === 'Vladimir Putin' && !L.staleReason(dTitled, t35.find((t: any) => t.key === 'RUS' && t.start === '2012-05-07'), 'hos'), 'a dated term of a person who held the office before is not a leftover');
+{
+  // Sudan (Q1049, transcribed from Wikidata's entity data on 2026-11-30): the country's item keeps
+  // Abdalla Hamdok as prime minister, preferred and open since 21 August 2019; his own record (P39)
+  // ends the office on 25 October 2021 and again on 2 January 2022, when he resigned.
+  const sdn = fixture('wikidata-sdn.json');
+  const hog = L.parseTerms(sdn.p6); L.applyTitles(hog, sdn.titlesP6);
+  const hamdok = hog.find((t: any) => t.name === 'Abdalla Hamdok');
+  const dS = { hos: [], hog, offices: {}, titled: true };
+  ok(hamdok?.preferred && !hamdok.end && hamdok.recordEnd === '2022-01-02', 'Sudan: Hamdok’s statement is preferred and has no end; his own record of the office ends on 2 January 2022', hamdok && { preferred: hamdok.preferred, end: hamdok.end, recordEnd: hamdok.recordEnd });
+  ok(!holders(dS, 'hog', 'SDN') && /ended on 2 January 2022/.test(L.staleReason(dS, hamdok, 'hog') || ''), 'Sudan: Abdalla Hamdok is no longer shown as prime minister; the statement is listed among the gaps with the reason', [holders(dS, 'hog', 'SDN')?.best.name, L.staleReason(dS, hamdok, 'hog')]);
+  const strip = { ...dS, hog: hog.map((t: any) => ({ ...t, recordEnd: undefined })) };
+  ok(holders(strip, 'hog', 'SDN')?.best.name === 'Abdalla Hamdok', '… which is what the country’s record alone shows (the rule is what changed, not the data)');
+}
 const future = { hos: [{ key: 'ZZE', statement: 'f1', qid: 'Q1', name: 'Incumbent', start: '2020-01-01', preferred: false }, { key: 'ZZE', statement: 'f2', qid: 'Q2', name: 'Elect', start: day(40), preferred: true }], hog: [], offices: {}, titled: true };
 ok(holders(future, 'hos', 'ZZE')?.best.name === 'Incumbent', 'a successor listed ahead of taking office does not count as in office before then (written here)');
 
@@ -144,7 +174,7 @@ ok(L.spellStart([], undefined, undefined).start === undefined, 'no start date: n
 // open without dates, as Wikidata has for many countries.
 const SYN = { key: 'LIE', statement: 'Q347-synthetic-open', qid: 'Q900010', name: 'Synthetic Earlier Holder (test)', preferred: false };
 const terms = { hos: t35, hog: [...t6, SYN] };
-const payload = (t: { hos: any[]; hog: any[] }) => ({ hos: t.hos, hog: t.hog, governors: [], offices, titled: true, parties: {}, aliases: {} });
+const payload = (t: { hos: any[]; hog: any[] }) => ({ hos: t.hos, hog: t.hog, governors: [], offices, titled: true, parties: {}, aliases: {}, enwiki: {} });
 const find = (l: any[], iso: string, qid: string) => l.find((t: any) => t.key === iso && t.qid === qid);
 // Load A: before the United Kingdom changed prime minister (Andy Burnham's statement not there yet,
 // Keir Starmer's still open) and before Colombia's president changed (Gustavo Petro still open).
@@ -162,9 +192,25 @@ L.registerLeadersRoutes({ get: (p: string, h: Function) => { routes[p] = h; } } 
 const call = (p: string, params: Record<string, string> = {}) => { const res: any = { code: 200, status(c: number) { this.code = c; return this; }, json(b: any) { this.body = b; return this; } }; routes[p]({ params }, res); return res; };
 ok(call('/leaders').code === 503 && /still loading/.test(call('/leaders').body.error) && call('/leaders/:iso3', { iso3: 'FRA' }).code === 503, 'before the first load the pages are told, in a sentence, that leaders are still loading (503)');
 
+// The second source: Wikipedia's List of current heads of state and government (its answer of
+// 2026-11-30, parsed as the loader does), seeded like the Wikidata copy.
+const seedKey = (key: string, payload: unknown) => { const dir = path.join(process.env.TERMINAL_DATA_DIR!, 'cache'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, crypto.createHash('sha1').update(key).digest('hex') + '.json'), JSON.stringify({ fetchedAt: new Date().toISOString(), payload })); };
+const HEADS = fixture('wp-heads-list.json').parse;
+const heads = L.parseHeadsList(HEADS.wikitext);
+ok(Object.keys(heads).length >= 190 && heads.SDN?.some((h: any) => h.name === 'Kamil Idris' && h.role === 'Prime Minister') && heads.THA?.some((h: any) => h.name === 'Anutin Charnvirakul') && heads.GBR?.some((h: any) => h.name === 'Andy Burnham' && h.role === 'Prime Minister'),
+  'Wikipedia’s list of current leaders parsed per country, with the role each person holds (footnotes, which name other people, are left out)', { n: Object.keys(heads).length, SDN: heads.SDN?.slice(0, 2) });
+ok(!heads.SDN?.some((h: any) => h.name === 'Abdalla Hamdok') && heads.ESP?.find((h: any) => h.name === 'Pedro Sánchez')?.interim === true, 'a name in a footnote is not a holder (Hamdok appears only in a Sudan footnote); small type marks an acting or caretaker holder', heads.ESP);
+seedKey('wp:heads-list', { byIso: heads, revid: HEADS.revid });
 seed(payload(loadA));
 const rA = await A.loadLeaders();
 ok(/earlier terms/.test(rA.detail) && rA.stale === false, 'the load reports how many earlier terms it added', rA.detail);
+// Load A still has Keir Starmer open as prime minister; the list names Andy Burnham: flagged, not hidden.
+const gbrA = call('/leaders/:iso3', { iso3: 'GBR' }).body;
+ok(/checked against Wikipedia’s list of current leaders \(\d+ to verify\)/.test(rA.detail) && (G.getEntity('country:GBR').attrs.leaderNotes || []).some((n: string) => /Wikidata lists Keir Starmer as head of government of United Kingdom; Wikipedia’s List of current heads of state and government \(read .+\) names Andy Burnham \(Prime Minister\) instead/.test(n)),
+  'a holder the second source does not name gets a note naming what that source lists, with its read time', G.getEntity('country:GBR').attrs.leaderNotes);
+const ukRow = call('/leaders').body.holders.find((h: any) => h.country.iso3 === 'GBR' && h.office === 'hog');
+ok(ukRow?.verify?.names?.includes('Andy Burnham') && ukRow.verify.sourceId === 'wikipedia-heads' && gbrA.current.some((h: any) => h.verify), 'the holder’s row on the pages is marked “to verify”, with the names the other source gives', ukRow);
+ok(!Ch.recentChanges({ kinds: ['data'] }).some((c: any) => c.key.startsWith('xcheck:')), 'the first cross-check is a silent baseline');
 const inFra = (type: string) => G.relsOfType('country:FRA', type, 'in');
 const fraPast = inFra('head_of_state').filter((r: any) => r.validTo);
 ok(fraPast.length >= 6 && fraPast.every((r: any) => r.origin === 'wikidata-leaders' && r.sourceId === 'wikidata' && r.retrievedAt && r.validFrom <= r.validTo), 'France’s former presidents are dated links (validFrom, validTo, source, retrieval time)', fraPast.length);
@@ -231,7 +277,10 @@ ok(lieView.missingStart >= 0 && typeof lieView.earliest === 'string', 'how far b
 const zmbView = call('/leaders/:iso3', { iso3: 'ZMB' }).body;
 ok(zmbView.gaps.some((g: any) => g.name === 'Edgar Lungu' && /ending on 24 August 2021/.test(g.problem)) && !zmbView.rows.some((r: any) => r.current && r.person.name === 'Edgar Lungu') && zmbView.rows.every((r: any) => r.office === 'both'), 'Zambia: the leftover is listed among the gaps, every term is a president’s (both offices)', zmbView.gaps);
 const pse = call('/leaders/:iso3', { iso3: 'PSE' }).body;
-ok(pse.gaps.some((g: any) => g.name === 'Mohammad Shtayyeh' && /later holder/.test(g.problem)) && pse.current.some((h: any) => h.person.name === 'Mohammad Mustafa'), 'Palestine: the prime minister ranked first is in office; the earlier one still open is a gap');
+ok(pse.gaps.some((g: any) => g.name === 'Mohammad Shtayyeh' && /own record says the office ended on 31 March 2024/.test(g.problem)) && pse.current.some((h: any) => h.person.name === 'Mohammad Mustafa'), 'Palestine: the prime minister ranked first is in office; the earlier one still open is a gap, with the reason', pse.gaps);
+const tha = call('/leaders/:iso3', { iso3: 'THA' }).body;
+ok(!tha.current.some((h: any) => h.office === 'hog') && tha.gaps.filter((g: any) => /own record says the office ended/.test(g.problem)).length === 2 && tha.notes.some((n: string) => /Wikidata lists no current head of government for Thailand; .+ names Anutin Charnvirakul \(Prime Minister\)/.test(n)),
+  'Thailand: no head of government is shown; both leftovers are gaps, and a note names the prime minister the other source lists', { current: tha.current.map((h: any) => h.person.name), notes: tha.notes });
 ok(call('/leaders/:iso3', { iso3: 'ZZZ' }).code === 404 && call('/leaders/:iso3', { iso3: 'FRANCE' }).code === 404, 'an unknown or malformed country code is a 404 with a sentence');
 
 // ───────────────────────── Departures between loads ─────────────────────────
@@ -250,7 +299,8 @@ ok(exitsB.length === 1 && !!gb, 'one office changed between two loads: exactly o
 ok(gb && gb.title === `United Kingdom: Keir Starmer is no longer Prime Minister of the United Kingdom (term ended ${S.preciseDate(day(-3))}); Andy Burnham has held the office since ${S.preciseDate(day(-3))}` && gb.sourceId === 'wikidata' && gb.quality === 'community' && gb.at.startsWith(day(-3)) && gb.importance === 8, 'the departure says who left, when the term ended and who took over, with source and quality', gb?.title);
 ok(gb?.entityIds.includes('country:GBR') && gb.entityIds.includes('person:keir-starmer') && /wikidata\.org\/wiki\/Q/.test(gb.url), 'it concerns the country and the person (so alerts on either fire), and links to Wikidata', gb?.entityIds);
 ok(Ch.recentChanges({ kinds: ['leader'] }).some((c: any) => /Andy Burnham is now Prime Minister/.test(c.title)), 'the successor’s arrival is still its own change');
-ok(/, 1 departure$/.test(rB.detail), 'the load reports its departures', rB.detail);
+ok(/, 1 departure;/.test(rB.detail), 'the load reports its departures', rB.detail);
+ok(!call('/leaders').body.holders.find((h: any) => h.country.iso3 === 'GBR' && h.office === 'hog')?.verify, 'once Wikidata has the new prime minister, both sources agree and the flag goes', call('/leaders').body.holders.find((h: any) => h.country.iso3 === 'GBR' && h.office === 'hog'));
 const starmerLink = G.relsOfType('country:GBR', 'head_of_government', 'in').find((r: any) => r.from === 'person:keir-starmer' && !r.origin);
 ok(starmerLink?.validTo === day(-3), 'the hand-checked term is closed at the successor’s start (reconciliation, unchanged)', starmerLink?.validTo);
 // Reloading the same data announces nothing again.
@@ -282,7 +332,7 @@ const chakwera = loadC.hos.find((t: any) => t.key === 'MWI' && t.name === 'Lazar
 Cache._test.forget(KEY); seed(payload(loadC));
 await A.loadLeaders();
 ok(Ch.recentChanges({ kinds: ['leader-exit'] }).length === 2, 'dating an old term (even of the holder shown until now), or a holder vanishing with no successor, announces no departure', Ch.recentChanges({ kinds: ['leader-exit'] }).slice(0, 4).map((c: any) => c.key));
-ok(call('/leaders').body.holders.some((h: any) => h.country.iso3 === 'THA' && h.office === 'hog' && h.person.name !== 'Phumtham Wechayachai'), 'the page still follows the edit (Thailand’s list no longer shows him)');
+ok(!call('/leaders').body.holders.some((h: any) => h.country.iso3 === 'THA' && h.office === 'hog' && h.person.name === 'Phumtham Wechayachai'), 'the page still follows the edit (Thailand’s list does not show him)');
 
 // Load D: a partial answer (half the holders missing) records nothing and keeps the last state.
 const loadD = { hos: loadC.hos.filter((_: any, i: number) => i % 3 === 0), hog: loadC.hog.filter((_: any, i: number) => i % 3 === 0) };
@@ -356,6 +406,48 @@ ok(F.commandUrl(lead, []).url === '/leaders' && F.commandUrl(lead, [FRA]).url ==
 const loc = (u: string) => { const x = new URL(u, 'http://x'); return { pathname: x.pathname, search: x.search, hash: x.hash }; };
 ok(F.fnAt(loc('/leaders'))?.fn.code === 'LEAD' && F.fnAt(loc('/leaders?country=FRA'))?.entityId === 'country:FRA' && F.fnAt(loc('/leaders?country=FRA'))?.fn.code === 'LEAD', 'the pages read back as LEAD, with the country');
 ok(lead.examples.every((x: string) => F.parseCommand(x).fn === lead), 'both examples parse to LEAD');
+
+// The second source can also confirm a holder the record-end rule set aside: the list naming Thailand's
+// acting prime minister (written here) puts him back, with a note on the disagreement inside Wikidata.
+console.log('The second source confirms a holder Wikidata’s own records disagree on');
+{
+  const heads2 = JSON.parse(JSON.stringify(heads)); heads2.THA = heads2.THA.map((h: any) => (h.role === 'Prime Minister' ? { ...h, name: 'Phumtham Wechayachai', link: 'Phumtham Wechayachai' } : h));
+  Cache._test.forget('wp:heads-list'); seedKey('wp:heads-list', { byIso: heads2, revid: HEADS.revid });
+  Cache._test.forget(KEY); seed(payload(terms));
+  await A.loadLeaders();
+  const thaR = call('/leaders/:iso3', { iso3: 'THA' }).body;
+  ok(thaR.current.some((h: any) => h.office === 'hog' && h.person.name === 'Phumtham Wechayachai') && thaR.notes.some((n: string) => /Phumtham Wechayachai’s own Wikidata record ends the office on 7 September 2025, but Wikipedia’s List of current heads of state and government .+ still names Phumtham Wechayachai: shown as in office — verify/.test(n)),
+    'a statement set aside only by the holder’s own record, while the list still names him, is shown, with a note', { current: thaR.current.map((h: any) => [h.office, h.person.name]), notes: thaR.notes });
+  // The same person named in a role of the other office confirms nothing (Saudi Arabia's item keeps King
+  // Salman as prime minister, an office he left in 2022; the list names him as King).
+  const heads3 = JSON.parse(JSON.stringify(heads)); heads3.THA = heads3.THA.map((h: any) => (h.role === 'Prime Minister' ? { ...h, name: 'Phumtham Wechayachai', link: 'Phumtham Wechayachai', role: 'King' } : h));
+  Cache._test.forget('wp:heads-list'); seedKey('wp:heads-list', { byIso: heads3, revid: HEADS.revid });
+  Cache._test.forget(KEY); seed(payload(terms));
+  await A.loadLeaders();
+  const thaK = call('/leaders/:iso3', { iso3: 'THA' }).body;
+  ok(!thaK.current.some((h: any) => h.office === 'hog' && h.person.name === 'Phumtham Wechayachai') && !thaK.notes.some((n: string) => /still names Phumtham Wechayachai: shown as in office/.test(n)),
+    'named by the list in a role of the other office, a holder set aside is not put back', { current: thaK.current.map((h: any) => [h.office, h.person.name]), notes: thaK.notes });
+  ok(L.sameName('Ibrahim Iskandar of Johor', 'Ibrahim Iskandar') && L.sameName('Mohammad Mustafa (politician)', 'Mohammad Mustafa') && !L.sameName('Charles III', 'Charles') && !L.sameName('Willem-Alexander', 'William Alexander'), 'names match with a title or disambiguation left off, never on a single shared word');
+}
+
+// An upgrade: the copy of the leaders saved by the earlier version has no Wikipedia titles (nor the
+// holders' own records of their offices). The first load reads Wikidata again at once rather than
+// applying today's rules to it for up to 12 hours; while Wikidata does not answer, it stays in use,
+// labelled as an older copy, and the load is retried.
+console.log('After an upgrade: the earlier version’s copy of the leaders');
+{
+  const { enwiki: _e, ...old } = payload(terms); const asked: string[] = []; const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (u: any) => { asked.push(String(u)); throw new Error(`network call in an offline check: ${u}`); }) as any;
+  Cache._test.forget(KEY); seed(old);
+  const rU = await A.loadLeaders();
+  globalThis.fetch = realFetch;
+  ok(asked.some((u) => u.startsWith('https://query.wikidata.org/')) && rU.stale === true && call('/leaders').body.holders.length >= 15, 'a copy without the fields this version reads is asked for again at once; when Wikidata does not answer, the old copy stays in use, labelled stale', { asked: asked.length, stale: rU.stale, detail: rU.detail });
+  Cache._test.forget(KEY); seed(payload(terms)); Cache.retryFailedNow(KEY); asked.length = 0;
+  globalThis.fetch = (async (u: any) => { asked.push(String(u)); throw new Error(`network call in an offline check: ${u}`); }) as any;
+  const rN = await A.loadLeaders();
+  globalThis.fetch = realFetch;
+  ok(!asked.some((u) => u.startsWith('https://query.wikidata.org/')) && !rN.stale, 'a copy this version saved is used as it is', { asked: asked.length, stale: rN.stale });
+}
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll leaders checks passed');
 process.exit(failures ? 1 : 0);

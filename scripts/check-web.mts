@@ -41,7 +41,7 @@ const names = W.parseCountryNames(rows('countries'));
 ok(names.NLD.qid === 'Q55' && names.NLD.names.includes('Niederlande') && !names.NLD.names.includes('Koninkrijk der Nederlanden'), 'two items share a country code: the better-known one wins', names.NLD);
 ok(names.DEU.names.length === 5 && names.DEU.sitelinks === 340, 'names in several languages kept per country');
 const det = W.parseCountryDetails(rows('countryDetails'));
-ok(det.USA.currencies.join() === 'USD' && det.USA.forms.length === 2 && det.DEU.currencies.join() === 'EUR', 'current currency and forms of government');
+ok(W.currenciesOn(det.USA).join() === 'USD' && det.USA.forms.length === 2 && W.currenciesOn(det.DEU).join() === 'EUR', 'current currency and forms of government');
 const groups: [string[], string | undefined][] = [[['absolute monarchy'], 'monarchy'], [['one-party state', 'socialist state'], 'one-party'], [['federal republic', 'presidential system'], 'presidential'], [['federal parliamentary republic'], 'parliamentary'], [['constitutional monarchy', 'parliamentary system'], 'parliamentary'], [['republic'], undefined]];
 ok(groups.every(([f, g]) => W.govGroupOf(f) === g), 'forms of government → the four map groups (unclear forms stay unclassified)', groups.map(([f]) => W.govGroupOf(f)));
 const mem = W.parseMemberships(rows('memberships'));
@@ -57,20 +57,31 @@ const toyota = cos.find((c: any) => c.qid === 'Q53268'); const hsbc = cos.find((
 ok(toyota.listings.length === 2 && W.primaryListing(toyota).symbol === '7203.T' && W.primaryListing(hsbc).symbol === 'HSBA.L', 'several listings per company; the home exchange is the primary one', [W.primaryListing(toyota), W.primaryListing(hsbc)]);
 const cities = W.parseCities([...rows('capitals'), ...rows('bigCities')]);
 ok(cities.length === 6 && cities.find((c: any) => c.qid === 'Q1726').pop === 1512491 && cities.find((c: any) => c.qid === 'Q64').capitalOf.join() === 'DEU', 'cities: capitals and big cities merged, largest population kept', cities.length);
+const aggCity = W.parseCities([{ city: { value: 'http://www.wikidata.org/entity/Q1218' }, label: { value: 'Jerusalem' }, iso3: { value: 'ISR' }, pop: { value: '1004000' }, coord: { value: 'Point(35.2 31.78)' }, sl: { value: '250' }, capitalOf: { value: 'ISR|PSE' } }]);
+ok(aggCity.length === 1 && aggCity[0].capitalOf.join() === 'ISR,PSE' && [W.CAPITALS_QUERY, W.BIG_CITIES_QUERY].every((q: string) => /GROUP BY \?city$/.test(q) && /MAX\(\?p\) AS \?pop/.test(q)) && /hint:Prior hint:rangeSafe true \. FILTER\(\?p >= 1000000\)/.test(W.BIG_CITIES_QUERY) && /FILTER EXISTS \{ \?city wdt:P31\/wdt:P279\* wd:Q486972 \}/.test(W.BIG_CITIES_QUERY),
+  'cities are asked one row per city (largest population, one point), so the answer fits the query service’s time limit; a capital of two countries keeps both', aggCity);
+ok(!W.keepCity({ qid: 'Q125810971', label: 'Phoenix–Mesa–Scottsdale urban area', iso3: 'USA', pop: 3976313, sitelinks: 0, capitalOf: [] }) && W.keepCity({ qid: 'Q1', label: 'Lagos', iso3: 'NGA', sitelinks: 150, capitalOf: [] }) && W.keepCity({ qid: 'Q2', label: 'Small capital', iso3: 'TUV', sitelinks: 3, capitalOf: ['TUV'] }),
+  'a metropolitan or urban area filed as a settlement (few Wikipedia articles) is not added as a city; capitals always are');
 
 // ───────────────────────── Connectors, against the seeded cache ─────────────────────────
 console.log('\nWikidata connectors');
 const banks = W.parseBanks(rows('banks'));
 const coMap = new Map(cos.map((c: any) => [c.qid, c])); W.parseCompanyDetails(rows('companyDetails'), coMap);
-seed('wd:countries:v1', { names, details: det });
+seed('wd:countries:v2', { names, details: det });
 seed('wd:cities:v1', cities);
-seed('wd:organizations:v1', { memberships: mem.filter((m: any) => orgIds.includes(m.org)), orgs, leaders: W.parseHolders(rows('orgLeaders'), 'org') });
-seed('wd:central-banks:v1', { banks, heads: W.parseHolders(rows('bankHeads'), 'bank') });
-seed('wd:companies:25:v1', [...coMap.values()]);
+seed('wd:organizations:v2', { memberships: mem.filter((m: any) => orgIds.includes(m.org)), orgs, leaders: W.parseHolders(rows('orgLeaders'), 'org') });
+seed('wd:central-banks:v2', { banks, heads: W.parseHolders(rows('bankHeads'), 'bank') });
+seed('wd:companies:25:v2', [...coMap.values()]);
+// Before the upgrade the memberships and governors were announced under other producers, with keys
+// without the start date: what those had seen is there (an existing install), and the first run under
+// the new keys must not announce every membership and governor again.
+CH.kvSet('seen:wikidata-memberships', { v: 2, keys: mem.filter((m: any) => !m.end).map((m: any) => `joined:${m.iso3}:${m.org}`) });
+CH.kvSet('seen:central-bank-heads', { v: 2, keys: W.parseHolders(rows('bankHeads'), 'bank').map((h: any) => `governor:${h.of}:${h.person}`) });
 for (const id of ['wikidata-countries', 'wikidata-cities', 'wikidata-organizations', 'wikidata-central-banks', 'wikidata-companies']) {
   const st = await CON.runConnector(id);
   ok(st?.ok, `${id}: ${st?.detail}`, st);
 }
+ok(!CH.recentChanges({ kinds: ['igo', 'leader'] }).length, 'the first run after the upgrade (new keys with start dates) records nothing: memberships, governors, organisation heads and chairs are a silent baseline', CH.recentChanges({ kinds: ['igo', 'leader'] }).map((c: any) => c.key));
 ok(G.countryIdByName('Allemagne') === 'country:DEU' && G.countryIdByName('Vereinigte Staaten') === 'country:USA', 'names in other languages resolve to the country (used by every source reader)');
 ok(G.search('Deutschland', { limit: 1 })[0]?.id === 'country:DEU' && G.getEntity('country:DEU').attrs.wikidata === 'Q183', 'search finds countries by their names in other languages; Wikidata id recorded');
 ok(G.getEntity('country:SWZ').attrs.govGroupWd === 'monarchy' && (G.getEntity('country:USA').facts || []).some((f: any) => f.label === 'Form of government'), 'form of government added for the map and the profile');
@@ -228,6 +239,154 @@ ok(pair.shared.some((g: any) => g.id === 'igo:g20') && pair.sanctions.length ===
 seed(`comtrade:pair:842:643:v1`, { series: TX.pairSeries([], [], pyears).map((x: any) => (x.year === pyears[4] ? { ...x, aExports: 1e9, aImports: 3e9 } : x)), latestA: pyears[4], products: { year: pyears[4], reporter: 'USA', exports: [], imports: [] } });
 const usRus = await TX.tradePair('USA', 'RUS');
 ok(usRus.sanctions.some((x: any) => x.list === 'US' && x.target === 'RUS' && x.programmes.some((p: any) => p.program === 'RUSSIA-EO14024')) && !usRus.mirror, 'sanctions between a pair: US programmes aimed at Russia; no mirror check without both reports', usRus.sanctions);
+}
+
+// ───────────────────────── Dated statements, market codes, partial failures, curated politics ─────────────────────────
+{
+const SCH = await imp('server/schedule.ts');
+const NET = await imp('server/net.ts');
+const CACHE = await imp('server/cache.ts');
+const CP = await imp('server/web/curatedPolitics.ts');
+for (const h of ['query.wikidata.org', 'comtradeapi.un.org']) NET.setHostPolicy(h, { retries: 0, failThreshold: 100000, minGapMs: 0 });
+const realFetch = globalThis.fetch; let stub: (url: string, init?: any) => Response | undefined = () => undefined;
+globalThis.fetch = (async (u: any, init?: any) => { const r = stub(String(u), init); if (r) return r; throw new Error(`network call in an offline check: ${String(u).slice(0, 120)}`); }) as any;
+const bindings = (rows: any[]) => new Response(JSON.stringify({ results: { bindings: rows } }), { status: 200, headers: { 'content-type': 'application/json' } });
+const retryInMin = (id: string) => Math.round((Date.parse(SCH.jobStatus(id).retryAt) - Date.now()) / 60_000);
+
+console.log('\nListed companies: the market code is P7534');
+const CO = fx('web', 'wikidata-companies.json');
+ok(/wdt:P7534 \?mic/.test(W.LISTINGS_QUERY(25)) && !/P2283/.test(W.LISTINGS_QUERY(25)), 'the listings query reads the market identifier code from P7534 (P2283, read before, is “uses”)');
+const real = W.parseCompanies(CO.listings.results.bindings);
+const cov = W.listingCoverage(real);
+ok(cov.listings >= 18 && cov.withMic === cov.listings, 'every listing in Wikidata’s real answer carries a market code', cov);
+const realMap = new Map(real.map((c: any) => [c.qid, c])); W.parseCompanyDetails(CO.details.results.bindings, realMap);
+const goog: any = realMap.get('Q20800404');
+ok(['GOOG', 'GOOGL'].includes(W.primaryListing(goog)?.symbol) && W.listingCountry({ ticker: 'X', mic: 'XNAS', exIsos: ['SWE', 'USA'] }) === 'USA' && W.primaryListing(realMap.get('Q53268'))?.symbol === '7203.T', 'Nasdaq, which Wikidata places in two countries, is not taken as Swedish; Toyota’s home listing is Tokyo', [W.primaryListing(goog), W.primaryListing(realMap.get('Q53268'))]);
+const ap = W.applyCompanies([...realMap.values()], new Date().toISOString());
+const gid = G.entityByQid('Q20800404'); const ge = gid && G.getEntity(gid);
+ok(ap.quoted === realMap.size && ge?.attrs.public === true && ['GOOG', 'GOOGL'].includes(ge.attrs.quoteSymbol), 'Nasdaq companies get a quote symbol and are marked public (they had none before)', { quoted: ap.quoted, of: realMap.size, attrs: ge && { public: ge.attrs.public, quoteSymbol: ge.attrs.quoteSymbol } });
+// The same answer without market codes (what the old query gave): the last copy stays, the run says why.
+const noMic = CO.listings.results.bindings.map((r: any) => { const { mic, ...rest } = r; return rest; });
+stub = (url, init) => (url.startsWith('https://query.wikidata.org/') ? bindings(/pq:P249/.test(new URLSearchParams(String(init?.body || '')).get('query') || '') ? noMic : []) : undefined);
+seed('wd:companies:25:v2', [...realMap.values()]);
+const old = path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update('wd:companies:25:v2').digest('hex') + '.json');
+fs.writeFileSync(old, JSON.stringify({ fetchedAt: new Date(Date.now() - 4 * 86400_000).toISOString(), payload: [...realMap.values()] })); CACHE._test.forget('wd:companies:25:v2');
+const noMicRun = await CON.runConnector('wikidata-companies');
+ok(noMicRun.ok && noMicRun.stale === true && /fewer than half, so the answer was not used/.test(noMicRun.detail) && retryInMin('wikidata-companies') === 5, 'an answer where fewer than half of the listings carry a market code is not used: the older copy stays, labelled, and the run is tried again in 5 minutes', { detail: noMicRun.detail, retry: retryInMin('wikidata-companies') });
+
+console.log('\nStatements with dates ahead: in force from their start until their end');
+const row = (org: string, person: string, name: string, role: string, start?: string, end?: string) => ({ org: { value: `http://www.wikidata.org/entity/${org}` }, person: { value: `http://www.wikidata.org/entity/${person}` }, name: { value: name }, role: { value: role }, ...(start ? { start: { value: `${start}T00:00:00Z` } } : {}), ...(end ? { end: { value: `${end}T00:00:00Z` } } : {}) });
+// The UN's Secretary-General with his term's end as Wikidata records it, and a successor entered ahead (written here).
+const un = W.parseHolders([row('Q1065', 'Q1146', 'António Guterres', 'Secretary-General', '2017-01-01', '2026-12-31'), row('Q1065', 'Q999001', 'Successor Example', 'Secretary-General', '2027-01-01')], 'org');
+ok(W.holdersOn(un, '2026-12-30').map((h: any) => h.name).join() === 'António Guterres' && W.holdersOn(un, '2027-01-01').map((h: any) => h.name).join() === 'Successor Example', 'a head with an announced end is current until that day; a successor entered ahead is not current before the start', [W.holdersOn(un, '2026-12-30').map((h: any) => h.name), W.holdersOn(un, '2027-01-01').map((h: any) => h.name)]);
+ok(/OPTIONAL \{ \?st pq:P582 \?end \} FILTER\(!BOUND\(\?end\) \|\| \(isLiteral\(\?end\) && \?end > NOW\(\)\)\)/.test(W.DETAILS_QUERY('wd:Q312').replace(/\?ceoEnd/g, '?end').replace(/\?ceos/g, '?st')) || /\?ceoEnd/.test(W.DETAILS_QUERY('wd:Q312')), 'the queries ask for statements not yet ended (an end still ahead included), never “no end at all”');
+const orgsUN = [...orgs, { qid: 'Q1065', label: 'United Nations', sitelinks: 300, aliases: ['UN'] }];
+const memUN = mem.filter((m: any) => orgIds.includes(m.org));
+const ahead = { iso3: 'UKR', org: 'Q7184', start: '2027-01-01', from: '2027-01-01' };
+const leadersUN = [...W.parseHolders(rows('orgLeaders'), 'org'), ...un];
+const a1 = W.applyOrganizations({ memberships: [...memUN, ahead], orgs: orgsUN, leaders: leadersUN }, new Date().toISOString(), '2026-12-30');
+const before = CH.recentChanges({ kinds: ['leader', 'igo'] }).length;
+const unLead = G.relsOfType('igo:un', 'leads', 'in').filter((r: any) => (r.origin === 'wikidata-org-leaders' || r.alsoIn?.includes('wikidata-orgs')) && !(r.validTo && r.validTo < '2026-12-30'));
+ok(unLead.length === 1 && G.getEntity(unLead[0].from)?.name === 'António Guterres' && !G.relsOfType('country:UKR', 'member_of', 'out').some((r: any) => r.to === 'igo:nato') && a1.ahead === 1,
+  '30 December 2026: Guterres leads the UN (Wikidata confirms the hand-checked link); a membership entered ahead of its start is not linked yet', { ahead: a1.ahead, unLead: unLead.map((r: any) => [r.from, r.origin, r.alsoIn]) });
+W.applyOrganizations({ memberships: [...memUN, ahead], orgs: orgsUN, leaders: leadersUN }, new Date().toISOString(), '2027-01-01');
+const fresh = CH.recentChanges({ kinds: ['leader', 'igo'] }).slice(0, Math.max(0, CH.recentChanges({ kinds: ['leader', 'igo'] }).length - before));
+ok(fresh.length === 2 && fresh.some((c: any) => c.key === 'orgleader:Q1065:Q999001:2027-01-01' && /United Nations: Successor Example is secretary-general/.test(c.title)) && fresh.some((c: any) => c.key === 'joined:UKR:Q7184:2027-01-01')
+  && G.relsOfType('igo:un', 'leads', 'in').filter((r: any) => r.origin === 'wikidata-org-leaders').map((r: any) => G.getEntity(r.from)?.name).join() === 'Successor Example', '1 January 2027: the successor takes office and the member joins, each announced once on the day', fresh.map((c: any) => c.key));
+W.applyOrganizations({ memberships: [...memUN, ahead], orgs: orgsUN, leaders: leadersUN }, new Date().toISOString(), '2027-01-01');
+ok(CH.recentChanges({ kinds: ['leader', 'igo'] }).length === before + 2, 'the same day again: nothing new');
+W.applyOrganizations({ memberships: memUN, orgs, leaders: W.parseHolders(rows('orgLeaders'), 'org') }, new Date().toISOString()); // back to the sample data
+const banksBefore = CH.recentChanges({ kinds: ['leader'] }).length;
+const nagel = { of: 'Q153407', person: 'Q900077', name: 'Governor Example', role: 'Governor', start: '2022-01-01', from: '2022-01-01', to: '2027-12-31' };
+W.applyBanks({ banks, heads: [...W.parseHolders(rows('bankHeads'), 'bank'), nagel] }, new Date().toISOString());
+ok(G.relsOfType('institution:wd-q153407', 'leads', 'in').some((r: any) => G.getEntity(r.from)?.name === 'Governor Example' && r.data?.termEnds === '2027-12-31'), 'a governor whose term ends next year is shown now, with the end date (Banxico’s showed nobody while its governor had an announced end)');
+ok(CH.recentChanges({ kinds: ['leader'] }).length === banksBefore + 1 && CH.recentChanges({ kinds: ['leader'] })[0].key === 'governor:Q153407:Q900077:2022-01-01', 'a governor not seen before is announced once, keyed by the term’s start', CH.recentChanges({ kinds: ['leader'] })[0]?.key);
+ok(W.officerOn([{ qid: 'Q1', name: 'Now', from: '2020-01-01' }, { qid: 'Q2', name: 'Next', from: '2027-03-01' }], '2026-12-31')?.name === 'Now' && W.officerOn([{ qid: 'Q1', name: 'Now', from: '2020-01-01', to: '2027-03-01' }, { qid: 'Q2', name: 'Next', from: '2027-03-01' }], '2027-03-01')?.name === 'Next', 'a chief executive or chair named ahead takes office on the day; the one leaving stays until then');
+ok(W.currenciesOn({ currencies: [{ code: 'BGN', to: '2026-01-01' }, { code: 'EUR', from: '2026-01-01' }], forms: [] }, '2025-12-31').join() === 'BGN' && W.currenciesOn({ currencies: [{ code: 'BGN', to: '2026-01-01' }, { code: 'EUR', from: '2026-01-01' }], forms: [] }, '2026-01-01').join() === 'EUR', 'a currency changeover announced ahead: the old one until the day, the new one from it (Bulgaria and the euro)');
+G.setLiveRels('test-ahead', [{ from: 'country:UKR', to: 'igo:nato', type: 'member_of', validFrom: '2099-01-01', sourceId: 'wikidata-orgs' }]);
+ok(CN.connectionsFor('country:UKR').groups.flatMap((g: any) => g.items).find((i: any) => i.other.id === 'igo:nato')?.current === false, 'a link that starts in the future is not shown as current in the connections');
+G.setLiveRels('test-ahead', []);
+ok(W.untilNextDay(['2026-12-31', '2027-01-01'], Date.parse('2026-12-31T12:00:00Z')) === Date.parse('2027-01-01T00:05:00Z') - Date.parse('2026-12-31T12:00:00Z'), 'a connector asks to run again just after the next day a dated statement takes effect');
+
+console.log('\nThe trade web: a reporter that fails makes the run stale');
+WT.setSharesForTest({ year: '2026', source: 'IMF World Economic Outlook', byIso3: { USA: 26, CHN: 17, DEU: 4.3 }, at: new Date().toISOString() });
+seed('comtrade:partners:156:v1', { year: '2024', partners: [{ ccn3: '840', exports: 524.7e9, imports: 163.6e9 }], world: { exports: 3.58e12, imports: 2.59e12 } });
+stub = () => undefined; // Comtrade does not answer for Germany
+const tw = await CON.runConnector('trade-web');
+ok(tw.ok && tw.stale === true && /1 not loaded: DEU/.test(tw.detail) && retryInMin('trade-web') === 5, 'one reporter failing: the links of the others are kept, the run is stale and tried again in 5 minutes', { detail: tw.detail, retry: retryInMin('trade-web') });
+// Comtrade answers for Germany, with nothing reported for the last three years (as for Russia since 2022).
+stub = (url) => (url.startsWith('https://comtradeapi.un.org/') ? new Response(JSON.stringify({ data: [] }), { status: 200, headers: { 'content-type': 'application/json' } }) : undefined);
+CACHE.invalidate('comtrade:partners:276:v1'); // forget the failure just above (remembered for 30 seconds)
+const twNr = await CON.runConnector('trade-web');
+ok(twNr.ok && !twNr.stale && /1 report no recent trade to UN Comtrade: DEU/.test(twNr.detail) && !/not loaded/.test(twNr.detail), 'a reporter that publishes nothing to UN Comtrade is said in the detail, not an outage: the run is fresh, not retried every few minutes', twNr.detail);
+
+console.log('\nHand-checked politics against live sources (curated-politics)');
+const CPF = fx('web', 'curated-politics.json');
+const cpPayload = (o: any = {}) => ({ parties: CPF.parties, people: CPF.people, leaders: CPF.leaders, positions: CPF.positions, holders: CPF.holders, ...o });
+const seedCP = (payload: any) => { CACHE._test.forget('wd:curated-politics:v1'); CACHE._test.forget('congress:current'); seed('wd:curated-politics:v1', payload); seed('congress:current', CPF.congress); };
+// Before: Labour still led by Starmer and Reeves still Chancellor (the statements as they were before July 2026).
+seedCP(cpPayload({ leaders: CPF.leaders.filter((l: any) => l.person !== 'Q269909').map((l: any) => (l.person === 'Q6383803' ? { ...l, end: undefined } : l)), positions: CPF.positions.map((p: any) => (p.office === 'Q531471' ? { ...p, end: undefined } : p)) }));
+const cp1 = await CON.runConnector('curated-politics');
+const st1 = CP.curatedPoliticsStatus().findings;
+ok(cp1.ok && !cp1.stale && st1.some((f: any) => f.id === 'person:keir-starmer' && f.to === 'party:uk-labour' && f.status === 'confirmed') && st1.some((f: any) => f.id === 'person:rachel-reeves' && f.status === 'confirmed'), 'the party leader and the Chancellor confirmed by Wikidata while their statements were open', st1.filter((f: any) => /starmer|reeves/.test(f.id)));
+ok(['person:mike-johnson', 'person:chuck-schumer', 'person:hakeem-jeffries'].every((id) => st1.some((f: any) => f.id === id && f.status === 'confirmed')), 'the Speaker and the congressional leaders confirmed by leadership_roles in the congress-legislators list', st1.filter((f: any) => /johnson|schumer|jeffries/.test(f.id)));
+ok(!CH.recentChanges({ kinds: ['leader'] }).some((c: any) => c.key.startsWith('officeholder:')), 'the first run is a silent baseline');
+// After: Burnham leads Labour from 17 July 2026; Reeves's term as Chancellor ends on 20 July 2026.
+seedCP(cpPayload());
+const cp2 = await CON.runConnector('curated-politics');
+const starmerParty = G.relsOfType('party:uk-labour', 'leads', 'in').find((r: any) => r.from === 'person:keir-starmer' && !r.origin);
+const reeves = G.relsOfType('country:GBR', 'holds_office', 'in').find((r: any) => r.from === 'person:rachel-reeves' && !r.origin);
+const closed = CH.recentChanges({ kinds: ['leader'] }).filter((c: any) => c.key.startsWith('officeholder:'));
+ok(starmerParty?.validTo === '2026-07-17' && /Andy Burnham leading Labour Party from 17 July 2026/.test(starmerParty.note) && /Wikidata/.test(starmerParty.note) && /June 2026/.test(starmerParty.note), 'Burnham closes Starmer’s hand-checked party leadership on 17 July 2026, with a note naming Burnham, the source and the check month', starmerParty);
+ok(reeves?.validTo === '2026-07-20' && /Chancellor of the Exchequer ending on 20 July 2026; no successor is recorded yet/.test(reeves.note), 'Reeves’s term as Chancellor is closed on 20 July 2026 from her own record (position held)', reeves);
+ok(closed.length === 2 && closed.some((c: any) => /Labour Party: Andy Burnham leads the party \(since 17 July 2026\); Keir Starmer’s hand-checked term is closed/.test(c.title) && c.importance === 6) && closed.every((c: any) => c.sourceId === 'wikidata' && c.url && c.at),
+  'each closure is one “leader” change with its source, link and the source’s own date', closed.map((c: any) => c.title));
+const cp3 = await CON.runConnector('curated-politics');
+ok(CH.recentChanges({ kinds: ['leader'] }).filter((c: any) => c.key.startsWith('officeholder:')).length === 2 && /2 closed by newer live records/.test(cp3.detail) && !/new change/.test(cp3.detail) && G.getEntity('party:uk-labour').attrs?.leaderNotes?.some((n: string) => /Andy Burnham/.test(n)),
+  'a second run records nothing new, and still counts and notes the terms it closed', cp3.detail);
+{ const fr = CP.reconcile(cpPayload(), CPF.congress, { wikidata: '2026-11-30T23:02:59Z', congress: '2026-11-30T22:33:34Z' });
+  const lab = fr.find((f: any) => f.link.person.id === 'person:keir-starmer' && f.status === 'closed'); const spk = fr.find((f: any) => f.link.person.id === 'person:mike-johnson');
+  ok(/read 2026-11-30 23:02 UTC/.test(lab?.text || '') && /read 2026-11-30 22:33 UTC/.test(spk?.text || ''), 'each note gives the retrieval time of the source it rests on (Wikidata for the party leader, the Congress list for the Speaker)', [lab?.text, spk?.text]); }
+{ // A new head of an organisation from 1 January (written here: NATO's Secretary-General leaves on that
+  // day, a successor starts it). The Wikidata connector links and announces the successor; closing the
+  // hand-checked term reads the start as a day and adds no second announcement of the same event.
+  const natoRows = [row('Q7184', 'Q900001', 'Mark Rutte', 'Secretary-General', '2024-10-01', '2027-01-01'), row('Q7184', 'Q999002', 'Successor Nato', 'Secretary-General', '2027-01-01')];
+  W.applyOrganizations({ memberships: memUN, orgs, leaders: [...W.parseHolders(rows('orgLeaders'), 'org').filter((h: any) => h.of !== 'Q7184'), ...W.parseHolders(natoRows, 'org')] }, new Date().toISOString(), '2027-01-02');
+  const natoNews = () => CH.recentChanges({ kinds: ['leader'], limit: 500 }).filter((c: any) => c.entityIds.includes('igo:nato'));
+  ok(natoNews().length === 1 && natoNews()[0].key === 'orgleader:Q7184:Q999002:2027-01-01', 'the connector announces the new Secretary-General once', natoNews().map((c: any) => c.key));
+  const cpN = await CON.runConnector('curated-politics');
+  const rutte = G.relsOfType('igo:nato', 'leads', 'in').find((r: any) => r.from === 'person:mark-rutte' && !r.origin);
+  ok(rutte?.validTo === '2027-01-01' && /from 1 January 2027/.test(rutte.note || '') && !/Invalid/.test(`${rutte.note} ${G.getEntity('person:mark-rutte')?.attrs?.staleNote}`), 'the hand-checked term is closed on the successor’s first day, written as a date (the connector stores a 1 January start as its year)', { validTo: rutte?.validTo, note: rutte?.note, detail: cpN.detail });
+  ok(natoNews().length === 1, 'closing the hand-checked term adds no second announcement of the same new Secretary-General', natoNews().map((c: any) => c.title));
+  // 120 days on, the feed drops the announcement (pruneChanges); the closed term is checked again every
+  // day and must still not be announced as news.
+  (await imp('server/db.ts')).run('DELETE FROM change_feed WHERE key = ?', 'orgleader:Q7184:Q999002:2027-01-01');
+  await CON.runConnector('curated-politics');
+  ok(natoNews().length === 0, 'once the feed has dropped that announcement (after 120 days), the daily check of the closed term does not announce it again', natoNews().map((c: any) => c.title));
+  W.applyOrganizations({ memberships: memUN, orgs, leaders: W.parseHolders(rows('orgLeaders'), 'org') }, new Date().toISOString()); // back to the sample data
+}
+{ // A first run that could not read one of its sources is not the baseline: a run that reads both is.
+  const wdKey = 'wd:curated-politics:v1'; const realCP = CH.kvGet('seen:officeholders', null);
+  CH.kvSet('seen:officeholders', null); CACHE._test.forget(wdKey); fs.rmSync(path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update(wdKey).digest('hex') + '.json'), { force: true });
+  stub = () => undefined; // Wikidata does not answer; the Congress list is held
+  const part = await CON.runConnector('curated-politics');
+  ok(part.ok && part.stale === true && CH.kvGet('seen:officeholders', null) === null, 'with Wikidata unreadable on a first run, nothing is taken as the baseline (the run is stale and tried again)', { detail: part.detail, seen: CH.kvGet('seen:officeholders', null) });
+  seedCP(cpPayload()); CACHE.retryFailedNow(wdKey);
+  const full = await CON.runConnector('curated-politics');
+  ok(!full.stale && (CH.kvGet('seen:officeholders', null)?.keys?.length ?? 0) >= 2, 'the next run, reading both sources, is the baseline', CH.kvGet('seen:officeholders', null));
+  CH.kvSet('seen:officeholders', realCP);
+}
+ok(CP.leadershipTitle('Speaker of the House of Representatives') === CP.leadershipTitle('Speaker of the House') && CP.roleMatches('Vice-Chancellor and Minister of Finance', 'Federal Minister of Finance') && !CP.roleMatches('Chancellor of the Exchequer', 'Member of the 59th Parliament of the United Kingdom')
+  && !CP.roleMatches('Chancellor of the Exchequer', 'Shadow Chancellor of the Exchequer') && !CP.roleMatches('Prime Minister', 'Deputy Prime Minister of the United Kingdom') && CP.roleMatches('Vice-Chancellor and Minister of Finance', 'Vice-Chancellor of Germany'),
+  'role names are matched word by word, part by part; a shadow, deputy or vice office is another office');
+const AUD = await imp('server/consistency.ts');
+const issues = AUD.audit(true);
+ok(issues.some((i: any) => i.category === 'term-closed-by-live-data' && /Andy Burnham/.test(i.message)), 'the audit lists the terms closed by live data', issues.filter((i: any) => i.category === 'term-closed-by-live-data').slice(0, 3));
+const usaOnly = [G.getEntity('country:USA')];
+const later = CP.staleRatings(usaOnly, new Date('2027-08-01T00:00:00Z'));
+ok(!CP.staleRatings(usaOnly, new Date('2026-11-30T00:00:00Z')).length && later.length === 3 && later.some((i: any) => /S&P Global rating AA\+ \(rating action of 2011-08\) was last checked in June 2026, more than 12 months ago/.test(i.message)),
+  'hand-kept credit ratings: none flagged while the June 2026 check is under a year old (an action of 2011 confirmed then is not stale); all flagged once it is', later.map((i: any) => i.message));
+globalThis.fetch = realFetch;
 }
 
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });

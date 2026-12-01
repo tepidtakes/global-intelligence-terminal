@@ -5,6 +5,10 @@
 import type { Entity, Fact, Relationship, RelType, Source, TimelineItem } from '../../shared/types.js';
 
 export const AS_OF = '2026-06';
+/** The month of AS_OF in words ("June 2026"), for sentences that say when the records were checked. */
+export const AS_OF_TEXT = new Date(`${AS_OF}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+/** The last day of that month: a live record that starts after it is newer than the hand-checked one. */
+export const VERIFIED_THROUGH = new Date(Date.UTC(Number(AS_OF.slice(0, 4)), Number(AS_OF.slice(5, 7)), 0)).toISOString().slice(0, 10);
 
 export const SOURCES: Source[] = [
   { id: 'world-bank-wdi', name: 'World Development Indicators', publisher: 'World Bank', url: 'https://data.worldbank.org', license: 'CC BY 4.0' },
@@ -19,6 +23,11 @@ export const SOURCES: Source[] = [
   { id: 'us-treasury', name: 'Daily Treasury Par Yield Curve Rates', publisher: 'U.S. Department of the Treasury', url: 'https://home.treasury.gov/resource-center/data-chart-center/interest-rates', license: 'Public domain' },
   { id: 'sec-edgar', name: 'EDGAR XBRL company facts', publisher: 'U.S. Securities and Exchange Commission', url: 'https://www.sec.gov/edgar', license: 'Public domain' },
   { id: 'yahoo-finance', name: 'Yahoo Finance chart data (delayed)', publisher: 'Yahoo', url: 'https://finance.yahoo.com', license: 'Personal, non-commercial use; replace with a licensed feed for production' },
+  { id: 'iso-4217', name: 'ISO 4217 currency codes, list one (current currencies and funds by country)', publisher: 'SIX Financial Information AG, the ISO 4217 maintenance agency', url: 'https://www.six-group.com/en/products-services/financial-information/data-standards.html', license: 'Published free of charge by the maintenance agency on behalf of ISO' },
+  { id: 'ecb-key-rates', name: 'ECB key interest rates: the deposit facility rate by date of change (FM dataset, Data API)', publisher: 'European Central Bank', url: 'https://data.ecb.europa.eu/data/datasets/FM', license: 'ECB reuse policy — free with attribution' },
+  { id: 'boe-bank-rate', name: 'Official Bank Rate, daily (series IUDBEDR, Interactive Statistical Database)', publisher: 'Bank of England', url: 'https://www.bankofengland.co.uk/boeapps/database/', license: 'Bank of England terms — free reuse with acknowledgement' },
+  { id: 'boc-policy-rate', name: 'Target for the overnight rate, business daily (series V39079, Valet API)', publisher: 'Bank of Canada', url: 'https://www.bankofcanada.ca/valet/docs', license: 'Bank of Canada terms of use' },
+  { id: 'rba-cash-rate', name: 'Cash rate target, daily (statistical table F1)', publisher: 'Reserve Bank of Australia', url: 'https://www.rba.gov.au/statistics/tables/', license: 'RBA copyright, CC BY 4.0 — free reuse with attribution' },
   { id: 'google-news', name: 'Google News search RSS', publisher: 'Google', url: 'https://news.google.com', license: 'Personal, non-commercial feed-reader use; headlines link to original publishers' },
   { id: 'trusted-news', name: 'Trusted news feeds (cross-checked headlines)', publisher: 'Outlets named on each item', url: 'https://github.com/tepidtakes/global-intelligence-terminal/blob/main/DATA_SOURCES.md#trusted-news', license: 'Headlines and links only; articles stay with their publishers' },
   { id: 'gdelt', name: 'GDELT DOC 2.0 news index', publisher: 'The GDELT Project', url: 'https://www.gdeltproject.org', license: 'Open; links to original publishers' },
@@ -87,11 +96,14 @@ export const SOURCES: Source[] = [
   { id: 'congress-legislators', name: 'congress-legislators: current members of Congress', publisher: '@unitedstates project (compiled from the Biographical Directory of the U.S. Congress and House/Senate records)', url: 'https://github.com/unitedstates/congress-legislators', license: 'CC0 / public domain' },
   { id: 'wikidata', name: 'Wikidata — heads of state and government, US governors, parties', publisher: 'Wikimedia Foundation (community-maintained)', url: 'https://www.wikidata.org', license: 'CC0' },
   { id: 'wikipedia-conflicts', name: 'List of ongoing armed conflicts', publisher: 'Wikipedia (community-maintained; casualty figures cite ACLED, UCDP and others)', url: 'https://en.wikipedia.org/wiki/List_of_ongoing_armed_conflicts', license: 'CC BY-SA 4.0' },
-  { id: 'wikipedia-elections', name: 'National electoral calendars (this year and next)', publisher: 'Wikipedia (community-maintained)', url: 'https://en.wikipedia.org/wiki/2026_national_electoral_calendar', license: 'CC BY-SA 4.0' },
+  // The link points at the current year's calendar, worked out when it is read (never a typed-in year).
+  { id: 'wikipedia-elections', name: 'National electoral calendars (this year and next; last year’s while its results come in)', publisher: 'Wikipedia (community-maintained)', get url() { return `https://en.wikipedia.org/wiki/${new Date().getUTCFullYear()}_national_electoral_calendar`; }, license: 'CC BY-SA 4.0' },
   { id: 'wikipedia-election-results', name: 'Election articles — candidates, results and turnout (infoboxes); party ideology; candidates’ political positions', publisher: 'Wikipedia (community-maintained)', url: 'https://en.wikipedia.org/wiki/Template:Infobox_election', license: 'CC BY-SA 4.0' },
   { id: 'wikidata-local', name: 'Wikidata — mayors and city heads of government', publisher: 'Wikimedia Foundation (community-maintained)', url: 'https://www.wikidata.org/wiki/Property:P6', license: 'CC0' },
   { id: 'polymarket', name: 'Polymarket election markets (Gamma API)', publisher: 'Polymarket', url: 'https://polymarket.com/elections', license: 'Public market data; prices are traders’ bets, not polls or forecasts' },
   { id: 'kalshi', name: 'Kalshi election markets (public API)', publisher: 'Kalshi (CFTC-regulated exchange)', url: 'https://kalshi.com/category/elections', license: 'Public market data; prices are traders’ bets, not polls or forecasts' },
+  { id: 'wikipedia-heads', name: 'List of current heads of state and government (cross-check of Wikidata’s leaders)', publisher: 'Wikipedia (community-maintained)', url: 'https://en.wikipedia.org/wiki/List_of_current_heads_of_state_and_government', license: 'CC BY-SA 4.0' },
+  { id: 'wikipedia-next-elections', name: 'List of next general elections (for a year whose electoral calendar page does not exist yet)', publisher: 'Wikipedia (community-maintained)', url: 'https://en.wikipedia.org/wiki/List_of_next_general_elections', license: 'CC BY-SA 4.0' },
   { id: 'terminal-audit', name: 'Consistency audit (computed by this terminal from the sources above)', publisher: 'Global Intelligence Terminal' },
   { id: 'bls-schedule', name: 'Release calendar (iCalendar)', publisher: 'U.S. Bureau of Labor Statistics', url: 'https://www.bls.gov/schedule/', license: 'Public domain' },
   { id: 'fred-releases', name: 'FRED release calendar (needs a free FRED_API_KEY)', publisher: 'Federal Reserve Bank of St. Louis', url: 'https://fred.stlouisfed.org/releases/calendar', license: 'FRED terms of use' },
@@ -193,7 +205,7 @@ const COUNTRY_GOV: CountrySpec[] = [
   { iso3: 'USA', govType: 'Federal presidential constitutional republic', govGroup: 'presidential', aliases: ['US', 'U.S.', 'America', 'United States of America', 'USA'],
     summary: 'Federal republic of 50 states and the District of Columbia. World’s largest economy by nominal GDP and issuer of the main global reserve currency; founding member of NATO, the UN, the IMF, G7 and G20.',
     system: 'Separation of powers: President (head of state and government), bicameral Congress (Senate, House of Representatives), Supreme Court.',
-    legislature: 'Congress — Senate (100) and House of Representatives (435); 119th Congress (2025–2027) has Republican majorities in both chambers.',
+    legislature: 'Congress — Senate (100) and House of Representatives (435). Seats by party: see “Party balance in Congress”, counted live from the list of current members.',
     centralBank: 'Federal Reserve System', fxRegime: 'Free-floating (US dollar)',
     ratings: [['S&P Global', 'AA+', '2011-08'], ['Moody’s', 'Aa1', '2025-05'], ['Fitch', 'AA+', '2023-08']], sourceId: 'whitehouse',
     timeline: [t('1776-07-04', 'Declaration of Independence'), t('1789-03-04', 'Constitution takes effect'), t('2025-01-20', 'Donald Trump inaugurated as 47th President', 'whitehouse'), t('2026-11-03', 'Midterm elections (all House seats, 35 Senate seats, 36 governorships)', 'congress')] },
@@ -258,7 +270,7 @@ const COUNTRY_GOV: CountrySpec[] = [
   { iso3: 'NOR', govType: 'Parliamentary constitutional monarchy', govGroup: 'parliamentary' }, { iso3: 'SWE', govType: 'Parliamentary constitutional monarchy', govGroup: 'parliamentary' },
   { iso3: 'NLD', govType: 'Parliamentary constitutional monarchy', govGroup: 'parliamentary' }, { iso3: 'BEL', govType: 'Federal parliamentary constitutional monarchy', govGroup: 'parliamentary' },
   { iso3: 'DNK', govType: 'Parliamentary constitutional monarchy', govGroup: 'parliamentary' }, { iso3: 'FIN', govType: 'Parliamentary republic', govGroup: 'parliamentary' },
-  { iso3: 'CHE', govType: 'Federal directorial republic', govGroup: 'parliamentary' }, { iso3: 'KWT', govType: 'Constitutional emirate (parliament suspended 2024)', govGroup: 'monarchy' },
+  { iso3: 'CHE', govType: 'Federal directorial republic', govGroup: 'parliamentary' }, { iso3: 'KWT', govType: 'Constitutional emirate', govGroup: 'monarchy' },
   { iso3: 'QAT', govType: 'Absolute monarchy (emirate)', govGroup: 'monarchy' }, { iso3: 'OMN', govType: 'Absolute monarchy', govGroup: 'monarchy' },
   { iso3: 'IRQ', govType: 'Federal parliamentary republic', govGroup: 'parliamentary' }, { iso3: 'EGY', govType: 'Semi-presidential republic', govGroup: 'presidential' },
   { iso3: 'PRK', govType: 'One-party state', govGroup: 'one-party' }, { iso3: 'VNM', govType: 'One-party socialist republic', govGroup: 'one-party' },
@@ -447,7 +459,7 @@ igo('opec-plus', 'OPEC+', {
 igo('brics', 'BRICS', {
   aliases: ['BRIC', 'BRICS+'],
   summary: 'Grouping of major emerging economies. Began as BRIC (first leaders’ summit, Yekaterinburg, 2009); South Africa joined in 2010. Egypt, Ethiopia, Iran and the UAE joined in January 2024 and Indonesia in January 2025. Saudi Arabia was invited in 2023 but has not formally confirmed membership.',
-  facts: [f('First summit', '16 June 2009, Yekaterinburg', 'brics'), f('Members', 10, 'brics'), f('Secretariat', 'None — rotating chair (India in 2026)', 'brics'), f('Associated institution', 'New Development Bank (Shanghai)', 'brics')],
+  facts: [f('First summit', '16 June 2009, Yekaterinburg', 'brics'), f('Members', 10, 'brics'), f('Secretariat', 'None — rotating chair', 'brics'), f('Chair', 'India', 'brics', { period: '2026' }), f('Associated institution', 'New Development Bank (Shanghai)', 'brics')],
   timeline: [t('2009-06-16', 'First BRIC leaders’ summit', 'brics'), t('2010-12-24', 'South Africa invited to join', 'brics'), t('2024-01-01', 'Egypt, Ethiopia, Iran, UAE join', 'brics'), t('2025-01-06', 'Indonesia joins', 'brics'), t('2025-07-06', 'Rio de Janeiro summit', 'brics')],
   attrs: { founded: '2009', note: 'Saudi Arabia: invited (2023), status unconfirmed.' },
 }, [['BRA', '2009'], ['RUS', '2009'], ['IND', '2009'], ['CHN', '2009'], ['ZAF', '2010'], ['EGY', '2024'], ['ETH', '2024'], ['IRN', '2024'], ['ARE', '2024'], ['IDN', '2025']], 'brics');
@@ -462,8 +474,8 @@ igo('g7', 'G7', {
 
 igo('g20', 'G20', {
   aliases: ['Group of Twenty'],
-  summary: 'Forum of 19 countries plus the European Union and the African Union (member since 2023), together accounting for roughly 85% of world GDP. Leaders’ summits began in Washington in November 2008. The United States holds the 2026 presidency.',
-  facts: [f('Leaders’ summits since', 'November 2008 (Washington)', 'g20'), f('Country members', 19, 'g20'), f('Other members', 'European Union; African Union (since 2023)', 'g20'), f('2026 presidency', 'United States', 'g20')],
+  summary: 'Forum of 19 countries plus the European Union and the African Union (member since 2023), together accounting for roughly 85% of world GDP. Leaders’ summits began in Washington in November 2008. The presidency rotates every year; the United States held it for 2026 (1 December 2025 to 30 November 2026).',
+  facts: [f('Leaders’ summits since', 'November 2008 (Washington)', 'g20'), f('Country members', 19, 'g20'), f('Other members', 'European Union; African Union (since 2023)', 'g20'), f('Presidency', 'United States', 'g20', { period: '1 December 2025 – 30 November 2026' })],
   attrs: { founded: '1999' },
 }, ['ARG', 'AUS', 'BRA', 'CAN', 'CHN', 'FRA', 'DEU', 'IND', 'IDN', 'ITA', 'JPN', 'MEX', 'RUS', 'SAU', 'ZAF', 'KOR', 'TUR', 'GBR', 'USA'].map((x) => [x, '1999'] as [string, string]), 'g20');
 
@@ -476,7 +488,7 @@ igo('asean', 'ASEAN', {
 }, [['IDN', '1967'], ['MYS', '1967'], ['PHL', '1967'], ['SGP', '1967'], ['THA', '1967'], ['BRN', '1984'], ['VNM', '1995'], ['LAO', '1997'], ['MMR', '1997'], ['KHM', '1999'], ['TLS', '2025']], 'asean');
 
 add({ id: 'igo:un', type: 'igo', name: 'United Nations', depth: 'curated', aliases: ['UN', 'U.N.', 'United Nations Organization'],
-  summary: 'Global intergovernmental organization founded on 24 October 1945 when the UN Charter entered into force; 193 member states. Headquarters in New York. Secretary-General António Guterres’s second term ends on 31 December 2026; selection of a successor is under way.',
+  summary: 'Global intergovernmental organization founded on 24 October 1945 when the UN Charter entered into force; 193 member states. Headquarters in New York. The Secretary-General serves five-year terms, appointed by the General Assembly on the Security Council’s recommendation.',
   facts: [f('Founded', '24 October 1945', 'un'), f('Headquarters', 'New York City', 'un'), f('Member states', 193, 'un'), f('Security Council permanent members', 'China, France, Russia, United Kingdom, United States', 'un')],
   timeline: [t('1945-06-26', 'UN Charter signed in San Francisco', 'un'), t('1945-10-24', 'Charter enters into force', 'un'), t('2017-01-01', 'António Guterres becomes Secretary-General', 'un')],
   attrs: { founded: '1945', hq: 'city:new-york', membershipNote: 'Membership derived from the UN member flag in the world-countries dataset.' } });
@@ -490,7 +502,7 @@ add({ id: 'igo:wto', type: 'igo', name: 'World Trade Organization', depth: 'cura
   attrs: { founded: '1995', hq: 'city:geneva', membershipNote: 'Member-by-member list not yet loaded (Phase II).' } });
 add({ id: 'igo:world-bank', type: 'igo', name: 'World Bank Group', depth: 'curated', aliases: ['World Bank', 'IBRD', 'WBG'],
   summary: 'Five institutions (IBRD, IDA, IFC, MIGA, ICSID) providing development finance and analysis. Founded with the IMF at Bretton Woods; headquarters in Washington, D.C. Publisher of the World Development Indicators used throughout this app.',
-  facts: [f('Founded', '1944 (IBRD)', 'worldbank-org'), f('Headquarters', 'Washington, D.C.', 'worldbank-org'), f('President', 'Ajay Banga (since June 2023)', 'worldbank-org')],
+  facts: [f('Founded', '1944 (IBRD)', 'worldbank-org'), f('Headquarters', 'Washington, D.C.', 'worldbank-org')],
   attrs: { founded: '1944', hq: 'city:washington-dc', membershipNote: 'Member-by-member list not yet loaded (Phase II).' } });
 for (const [igoId, city] of [['igo:nato', 'city:brussels'], ['igo:eu', 'city:brussels'], ['igo:opec', 'city:vienna'], ['igo:asean', 'city:jakarta'], ['igo:un', 'city:new-york'], ['igo:imf', 'city:washington-dc'], ['igo:wto', 'city:geneva'], ['igo:world-bank', 'city:washington-dc']])
   rel(igoId, 'headquartered_in', city, { sourceId: 'company-ir' });
@@ -498,23 +510,23 @@ for (const [igoId, city] of [['igo:nato', 'city:brussels'], ['igo:eu', 'city:bru
 // ───────────────────────── Political parties ─────────────────────────
 interface PartySpec { slug: string; name: string; country: string; aliases?: string[]; ideology: string; founded: string; summary: string; governing?: boolean; sourceId: string; position?: string; }
 const PARTIES: PartySpec[] = [
-  { slug: 'us-republican', name: 'Republican Party', country: 'USA', aliases: ['GOP', 'Republicans', 'Grand Old Party'], ideology: 'Conservatism, right-wing populism', position: 'Centre-right to right', founded: '1854', governing: true, sourceId: 'congress', summary: 'One of the two major US parties. Holds the presidency and majorities in both chambers of the 119th Congress (2025–2027).' },
-  { slug: 'us-democratic', name: 'Democratic Party', country: 'USA', aliases: ['Democrats', 'DNC'], ideology: 'Liberalism, social liberalism', position: 'Centre to centre-left', founded: '1828', sourceId: 'congress', summary: 'One of the two major US parties; in opposition at the federal level in 2025–2027. Holds the Pennsylvania governorship.' },
-  { slug: 'de-cdu', name: 'Christian Democratic Union (CDU)', country: 'DEU', aliases: ['CDU', 'Christlich Demokratische Union'], ideology: 'Christian democracy, liberal conservatism', position: 'Centre-right', founded: '1945', governing: true, sourceId: 'bundesregierung', summary: 'Germany’s main centre-right party; with its Bavarian sister party CSU forms the CDU/CSU Union, which won the February 2025 election and leads the federal government.' },
-  { slug: 'de-csu', name: 'Christian Social Union (CSU)', country: 'DEU', aliases: ['CSU'], ideology: 'Christian democracy, Bavarian regionalism', position: 'Centre-right', founded: '1945', governing: true, sourceId: 'bundesregierung', summary: 'Bavaria-only sister party of the CDU; junior partner in the federal coalition since May 2025.' },
-  { slug: 'de-spd', name: 'Social Democratic Party (SPD)', country: 'DEU', aliases: ['SPD', 'Sozialdemokratische Partei Deutschlands'], ideology: 'Social democracy', position: 'Centre-left', founded: '1863', governing: true, sourceId: 'bundesregierung', summary: 'Germany’s oldest party; junior coalition partner with CDU/CSU since May 2025, holding the finance ministry.' },
+  { slug: 'us-republican', name: 'Republican Party', country: 'USA', aliases: ['GOP', 'Republicans', 'Grand Old Party'], ideology: 'Conservatism, right-wing populism', position: 'Centre-right to right', founded: '1854', governing: true, sourceId: 'congress', summary: 'One of the two major US parties. Won the presidency and majorities in both chambers in the 2024 elections (119th Congress, 2025–2027).' },
+  { slug: 'us-democratic', name: 'Democratic Party', country: 'USA', aliases: ['Democrats', 'DNC'], ideology: 'Liberalism, social liberalism', position: 'Centre to centre-left', founded: '1828', sourceId: 'congress', summary: 'One of the two major US parties; lost the presidency and both chambers of Congress in the 2024 elections.' },
+  { slug: 'de-cdu', name: 'Christian Democratic Union (CDU)', country: 'DEU', aliases: ['CDU', 'Christlich Demokratische Union'], ideology: 'Christian democracy, liberal conservatism', position: 'Centre-right', founded: '1945', governing: true, sourceId: 'bundesregierung', summary: 'Germany’s main centre-right party; with its Bavarian sister party CSU forms the CDU/CSU Union, which won the February 2025 election and formed a coalition government with the SPD in May 2025.' },
+  { slug: 'de-csu', name: 'Christian Social Union (CSU)', country: 'DEU', aliases: ['CSU'], ideology: 'Christian democracy, Bavarian regionalism', position: 'Centre-right', founded: '1945', governing: true, sourceId: 'bundesregierung', summary: 'Bavaria-only sister party of the CDU; entered the federal coalition with the CDU and SPD in May 2025.' },
+  { slug: 'de-spd', name: 'Social Democratic Party (SPD)', country: 'DEU', aliases: ['SPD', 'Sozialdemokratische Partei Deutschlands'], ideology: 'Social democracy', position: 'Centre-left', founded: '1863', governing: true, sourceId: 'bundesregierung', summary: 'Germany’s oldest party; entered a coalition with the CDU/CSU in May 2025, taking the finance ministry.' },
   { slug: 'de-afd', name: 'Alternative for Germany (AfD)', country: 'DEU', aliases: ['AfD', 'Alternative für Deutschland'], ideology: 'Right-wing populism, national conservatism', position: 'Right to far-right', founded: '2013', sourceId: 'bundeswahlleiterin', summary: 'Second-largest party in the Bundestag after the 2025 election (20.8%) and the largest opposition party.' },
   { slug: 'de-greens', name: 'Alliance 90/The Greens', country: 'DEU', aliases: ['Greens', 'Die Grünen', 'Bündnis 90/Die Grünen'], ideology: 'Green politics', position: 'Centre-left', founded: '1993', sourceId: 'bundeswahlleiterin', summary: 'Environmentalist party; in opposition since 2025 after governing in the 2021–2024 traffic-light coalition.' },
-  { slug: 'uk-labour', name: 'Labour Party', country: 'GBR', aliases: ['Labour', 'UK Labour'], ideology: 'Social democracy', position: 'Centre-left', founded: '1900', governing: true, sourceId: 'gov-uk', summary: 'Won a large majority at the July 2024 general election and forms the UK government.' },
-  { slug: 'uk-conservative', name: 'Conservative Party', country: 'GBR', aliases: ['Conservatives', 'Tories'], ideology: 'Conservatism', position: 'Centre-right', founded: '1834', sourceId: 'gov-uk', summary: 'Official opposition since 2024; led by Kemi Badenoch since November 2024.' },
-  { slug: 'uk-reform', name: 'Reform UK', country: 'GBR', aliases: ['Reform'], ideology: 'Right-wing populism', position: 'Right', founded: '2018', sourceId: 'gov-uk', summary: 'Led by Nigel Farage; won five seats in 2024 and has since led many national opinion polls.' },
-  { slug: 'jp-ldp', name: 'Liberal Democratic Party (LDP)', country: 'JPN', aliases: ['LDP', 'Jiminto'], ideology: 'Conservatism', position: 'Centre-right to right', founded: '1955', governing: true, sourceId: 'kantei', summary: 'Dominant party in post-war Japan; led by Sanae Takaichi since October 2025.' },
+  { slug: 'uk-labour', name: 'Labour Party', country: 'GBR', aliases: ['Labour', 'UK Labour'], ideology: 'Social democracy', position: 'Centre-left', founded: '1900', governing: true, sourceId: 'gov-uk', summary: 'Won a large majority at the July 2024 general election and formed the UK government.' },
+  { slug: 'uk-conservative', name: 'Conservative Party', country: 'GBR', aliases: ['Conservatives', 'Tories'], ideology: 'Conservatism', position: 'Centre-right', founded: '1834', sourceId: 'gov-uk', summary: 'Lost the July 2024 general election after 14 years in government and became the official opposition. Kemi Badenoch was elected leader in November 2024.' },
+  { slug: 'uk-reform', name: 'Reform UK', country: 'GBR', aliases: ['Reform'], ideology: 'Right-wing populism', position: 'Right', founded: '2018', sourceId: 'gov-uk', summary: 'Right-wing populist party founded in 2018 (as the Brexit Party); won five seats at the July 2024 general election under Nigel Farage.' },
+  { slug: 'jp-ldp', name: 'Liberal Democratic Party (LDP)', country: 'JPN', aliases: ['LDP', 'Jiminto'], ideology: 'Conservatism', position: 'Centre-right to right', founded: '1955', governing: true, sourceId: 'kantei', summary: 'Dominant party in post-war Japan. Sanae Takaichi was elected its president in October 2025.' },
   { slug: 'cn-ccp', name: 'Chinese Communist Party', country: 'CHN', aliases: ['CCP', 'CPC', 'Communist Party of China'], ideology: 'Socialism with Chinese characteristics', position: 'Ruling party (one-party state)', founded: '1921', governing: true, sourceId: 'gov-cn', summary: 'Sole ruling party of the People’s Republic of China; General Secretary Xi Jinping since 2012.' },
-  { slug: 'in-bjp', name: 'Bharatiya Janata Party (BJP)', country: 'IND', aliases: ['BJP'], ideology: 'Hindu nationalism, conservatism', position: 'Right', founded: '1980', governing: true, sourceId: 'pmindia', summary: 'Leads India’s National Democratic Alliance government; Narendra Modi’s party.' },
-  { slug: 'in-inc', name: 'Indian National Congress', country: 'IND', aliases: ['INC', 'Congress Party'], ideology: 'Liberalism, secularism', position: 'Centre to centre-left', founded: '1885', sourceId: 'pmindia', summary: 'Main opposition party; Rahul Gandhi is Leader of the Opposition in the Lok Sabha since 2024.' },
-  { slug: 'br-pt', name: 'Workers’ Party (PT)', country: 'BRA', aliases: ['PT', 'Partido dos Trabalhadores'], ideology: 'Social democracy, democratic socialism', position: 'Centre-left to left', founded: '1980', governing: true, sourceId: 'gov-br', summary: 'Founded in 1980 with Lula among its founders; leads Brazil’s federal government since 2023.' },
-  { slug: 'ca-liberal', name: 'Liberal Party of Canada', country: 'CAN', aliases: ['Liberals', 'LPC'], ideology: 'Liberalism', position: 'Centre to centre-left', founded: '1867', governing: true, sourceId: 'pm-canada', summary: 'Governing party; won the April 2025 federal election under Mark Carney.' },
-  { slug: 'ca-conservative', name: 'Conservative Party of Canada', country: 'CAN', aliases: ['CPC', 'Tories (Canada)'], ideology: 'Conservatism', position: 'Centre-right', founded: '2003', sourceId: 'pm-canada', summary: 'Official opposition; led by Pierre Poilievre.' },
+  { slug: 'in-bjp', name: 'Bharatiya Janata Party (BJP)', country: 'IND', aliases: ['BJP'], ideology: 'Hindu nationalism, conservatism', position: 'Right', founded: '1980', governing: true, sourceId: 'pmindia', summary: 'Hindu-nationalist party at the head of the National Democratic Alliance, which formed India’s government after the 2014, 2019 and 2024 elections; Narendra Modi’s party.' },
+  { slug: 'in-inc', name: 'Indian National Congress', country: 'IND', aliases: ['INC', 'Congress Party'], ideology: 'Liberalism, secularism', position: 'Centre to centre-left', founded: '1885', sourceId: 'pmindia', summary: 'India’s oldest party, which led the independence movement; the largest opposition party after the 2024 election, when Rahul Gandhi became Leader of the Opposition in the Lok Sabha.' },
+  { slug: 'br-pt', name: 'Workers’ Party (PT)', country: 'BRA', aliases: ['PT', 'Partido dos Trabalhadores'], ideology: 'Social democracy, democratic socialism', position: 'Centre-left to left', founded: '1980', governing: true, sourceId: 'gov-br', summary: 'Founded in 1980 with Lula among its founders; returned to Brazil’s federal government when Lula took office in January 2023.' },
+  { slug: 'ca-liberal', name: 'Liberal Party of Canada', country: 'CAN', aliases: ['Liberals', 'LPC'], ideology: 'Liberalism', position: 'Centre to centre-left', founded: '1867', governing: true, sourceId: 'pm-canada', summary: 'Won the April 2025 federal election under Mark Carney.' },
+  { slug: 'ca-conservative', name: 'Conservative Party of Canada', country: 'CAN', aliases: ['CPC', 'Tories (Canada)'], ideology: 'Conservatism', position: 'Centre-right', founded: '2003', sourceId: 'pm-canada', summary: 'Centre-right party formed in 2003; the official opposition after the April 2025 federal election. Pierre Poilievre was elected leader in September 2022.' },
   { slug: 'fr-renaissance', name: 'Renaissance', country: 'FRA', aliases: ['LREM', 'En Marche'], ideology: 'Liberalism, pro-Europeanism', position: 'Centre', founded: '2016', sourceId: 'elysee', summary: 'Party founded by Emmanuel Macron (as En Marche) in 2016.' },
 ];
 for (const p of PARTIES) {
@@ -572,7 +584,7 @@ P({ slug: 'hakeem-jeffries', name: 'Hakeem Jeffries', aliases: ['Jeffries'], nat
   roles: [{ type: 'holds_office', to: 'country:USA', role: 'House Minority Leader', from: '2023-01-03', sourceId: 'congress' }] });
 P({ slug: 'josh-shapiro', name: 'Josh Shapiro', aliases: ['Joshua Shapiro', 'Governor Shapiro'], nationality: 'United States', born: '20 June 1973, Kansas City, Missouri', party: 'us-democratic', sourceId: 'pa-gov',
   education: 'University of Rochester (BA); Georgetown University Law Center (JD)',
-  summary: '48th Governor of Pennsylvania (since January 2023). Previously Pennsylvania Attorney General (2017–2023), chair of the Montgomery County Board of Commissioners and a state representative. Standing for re-election on 3 November 2026.',
+  summary: '48th Governor of Pennsylvania (since January 2023). Previously Pennsylvania Attorney General (2017–2023), chair of the Montgomery County Board of Commissioners and a state representative.',
   roles: [{ type: 'leads', to: 'state:US-PA', role: 'Governor of Pennsylvania', from: '2023-01-17', sourceId: 'pa-gov' }],
   career: [t('2005', 'Elected to the Pennsylvania House of Representatives'), t('2012', 'Chair, Montgomery County Board of Commissioners'), t('2017-01-17', 'Pennsylvania Attorney General', 'pa-gov'), t('2022-11-08', 'Elected Governor, defeating Doug Mastriano', 'pa-dos'), t('2023-01-17', 'Inaugurated as Governor', 'pa-gov')] });
 P({ slug: 'john-fetterman', name: 'John Fetterman', aliases: ['Fetterman', 'Senator Fetterman'], nationality: 'United States', born: '15 August 1969, West Reading, Pennsylvania', party: 'us-democratic', sourceId: 'congress',
@@ -641,10 +653,10 @@ P({ slug: 'nigel-farage', name: 'Nigel Farage', aliases: ['Farage'], nationality
   summary: 'Leader of Reform UK and MP for Clacton since 2024; previously led UKIP and the Brexit Party and served as an MEP (1999–2020).', roles: [{ type: 'leads', to: 'party:uk-reform', role: 'Party leader', from: '2024-06-03', sourceId: 'gov-uk' }] });
 
 P({ slug: 'emmanuel-macron', name: 'Emmanuel Macron', aliases: ['Macron'], nationality: 'France', born: '21 December 1977, Amiens', party: 'fr-renaissance', sourceId: 'elysee',
-  summary: 'President of France since May 2017 (re-elected 2022); founder of En Marche/Renaissance. His term ends in 2027 and he is constitutionally barred from a third consecutive term.',
+  summary: 'Elected President of France in May 2017 and re-elected in 2022 for a five-year term; founder of En Marche/Renaissance. The constitution allows no more than two consecutive terms.',
   roles: [{ type: 'head_of_state', to: 'country:FRA', role: 'President of the French Republic', from: '2017-05-14', sourceId: 'elysee' }] });
 P({ slug: 'sebastien-lecornu', name: 'Sébastien Lecornu', aliases: ['Lecornu'], nationality: 'France', party: 'fr-renaissance', sourceId: 'elysee',
-  summary: 'Prime Minister of France, appointed September 2025 (and reappointed in October 2025 after briefly resigning) amid a hung National Assembly. Previously Minister of the Armed Forces.',
+  summary: 'Appointed Prime Minister of France in September 2025 (and reappointed in October 2025 after briefly resigning) amid a hung National Assembly. Previously Minister of the Armed Forces.',
   roles: [{ type: 'head_of_government', to: 'country:FRA', role: 'Prime Minister', from: '2025-09-09', sourceId: 'elysee' }] });
 P({ slug: 'sanae-takaichi', name: 'Sanae Takaichi', aliases: ['Takaichi'], nationality: 'Japan', born: '7 March 1961, Nara Prefecture', party: 'jp-ldp', sourceId: 'kantei',
   education: 'Kobe University',
@@ -666,7 +678,7 @@ P({ slug: 'droupadi-murmu', name: 'Droupadi Murmu', aliases: ['President Murmu']
 P({ slug: 'rahul-gandhi', name: 'Rahul Gandhi', aliases: ['Gandhi'], nationality: 'India', born: '19 June 1970, New Delhi', party: 'in-inc', sourceId: 'pmindia',
   summary: 'Leader of the Opposition in the Lok Sabha since June 2024; former president of the Indian National Congress.', roles: [{ type: 'holds_office', to: 'country:IND', role: 'Leader of the Opposition (Lok Sabha)', from: '2024-06-09', sourceId: 'pmindia' }] });
 P({ slug: 'lula', name: 'Luiz Inácio Lula da Silva', aliases: ['Lula', 'Lula da Silva'], nationality: 'Brazil', born: '27 October 1945, Caetés, Pernambuco', party: 'br-pt', sourceId: 'gov-br',
-  summary: 'President of Brazil since January 2023, previously 2003–2010. Former metalworkers’ union leader and co-founder of the Workers’ Party. Candidate in the October 2026 general election.',
+  summary: 'President of Brazil since January 2023, previously 2003–2010. Former metalworkers’ union leader and co-founder of the Workers’ Party.',
   roles: [{ type: 'head_of_state', to: 'country:BRA', role: 'President', from: '2023-01-01', sourceId: 'gov-br' }, { type: 'head_of_government', to: 'country:BRA', role: 'President', from: '2023-01-01', sourceId: 'gov-br' }] });
 P({ slug: 'mark-carney', name: 'Mark Carney', aliases: ['Carney', 'PM Carney'], nationality: 'Canada', born: '16 March 1965, Fort Smith, Northwest Territories', party: 'ca-liberal', sourceId: 'pm-canada',
   education: 'Harvard University (AB); University of Oxford (MPhil, DPhil)',
@@ -681,13 +693,15 @@ P({ slug: 'mark-rutte', name: 'Mark Rutte', aliases: ['Rutte'], nationality: 'Ne
 P({ slug: 'ursula-von-der-leyen', name: 'Ursula von der Leyen', aliases: ['von der Leyen', 'VDL'], nationality: 'Germany', born: '8 October 1958, Brussels', party: 'de-cdu', sourceId: 'eu',
   summary: 'President of the European Commission since December 2019, re-elected for a second term from December 2024. Former German Minister of Defence.', roles: [{ type: 'leads', to: 'igo:eu', role: 'President of the European Commission', from: '2019-12-01', sourceId: 'eu' }] });
 P({ slug: 'antonio-costa', name: 'António Costa', aliases: ['Costa'], nationality: 'Portugal', sourceId: 'eu',
-  summary: 'President of the European Council since 1 December 2024; Prime Minister of Portugal 2015–2024.', roles: [{ type: 'leads', to: 'igo:eu', role: 'President of the European Council', from: '2024-12-01', sourceId: 'eu' }] });
+  summary: 'President of the European Council from 1 December 2024, for a term of two and a half years that can be renewed once; Prime Minister of Portugal 2015–2024.', roles: [{ type: 'leads', to: 'igo:eu', role: 'President of the European Council', from: '2024-12-01', sourceId: 'eu' }] });
 P({ slug: 'haitham-al-ghais', name: 'Haitham Al Ghais', aliases: ['Al Ghais'], nationality: 'Kuwait', sourceId: 'opec',
   summary: 'OPEC Secretary General since August 2022; previously Kuwait’s OPEC governor.', roles: [{ type: 'leads', to: 'igo:opec', role: 'Secretary General', from: '2022-08-01', sourceId: 'opec' }] });
 P({ slug: 'antonio-guterres', name: 'António Guterres', aliases: ['Guterres'], nationality: 'Portugal', sourceId: 'un',
-  summary: 'Secretary-General of the United Nations since 1 January 2017; second term ends 31 December 2026. Prime Minister of Portugal 1995–2002 and UN High Commissioner for Refugees 2005–2015.', roles: [{ type: 'leads', to: 'igo:un', role: 'Secretary-General', from: '2017-01-01', until: '2026-12-31', sourceId: 'un' }] });
+  summary: 'Secretary-General of the United Nations from 1 January 2017 (re-appointed for a second five-year term in 2021). Prime Minister of Portugal 1995–2002 and UN High Commissioner for Refugees 2005–2015.', roles: [{ type: 'leads', to: 'igo:un', role: 'Secretary-General', from: '2017-01-01', until: '2026-12-31', sourceId: 'un' }] });
 P({ slug: 'kristalina-georgieva', name: 'Kristalina Georgieva', aliases: ['Georgieva'], nationality: 'Bulgaria', sourceId: 'imf',
   summary: 'Managing Director of the IMF since October 2019 (second term from October 2024).', roles: [{ type: 'leads', to: 'igo:imf', role: 'Managing Director', from: '2019-10-01', sourceId: 'imf' }] });
+P({ slug: 'ajay-banga', name: 'Ajay Banga', aliases: ['Banga'], nationality: 'United States', sourceId: 'worldbank-org',
+  summary: 'President of the World Bank Group from 2 June 2023; previously chief executive of Mastercard (2010–2020).', roles: [{ type: 'leads', to: 'igo:world-bank', role: 'President', from: '2023-06-02', sourceId: 'worldbank-org' }] });
 P({ slug: 'ngozi-okonjo-iweala', name: 'Ngozi Okonjo-Iweala', aliases: ['Okonjo-Iweala'], nationality: 'Nigeria', sourceId: 'wto',
   summary: 'Director-General of the WTO since March 2021 (second term from September 2025); former Nigerian finance minister.', roles: [{ type: 'leads', to: 'igo:wto', role: 'Director-General', from: '2021-03-01', sourceId: 'wto' }] });
 
@@ -916,7 +930,7 @@ for (const c of COMPANIES) {
 }
 // Known staleness: flag rather than guess.
 const cook = ents.find((x) => x.id === 'person:tim-cook');
-if (cook) cook.summary = 'Chief Executive Officer of Apple Inc. as of the June 2026 verification. Late-October 2026 news coverage reports that John Ternus has been named Apple’s CEO — verify the current officeholder on Apple’s investor-relations site before relying on this.';
+if (cook) cook.summary = `Chief Executive Officer of Apple Inc. as of the ${AS_OF_TEXT} verification. Late-October 2026 news coverage reports that John Ternus has been named Apple’s CEO — verify the current officeholder on Apple’s investor-relations site before relying on this.`;
 
 rel('company:us-steel', 'subsidiary_of', 'company:nippon-steel', { validFrom: '2025-06-18', sourceId: 'nippon-steel' });
 rel('company:tsmc', 'supplies', 'company:apple', { sourceId: 'company-ir', note: 'Fabricates Apple-designed A- and M-series chips' });
@@ -1124,10 +1138,10 @@ rel('igo:opec-plus', 'affects', 'commodity:crude-oil', { sourceId: 'opec', role:
 interface EvSpec { slug: string; name: string; date: string; endDate?: string; category: string; status: 'scheduled' | 'completed' | 'outcome-not-recorded'; summary: string; location?: string; sourceId: string; affects: string[]; aliases?: string[]; outcome?: string; }
 const EVENTS: EvSpec[] = [
   { slug: 'us-midterms-2026', name: '2026 US midterm elections', aliases: ['Midterms', 'US midterms'], date: '2026-11-03', category: 'election', status: 'scheduled', sourceId: 'congress', location: 'United States',
-    summary: 'All 435 House seats, 35 Senate seats and 36 governorships are on the ballot. Control of Congress for 2027–2028 is at stake; Republicans currently hold narrow majorities in both chambers.',
+    summary: 'All 435 House seats, 35 Senate seats and 36 governorships on the ballot, deciding control of Congress for 2027–2028 (the 120th Congress). Results are read from the election articles; the live “Party balance in Congress” shows the seats.',
     affects: ['country:USA', 'party:us-republican', 'party:us-democratic', 'person:donald-trump', 'person:mike-johnson', 'person:chuck-schumer', 'person:hakeem-jeffries', 'state:US-PA'] },
   { slug: 'pa-governor-2026', name: '2026 Pennsylvania gubernatorial election', aliases: ['PA governor race'], date: '2026-11-03', category: 'election', status: 'scheduled', sourceId: 'pa-dos', location: 'Pennsylvania',
-    summary: 'Incumbent Democrat Josh Shapiro seeks a second term; Republican State Treasurer Stacy Garrity is the leading challenger. Pennsylvania is a key bellwether ahead of 2028.',
+    summary: 'Incumbent Democrat Josh Shapiro stood for a second term against Republican State Treasurer Stacy Garrity, the leading challenger. Results are read from the election article.',
     affects: ['state:US-PA', 'person:josh-shapiro', 'person:stacy-garrity', 'party:us-democratic', 'party:us-republican'] },
   { slug: 'fomc-2026-12', name: 'FOMC meeting — December 2026', aliases: ['Fed meeting December', 'FOMC December'], date: '2026-12-08', endDate: '2026-12-09', category: 'central-bank', status: 'scheduled', sourceId: 'fed-fomc', location: 'Washington, D.C.',
     summary: 'Scheduled Federal Open Market Committee meeting with a Summary of Economic Projections. Sets the target range for the federal funds rate.',

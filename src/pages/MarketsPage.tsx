@@ -70,7 +70,7 @@ function Commodities() {
               <tbody>{sort(data.rows.filter((r: any) => r.group === g)).map((r: any) => (
                 <tr key={r.id} onClick={() => nav(`/entity/${encodeURIComponent(r.id)}`)} style={{ cursor: 'pointer' }}>
                   <td><Link to={`/entity/${encodeURIComponent(r.id)}`} onClick={(e) => e.stopPropagation()}><strong>{r.name}</strong></Link><div className="tiny muted">{r.contract || r.benchmark || r.symbol}</div></td>
-                  {r.unavailable ? <td colSpan={8} className="muted small">Quote unavailable</td> : <>
+                  {r.unavailable ? <td colSpan={8} className="muted small">{r.reason || 'Quote unavailable'}</td> : <>
                     <td className="r num"><strong><Tick value={r.price} format={(v) => v.toLocaleString(undefined, { maximumFractionDigits: v < 10 ? 3 : 2 })} /></strong></td>
                     <td className="small muted">{r.unit}</td>
                     <td className="r"><Chg v={r.change.d1} digits={2} /></td><td className="r"><Chg v={r.change.m1} /></td><td className="r"><Chg v={r.change.ytd} /></td><td className="r"><Chg v={r.change.y1} /></td>
@@ -117,7 +117,7 @@ function Currencies() {
                 <tbody>{rows.map((r: any) => (
                   <tr key={r.code}>
                     <td><strong>{r.code}</strong> <span className="small">{r.name}</span>{r.staleQuote && <span className="tiny chgDown" title={`Last quote ${r.time?.slice(0, 10)}`}> · no recent trades</span>}<div className="tiny muted"><Link to={`/entity/${encodeURIComponent(r.country.id)}#currency`}>{r.country.flag} {r.country.name}</Link>{r.countries > 1 ? ` + ${r.countries - 1} more` : ''}</div></td>
-                    {r.unavailable ? <td colSpan={6} className="muted small">No quote available</td> : <>
+                    {r.unavailable ? <td colSpan={6} className="muted small">{r.reason || 'No quote available'}</td> : <>
                       <td className="r num"><Tick value={r.perUsd} format={(v) => v.toLocaleString(undefined, { maximumSignificantDigits: 6 })} /></td>
                       <td className="r"><Chg v={r.change.d1} digits={2} /></td><td className="r"><Chg v={r.change.m1} /></td><td className="r"><Chg v={r.change.ytd} /></td><td className="r"><Chg v={r.change.y1} /></td>
                       <td data-export="skip"><Sparkline values={r.history.map((p: any) => p.c)} color={(r.change.y1 ?? 0) >= 0 ? 'var(--up)' : 'var(--down)'} /></td>
@@ -152,7 +152,7 @@ function Indices() {
                 <tr key={r.iso3}>
                   <td><Link to={`/entity/${encodeURIComponent(r.country.id)}`}><span aria-hidden>{r.country.flag}</span> <strong>{r.country.name}</strong></Link>{r.gdpRank && <div className="tiny muted" title="Rank by GDP, from the economy weights">#{r.gdpRank} by GDP</div>}</td>
                   <td>{r.index}<div className="tiny muted">{r.symbol}</div></td>
-                  {r.unavailable ? <td colSpan={7} className="muted small">No quote for {r.symbol}</td> : <>
+                  {r.unavailable ? <td colSpan={7} className="muted small">{r.reason || `No quote for ${r.symbol}`}</td> : <>
                     <td className="r num"><strong><Tick value={r.last} format={(v) => v.toLocaleString(undefined, { maximumFractionDigits: 2 })} /></strong></td>
                     <td className="r"><Chg v={r.change.d1} digits={2} /></td><td className="r"><Chg v={r.change.m1} /></td><td className="r"><Chg v={r.change.ytd} /></td><td className="r"><Chg v={r.change.y1} /></td>
                     <td data-export="skip"><Sparkline values={r.history.map((p: any) => p.c)} color={(r.change.y1 ?? 0) >= 0 ? 'var(--up)' : 'var(--down)'} /></td>

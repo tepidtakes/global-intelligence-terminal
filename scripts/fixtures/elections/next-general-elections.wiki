@@ -1,0 +1,2071 @@
+{{Short description|None}}
+{{use dmy dates|date=April 2019}}
+{{Elections}}
+This is a '''list of the next general elections''' around the world in sovereign states. The general elections listed are for the government of each jurisdiction. These elections determine the prime minister and makeup of the legislature in a [[parliamentary system]], or the legislature and the president in a [[Presidential system|system]] where separate votes are taken for different branches of government. In most jurisdictions, general elections are held between every three to five years, with presidential elections sometimes attaining six (Mexico, and Russia since a 2008 amendment) or seven years ([[President of Ireland|Ireland’s President]]).
+
+A country's constitution and laws may give elections a fixed timing (i.e. United States, Switzerland and Sweden) while some allow the government to dissolve Parliament and call a new vote up to a certain time limit (United Kingdom, Israel and Japan). Some constitutions may require parliaments to elect the head of state under threat of dissolution (Greece before 2019). In most countries, the election for the representative assembly determines the government. In all of the countries in the [[Americas]] that directly elect their president, the presidential and the legislative election is held at the same time (except in Colombia, Haiti, and Venezuela); however, most countries in Europe split these elections and schedule them at different times.
+
+International standards set a number of rules to judge whether the election is [[Unfair election|unfair]]. Some countries hold staged elections, but in most cases the election's outcome is the result of organized influence as per [[social choice theory]]. Human rights violations include "compromise of the right to participate in government through free elections",<ref>[[Universal Declaration of Human Rights]], article 21.</ref> the right to [[freedom of association]],<ref>[[Universal Declaration of Human Rights|UDHR]], article 20.</ref> or the right to [[free expression]].<ref>[[Universal Declaration of Human Rights|UDHR]] article 19</ref> Elections may also be unfair if unlawful [[political campaign financing]] favours particular interest groups, or if the law implicitly favors some through this means. Finally, [[media ownership]] may also create significant [[media bias]].<ref>[[OSCE]], ''[https://www.osce.org/odihr/elections/68439?download=true Election Observation Handbook]'' (6th edn 2010) 18–22, 31, 37 and Annex A</ref>
+
+The [[National Democratic Institute]] also maintains a calendar of general elections.
+
+==List of next elections==
+:''In cases where an election spans multiple days or has multiple phases, the first date of the election is presented in the table below. In cases where the exact date is unspecified, the latest possible date is listed in the "Next" column. Partially recognized countries are listed in italics.''
+
+===Africa===
+{| class="wikitable sortable"
+|-
+! rowspan=2|Country
+! colspan=3|Legislative election
+! colspan=3|Presidential election
+! rowspan=2|[[Unfair election|Fairness]]
+! rowspan=2|In power now
+|-
+! Term
+! Last
+! Next
+! Term
+! Last
+! Next
+|-
+|{{Flag|Algeria}}
+|5
+|[[2026 Algerian parliamentary election|{{dts|2 Jul 2026}}]]
+|{{dts|Jul 2031}}
+|5
+|[[2024 Algerian presidential election|{{dts|7 Sep 2024}}]]
+|[[2029 Algerian presidential election|{{dts|Sep 2029}}]]
+|[[Dominant-party system]]
+|[[National Liberation Front (Algeria)|FLN]], [[Democratic National Rally|RND]], [[Future Front|FM]], [[National Construction Movement|El Binaa]]
+|-
+|{{Flag|Angola}}
+|5
+|[[2022 Angolan general election|{{dts|24 Aug 2022}}]]
+|[[2027 Angolan general election|{{dts|24 Aug 2027}}]]
+|5
+|[[2022 Angolan general election|{{dts|24 Aug 2022}}]]
+|[[2027 Angolan general election|{{dts|24 Aug 2027}}]]
+|[[Dominant-party system]], [[2022 Angolan general election#Aftermath|alleged fraud]]
+|[[People's Movement for the Liberation of Angola|MPLA]]
+|-
+|{{Flag|Benin}}
+|7
+|[[2026 Beninese parliamentary election|{{dts|11 Jan 2026}}]]
+|{{dts|11 Jan 2033}}
+|7
+|[[2026 Beninese presidential election|{{dts|12 Apr 2026}}]]
+|{{dts|May 2033}}
+|[[2026 Beninese parliamentary election#Background|Political suppression]]
+|[[Progressive Union Renewal|UPR]], [[Republican Bloc|BR]]
+|-
+|{{Flag|Botswana}}
+|5
+|[[2024 Botswana general election|{{dts|30 Oct 2024}}]]
+|[[Next Botswana general election|{{dts|7 Jan 2030}}]]
+|colspan=3 {{n/a}}
+|
+|[[Umbrella for Democratic Change|UDC]], [[Botswana Patriotic Front|BPF]]
+|-
+|{{Flag|Burkina Faso}}
+|5
+|[[2020 Burkinabè general election|{{dts|22 Nov 2020}}]]
+|[[September 2022 Burkina Faso coup d'état|Next]]
+|5
+|[[2020 Burkinabè general election|{{dts|22 Nov 2020}}]]
+|[[September 2022 Burkina Faso coup d'état|Next]]
+|[[September 2022 Burkina Faso coup d'état|Coup d'état]]
+|[[Patriotic Movement for Safeguard and Restoration|Military junta]]
+|-
+|{{Flag|Burundi}}
+|5
+|[[2025 Burundian parliamentary election|{{dts|5 Jun 2025}}]]
+|{{dts|Jul 2030}}
+|7
+|[[2020 Burundian general election|{{dts|20 May 2020}}]]
+|[[2027 Burundian presidential election|{{dts|3 May 2027}}]]
+|[[Dominant-party system]]
+|[[National Council for the Defense of Democracy – Forces for the Defense of Democracy|CNDD–FDD]]
+|-
+|{{Flag|Cameroon}}
+|5
+|[[2020 Cameroonian parliamentary election|{{dts|9 Feb 2020}}]]
+|[[2026 Cameroonian parliamentary election|{{dts|20 Dec 2026}}]]
+|7
+|[[2025 Cameroonian presidential election|{{dts|12 Oct 2025}}]]
+|{{dts|Nov 2032}}
+|[[Dominant-party system]], [[2025 Cameroonian presidential election#Aftermath|alleged fraud]]
+|[[Cameroon People's Democratic Movement|CPDM]]
+|-
+|{{Flag|Cape Verde}}
+|5
+|[[2026 Cape Verdean parliamentary election|{{dts|17 May 2026}}]] 
+|{{dts|Jun 2031}}
+|5
+| [[2026 Cape Verdean presidential election|{{dts|15 Nov 2026}}]]
+| {{dts|Nov 2031}}
+||[[2026 Cape Verdean parliamentary election#Aftermath|Alleged fraud]] 
+|[[Movement for Democracy (Cape Verde)|MpD]]
+|-
+|{{Flag|Central African Republic}}
+|7
+|[[2025 Central African general election|{{dts|28 Dec 2025}}]]
+|{{dts|Jan 2033}}
+|7
+|[[2025 Central African general election|{{dts|28 Dec 2025}}]]
+|{{dts|Jan 2033}}
+|[[Central African Republic Civil War|Civil war]]
+|[[United Hearts Movement|MCU]]
+|-
+|{{Flag|Chad}}
+|5
+|[[2024 Chadian parliamentary election|{{dts|29 Dec 2024}}]]
+|{{dts|Feb 2030}}
+|5
+|[[2024 Chadian presidential election|{{dts|6 May 2024}}]]
+|{{dts|May 2029}}
+|[[Insurgency in Northern Chad|Insurgency]]
+|[[Patriotic Salvation Movement|MPS]]
+|-
+|{{Flag|Comoros}}
+|5
+|[[2025 Comorian parliamentary election|{{dts|30 Jan 2025}}]]
+|{{dts|Apr 2030}}
+|5
+|[[2024 Comorian presidential election|{{dts|14 Jan 2024}}]]
+|{{dts|Jan 2029}}
+||[[2024 Comorian presidential election#Post-election protests and violence|Protests]]
+|[[Convention for the Renewal of the Comoros|CRC]]
+|-
+|{{Flag|Democratic Republic of the Congo}}
+|5
+|[[2023 Democratic Republic of the Congo general election|{{dts|20 Dec 2023}}]]
+|{{dts|Dec 2028}}
+|5
+|[[2023 Democratic Republic of the Congo general election|{{dts|20 Dec 2023}}]]
+|{{dts|Dec 2028}}
+|[[2023 Democratic Republic of the Congo general election#Aftermath|Alleged fraud]], [[Kivu conflict|insurgency]]
+|[[Sacred Union of the Nation|USN]]
+|-
+|{{Flag|Republic of the Congo}}
+|5
+|[[2022 Republic of the Congo parliamentary election|{{dts|10 Jul 2022}}]]
+|[[2027 Republic of the Congo parliamentary election|{{dts|Jul 2027}}]]
+|5
+|[[2026 Republic of the Congo presidential election|{{dts|15 Mar 2026}}]]
+|{{dts|Mar 2031}}
+|[[Dominant-party system]]
+|[[Congolese Party of Labour|PCT]]
+|-
+|{{Flag|Djibouti}}
+|5
+|[[2023 Djiboutian parliamentary election|{{dts|24 Feb 2023}}]]
+|{{dts|Mar 2028}}
+|5
+|[[2026 Djiboutian presidential election|{{dts|10 Apr 2026}}]]
+|{{dts|May 2031}}
+|[[Dominant-party system]]
+|[[Union for the Presidential Majority (Djibouti)|UMP]]
+|-
+|{{Flag|Egypt}}
+|5
+|[[2025 Egyptian parliamentary election|{{dts|10 Nov 2025}}]]
+|{{dts|Jan 2031}}
+|6
+|[[2023 Egyptian presidential election|{{dts|10 Dec 2023}}]]
+|{{dts|Dec 2029}}
+|[[2023 Egyptian presidential election#Controversies|Political suppression]], [[2023 Egyptian presidential election#Aftermath|alleged fraud]]
+|[[Nation's Future Party|Mostaqbal Watan]]
+|-
+|{{Flag|Equatorial Guinea}}
+|5
+|[[2022 Equatorial Guinean general election|{{dts|20 Nov 2022}}]]
+|[[2027 Equatorial Guinean parliamentary election|{{dts|Nov 2027}}]]
+|7
+|[[2022 Equatorial Guinean general election|{{dts|20 Nov 2022}}]]
+|{{dts|Nov 2029}}
+|[[Dominant-party system]], [[2022 Equatorial Guinean general election#Background|political suppression]]
+|[[Democratic Party of Equatorial Guinea|PDGE]]
+|-
+|{{Flag|Eritrea}}
+| colspan=3 {{n/a}}
+| colspan=3 {{n/a}}
+|[[One-party state]], does not hold elections
+|[[PFDJ]]
+|-
+|{{Flag|Eswatini}}
+|5
+|[[2023 Swazi general election|{{dts|29 Sep 2023}}]]
+|{{dts|Oct 2028}}
+| colspan=3 {{n/a}}
+|[[Absolute monarchy]], [[Parliament of Eswatini|parliament]] has very limited powers
+|[[King of Eswatini]]
+|-
+|{{Flag|Ethiopia}}
+|5
+|[[2026 Ethiopian general election|{{dts|1 Jun 2026}}]]
+|{{dts|Jun 2031}}
+|6
+|[[2024 Ethiopian presidential election|{{dts|7 Oct 2024}}]]
+|{{dts|Oct 2030}}
+|[[Dominant-party system]], [[2026 Ethiopian general election#Background|political suppression]]
+|[[Prosperity Party]]
+|-
+|{{Flag|Gabon}}
+|5
+|[[2025 Gabonese parliamentary election|{{dts|27 Sep 2025}}]]
+|{{dts|Nov 2030}}
+|7
+|[[2025 Gabonese presidential election|{{dts|12 Apr 2025}}]]
+|{{dts|May 2032}}
+|[[2025 Gabonese presidential election#Aftermath|Alleged fraud]]
+|[[Rally for the Fatherland and Modernity]]
+|-
+|{{Flag|Gambia}}
+|5
+|[[2022 Gambian parliamentary election|{{dts|9 Apr 2022}}]]
+|[[2027 Gambian parliamentary election|{{dts|10 Apr 2027}}]]
+|5
+|[[2021 Gambian presidential election|{{dts|4 Dec 2021}}]]
+|[[2026 Gambian presidential election|{{dts|5 Dec 2026}}]]
+|[[2021 Gambian presidential election#Aftermath|Protests]]
+|[[National People's Party (The Gambia)|NPP]]
+|-
+|{{Flag|Ghana}}
+|4
+|[[2024 Ghanaian general election|{{dts|7 Dec 2024}}]]
+|{{dts|7 Jan 2029}}
+|4
+|[[2024 Ghanaian general election|{{dts|7 Dec 2024}}]]
+|{{dts|7 Jan 2029}}
+|
+|[[New Patriotic Party|NPP]]
+|-
+|{{Flag|Guinea}}
+|5
+|[[2026 Guinean parliamentary election|{{dts|31 May 2026}}]]
+|{{dts|May 2031}}
+|6
+|[[2025 Guinean presidential election|{{dts|28 Dec 2025}}]]
+|{{dts|Jan 2033}}
+|[[2026 Guinean parliamentary election#Background|Political suppression]], [[2025 Guinean presidential election#Conduct|alleged fraud]]
+|[[National Committee of Reconciliation and Development]]
+|-
+|{{Flag|Guinea-Bissau}}
+|4
+|[[2025 Guinea-Bissau parliamentary election|{{dts|23 Nov 2025}}]]
+|[[2028 Guinea-Bissau general election|{{dts|Nov 2028}}]]
+|5
+|[[2025 Guinea-Bissau presidential election|{{dts|23 Nov 2025}}]]
+|[[2028 Guinea-Bissau general election|{{dts|Nov 2028}}]]
+|[[2025 Guinea-Bissau coup d'état|Coup d'état]]
+|[[High Military Command for the Restoration of National Security and Public Order|Military junta]]
+|-
+|{{Flag|Ivory Coast}}
+|5
+|[[2025 Ivorian parliamentary election|{{dts|27 Dec 2025}}]]
+|{{dts|Jan 2031}}
+|5
+|[[2025 Ivorian presidential election|{{dts|25 Oct 2025}}]]
+|{{dts|Dec 2030}}
+|
+|[[Rally of Houphouëtists for Democracy and Peace|RHDP]]
+|-
+|{{Flag|Kenya}}
+|5
+|[[2022 Kenyan general election|{{dts|9 Aug 2022}}]]
+|[[2027 Kenyan general election|{{dts|10 Aug 2027}}]]
+|5
+|[[2022 Kenyan general election|{{dts|9 Aug 2022}}]]
+|[[2027 Kenyan general election|{{dts|10 Aug 2027}}]]
+|[[2022 Kenyan general election#Aftermath|Protests]]
+|[[United Democratic Alliance (Kenya)|UDA]]
+|-
+|{{Flag|Lesotho}}
+|5
+|[[2022 Lesotho general election|{{dts|7 Oct 2022}}]]
+|[[2027 Lesotho general election|{{dts|Oct 2027}}]]
+| colspan=3 {{n/a}}
+|
+|[[Revolution for Prosperity|RFP]]
+|-
+|{{Flag|Liberia}}
+|6
+|[[2023 Liberian general election|{{dts|10 Oct 2023}}]]
+|[[2029 Liberian general election|{{dts|Oct 2029}}]]
+|6
+|[[2023 Liberian general election|{{dts|10 Oct 2023}}]]
+|[[2029 Liberian general election|{{dts|Oct 2029}}]]
+|
+|[[Unity Party (Liberia)|UP]]
+|-
+|{{Flag|Libya}}
+|5
+|[[2014 Libyan parliamentary election|{{dts|25 Jun 2014}}]]
+|[[Next Libyan parliamentary election|{{dts|17 Feb 2027}}]]
+|5
+|{{n/a}}
+|[[Next Libyan presidential election|{{dts|17 Feb 2027}}]]
+|[[Libyan crisis|Recent political, security, and economic crisis]]
+|[[Government of National Unity (Libya)|Government of National Unity]]
+|-
+|{{Flag|Madagascar}}
+|5
+|[[2024 Malagasy parliamentary election|{{dts|29 May 2024}}]]
+|{{dts|July 2029}}
+|5
+|[[2023 Malagasy presidential election|{{dts|16 Nov 2023}}]]
+|[[2027 Malagasy presidential election|{{dts|Sep 2027}}]]
+|[[2025 Malagasy coup d'état|Coup d'état]]
+|[[Madagascar Armed Forces|Military junta]]
+|-
+|{{Flag|Malawi}}
+|5
+|[[2025 Malawian general election|{{dts|16 Sep 2025}}]]
+|{{dts|17 Sep 2030}}
+|5
+|[[2025 Malawian general election|{{dts|16 Sep 2025}}]]
+|{{dts|17 Sep 2030}}
+|
+|[[Democratic Progressive Party (Malawi)|DPP]]
+|-
+|{{Flag|Mali}}
+|5
+|[[2020 Malian parliamentary election|{{dts|29 Mar 2020}}]]
+|[[Next Malian parliamentary election|Next]]
+|5
+||[[2018 Malian presidential election|{{dts|29 Jul 2018}}]]
+|[[Next Malian presidential election|Next]]
+|[[2021 Malian coup d'état|Coup d'état]]
+|[[Malian Armed Forces|Military junta]]
+|-
+|{{Flag|Mauritania}}
+|5
+|[[2023 Mauritanian parliamentary election|{{dts|13 May 2023}}]]
+|[[Next Mauritanian parliamentary election|{{dts|Jun 2028}}]]
+|5
+|[[2024 Mauritanian presidential election|{{dts|29 Jun 2024}}]]
+|[[2029 Mauritanian presidential election|{{dts|Jun 2029}}]]
+|[[2024 Mauritanian presidential election#Aftermath|Alleged fraud]], protests
+|[[Equity Party (Mauritania)|El Insaf]]
+|-
+|{{Flag|Mauritius}}
+|5
+|[[2024 Mauritian general election|{{dts|10 Nov 2024}}]]
+|[[Next Mauritian general election|{{dts|Nov 2029}}]]
+|5
+|[[2024 Mauritian general election|{{dts|10 Nov 2024}}]]
+|[[Next Mauritian general election|{{dts|Nov 2029}}]]
+|
+|[[Militant Socialist Movement|MSM]]
+|-
+|{{Flag|Morocco}}
+|5
+|[[2026 Moroccan general election|{{dts|23 Sep 2026}}]]
+|{{dts|Sep 2031}}
+| colspan=3 {{n/a}}
+|
+|[[National Rally of Independents|RNI]], [[Authenticity and Modernity Party|PAM]], [[Istiqlal Party|PI]]
+|-
+|{{Flag|Mozambique}}
+|5
+|[[2024 Mozambican general election|{{dts|9 Oct 2024}}]]
+|[[Next Mozambican general election|{{dts|Oct 2029}}]]
+|5
+|[[2024 Mozambican general election|{{dts|9 Oct 2024}}]]
+|[[Next Mozambican general election|{{dts|Oct 2029}}]]
+|[[Dominant-party system]], [[2024–2025 Mozambican protests|protests]]
+|[[FRELIMO]]
+|-
+|{{Flag|Namibia}}
+|5
+|[[2024 Namibian general election|{{dts|27 Nov 2024}}]]
+|{{dts|Mar 2030}}
+|5
+|[[2024 Namibian general election|{{dts|27 Nov 2024}}]]
+|{{dts|Mar 2030}}
+|[[Dominant-party system]]
+|[[SWAPO]]
+|-
+|{{Flag|Niger}}
+|5
+|[[2020–21 Nigerien general election|{{dts|27 Dec 2020}}]]
+|{{dts|Jul 2030}}
+|5
+|[[2020–21 Nigerien general election|{{dts|27 Dec 2020}}]]
+|{{dts|Jul 2030}}
+|[[2023 Nigerien coup d'état|Coup d'état]]
+|[[National Council for the Safeguard of the Homeland|Military junta]]
+|-
+|{{Flag|Nigeria}}
+|4
+|[[2023 Nigerian general election|{{dts|25 Feb 2023}}]]
+|[[2027 Nigerian general election|{{dts|16 Jan 2027}}]]
+|4
+|[[2023 Nigerian general election|{{dts|25 Feb 2023}}]]
+|[[2027 Nigerian general election|{{dts|16 Jan 2027}}]]
+|
+|[[All Progressive Congress (Nigeria)|APC]]
+|-
+|{{Flag|Rwanda}}
+|5
+|[[2024 Rwandan general election|{{dts|15 Jul 2024}}]]
+|{{dts|Jul 2029}}
+|5
+|[[2024 Rwandan general election|{{dts|15 Jul 2024}}]]
+|{{dts|Jul 2029}}
+|[[Dominant-party system]], [[2024 Rwandan general election#Background|political suppression]]
+|[[Rwandan Patriotic Front|FPR]]
+|-
+|''{{Flag|Sahrawi Arab Democratic Republic}}''
+|3
+|[[2023 Sahrawi legislative election|{{dts|8 Apr 2023}}]]
+|{{dts|Apr 2027}}
+|3
+|[[16th Congress of the POLISARIO Front|{{dts|20 Jan 2023}}]]
+|[[17th Congress of the Polisario Front|{{dts|19 Jan 2027}}]]
+|[[One-party state]]
+|[[Polisario Front]]
+|-
+|{{Flag|Sao Tome and Principe}}
+|4
+|[[2026 São Toméan parliamentary election|{{dts|27 Sep 2026}}]]
+|{{dts|Sep 2030}}
+|5
+|[[2026 São Toméan presidential election|{{dts|19 Jul 2026}}]]
+|{{dts|Jul 2031}}
+|
+|[[Independent Democratic Action|ADI]]
+|-
+|{{Flag|Senegal}}
+|5
+|[[2024 Senegalese parliamentary election|{{dts|17 Nov 2024}}]]
+|{{dts|Dec 2029}}
+|5
+|[[2024 Senegalese presidential election|{{dts|24 Mar 2024}}]]
+|{{dts|Apr 2029}}
+|
+|[[PASTEF]]
+|-
+|{{Flag|Seychelles}}
+|5
+|[[2025 Seychellois general election|{{dts|25 Sep 2025}}]]
+|{{dts|Oct 2030}}
+|5
+|[[2025 Seychellois general election|{{dts|25 Sep 2025}}]]
+|{{dts|Oct 2030}}
+|
+|[[United Seychelles|US]]
+|-
+|{{Flag|Sierra Leone}}
+|5
+|[[2023 Sierra Leonean general election|{{dts|24 Jun 2023}}]]
+|{{dts|Jun 2028}}
+|5
+|[[2023 Sierra Leonean general election|{{dts|24 Jun 2023}}]]
+|{{dts|Jun 2028}}
+|
+|[[Sierra Leone People's Party|SLPP]]
+|-
+|{{Flag|Somalia}}
+|4
+|[[2021–2022 Somali parliamentary election|{{dts|29 Jul 2021}}]]
+|[[Constitutional crisis in Somalia|Next]]
+|5
+|[[2022 Somali presidential election|{{dts|15 May 2022}}]]
+|[[Constitutional crisis in Somalia|Next]]
+|[[Constitutional crisis in Somalia|Political crisis]]
+|[[Union for Peace and Development Party|UPD]]
+|-
+|''{{Flag|Somaliland}}''
+|5
+|[[2021 Somaliland parliamentary election|{{dts|31 May 2021}}]]
+|[[2027 Somaliland parliamentary election|{{dts|Mar 2027}}]]
+|5
+|[[2024 Somaliland presidential election|{{dts|13 Nov 2024}}]]
+|{{dts|1 Dec 2029}}
+|
+|[[Waddani]], [[UCID]]
+|-
+|{{Flag|South Africa}}
+|5
+|[[2024 South African general election|{{dts|29 May 2024}}]]
+|[[Next South African general election|{{dts|12 Sep 2029}}]]
+|colspan=3 {{n/a}}
+|
+|[[Third Cabinet of Cyril Ramaphosa|Government of National Unity]]
+|-
+|{{Flag|South Sudan}}
+|4
+|{{n/a}}
+|[[2027 South Sudanese general election|{{dts|11 Feb 2027}}]]
+|4
+|{{n/a}}
+|[[2027 South Sudanese general election|{{dts|11 Feb 2027}}]]
+|[[South Sudanese Civil War|Recent civil war]]
+|[[Sudan People's Liberation Movement|SPLM]]
+|-
+|{{Flag|Sudan}}
+|5
+|[[2015 Sudanese general election|{{dts|13 Apr 2015}}]]
+|[[Next Sudanese general election|Next]]
+|5
+|[[2015 Sudanese general election|{{dts|13 Apr 2015}}]]
+|[[Next Sudanese general election|Next]]
+|[[2021 Sudanese coup d'état|Coup d'état]], [[War in Sudan (2023–present)|civil war]]
+|[[Transitional Sovereignty Council|Military junta]]
+|-
+|{{Flag|Tanzania}}
+|5
+|[[2025 Tanzanian general election|{{dts|29 Oct 2025}}]]
+|{{dts|29 Oct 2030}}
+|5
+|[[2025 Tanzanian general election|{{dts|29 Oct 2025}}]]
+|{{dts|29 Oct 2030}}
+|[[Dominant-party system]], [[2025 Tanzanian general election#Conduct|political suppression]]
+|[[Chama Cha Mapinduzi|CCM]]
+|-
+|{{Flag|Togo}}
+|6
+|[[2024 Togolese parliamentary election|{{dts|29 Apr 2024}}]]
+|{{dts|Jun 2030}}
+|4
+|[[2025 Togolese presidential election|{{dts|3 May 2025}}]]
+|{{dts|May 2029}}
+|[[Dominant-party system]]
+|[[Union for the Republic (Togo)|UNIR]]
+|-
+|{{Flag|Tunisia}}
+|5
+|[[2022–23 Tunisian parliamentary election|{{dts|17 Dec 2022}}]] 
+|[[2027 Tunisian parliamentary election|{{dts|Dec 2027}}]] 
+|5
+|[[2024 Tunisian presidential election|{{dts|6 Oct 2024}}]]
+|[[2029 Tunisian presidential election|{{dts|Oct 2029}}]]
+|
+|[[25th of July Movement]]
+|-
+|{{Flag|Uganda}}
+|5
+|[[2026 Ugandan general election|{{dts|15 Jan 2026}}]]
+|{{dts|May 2031}}
+|5
+|[[2026 Ugandan general election|{{dts|15 Jan 2026}}]]
+|{{dts|May 2031}}
+|[[Dominant-party system]]
+|[[National Resistance Movement|NRM]]
+|-
+|{{Flag|Zambia}}
+|5
+|[[2026 Zambian general election|{{dts|13 Aug 2026}}]]
+|{{dts|Aug 2031}}
+|5
+|[[2026 Zambian general election|{{dts|13 Aug 2026}}]]
+|{{dts|Aug 2031}}
+|
+|[[United Party for National Development|UPND]]
+|-
+|{{Flag|Zimbabwe}}
+|7
+|[[2023 Zimbabwean general election|{{dts|23 Aug 2023}}]]
+|[[2030 Zimbabwean parliamentary election|{{dts|5 Aug 2030}}]]
+|7
+|[[2023 Zimbabwean general election|{{dts|23 Aug 2023}}]]
+|[[2030 Zimbabwean presidential election|{{dts|Sep 2030}}]]
+|[[Dominant-party system]], [[2023 Zimbabwean general election#Conduct|alleged fraud]]
+|[[ZANU–PF]]
+|}
+
+===Americas===
+{| class="wikitable sortable"
+|-
+! rowspan=2|Country
+! colspan=3|Legislative election
+! colspan=3|Presidential election
+! rowspan=2|[[Unfair election|Fairness]]
+! rowspan=2|In power now
+|-
+! Term
+! Last
+! Next
+! Term
+! Last
+! Next
+|-
+|{{Flag|Antigua and Barbuda}}
+|5
+|[[2026 Antiguan general election|{{dts|30 Apr 2026}}]]
+|{{dts|May 2031}}
+| colspan=3 {{n/a}}
+|[[Dominant-party system]]
+|[[Antigua and Barbuda Labour Party|ABLP]]
+|-
+|{{Flag|Argentina}}
+|2
+|[[2025 Argentine legislative election|{{dts|26 Oct 2025}}]]
+|[[2027 Argentine general election|{{dts|24 Oct 2027}}]]
+|4
+|[[2023 Argentine general election|{{dts|22 Oct 2023}}]]
+|[[2027 Argentine general election|{{dts|24 Oct 2027}}]]
+|
+|[[La Libertad Avanza|LLA]]
+|-
+|{{Flag|Bahamas}}
+|5
+|[[2026 Bahamian general election|{{dts|12 May 2026}}]]
+|{{dts|May 2031}}
+| colspan=3 {{n/a}}
+|
+|[[Progressive Liberal Party|PLP]]
+|-
+|{{Flag|Barbados}}
+|5
+|[[2026 Barbadian general election|{{dts|11 Feb 2026}}]]
+|{{dts|21 May 2031}}
+|4
+|[[2025 Barbadian presidential election|{{dts|7 Oct 2025}}]]
+|{{dts|Oct 2029}}
+|
+|[[Barbados Labour Party|BLP]]
+|-
+|{{Flag|Belize}}
+|5
+|[[2025 Belizean general election|{{dts|12 Mar 2025}}]]
+|{{dts|9 Aug 2030}}
+| colspan=3 {{n/a}}
+|
+|[[People's United Party|PUP]]
+|-
+|{{Flag|Bolivia}}
+|5
+|[[2025 Bolivian general election|{{dts|17 Aug 2025}}]]
+|{{dts|Nov 2030}}
+|5
+|[[2025 Bolivian general election|{{dts|17 Aug 2025}}]]
+|{{dts|Nov 2030}}
+|
+|[[Christian Democratic Party (Bolivia)|PDC]]
+|-
+|{{Flag|Brazil}}
+|4
+|[[2026 Brazilian general election|{{dts|4 Oct 2026}}]]
+|{{dts|4 Oct 2030}}
+|4
+|[[2026 Brazilian general election|{{dts|4 Oct 2026}}]]
+|{{dts|4 Oct 2030}}
+|
+|[[Workers' Party (Brazil)|PT]]
+|-
+|{{Flag|Canada}}
+|4
+|[[2025 Canadian federal election|{{dts|28 Apr 2025}}]]
+|[[Next Canadian federal election|{{dts|15 Oct 2029}}]]
+| colspan=3 {{n/a}}
+|
+|[[Liberal Party (Canada)|Liberal]]
+|-
+|{{Flag|Chile}}
+|4
+|[[2025 Chilean general election|{{dts|16 Nov 2025}}]]
+|{{dts|Mar 2030}}
+|4
+|[[2025 Chilean general election|{{dts|16 Nov 2025}}]]
+|{{dts|Mar 2030}}
+|
+|[[Change for Chile|CpCh]]
+|-
+|{{Flag|Colombia}}
+|4
+|[[2026 Colombian parliamentary election|{{dts|8 Mar 2026}}]]
+|{{dts|Mar 2030}}
+|4
+|[[2026 Colombian presidential election|{{dts|31 May 2026}}]]
+|{{dts|May 2030}}
+|
+|[[Democratic Centre (Colombia)|CD]]-led coalition
+|-
+|{{Flag|Costa Rica}}
+|4
+|[[2026 Costa Rican general election|{{dts|1 Feb 2026}}]]
+|{{dts|May 2030}}
+|4
+|[[2026 Costa Rican general election|{{dts|1 Feb 2026}}]]
+|{{dts|May 2030}}
+|
+|[[Sovereign People's Party (Costa Rica)|PPSO]]
+|-
+|{{Flag|Cuba}}
+|5
+|[[2023 Cuban parliamentary election|{{dts|26 Mar 2023}}]]
+|[[2028 Cuban parliamentary election|{{dts|Mar 2028}}]]
+|5
+|[[2023 Cuban presidential election|{{dts|19 Apr 2023}}]]
+|{{dts|Apr 2028}}
+|[[One-party state]]
+|[[Communist Party of Cuba|PCC]]
+|-
+|{{Flag|Dominica}}
+|5
+|[[2022 Dominican general election|{{dts|6 Dec 2022}}]]
+|[[2026 Dominican general election|{{dts|16 Dec 2026}}]]
+|5
+|[[2023 Dominican presidential election|{{dts|27 Sep 2023}}]]
+|{{dts|Sep 2028}}
+|[[Dominant-party system]]
+|[[Dominica Labour Party|DLP]]
+|-
+|{{Flag|Dominican Republic}}
+|4
+|[[2024 Dominican Republic general election|{{dts|19 May 2024}}]]
+|{{dts|Aug 2028}}
+|4
+|[[2024 Dominican Republic general election|{{dts|19 May 2024}}]]
+|{{dts|Aug 2028}}
+|
+|[[Modern Revolutionary Party|PRM]]
+|-
+|{{Flag|Ecuador}}
+|4
+|[[2025 Ecuadorian general election|{{dts|9 Feb 2025}}]]
+|{{dts|May 2029}}
+|4
+|[[2025 Ecuadorian general election|{{dts|9 Feb 2025}}]]
+|{{dts|May 2029}}
+|
+|[[National Democratic Action (Ecuador)|ADN]]
+|-
+|{{Flag|El Salvador}}
+|3
+|[[2024 Salvadoran legislative election|{{dts|4 Feb 2024}}]]
+|[[2027 Salvadoran legislative election|{{dts|28 Feb 2027}}]]
+|6
+|[[2024 Salvadoran presidential election|{{dts|4 Feb 2024}}]]
+|[[2027 Salvadoran presidential election|{{dts|28 Feb 2027}}]]
+|
+|[[Nuevas Ideas|NI]]
+|-
+|{{Flag|Grenada}}
+|5
+|[[2026 Grenadian general election|{{dts|5 Nov 2026}}]]
+|{{dts|Nov 2031}}
+| colspan=3 {{n/a}}
+|
+|[[National Democratic Congress (Grenada)|NDC]]
+|-
+|{{Flag|Guatemala}}
+|4
+|[[2023 Guatemalan general election|{{dts|25 Jun 2023}}]]
+|[[2027 Guatemalan general election|{{dts|27 Jun 2027}}]]
+|4
+|[[2023 Guatemalan general election|{{dts|25 Jun 2023}}]]
+|[[2027 Guatemalan general election|{{dts|27 Jun 2027}}]]
+|
+|[[Movimiento Semilla]]
+|-
+|{{Flag|Guyana}}
+|5
+|[[2025 Guyanese general election|{{dts|1 Sep 2025}}]]
+|{{dts|Sep 2030}}
+|5
+|[[2025 Guyanese general election|{{dts|1 Sep 2025}}]]
+|{{dts|Sep 2030}}
+|
+|[[People's Progressive Party/Civic|PPP/C]]
+|-
+|{{Flag|Haiti}}
+|6
+|[[2015–16 Haitian parliamentary election|{{dts|9 Aug 2015}}]]
+|[[2027 Haitian general election|{{dts|18 Jul 2027}}]]
+|5
+|[[November 2016 Haitian presidential election|{{dts|20 Nov 2016}}]]
+|[[2027 Haitian general election|{{dts|18 Jul 2027}}]]
+|[[Gang war in Haiti|Gang war]], [[Haitian crisis (2018–present)|political crisis]]
+|[[Transitional Presidential Council]]
+|-
+|{{Flag|Honduras}}
+|4
+|[[2025 Honduran general election|{{dts|30 Nov 2025}}]]
+|{{dts|Nov 2029}}
+|4
+|[[2025 Honduran general election|{{dts|30 Nov 2025}}]]
+|{{dts|Nov 2029}}
+|
+|[[Liberty and Refoundation|Libre]]
+|-
+|{{Flag|Jamaica}}
+|5
+|[[2025 Jamaican general election|{{dts|3 Sep 2025}}]]
+|{{dts|3 Sep 2030}}
+| colspan=3 {{n/a}}
+|
+|[[Jamaica Labour Party|JLP]]
+|-
+|{{Flag|Mexico}}
+|3
+|[[2024 Mexican general election|{{dts|2 Jun 2024}}]]
+|[[2027 Mexican legislative election|{{dts|6 Jun 2027}}]]
+|6
+|[[2024 Mexican general election|{{dts|2 Jun 2024}}]]
+|{{dts|Jun 2030}}
+|Violence, [[Mexican drug war|drug war]]
+|[[Sigamos Haciendo Historia|SHH]]  
+|-
+|{{Flag|Nicaragua}}
+|6
+|[[2021 Nicaraguan general election|{{dts|7 Nov 2021}}]]
+|[[Next Nicaraguan general election|Next]]
+|6
+|[[2021 Nicaraguan general election|{{dts|7 Nov 2021}}]]
+|[[Next Nicaraguan general election|Next]]
+|Political suppression
+|[[Sandinista National Liberation Front|FSLN]]
+|-
+|{{Flag|Panama}}
+|5
+|[[2024 Panamanian general election|{{dts|5 May 2024}}]]
+|{{dts|5 May 2029}}
+|5
+|[[2024 Panamanian general election|{{dts|5 May 2024}}]]
+|{{dts|5 May 2029}}
+|
+|[[Realizing Goals|RM]]
+|-
+|{{Flag|Paraguay}}
+|5
+|[[2023 Paraguayan general election|{{dts|30 Apr 2023}}]]
+|{{dts|Apr 2028}}
+|5
+|[[2023 Paraguayan general election|{{dts|30 Apr 2023}}]]
+|{{dts|Apr 2028}}
+|[[Dominant-party system]]
+|[[Colorado Party (Paraguay)|Colorado]]
+|-
+|{{Flag|Peru}}
+|5
+|[[2026 Peruvian general election|{{dts|12 Apr 2026}}]]
+|{{dts|13 Apr 2031}}
+|5
+|[[2026 Peruvian general election|{{dts|12 Apr 2026}}]]
+|{{dts|13 Apr 2031}}
+|
+|[[Popular Force]]
+|-
+|{{Flag|Saint Kitts and Nevis}}
+|5
+|[[2022 Saint Kitts and Nevis general election|{{dts|5 Aug 2022}}]]
+|{{dts|Aug 2027}}
+| colspan=3 {{n/a}}
+|
+|[[Saint Kitts and Nevis Labour Party|SKNLP]]
+|-
+|{{Flag|Saint Lucia}}
+|5
+|[[2025 Saint Lucian general election|{{dts|1 Dec 2025}}]]
+|{{dts|1 Dec 2030}}
+| colspan=3 {{n/a}}
+|
+|[[Saint Lucia Labour Party|SLP]]
+|-
+|{{Flag|Saint Vincent and the Grenadines}}
+|5
+|[[2025 Vincentian general election|{{dts|27 Nov 2025}}]]
+|{{dts|Dec 2030}}
+| colspan=3 {{n/a}}
+|
+|[[New Democratic Party (Saint Vincent and the Grenadines)|NDP]]
+|-
+|{{Flag|Suriname}}
+|5
+|[[2025 Surinamese general election|{{dts|25 May 2025}}]]
+|{{dts|25 May 2030}}
+|5
+|[[2025 Surinamese general election|{{dts|25 May 2025}}]]
+|{{dts|25 May 2030}}
+|
+|[[National Democratic Party (Suriname)|NDP]], [[General Liberation and Development Party|ABOP]], [[National Party of Suriname|NPS]], [[Pertjajah Luhur|PL]], [[Brotherhood and Unity in Politics|BEP]], [[Alternative 2020|A20]]
+|-
+|{{Flag|Trinidad and Tobago}}
+|5
+|[[2025 Trinidad and Tobago general election|{{dts|28 Apr 2025}}]]
+|{{dts|Apr 2030}}
+|5
+|[[2023 Trinidad and Tobago presidential election|{{dts|20 Jan 2023}}]]
+|{{dts|Jan 2028}}
+|
+|[[United National Congress|UNC]]
+|-
+|{{Flag|United States}}
+|2
+|[[2026 United States elections|{{dts|3 Nov 2026}}]]
+|[[2028 United States elections|{{dts|7 Nov 2028}}]]
+|4
+|[[2024 United States presidential election|{{dts|5 Nov 2024}}]]
+|[[2028 United States presidential election|{{dts|7 Nov 2028}}]]
+|[[2026 United States elections#Attempted election subversion by Republicans|Political suppression]], [[Election denial movement in the United States|alleged fraud]] 
+|[[Republican Party (United States)|Republican]]
+|-
+|{{Flag|Uruguay}}
+|5
+|[[2024 Uruguayan general election|{{dts|27 Oct 2024}}]]
+|[[2029 Uruguayan general election|{{dts|28 Oct 2029}}]]
+|5
+|[[2024 Uruguayan general election|{{dts|27 Oct 2024}}]]
+|[[2029 Uruguayan general election|{{dts|28 Oct 2029}}]]
+|
+|[[Broad Front (Uruguay)|FA]]
+|-
+|{{Flag|Venezuela}}
+|5
+|[[2025 Venezuelan parliamentary election|{{dts|25 May 2025}}]]
+|{{dts|May 2030}}
+|6
+|[[2024 Venezuelan presidential election|{{dts|28 Jul 2024}}]]
+|[[Next Venezuelan presidential election|Next]]
+|[[2024 Venezuelan presidential election#Aftermath|Political suppression]], [[2024 Venezuelan presidential election#Reactions|disputed elections]], [[2024 Venezuelan protests|political unrest]]
+|[[United Socialist Party of Venezuela|PSUV]]
+|}
+
+===Asia===
+{| class="wikitable sortable"
+! rowspan=2|Country
+! colspan=3|Legislative election
+! colspan=3|Presidential election
+! rowspan=2|[[Unfair election|Fairness]]
+! rowspan=2|In power now
+|-
+! Term
+! Last
+! Next
+! Term
+! Last
+! Next
+|-
+|''{{Flag|Abkhazia}}''
+|5
+|[[2022 Abkhazian parliamentary election|{{dts|12 Mar 2022}}]]
+|{{dts|12 Apr 2027}}
+|5
+|[[2025 Abkhazian presidential election|{{dts|15 Feb 2025}}]]
+|{{dts|2 Apr 2030}}
+|[[2025 Abkhazian presidential election#Background|Alleged fraud]]
+|[[Independent politician |Independents]]
+|-
+|{{Flag|Afghanistan}}
+|{{n/a}}
+|[[2018 Afghan parliamentary election|{{dts|20 Oct 2018}}]]
+|{{n/a}}
+|{{n/a}}
+|[[2019 Afghan presidential election|{{dts|28 Sep 2019}}]]
+|{{n/a}}
+|[[Autocracy|Autocratic]] [[Theocracy]], does not hold elections
+|[[Taliban]]
+|-
+|{{Flag|Armenia}}
+|5
+|[[2026 Armenian parliamentary election|{{dts|7 Jun 2026}}]]
+|{{dts|14 Jun 2031}}
+|7
+|[[2022 Armenian presidential election|{{dts|3 Mar 2022}}]]
+|{{dts|11 Feb 2029}}
+|
+|[[Civil Contract (Armenia)|Civil Contract]]
+|-
+|{{Flag|Azerbaijan}}
+|5
+|[[2024 Azerbaijani parliamentary election|{{dts|1 Sep 2024}}]]
+|{{dts|4 Nov 2029}}
+|7
+|[[2024 Azerbaijani presidential election|{{dts|7 Feb 2024}}]]
+|{{dts|7 Feb 2031}}
+|[[Dominant-party system]], authoritarian state
+|[[New Azerbaijan Party|YAP]]
+|-
+|{{Flag|Bahrain}}
+|4
+|[[2022 Bahraini general election|{{dts|12 Nov 2022}}]]
+|[[Next Bahraini general election|{{dts|12 Dec 2027}}]]
+| colspan=3 {{n/a}}
+|Political suppression 
+|[[Independent politician|Independents]]
+|-
+|{{Flag|Bangladesh}}
+|5
+|[[2026 Bangladeshi general election|{{dts|12 Feb 2026}}]]
+|{{dts|Mar 2031}}
+|5
+|[[2026 Bangladeshi presidential election|{{dts|20 Aug 2026}}]]
+|{{dts|Mar 2031}}
+|
+|[[Bangladesh Nationalist Party|BNP]]
+|-
+|{{Flag|Bhutan}}
+|5
+|[[2023–24 Bhutanese National Assembly election|{{dts|30 Nov 2023}}]]
+|{{dts|Jan 2029}}
+| colspan=3 {{n/a}}
+|
+|[[People's Democratic Party (Bhutan)|PDP]]
+|-
+|{{Flag|Brunei}}
+|{{n/a}}
+|[[1965 Bruneian general election|{{dts|20 Mar 1965}}]]
+|{{n/a}}
+| colspan=3 {{n/a}}
+|[[Absolute monarchy]], does not hold elections
+|[[Sultan of Brunei]]
+|-
+|{{Flag|Cambodia}}
+|5
+|[[2023 Cambodian general election|{{dts|23 Jul 2023}}]]
+|{{dts|30 Jul 2028}}
+| colspan=3 {{n/a}}
+|[[Dominant-party system]]
+|[[Cambodian People's Party|CPP]]
+|-
+|{{Flag|China}}
+|5
+|[[14th National People's Congress|{{dts|1 Oct 2022}}]]
+|{{dts|Mar 2028}}
+|5
+|[[2023 Chinese presidential election|{{dts|5 Mar 2023}}]]
+|{{dts|Mar 2028}}
+|[[One-party state]], [[Indirect election|indirectly elected]] legislature
+|[[CCP]]
+|-
+|{{Flag|Cyprus}}
+|5
+|[[2026 Cypriot legislative election|{{dts|24 May 2026}}]]
+|{{dts|May 2031}}
+|5
+|[[2023 Cypriot presidential election|{{dts|5 Feb 2023}}]] 
+|[[2028 Cypriot presidential election|{{dts|Feb 2028}}]]
+|
+|[[Democratic Party (Cyprus)|DIKO]], [[Democratic Alignment (Cyprus)|DiPa]], [[Movement for Social Democracy|EDEK]] minority coalition
+|-
+|{{Flag|Georgia}}
+|4
+|[[2024 Georgian parliamentary election|{{dts|26 Oct 2024}}]]
+|[[Next Georgian parliamentary election|{{dts|Oct 2028}}]]
+|5
+|[[2024 Georgian presidential election|{{dts|14 Dec 2024}}]]
+|{{dts|Dec 2029}}
+|
+|[[Georgian Dream]]
+|-
+|{{Flag|India}}
+|5
+|[[2024 Indian general election|{{dts|19 Apr 2024}}]]
+|[[Next Indian general election|{{dts|Jun 2029}}]]
+|5
+|[[2022 Indian presidential election|{{dts|18 Jul 2022}}]]
+|{{dts|Jul 2027}}
+|
+|[[Bharatiya Janata Party|BJP]]-led [[National Democratic Alliance|coalition]]
+|-
+|{{Flag|Indonesia}}
+|5
+|[[2024 Indonesian general election|{{dts|14 Feb 2024}}]]
+|[[2029 Indonesian presidential election|{{dts|20 Oct 2029}}]]
+|5
+|[[2024 Indonesian presidential election|{{dts|14 Feb 2024}}]]
+|[[2029 Indonesian presidential election|{{dts|20 Oct 2029}}]]
+||[[2024 Indonesian general election#Reactions|Alleged fraud]]
+|[[Advanced Indonesia Coalition]]
+|-
+|{{Flag|Iran}}
+|4
+|[[2024 Iranian legislative election|{{dts|1 Mar 2024}}]]
+|{{dts|May 2028}}
+|4
+|[[2024 Iranian presidential election|{{dts|28 Jun 2024}}]]
+|[[2028 Iranian presidential election|{{dts|Jun 2028}}]]
+|Candidates must be approved by [[Guardian Council]]
+|[[Iranian Principlists|Principlists]]
+|-
+|{{Flag|Iraq}}
+|4
+|[[2025 Iraqi parliamentary election|{{dts|11 Nov 2025}}]]
+|{{dts|Dec 2029}}
+|4
+|[[2026 Iraqi presidential election|{{dts|11 Apr 2026}}]]
+|{{dts|Apr 2030}}
+|
+|Multi-party supply and confidence of Independent government
+|-
+|{{Flag|Israel}}
+|4
+|[[2026 Israeli legislative election|{{dts|27 Oct 2026}}]]
+|{{dts|Oct 2030}}
+|7
+|[[2021 Israeli presidential election|{{dts|2 Jun 2021}}]]
+|{{dts|Jul 2028}}
+|[[List of wars involving Israel|War]]
+|[[Likud]]-led [[Thirty-seventh government of Israel|coalition]]
+|-
+|{{Flag|Japan}}
+|4
+|[[2026 Japanese general election|{{dts|8 Feb 2026}}]]
+|[[Next Japanese general election|{{dts|8 Feb 2030}}]]
+| colspan=3 {{n/a}}
+|
+|[[Liberal Democratic Party (Japan)|LDP]]
+|-
+|{{Flag|Jordan}}
+|4
+|[[2024 Jordanian general election|{{dts|10 Sep 2024}}]]
+|[[Next Jordanian general election|{{dts|Sep 2028}}]]
+| colspan=3 {{n/a}}
+|Political suppression
+|[[Independent politician|Independents]]
+|-
+|{{Flag|Kazakhstan}}
+|5
+|[[2026 Kazakh legislative election|{{dts|23 Aug 2026}}]]
+|{{dts|Jun 2031}}
+|7
+|[[2022 Kazakh presidential election|{{dts|20 Nov 2022}}]]
+|{{dts|Nov 2029}}
+|Authoritarian state, [[sham election]]s
+|[[Ädilet (political party)|Adilet]]
+|-
+|{{Flag|Kuwait}}
+|4
+|[[2024 Kuwaiti general election|{{dts|4 Apr 2024}}]]
+|{{dts|Apr 2028}}
+| colspan=3 {{n/a}}
+|Political suppression
+|[[Independent politician|Independents]]
+|-
+|{{Flag|Kyrgyzstan}}
+|5
+|[[2025 Kyrgyz parliamentary election|{{dts|30 Nov 2025}}]]
+|{{dts|Feb 2031}}
+|6
+|[[2021 Kyrgyz presidential election|{{dts|10 Jan 2021}}]]
+|[[2027 Kyrgyz presidential election|{{dts|27 Jan 2027}}]]
+|Authoritarian state, [[sham election]]s
+|[[Mekenchil]]-led coalition
+|-
+|{{Flag|Laos}}
+|5
+|[[2026 Laotian parliamentary election|{{dts|22 Feb 2026}}]]
+|{{dts|Feb 2031}}
+|5
+|{{dts|23 Mar 2026}}
+|{{dts|Mar 2031}}
+|[[One-party state]]
+|[[Lao People's Revolutionary Party|LPRP]]
+|-
+|{{Flag|Lebanon}}
+|4
+|[[2022 Lebanese general election|{{dts|15 May 2022}}]]
+|[[2028 Lebanese general election|{{dts|May 2028}}]]
+|6
+|[[2022-2025 Lebanese presidential election|{{dts|29 Sep 2022}}]]
+|{{dts|Jan 2031}}
+|
+|[Independent|Independent
+|-
+|{{Flag|Malaysia}}
+|5
+|[[2022 Malaysian general election|{{dts|19 Nov 2022}}]]
+|[[Next Malaysian general election|{{dts|17 Feb 2028}}]]
+|colspan=3 {{n/a}}
+|
+|[[Pakatan Harapan|PH]]-led [[Anwar Ibrahim cabinet|coalition]]
+|-
+|{{Flag|Maldives}}
+|5
+|[[2024 Maldivian parliamentary election|{{dts|21 Apr 2024}}]]
+|{{dts|May 2029}}
+|5
+|[[2023 Maldivian presidential election|{{dts|9 Sep 2023}}]]
+|[[2028 Maldivian presidential election|{{dts|Sep 2028}}]]
+|
+|[[People's National Congress (Maldives)|PNC]]
+|-
+|{{Flag|Mongolia}}
+|4
+|[[2024 Mongolian parliamentary election|{{dts|28 Jun 2024}}]]
+|{{dts|Jun 2028}}
+|6
+|[[2021 Mongolian presidential election|{{dts|9 Jun 2021}}]]
+|[[2027 Mongolian presidential election|{{dts|Mar 2027}}]]
+|
+|[[Mongolian People's Party|MPP]]
+|-
+|{{Flag|Myanmar}}
+|5
+|[[2025–26 Myanmar general election|{{dts|28 Dec 2025}}]] 
+|{{dts|Jan 2031}}
+|5
+|[[2026 Myanmar presidential election|{{dts|3 Apr 2026}}]]
+|{{dts|Apr 2031}}
+|Authoritarian state, [[Myanmar civil war (2021–present)|civil war]], [[sham election]]s
+|[[Min Aung Hlaing]], supported by the [[Union Solidarity and Development Party|USDP]]
+|-
+|{{Flag|Nepal}}
+|5
+|[[2026 Nepalese general election|{{dts|5 Mar 2026}}]] 
+|{{dts|Mar 2031}}
+|5
+|[[2023 Nepalese presidential election|{{dts|9 Mar 2023}}]] 
+|{{dts|Mar 2028}}
+|
+|[[Rastriya Swatantra Party|NSP]]
+|-
+|{{Flag|North Korea}}
+|5
+|[[2026 North Korean parliamentary election|{{dts|15 Mar 2026}}]]
+|{{dts|Mar 2031}}
+|colspan=3 {{n/a}}
+|[[Totalitarian]] [[One-party state]]
+|[[Workers' Party of Korea|WPK]]
+|-
+|''{{Flag|Northern Cyprus}}''
+|5
+|[[2022 Northern Cypriot parliamentary election|{{dts|23 Jan 2022}}]]
+|[[Next Northern Cypriot parliamentary election|{{dts|6 Dec 2026}}]]
+|5
+|[[2025 Northern Cypriot presidential election|{{dts|19 Oct 2025}}]]
+|{{dts|Oct 2030}}
+|
+|[[National Unity Party (Northern Cyprus)|UBP]], [[Democratic Party (Northern Cyprus)|DP]], [[Rebirth Party (Northern Cyprus)|YDP]] coalition
+|-
+|{{Flag|Oman}}
+|4
+|[[2023 Omani general election|{{dts|29 Oct 2023}}]]
+|[[2027 Omani general election|{{dts|Oct 2027}}]]
+| colspan=3 {{n/a}}
+|[[Absolute monarchy]], elections to [[Consultative Assembly (Oman)|Consultative Assembly]]
+|[[Sultan of Oman]]
+|-
+|{{Flag|Pakistan}}
+|5
+|[[2024 Pakistani general election|{{dts|8 Feb 2024}}]]
+|[[2029 Pakistani general election|{{dts|28 Feb 2029}}]]
+|5
+|[[2024 Pakistani presidential election|{{dts|9 Mar 2024}}]]
+|{{dts|Mar 2029}}
+|[[Political suppression]], clashes
+|[[Pakistan Muslim League (N)|PML(N)]] and [[Pakistan People's Party|PPP]]-led [[Second Shehbaz Sharif government|coalition]], [[Pakistan Armed Forces|military]]
+|-
+|{{Flag|Palestine}}
+|4
+|[[2006 Palestinian legislative election|{{dts|25 Jan 2006}}]]
+|[[Next Palestinian legislative election|{{dts|11 Sep 2027}}]]
+|4
+|[[2005 Palestinian presidential election|{{dts|9 Jan 2005}}]]
+|[[Next Palestinian presidential election|{{dts|11 Sep 2027}}]]
+|[[Israeli–Palestinian conflict|War]], no elections held for over 20 years
+|[[Fatah]] ([[West Bank]]), [[Hamas]] ([[Battle of Gaza (2007)|Gaza]])
+|-
+|{{Flag|Philippines}}
+|3
+|[[2025 Philippine general election|{{dts|12 May 2025}}]]
+|[[2028 Philippine presidential election|{{dts|8 May 2028}}]]
+|6
+|[[2022 Philippine presidential election|{{dts|9 May 2022}}]]
+|[[2028 Philippine presidential election|{{dts|8 May 2028}}]]
+|[[2022 Philippine presidential election#Protests|Alleged fraud]]<ref>{{Cite web |last=Fernandez |first=Daniza |date=2022-05-12 |title=Duterte to Comelec: Probe alleged electoral fraud, disabuse people's minds |url=https://newsinfo.inquirer.net/1596713/duterte-to-comelec-probe-alleged-electoral-fraud-disabuse-peoples-minds |access-date=2022-05-23 |website=INQUIRER.net |language=en}}</ref>
+|[[Alyansa para sa Bagong Pilipinas|Alyansa]]
+|-
+|{{Flag|Qatar}}
+| {{n/a}}
+|[[2021 Qatari general election|{{dts|2 Oct 2021}}]]
+| {{n/a}}
+| colspan=3 {{n/a}}
+|[[Consultative Assembly of Qatar|Legislature]] appointed by the [[Emir of Qatar|emir]], does not hold elections
+|[[Tamim bin Hamad Al Thani|Emir of Qatar]]
+|-
+|{{Flag|Saudi Arabia}}
+| colspan=3 {{n/a}}
+| colspan=3 {{n/a}}
+|[[Absolute monarchy]], does not hold elections
+|[[King of Saudi Arabia]]
+|-
+|{{Flag|Singapore}}
+|5
+|[[2025 Singaporean general election|{{dts|3 May 2025}}]]
+|[[Next Singaporean general election|{{dts|5 Dec 2030}}]]
+|6
+|[[2023 Singaporean presidential election|{{dts|1 Sep 2023}}]]
+|{{dts|Sep 2029}}
+|[[Dominant-party system]]
+|[[People's Action Party|PAP]]
+|-
+|{{Flag|South Korea}}
+|4
+|[[2024 South Korean legislative election|{{dts|10 Apr 2024}}]]
+|[[2028 South Korean legislative election|{{dts|12 Apr 2028}}]]
+|5
+|[[2025 South Korean presidential election|{{dts|3 June 2025}}]]
+|[[2030 South Korean presidential election|{{dts|27 Mar 2030}}]]
+|
+|[[Democratic Party (South Korea, 2015)|DPK]]
+|-
+|''{{Flag|South Ossetia}}''
+|5
+|[[2024 South Ossetian parliamentary election|{{dts|9 Jun 2024}}]]
+|{{dts|Jun 2029}}
+|5
+|[[2026 South Ossetian presidential election|{{dts|18 Sep 2026}}]]
+|{{dts|Sep 2031}}
+|
+|Multi-party coalition
+|-
+|{{Flag|Sri Lanka}}
+|5
+|[[2024 Sri Lankan parliamentary election|{{dts|14 Nov 2024}}]]
+|{{dts|21 Feb 2030}}
+|5
+|[[2024 Sri Lankan presidential election|{{dts|21 Sep 2024}}]]
+|{{dts|Sep 2029}}
+|
+|[[National People's Power|NPP]]
+|-
+|{{Flag|Syria}}
+|5
+|[[2025 Syrian parliamentary election|{{dts|5 Oct 2025}}]]
+|{{dts|Jul 2031}}
+|5
+|[[2021 Syrian presidential election|{{dts|26 May 2021}}]]
+|[[Next Syrian presidential election|{{dts|Dec 2029}}]]
+|[[Provisional government]]
+|[[Syrian transitional government]]
+|-
+|{{Flag|Taiwan}}
+|4
+|[[2024 Taiwanese legislative election|{{dts|13 Jan 2024}}]]
+|[[2028 Taiwanese legislative election|{{dts|15 Jan 2028}}]]
+|4
+|[[2024 Taiwanese presidential election|{{dts|13 Jan 2024}}]]
+|[[2028 Taiwanese presidential election|{{dts|15 Jan 2028}}]]
+|
+|[[Democratic Progressive Party|DPP]]
+|-
+|{{Flag|Tajikistan}}
+|5
+|[[2025 Tajik parliamentary election|{{dts|2 Mar 2025}}]]
+|{{dts|Mar 2030}}
+|7
+|[[2020 Tajik presidential election|{{dts|11 Oct 2020}}]]
+|[[2027 Tajik presidential election|{{dts|Oct 2027}}]]
+|Authoritarian state, [[sham election]]s
+|[[People's Democratic Party of Tajikistan|PDP]]
+|-
+|{{Flag|Thailand}}
+|4
+|[[2026 Thai general election|{{dts|8 Feb 2026}}]]
+|[[Next Thai general election|{{dts|25 Mar 2030}}]]
+| colspan=3 {{n/a}}
+|Independent organs interference
+|[[Bhumjaithai Party|BJT]]-led [[Second Anutin cabinet|coalition]]
+|-
+|{{Flag|Timor-Leste}}
+|5
+|[[2023 East Timorese parliamentary election|{{dts|21 May 2023}}]]
+|[[2028 East Timorese parliamentary election|{{dts|May 2028}}]]
+|5
+|[[2022 East Timorese presidential election|{{dts|19 Mar 2022}}]]
+|[[2027 East Timorese presidential election|{{dts|Mar 2027}}]]
+|
+| [[National Congress for Timorese Reconstruction|CNRT]] and [[Democratic Party (Timor-Leste)|PD]]
+|-
+|{{Flag|Turkey}}
+|5
+|[[2023 Turkish parliamentary election|{{dts|14 May 2023}}]]
+|[[Next Turkish parliamentary election|{{dts|7 May 2028}}]]
+|5
+|[[2023 Turkish presidential election|{{dts|14 May 2023}}]]
+|[[2028 Turkish presidential election|{{dts|14 May 2028}}]]
+|[[Competitive authoritarianism]]
+|[[Justice and Development Party (Turkey)|AKP]]
+|-
+|{{Flag|Turkmenistan}}
+|5
+|[[2023 Turkmen parliamentary election|{{dts|26 Mar 2023}}]]
+|{{dts|Apr 2028}}
+|7
+|[[2022 Turkmenistan presidential election|{{dts|12 Mar 2022}}]]
+|{{dts|Mar 2029}}
+|Authoritarian state, [[sham election]]s
+|[[Democratic Party of Turkmenistan|TDP]]
+|-
+|{{Flag|United Arab Emirates}}
+|4
+|[[2023 Emirati parliamentary election|{{dts|7 Oct 2023}}]]
+|[[2027 Emirati parliamentary election|{{dts|Oct 2027}}]]
+|5
+|{{dts|14 May 2022}}
+|{{dts|May 2027}}
+| [[Absolute monarchy]], [[indirect election]] to advisory [[Federal National Council]].
+| [[Federal Supreme Council]]
+|-
+|{{Flag|Uzbekistan}}
+|5
+|[[2024 Uzbek parliamentary election|{{dts|27 Oct 2024}}]]
+|{{dts|Oct 2029}}
+|7
+|[[2023 Uzbek presidential election|{{dts|9 Jul 2023}}]]
+|{{dts|Jul 2030}}
+|Authoritarian state, [[sham election]]s
+|[[Uzbekistan Liberal Democratic Party|UzLiDeP]] and [[Uzbekistan National Revival Democratic Party|Milliy Tiklanish]]
+|-
+|{{Flag|Vietnam}}
+|5
+|[[2026 Vietnamese legislative election|{{dts|15 Mar 2026}}]]
+|{{dts|Mar 2031}}
+|5
+|[[2026 Vietnamese presidential election|{{dts|7 Apr 2026}}]]
+|{{dts|Apr 2031}}
+|[[One-party state]]
+|[[Communist Party of Vietnam|CPV]]
+|-
+|{{Flag|Yemen}}
+|6
+|[[2003 Yemeni parliamentary election|{{dts|27 Apr 2003}}]]
+|[[Next Yemeni parliamentary election|Next]]
+|7
+|[[2012 Yemeni presidential election|{{dts|21 Feb 2012}}]]
+|[[Next Yemeni presidential election|Next]]
+|[[Yemeni Crisis (2011–present)|Protests]], [[Yemeni Civil War (2015–present)|civil war]], no elections held for over 20 years
+|[[General People's Congress (Yemen)|GPC]]
+|}
+
+===Europe===
+
+{| class="wikitable sortable"
+|-
+! rowspan=2|Country
+! colspan=3|Legislative election
+! colspan=3|Presidential election
+! rowspan=2|[[Unfair election|Fairness]]
+! rowspan=2|In power now
+|-
+! Term
+! Last
+! Next
+! Term
+! Last
+! Next
+|-
+|{{Flag|Albania}}
+|4
+|[[2025 Albanian parliamentary election|{{dts|11 May 2025}}]]
+|[[Next Albanian parliamentary election|{{dts|25 Jun 2029}}]]
+|5
+|[[2022 Albanian presidential election|{{dts|16 May 2022}}]]
+|{{dts|23 Aug 2027}}
+|[[2025 Albanian parliamentary election#Background|Alleged fraud]], [[2025 Albanian parliamentary election#Aftermath|protests]]
+|[[Socialist Party of Albania|PS]] 
+|-
+|{{Flag|Andorra}}
+|4
+|[[2023 Andorran parliamentary election|{{dts|2 Apr 2023}}]]
+|[[2027 Andorran parliamentary election|{{dts|5 Jun 2027}}]]
+| colspan=3 {{n/a}}
+|
+|[[Democrats for Andorra|DA]]–[[Committed Citizens|CC]]
+|-
+|{{Flag|Austria}}
+|5
+|[[2024 Austrian legislative election|{{dts|29 Sep 2024}}]]
+|[[Next Austrian legislative election|{{dts|24 Oct 2029}}]]
+|6
+|[[2022 Austrian presidential election|{{dts|9 Oct 2022}}]]
+|[[2028 Austrian presidential election|{{dts|17 Oct 2028}}]]
+|
+|[[Austrian People's Party|ÖVP]], [[Social Democratic Party of Austria|SPÖ]], [[NEOS – The New Austria and Liberal Forum|NEOS]] [[Stocker government|coalition]]
+|-
+|{{Flag|Belarus}}
+|4
+|[[2024 Belarusian parliamentary election|{{dts|25 Feb 2024}}]]
+|{{dts|22 Mar 2028}}
+|5
+|[[2025 Belarusian presidential election|{{dts|26 Jan 2025}}]]
+|{{dts|25 Mar 2030}}
+|Authoritarian state, [[2020 Belarusian presidential election#Conduct|sham elections]], [[2020–2021 Belarusian protests|political suppression]]
+|[[Belaya Rus]]
+|-
+|{{Flag|Belgium}}
+|5
+|[[2024 Belgian federal election|{{dts|9 Jun 2024}}]]
+|{{dts|10 Jul 2029}}
+| colspan=3 {{n/a}}
+|
+|[[New Flemish Alliance|N-VA]], [[Reformist Movement|MR]], [[Les Engagés|LE]], [[Vooruit (political party)|Vooruit]], [[Christian Democratic and Flemish|CD&V]] [[De Wever government|coalition]]
+|-
+|{{Flag|Bosnia and Herzegovina}}
+|4
+|[[2026 Bosnian general election|{{dts|4 Oct 2026}}]]
+|{{dts|6 Oct 2030}}
+|4
+|[[2026 Bosnian general election|{{dts|4 Oct 2026}}]]
+|{{dts|6 Oct 2030}}
+|
+|[[Alliance of Independent Social Democrats|SNSD]], [[Social Democratic Party (Bosnia and Herzegovina)|SDP BiH]], [[Croatian Democratic Union of Bosnia and Herzegovina|HDZ BiH]], [[People and Justice|NiP]], [[Democratic People's Alliance|DNS]], [[Our Party (Bosnia and Herzegovina)|NS]], [[Bosnian-Herzegovinian Greens|BHZ]] minority coalition
+|-
+|{{Flag|Bulgaria}}
+|4
+|[[2026 Bulgarian parliamentary election|{{dts|19 Apr 2026}}]]
+|[[Next Bulgarian parliamentary election|{{dts|30 Jun 2030}}]]
+|4
+|[[2026 Bulgarian presidential election|{{dts|25 Oct 2026}}]]
+|{{dts|Oct 2031}}
+|
+|[[Progressive Bulgaria]]
+|-
+|{{Flag|Croatia}}
+|4
+|[[2024 Croatian parliamentary election|{{dts|17 Apr 2024}}]]
+|[[Next Croatian parliamentary election|{{dts|30 Apr 2028}}]]
+|5
+|[[2024 Croatian presidential election|{{dts|29 Dec 2024}}]]
+|{{dts|Jan 2030}}
+|
+|[[Croatian Democratic Union|HDZ]], [[Homeland Movement (Croatia)|DP]] coalition
+|-
+|{{Flag|Czech Republic}}
+|4
+|[[2025 Czech parliamentary election|{{dts|3 Oct 2025}}]]
+|[[2029 Czech parliamentary election|{{dts|Oct 2029}}]]
+|5
+|[[2023 Czech presidential election|{{dts|13 Jan 2023}}]]
+|[[Next Czech presidential election|{{dts|Jan 2028}}]]
+|
+|[[ANO 2011|ANO]], [[Freedom and Direct Democracy|SPD]], [[Motorists for Themselves|AUTO]]    coalition
+|-
+|{{Flag|Denmark}}
+|4
+|[[2026 Danish general election|{{dts|24 Mar 2026}}]]
+|[[Next Danish general election|{{dts|23 Mar 2030}}]]
+| colspan=3 {{n/a}}
+|
+|[[Social Democrats (Denmark)|A]], [[Green Left (Denmark)|F]], [[Moderates (Denmark)|M]], [[Danish Social Liberal Party|B]] coalition
+|-
+|{{Flag|Estonia}}
+|4
+|[[2023 Estonian parliamentary election|{{dts|5 Mar 2023}}]]
+|[[Next Estonian parliamentary election|{{dts|7 Mar 2027}}]]
+|5
+|[[2026 Estonian presidential election|{{dts|2 Sep 2026}}]]
+|{{dts|Oct 2031}}
+|
+|[[Estonian Reform Party|Reform]], [[Estonia 200|E200]] [[Kristen Michal's cabinet|coalition]]
+|-
+|{{Flag|European Union}}
+|5
+|[[2024 European Parliament election|{{dts|6 Jun 2024}}]]
+|[[2029 European Parliament election|{{dts|7 Jun 2029}}]]
+| colspan=3 {{n/a}}
+|
+|[[European People's Party Group|EPP]], [[Progressive Alliance of Socialists and Democrats|S&D]], [[Renew Europe|Renew]] coalition
+|-
+|{{Flag|Finland}}
+|4
+|[[2023 Finnish parliamentary election|{{dts|2 Apr 2023}}]]
+|[[2027 Finnish parliamentary election|{{dts|18 Apr 2027}}]]
+|6
+|[[2024 Finnish presidential election|{{dts|28 Jan 2024}}]]
+|{{dts|Mar 2030}}
+|
+|[[National Coalition Party|Kok.]], [[Finns Party|PS]], [[Christian Democrats (Finland)|KD]], [[Swedish People's Party of Finland|SFP]] coalition
+|-
+|{{Flag|France}}
+|5
+|[[2024 French legislative election|{{dts|30 Jun 2024}}]]
+|[[Next French legislative election|{{dts|Jun 2029}}]]
+|5
+|[[2022 French presidential election|{{dts|10 Apr 2022}}]]
+|[[2027 French presidential election|{{dts|18 Apr 2027}}]]
+|
+|[[Ensemble (political coalition)|Ensemble]], [[The Republicans (France)|LR]] minority coalition 
+|-
+|{{Flag|Germany}}
+|4
+|[[2025 German federal election|{{dts|23 Feb 2025}}]]
+|[[Next German federal election|{{dts|25 Mar 2029}}]]
+|5
+|[[2022 German presidential election|{{dts|13 Feb 2022}}]]
+|[[2027 German presidential election|{{dts|30 Jan 2027}}]]
+|
+|[[Christian Democratic Union of Germany|CDU]], [[Social Democratic Party of Germany|SPD]], [[Christian Social Union in Bavaria|CSU]] coalition
+|-
+|{{Flag|Greece}}
+|4
+|[[June 2023 Greek legislative election|{{dts|25 Jun 2023}}]]
+|[[Next Greek parliamentary election|{{dts|25 Jul 2027}}]]
+|5
+|[[2025 Greek presidential election|{{dts|25 Jan 2025}}]]
+|{{dts|Jan 2030}}
+|
+|[[New Democracy (Greece)|ND]]
+|-
+|{{Flag|Hungary}}
+|4
+|[[2026 Hungarian parliamentary election|{{dts|12 Apr 2026}}]]
+|[[2030 Hungarian parliamentary election|{{dts|May 2030}}]]
+|5
+|[[2026 Hungarian presidential election|{{dts|11 Aug 2026}}]]
+|{{dts|Aug 2031}}
+|
+|[[Tisza Party|Tisza]]
+|-
+|{{Flag|Iceland}}
+|4
+|[[2024 Icelandic parliamentary election|{{dts|30 Nov 2024}}]]
+|[[Next Icelandic parliamentary election|{{dts|2 Dec 2028}}]]
+|4
+|[[2024 Icelandic presidential election|{{dts|1 Jun 2024}}]]
+|{{dts|Jun 2028}}
+|
+|[[Social Democratic Alliance|S]], [[People's Party (Iceland)|F]], [[Viðreisn|C]] coalition
+|-
+|{{Flag|Ireland}}
+|5
+|[[2024 Irish general election|{{dts|29 Nov 2024}}]]
+|[[Next Irish general election|{{dts|Jan 2030}}]]
+|7
+|[[2025 Irish presidential election|{{dts|24 Oct 2025}}]]
+|{{dts|Oct 2032}}
+|
+|[[Fianna Fáil|FF]], [[Fine Gael|FG]], [[Independent politician (Ireland)|Independents]] coalition
+|-
+|{{Flag|Italy}}
+|5
+|[[2022 Italian general election|{{dts|25 Sep 2022}}]]
+|[[Next Italian general election|{{dts|22 Dec 2027}}]]
+|7
+|[[2022 Italian presidential election|{{dts|24 Jan 2022}}]]
+|{{dts|Jan 2029}}
+|
+|[[Centre-right coalition (Italy)|Centre-right coalition]]
+|-
+|''{{Flag|Kosovo}}''
+|4
+|[[2026 Kosovan parliamentary election|{{dts|7 Jun 2026}}]]
+|{{dts|11 Aug 2030}}
+|5
+|[[2026 Kosovan presidential election|{{dts|6 Oct 2026}}]]
+|{{dts|Oct 2031}}
+|
+|[[Vetëvendosje|LVV]], [[Guxo]], [[Progressive Democratic Party (Kosovo)|PDS]], [[New Democratic Initiative of Kosovo|IRDK]], [[Turkish Democratic Party of Kosovo|KDTP]], [[New Democratic Party (Kosovo)|NDS]] coalition
+|-
+|{{Flag|Latvia}}
+|4
+|[[Next Latvian parliamentary election|{{dts|3 Oct 2026}}]]
+|{{dts|Oct 2030}}
+|4
+|[[2023 Latvian presidential election|{{dts|31 May 2023}}]]
+|{{dts|May 2027}}
+|
+|[[Unity (Latvia)|Unity]], [[Union of Greens and Farmers|ZZS]], [[The Progressives (Latvia)|PRO]] coalition
+|-
+|{{Flag|Liechtenstein}}
+|4
+|[[2025 Liechtenstein general election|{{dts|9 Feb 2025}}]]
+|{{dts|Feb 2029}}
+| colspan=3 {{n/a}}
+|
+| [[Patriotic Union (Liechtenstein)|VU]], [[Progressive Citizens' Party|FBP]] coalition
+|-
+|{{Flag|Lithuania}}
+|4
+|[[2024 Lithuanian parliamentary election|{{dts|13 Oct 2024}}]]
+|[[Next Lithuanian parliamentary election|{{dts|8 Oct 2028}}]]
+|5
+|[[2024 Lithuanian presidential election|{{dts|12 May 2024}}]]
+|[[2029 Lithuanian presidential election|{{dts|13 May 2029}}]]
+|
+|[[Social Democratic Party of Lithuania|LSDP]], [[Dawn of Nemunas|NA]], [[Union of Democrats "For Lithuania"|DSVL]] coalition
+|-
+|{{Flag|Luxembourg}}
+|5
+|[[2023 Luxembourg general election|{{dts|8 Oct 2023}}]]
+|[[Next Luxembourg general election|{{dts|8 Oct 2028}}]]
+| colspan=3 {{n/a}}
+|
+|[[Christian Social People's Party|CSV]], [[Democratic Party (Luxembourg)|DP]] coalition
+|-
+|{{Flag|Malta}}
+|5
+|[[2026 Maltese general election|{{dts|30 May 2026}}]]
+|{{dts|Jun 2031}}
+|5
+|[[2024 Maltese presidential election|{{dts|27 Mar 2024}}]]
+|{{dts|Mar 2029}}
+|
+|[[Labour Party (Malta)|Labour]]
+|-
+|{{Flag|Moldova}}
+|4
+|[[2025 Moldovan parliamentary election|{{dts|28 Sep 2025}}]]
+|[[Next Moldovan parliamentary election|{{dts|Sep 2029}}]]
+|4
+|[[2024 Moldovan presidential election|{{dts|20 Oct 2024}}]]
+|{{dts|Nov 2028}}
+||[[2024 Moldovan presidential election#Aftermath|Alleged fraud]]
+|[[Party of Action and Solidarity|PAS]]
+|-
+|{{Flag|Monaco}}
+|5
+|[[2023 Monegasque general election|{{dts|5 Feb 2023}}]]
+|{{dts|Feb 2028}}
+| colspan=3 {{n/a}}
+|
+|[[Monegasque National Union|UNM]]
+|-
+|{{Flag|Montenegro}}
+|4
+|[[2023 Montenegrin parliamentary election|{{dts|11 Jun 2023}}]]
+|[[2027 Montenegrin parliamentary election|{{dts|30 Jun 2027}}]]
+|5
+|[[2023 Montenegrin presidential election|{{dts|19 Mar 2023}}]]
+|{{dts|Apr 2028}}
+|
+|[[Europe Now!|PES]], [[For the Future of Montenegro|ZBCG]], [[Democratic Montenegro|DCG]], [[Bosniak Party|BS]], [[Socialist People's Party of Montenegro|SNP]], [[Albanian Alternative|ASh]] coalition
+|-
+|{{Flag|Netherlands}}
+|4
+|[[2025 Dutch general election|{{dts|29 Oct 2025}}]]
+|[[Next Dutch general election|{{dts|15 May 2030}}]]
+| colspan=3 {{n/a}}
+|
+|[[People's Party for Freedom and Democracy|VVD]], [[Christian Democratic Appeal|CDA]], [[Democrats 66|D66]] minority coalition
+|-
+|{{Flag|North Macedonia}}
+|4
+|[[2024 North Macedonian parliamentary election|{{dts|8 May 2024}}]]
+|{{dts|May 2028}}
+|5
+|[[2024 North Macedonian presidential election|{{dts|24 Apr 2024}}]]
+|{{dts|Apr 2029}}
+|
+|[[VMRO-DPMNE]], [[VLEN Coalition|VLEN]], [[For Our Macedonia|ZNAM]] coalition
+|-
+|{{Flag|Norway}}
+|4
+|[[2025 Norwegian parliamentary election|{{dts|8 Sep 2025}}]]
+|[[2029 Norwegian parliamentary election|{{dts|Sep 2029}}]]
+| colspan=3 {{n/a}}
+|
+|[[Labour Party (Norway)|A/Ap]] minority
+|-
+|{{Flag|Poland}}
+|4
+|[[2023 Polish parliamentary election|{{dts|15 Oct 2023}}]]
+|[[Next Polish parliamentary election|{{dts|11 Nov 2027}}]]
+|5
+|[[2025 Polish presidential election|{{dts|18 May 2025}}]]
+|{{dts|May 2030}}
+|
+|[[Civic Coalition (Poland)|KO]], [[Poland 2050|PL2050]], [[Polish People's Party|PSL]], [[New Left (Poland)|NL]] [[15 October Coalition|coalition]]
+|-
+|{{Flag|Portugal}}
+|4
+|[[2025 Portuguese legislative election|{{dts|18 May 2025}}]]
+|[[Next Portuguese legislative election|{{dts|14 Oct 2029}}]]
+|5
+|[[2026 Portuguese presidential election|{{dts|18 Jan 2026}}]]
+|[[2031 Portuguese presidential election|{{dts|Jan 2031}}]]
+|
+|[[Social Democratic Party (Portugal)|PSD]], [[CDS – People's Party|CDS–PP]] minority coalition
+|-
+|{{Flag|Romania}}
+|4
+|[[2024 Romanian legislative election|{{dts|1 Dec 2024}}]]
+|[[Next Romanian parliamentary election|{{dts|30 Nov 2028}}]]
+|5
+|[[2025 Romanian presidential election|{{dts|4 May 2025}}]]
+|{{dts|May 2030}}
+| 
+|[[PSD (Romania)|PSD]], [[National Liberal Party (Romania)|PNL]], [[Save Romania Union|USR]], [[Democratic Alliance of Hungarians in Romania|UDMR]] coalition
+|-
+|{{Flag|Russia}}
+|5
+|[[2026 Russian legislative election|{{dts|18 Sep 2026}}]]
+|{{dts|Sep 2031}}
+|6
+|[[2024 Russian presidential election|{{dts|15 Mar 2024}}]]
+|{{dts|Mar 2030}}
+|Authoritarian state, [[2024 Russian presidential election#Conduct|sham elections]], [[2024 Russian presidential election#Preparation of public opinion|political suppression]], [[Russian invasion of Ukraine|war]]
+|[[United Russia]]
+|-
+|{{Flag|San Marino}}
+|5
+|[[2024 San Marino general election|{{dts|9 Jun 2024}}]]
+|{{dts|Jun 2029}}
+|0.5
+|{{dts|15 Sep 2026}}
+|{{dts|Mar 2027}}
+|
+| [[Sammarinese Christian Democratic Party|PDCS]], [[Libera San Marino|Libera]]–[[Socialist Party (San Marino)|PS]], [[Party of Socialists and Democrats|PSD]],  AR coalition
+|-
+|{{Flag|Serbia}}
+|4
+|[[2026 Serbian parliamentary election|{{dts|25 Oct 2026}}]]
+|{{dts|Oct 2030}}
+|5
+|[[2022 Serbian general election|{{dts|3 Apr 2022}}]]
+|[[2026 Serbian presidential election|{{dts|27 Dec 2026}}]]
+|[[2023 Serbian parliamentary election#Aftermath|Alleged fraud]]
+|[[Serbian Progressive Party|SNS]], [[Socialist Party of Serbia|SPS]], [[PUPS – Solidarity and Justice|PUPS]], [[Social Democratic Party of Serbia|SDPS]], [[Justice and Reconciliation Party|SPP]], [[Serbian Party Oathkeepers|SSZ]], [[Serbian People's Party (2014)|SNP]] coalition
+|-
+|{{Flag|Slovakia}}
+|4
+|[[2023 Slovak parliamentary election|{{dts|30 Sep 2023}}]]
+|[[2027 Slovak parliamentary election|{{dts|25 Sep 2027}}]]
+|5
+|[[2024 Slovak presidential election|{{dts|23 Mar 2024}}]]
+|{{dts|Mar 2029}}
+|
+|[[Direction – Social Democracy|Smer–SD]], [[Voice – Social Democracy|Hlas–SD]], [[Slovak National Party|SNS]] coalition
+|-
+|{{Flag|Slovenia}}
+|4
+|[[2026 Slovenian parliamentary election|{{dts|22 Mar 2026}}]]
+|[[Next Slovenian parliamentary election|{{dts|22 Mar 2030}}]]
+|5
+|[[2022 Slovenian presidential election|{{dts|23 Oct 2022}}]]
+|[[2027 Slovenian presidential election|{{dts|Oct 2027}}]]
+|
+|[[Freedom Movement (Slovenia)|GS]], [[Social Democrats (Slovenia)|SD]], [[The Left (Slovenia)|Levica]] coalition
+|-
+|{{Flag|Spain}}
+|4
+|[[2026 Spanish general election|{{dts|29 Nov 2026}}]]
+|{{dts|Nov 2030}}
+| colspan=3 {{n/a}}
+|
+|[[PSOE]], [[Sumar (electoral alliance)|Sumar]] minority coalition
+|-
+|{{Flag|Sweden}}
+|4
+|[[2026 Swedish general election|{{dts|13 Sep 2026}}]]
+|[[2030 Swedish general election|{{dts|8 Sep 2030}}]]
+| colspan=3 {{n/a}}
+|
+|[[Moderate Party|M]], [[Christian Democrats (Sweden)|KD]], [[Liberals (Sweden)|L]] minority coalition
+|-
+|{{Flag|Switzerland}}
+|4
+|[[2023 Swiss federal election|{{dts|22 Oct 2023}}]]
+|[[2027 Swiss federal election|{{dts|24 Oct 2027}}]]
+|1
+|[[President of the Swiss Confederation#Election|{{dts|10 Dec 2025}}]]
+|[[2026 Swiss Federal Council election|{{dts|9 Dec 2026}}]]
+|
+|see [[Federal Council (Switzerland)|Federal Council]]
+|-
+|''{{Flag|Transnistria}}''
+|5
+|[[2025 Transnistrian parliamentary election|{{dts|30 Nov 2025}}]]
+|{{dts|30 Nov 2030}}
+|5
+|[[2021 Transnistrian presidential election|{{dts|12 Dec 2021}}]]
+|[[2026 Transnistrian presidential election|{{dts|13 Dec 2026}}]]
+|[[Dominant-party system]], authoritarian state
+|[[Obnovlenie]]
+|-
+|{{Flag|Ukraine}}
+|5
+|[[2019 Ukrainian parliamentary election|{{dts|21 Jul 2019}}]]
+|[[Next Ukrainian parliamentary election|Next]]
+|5
+|[[2019 Ukrainian presidential election|{{dts|31 Mar 2019}}]]
+|[[Next Ukrainian presidential election|Next]]
+|[[Russian invasion of Ukraine|War]]
+|[[Servant of the People|SN]]
+|-
+|{{Flag|United Kingdom}}
+|5
+|[[2024 United Kingdom general election|{{dts|4 Jul 2024}}]]
+|[[Next United Kingdom general election|{{dts|15 Aug 2029}}]]
+| colspan=3 {{n/a}}
+|
+|[[Labour Party (UK)|Labour]]
+|-
+|{{Flag|Vatican City}}
+| colspan=3 {{n/a}}
+| colspan=1 {{n/a}}
+|[[2025 papal conclave|{{dts|7 May 2025}}]]
+|{{n/a}}
+|[[Absolute monarchy]], chosen by [[conclave]]
+|[[Pope]]
+|}
+
+[[Europe Elects]] provides a calendar featuring subnational elections in Europe.<ref>{{cite web | url=https://europeelects.eu/calendar/ | title=Europe Elects: Calendar }}</ref>
+
+===Oceania===
+{| class="wikitable sortable"
+! rowspan=2|Country
+! colspan=3|Legislative election
+! colspan=3|Presidential election
+! rowspan=2|[[Unfair election|Fairness]]
+! rowspan=2|In power now
+|-
+! Term
+! Last
+! Next
+! Term
+! Last
+! Next
+|-
+|{{Flag|Australia}}
+|3
+|[[2025 Australian federal election|{{dts|3 May 2025}}]]
+|[[Next Australian federal election|{{dts|20 May 2028}}]]
+| colspan=3 {{n/a}}
+|
+|[[Australian Labor Party|Labor]]
+|-
+|{{Flag|Cook Islands}}
+|4
+|[[2026 Cook Islands general election|{{dts|12 Aug 2026}}]]
+|{{dts|Aug 2030}}
+| colspan=3 {{n/a}}
+|
+|[[Cook Islands Party]]
+|-
+|{{Flag|Fiji}}
+|4
+|[[2022 Fijian general election|{{dts|14 Dec 2022}}]]
+|[[Next Fijian general election|{{dts|6 Feb 2027}}]]
+|3
+|[[2024 Fijian presidential election|{{dts|31 Oct 2024}}]]
+|{{dts|Nov 2027}}
+|
+|[[People's Alliance (Fiji)|People's Alliance]], [[National Federation Party|NFP]], [[Social Democratic Liberal Party|SODELPA]]
+|-
+|{{Flag|Kiribati}}
+|4
+|[[2024 Kiribati parliamentary election|{{dts|14 Aug 2024}}]]
+|{{dts|Aug 2028}}
+|4
+|[[2024 Kiribati presidential election|{{dts|25 Oct 2024}}]]
+|{{dts|Oct 2028}}
+|
+|[[Tobwaan Kiribati Party|TKP]]
+|-
+|{{Flag|Marshall Islands}}
+|4
+|[[2023 Marshallese general election|{{dts|20 Nov 2023}}]]
+|[[2027 Marshallese general election|{{dts|15 Nov 2027}}]]
+|4
+|[[2023 Marshallese general election#Presidential election|{{dts|20 Nov 2023}}]]
+|[[2027 Marshallese general election#Presidential election|{{dts|15 Nov 2027}}]]
+|
+|([[List of political parties in the Marshall Islands|no political parties]])
+|-
+|{{Flag|Micronesia}}
+|2
+|[[2025 Micronesian congressional election|{{dts|4 Mar 2025}}]]
+|[[2027 Micronesian general election|{{dts|2 Mar 2027}}]]
+|4
+|[[2023 Micronesian parliamentary election#Presidential election|{{dts|11 May 2023}}]]
+|[[2027 Micronesian general election|{{dts|2 Mar 2027}}]]
+|
+|([[List of political parties in Federated States of Micronesia#Political parties and elections|no political parties]])
+|-
+|{{Flag|Nauru}}
+|4
+|[[2025 Nauruan parliamentary election|{{dts|11 Oct 2025}}]]
+|{{dts|Oct 2029}}
+|4
+|[[2025 Nauruan presidential election|{{dts|14 Oct 2025}}]]
+|{{dts|Oct 2029}}
+|
+|([[List of political parties in Nauru|no political parties]])
+|-
+|{{Flag|New Zealand}}
+|3
+|[[2026 New Zealand general election|{{dts|7 Nov 2026}}]]
+|{{dts|Nov 2029}}
+| colspan=3 {{n/a}}
+|
+|[[New Zealand National Party|National]], [[ACT New Zealand|ACT]], [[New Zealand First|NZ First]]
+|-
+|{{Flag|Niue}}
+|3
+|[[2026 Niuean general election|{{dts|2 May 2026}}]]
+|{{dts|May 2029}}
+| colspan=3 {{n/a}}
+|
+|([[List of political parties in Niue#Political parties and elections|no political parties]])
+|-
+|{{Flag|Palau}}
+|4
+|[[2024 Palauan general election|{{dts|5 Nov 2024}}]]
+|{{dts|7 Nov 2028}}
+|4
+|[[2024 Palauan general election#Presidential election|{{dts|5 Nov 2024}}]]
+|{{dts|7 Nov 2028}}
+|
+|([[List of political parties in Palau|no political parties]])
+|-
+|{{Flag|Papua New Guinea}}
+|5
+|[[2022 Papua New Guinean general election|{{dts|4 Jul 2022}}]]
+|[[Next Papua New Guinean general election|{{dts|Jul 2027}}]]
+| colspan=3 {{n/a}}
+|
+|[[Pangu Pati]]
+|-
+|{{Flag|Samoa}}
+|5
+|[[2025 Samoan general election|{{dts|29 Aug 2025}}]]
+|{{dts|Aug 2030}}
+|5
+|[[2022 Samoan o le Ao o le Malo election|{{dts|23 Aug 2022}}]]
+|{{dts|Aug 2027}}
+|
+|[[Faʻatuatua i le Atua Samoa ua Tasi|FAST]]
+|-
+|{{Flag|Solomon Islands}}
+|4
+|[[2024 Solomon Islands general election|{{dts|17 Apr 2024}}]]
+|{{dts|Apr 2028}}
+| colspan=3 {{n/a}}
+|
+|[[Ownership, Unity and Responsibility Party|OUR Party]], [[People First Party (Solomon Islands)|People First]], [[Kadere Party]]
+|-
+|{{Flag|Tonga}}
+|4
+|[[2025 Tongan general election|{{dts|20 Nov 2025}}]]
+|{{dts|Nov 2029}}
+| colspan=3 {{n/a}}
+|
+|([[List of political parties in Tonga|no political parties]])
+|-
+|{{Flag|Tuvalu}}
+|4
+|[[2024 Tuvaluan general election|{{dts|26 Jan 2024}}]]
+|[[2028 Tuvaluan general election|{{dts|Jan 2028}}]]
+| colspan=3 {{n/a}}
+|
+|([[List of political parties in Tuvalu#Parties|no political parties]])
+|-
+|{{Flag|Vanuatu}}
+|4
+|[[2025 Vanuatuan general election|{{dts|16 Jan 2025}}]]
+|{{dts|Jan 2029}}
+|5
+|[[2022 Vanuatuan presidential election|{{dts|21 Jul 2022}}]]
+|{{dts|Jul 2027}}
+|
+|[[Cabinet of Vanuatu|Broad coalition]]
+|}
+
+==See also==
+*[[The Economist Democracy Index]] and [[democracy indices]]
+*[[Election law]] and [[election fraud]]
+*[[History of democracy]]
+*[[List of the most recent elections by country]]
+
+==References==
+{{reflist|30em}}
+
+{{Electoral calendar navigation}}
+
+[[Category:Future elections| ]]
+[[Category:Lists of elections|Next]]
