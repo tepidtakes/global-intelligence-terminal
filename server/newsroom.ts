@@ -582,14 +582,17 @@ export function refreshNews(o: { gapFrom?: number; backAt?: number } = {}) {
   return running;
 }
 
-/** A feed with no current headline for 24 hours (failing, or frozen) is said once in the change feed,
- *  and again when it comes back. More than three at once are one change (the network, not each feed). */
+/** A feed with no current headline for 24 hours of the terminal running (failing, or frozen) is said
+ *  once in the change feed, and again when it comes back: time the terminal was off or asleep is not
+ *  counted, so a first run after a weekend off with the network not up yet is no alarm. More than
+ *  three at once are one change (the network, not each feed). */
 function feedChanges(t: number) {
   const now = iso(t); const stopped: FeedHealth[] = [], back: FeedHealth[] = [];
   for (const h of health.values()) {
     if (h.ok) { if (h.stoppedRecorded) back.push({ ...h }); h.stoppedSince = undefined; h.stoppedRecorded = false; continue; }
     h.stoppedSince ??= h.lastOk || now;
-    if (!h.stoppedRecorded && t - Date.parse(h.stoppedSince) > DAY) { stopped.push(h); h.stoppedRecorded = true; }
+    const since = Date.parse(h.stoppedSince);
+    if (!h.stoppedRecorded && t - since - timeOff(since).ms > DAY) { stopped.push(h); h.stoppedRecorded = true; }
   }
   const base = { kind: 'source', entityIds: [] as string[], sourceId: 'terminal-audit', quality: 'live' as const, at: now };
   const what = (h: FeedHealth) => (h.frozen ? `frozen: its newest headline is from ${h.newestItemAt?.slice(0, 10)}` : `not read: ${h.lastError}`);

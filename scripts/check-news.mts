@@ -173,7 +173,7 @@ const channel = (items: string[]) => `<?xml version="1.0" encoding="UTF-8"?><rss
 const WIRE_NAMES: Record<string, string> = { 'reuters.com': 'Reuters', 'apnews.com': 'Associated Press', 'bloomberg.com': 'Bloomberg', 'ft.com': 'Financial Times', 'wsj.com': 'The Wall Street Journal' };
 // On each day the terminal was off, Reuters and AP both carried one story (a different one each day).
 const DAY_STORIES = ['Norway and Chile sign fisheries pact in Oslo', 'Peru elects new parliament speaker after vote', 'Kenya opens rail line to Uganda border'];
-let failWindow = ''; let manyPerDay = 0;
+let failWindow = ''; let manyPerDay = 0; let offline = false;
 const feedUrls = new Set<string>(N.FEEDS.flatMap((f: any) => [f.url, ...(f.fallbacks || [])]));
 const special = new Map<string, () => Response>();
 /** Every feed answers with two current headlines of its own unless a check says otherwise; Google News
@@ -182,6 +182,7 @@ const special = new Map<string, () => Response>();
 // the calendar reads the banks' and the BLS's pages, BIS policy rates and FRED results): refused here.
 const ELSEWHERE = /^https:\/\/(query\.wikidata\.org\/sparql|www\.bls\.gov\/schedule\/|www\.federalreserve\.gov\/monetarypolicy\/fomccalendars|www\.ecb\.europa\.eu\/press\/calendars\/|www\.bankofengland\.co\.uk\/monetary-policy\/upcoming-mpc-dates|stats\.bis\.org\/api\/|fred\.stlouisfed\.org\/graph\/)/;
 route = (url: string) => {
+  if (offline) return answerWith('Service Unavailable', 503, 'text/plain'); // the network is not up yet
   const sp = special.get(url); if (sp) return sp();
   if (ELSEWHERE.test(url)) return answerWith('offline check', 503);
   const u = new URL(url);
@@ -348,6 +349,18 @@ const w10 = [...new Set(since(b10).map((u) => decodeURIComponent(u)).filter((u) 
 ok(w10.length === 5 && w10.at(-1) === iso(clock - DAY).slice(0, 10), 'only the five most recent days are searched (newest first)', w10);
 const notSearched = changesLike('source:news-backfill:not-searched%');
 ok(notSearched.length === 1 && notSearched[0].importance === 4 && /was not searched again/.test(notSearched[0].title), 'the earlier days are summarised in one change', notSearched.map((c: any) => c.title));
+
+console.log('\nTwo days off, and the network not up for the first run');
+// A feed counts as stopped after 24 hours of the terminal running without a current headline from it:
+// days the terminal was off are not counted, so a first run without a network is no alarm.
+offline = true;
+const feedStops = () => changesLike('source:news-feed%').length;
+const stopsBefore = feedStops();
+await tick(clock + 2 * DAY, SC._test.mono() + MIN);
+ok(SC.jobStatus('news').lastReason === 'catch-up' && N.newsStatus().lastRun?.ok === 0 && feedStops() === stopsBefore, 'every feed fails on the first run after two days off: no feed is recorded as stopped', { reason: SC.jobStatus('news').lastReason, ok: N.newsStatus().lastRun?.ok, stops: changesLike('source:news-feed%').map((c: any) => c.title).slice(stopsBefore) });
+offline = false;
+for (let i = 0; i < 6 && SC.jobStatus('news').lastOutcome !== 'fresh'; i++) await tick(Math.max(clock + 10 * MIN, Date.parse(SC.jobStatus('news').nextAt || '0')));
+ok(SC.jobStatus('news').lastOutcome === 'fresh' && feedStops() === stopsBefore, 'the network up, the next run reads them and finishes the catch-up: still nothing recorded as stopped or back', SC.jobStatus('news').detail);
 
 console.log('\nThe gap’s days are Google’s Pacific days');
 // Google News reads after:/before: as US Pacific days: a gap that began at 03:00 UTC began on the
