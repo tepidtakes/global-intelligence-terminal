@@ -156,8 +156,19 @@ function offer(c: Change) {
 }
 onChange(offer);
 // Entities attached to a recorded change later (a story re-tagged once the web knows a new
-// organisation): rules that match it now hear it; rules that already did are not told twice.
-onEntitiesAdded((c) => offer(c));
+// organisation): a rule hears it when those entities are why it matches now. A rule that existed
+// when the change was recorded and did not hear it then for another reason (paused, a rule for any
+// change of its kinds) is not told now, nor is a rule made after it: an alert is never about
+// something recorded before its rule existed. Rules that already heard it are not told twice.
+onEntitiesAdded((c, added) => {
+  const before: Change = { ...c, entityIds: c.entityIds.filter((id) => !added.includes(id)) };
+  for (const rule of enabledRules()) {
+    if (rule.createdAt > c.createdAt) continue;
+    let ok = false;
+    try { ok = matches(rule, c) && !matches(rule, before); } catch (e: any) { console.warn('[alerts] rule failed:', e.message); }
+    if (ok) deliverMatch(rule, c);
+  }
+});
 
 // ───────────────────────── Destinations ─────────────────────────
 // Only well-known chat/notification hosts by default, so a signed-in user cannot make the server

@@ -139,6 +139,22 @@ ok(added.join() === 'igo:test-org' && CH.getChange('news:bbbb:3').entityIds.incl
 CH.addEntities('news:bbbb:3', ['igo:test-org']);
 ok(DB.all("SELECT * FROM alert_matches WHERE rule_id = 'org'").length === 1 && DB.all("SELECT * FROM alert_matches WHERE rule_id = 'n5' AND change_key = 'news:bbbb:3'").length === 1, 'the rule watching it hears it once; a rule that heard it already is not told again');
 ok(CH.addEntities('no-such-change', ['igo:test-org']).length === 0, 'nothing is attached to a change that is not stored');
+// Rules that did not hear the story for reasons other than its entities are not told about it later:
+// one paused when it was recorded, one made after it, and one for "anything of these kinds".
+DB.run('INSERT INTO alert_rules (id, user_id, name, config, enabled, created_at, updated_at) VALUES (?,?,?,?,0,?,?)', 'paused', 'u1', 'Any news, paused', JSON.stringify({ kinds: ['news'], anyOfKinds: true, minImportance: 5 }), iso(clock), iso(clock));
+AL.invalidateRules();
+CH.recordChange(change({ key: 'news:cccc:2', kind: 'news', grp: 'news:cccc', magnitude: 2, entityIds: ['country:AUT'], title: 'An Austrian story', importance: 5 }));
+clock += MIN;
+DB.run("UPDATE alert_rules SET enabled = 1 WHERE id = 'paused'");
+DB.run('INSERT INTO alert_rules (id, user_id, name, config, enabled, created_at, updated_at) VALUES (?,?,?,?,1,?,?)', 'later', 'u1', 'Austria, made later', JSON.stringify({ entities: ['country:AUT'], minImportance: 5 }), iso(clock), iso(clock));
+DB.run('INSERT INTO alert_rules (id, user_id, name, config, enabled, created_at, updated_at) VALUES (?,?,?,?,1,?,?)', 'laterOrg', 'u1', 'The organisation, made later', JSON.stringify({ entities: ['igo:test-org-2'], minImportance: 5 }), iso(clock), iso(clock));
+AL.invalidateRules();
+const n5Before = DB.all("SELECT * FROM alert_matches WHERE rule_id = 'n5'").length;
+CH.addEntities('news:cccc:2', ['igo:test-org-2']);
+ok(!DB.get("SELECT 1 AS x FROM alert_matches WHERE rule_id IN ('paused', 'later', 'laterOrg')") && DB.all("SELECT * FROM alert_matches WHERE rule_id = 'n5'").length === n5Before,
+  'a story gaining an entity is not news to a rule paused when it was recorded, to rules made after it, or to a rule for any news that heard it already',
+  DB.all("SELECT rule_id FROM alert_matches WHERE change_key = 'news:cccc:2'"));
+DB.run("UPDATE alert_rules SET enabled = 0 WHERE id IN ('paused', 'later', 'laterOrg')"); AL.invalidateRules();
 
 // ───────────────────────── Deliveries ─────────────────────────
 console.log('\nntfy: published as JSON');

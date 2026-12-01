@@ -379,13 +379,15 @@ ok(up.recorded === 1 && changesLike('news:%:2').some((c: any) => /lithium/.test(
 console.log('\nEntities found later: re-tagged after the knowledge web changes');
 await tick(clock + MIN); // whatever fell due while the clock was moved runs first (the re-tag's own daily run among them)
 const alliance = 'Test Alliance of Nations';
+// A rule for the alliance exists before the story (it is not yet an entity the terminal knows).
+DB.run('INSERT INTO alert_rules (id, user_id, name, config, enabled, created_at, updated_at) VALUES (?,?,?,?,1,?,?)', 'alliance', 'n1', 'The alliance', JSON.stringify({ entities: ['igo:wd-q999999'], minImportance: 5 }), iso(clock), iso(clock));
+AL.invalidateRules();
+clock += 1000;
 N._test.ingest(pubFeed('bbc-world'), one(`${alliance} admits Norway and Iceland`, 'https://www.bbc.com/news/articles/alliance-admits', clock - HOUR));
 N._test.ingest(pubFeed('guardian-world'), one(`${alliance} admits Norway and Iceland after summit`, 'https://www.theguardian.com/world/alliance-admits', clock - HOUR));
 N._test.emitNewsChanges(clock);
 const allianceChange = changesLike('news:%').find((c: any) => c.title.startsWith(alliance));
 ok(allianceChange && !CH.getChange(allianceChange.key).entityIds.includes('igo:wd-q999999'), 'recorded before the organisation is known: it names only the countries', allianceChange && CH.getChange(allianceChange.key).entityIds);
-DB.run('INSERT INTO alert_rules (id, user_id, name, config, enabled, created_at, updated_at) VALUES (?,?,?,?,1,?,?)', 'alliance', 'n1', 'The alliance', JSON.stringify({ entities: ['igo:wd-q999999'], minImportance: 5 }), iso(clock), iso(clock));
-AL.invalidateRules();
 // The organisations connector reads its copy (seeded: Wikidata now lists the alliance) and adds it to the web.
 const seedCache = (key: string, payload: unknown) => { const dir = path.join(process.env.TERMINAL_DATA_DIR!, 'cache'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, crypto.createHash('sha1').update(key).digest('hex') + '.json'), JSON.stringify({ fetchedAt: iso(clock - MIN), payload })); };
 seedCache('wd:organizations:v2', { memberships: [], orgs: [{ qid: 'Q999999', label: alliance, desc: 'an alliance used in the offline checks', aliases: [], sitelinks: 3 }], leaders: [] });
