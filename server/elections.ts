@@ -87,31 +87,56 @@ export async function latestRevisions(titles: string[], urgent = false) {
   }
   return out;
 }
-/** Content of exact revisions, each kept on disk under its own title and revision id (a revision never
- *  changes): after a restart, or while Wikipedia does not answer, a revision read before is there
- *  without asking again. Revisions not held are fetched by id, 50 to a request. Returns the pages
- *  (with when each was downloaded), how many were downloaded now, and the articles not read. */
+/** Content of exact revisions by id (a revision never changes), at most 10 to a request: a large article
+ *  is several hundred kilobytes, and Wikipedia cuts an answer off at 8 MB. Revisions missing from an
+ *  answer (cut off) are absent from the map; the caller asks for them one by one. */
+async function fetchRevisions(revids: number[], urgent: boolean) {
+  const j = await fetchJson(`${WP}?action=query&prop=revisions&rvprop=content|timestamp|ids&rvslots=main&format=json&formatversion=2&revids=${revids.join('|')}`, WP_UA, 40000, { urgent });
+  if (j?.error) throw new Error(j.error.info || 'Wikipedia API error');
+  const m = new Map<number, WikiPage>();
+  for (const p of j?.query?.pages || []) for (const rev of p.revisions || []) {
+    const content = rev.slots?.main?.content ?? rev.content;
+    if (typeof content === 'string' && content) m.set(Number(rev.revid), { requested: p.title, title: p.title, content, revTimestamp: rev.timestamp, revid: Number(rev.revid) });
+  }
+  return m;
+}
+/** The revision of each article held on disk, as far as this process knows (after a restart: the one
+ *  last applied, kept in the key-value store). Only revisions not held go into the grouped requests. */
+const heldRev = new Map<string, number>();
+const REVS_PER_REQUEST = 10;
+/** Content of exact revisions. One copy is kept per article, the revision last read, under the
+ *  article's title: after a restart, or while Wikipedia does not answer, it is there without asking
+ *  again, and an article edited every few minutes on election night does not leave a copy of each
+ *  revision behind in memory and on disk (the US House article is about 450 KB). Revisions not held are
+ *  fetched by id, 10 to a request. Returns the pages (with when each was downloaded), how many were
+ *  downloaded now, and the articles not read. */
 async function revisionContents(list: { title: string; revid: number }[], urgent = false) {
   const pages = new Map<string, WikiPage & { fetchedAt: string }>(); const failed: string[] = []; let problem: string | undefined; let downloaded = 0;
-  for (let i = 0; i < list.length; i += 50) {
-    const chunk = list.slice(i, i + 50);
-    // The first revision not held fetches the chunk's revisions in one request; the others take theirs from it.
+  for (let i = 0; i < list.length; i += REVS_PER_REQUEST) {
+    const chunk = list.slice(i, i + REVS_PER_REQUEST);
+    // The first revision not held fetches, in one request, the chunk's revisions this process does not
+    // hold; one missing from that answer (cut off, or held after all) is asked for on its own.
+    const likely = chunk.filter((x) => heldRev.get(x.title) !== x.revid).map((x) => x.revid);
     let batch: Promise<Map<number, WikiPage>> | undefined;
-    const fetchChunk = () => (batch ||= (async () => {
-      const j = await fetchJson(`${WP}?action=query&prop=revisions&rvprop=content|timestamp|ids&rvslots=main&format=json&formatversion=2&revids=${chunk.map((x) => x.revid).join('|')}`, WP_UA, 40000, { urgent });
-      if (j?.error) throw new Error(j.error.info || 'Wikipedia API error');
-      const m = new Map<number, WikiPage>();
-      for (const p of j?.query?.pages || []) for (const rev of p.revisions || []) m.set(Number(rev.revid), { requested: p.title, title: p.title, content: rev.slots?.main?.content ?? rev.content, revTimestamp: rev.timestamp, revid: Number(rev.revid) });
-      return m;
-    })());
+    const revision = async (revid: number) => {
+      if (likely.includes(revid)) { const got = (await (batch ||= fetchRevisions(likely, urgent))).get(revid); if (got) return got; }
+      return (await fetchRevisions([revid], urgent)).get(revid);
+    };
     for (const x of chunk) {
       try {
-        const r = await cached(`wpb:rev1:${hash(`${x.title}@${x.revid}`)}`, 60 * 86400, async () => {
-          const p = (await fetchChunk()).get(x.revid);
+        const key = `wpb:article:${hash(x.title)}`;
+        const fetcher = async () => {
+          const p = await revision(x.revid);
           if (!p?.content) throw new Error(`Wikipedia returned no text for revision ${x.revid} of “${x.title}”`);
           downloaded++;
           return { ...p, requested: x.title };
-        }, { grace: 0 });
+        };
+        // The copy held is used when it is this revision; another revision is replaced by this one.
+        let r = await cached(key, 60 * 86400, fetcher, { grace: 0 });
+        if (r.data?.revid !== x.revid) r = await cached(key, 60 * 86400, fetcher, { grace: 0, maxAgeSec: 0 });
+        // Still another revision: the download failed and the older copy came back.
+        if (r.data?.revid !== x.revid) throw new Error(`revision ${x.revid} of “${x.title}” could not be read`);
+        heldRev.set(x.title, x.revid);
         pages.set(x.title, { ...r.data, fetchedAt: r.fetchedAt });
       } catch (e: any) { failed.push(x.title); problem ||= plainProblem(e); }
     }
@@ -273,6 +298,7 @@ export async function refreshElectionDetails(ctx?: JobContext): Promise<DetailsR
   const want = items.filter((x) => { const rv = target(x); return rv && applied.get(x.e.id) !== rv; });
   let pages = new Map<string, WikiPage & { fetchedAt: string }>(); let read = 0;
   if (want.length) {
+    for (const k of Object.values(kept)) if (!heldRev.has(k.title)) heldRev.set(k.title, k.revid); // after a restart: what was applied is held
     const uniq = [...new Map(want.map((x) => [x.article!, { title: x.article!, revid: target(x)! }])).values()];
     const got = await revisionContents(uniq, want.some((x) => nightTitles.has(x.article!)));
     pages = got.pages; read = got.downloaded;
@@ -435,7 +461,7 @@ export async function electionCandidates(id: string) {
 
 export function electionDetailsStatus() { return lastDetails; }
 /** For tests: forget what this process applied, as a restart does (the key-value store is kept). */
-export const _electionsTest = { restart: () => { applied.clear(); lastDetails = null; } };
+export const _electionsTest = { restart: () => { applied.clear(); heldRev.clear(); lastDetails = null; } };
 
 export function startElectionDetails() {
   const run = async (ctx?: JobContext) => {

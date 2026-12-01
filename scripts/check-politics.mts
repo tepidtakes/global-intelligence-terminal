@@ -262,11 +262,15 @@ const revs: Record<string, number> = {}; const titleOfRev = new Map<number, stri
 const revOf = (t: string) => { if (!revs[t]) { revs[t] = 1000 + titleOfRev.size; titleOfRev.set(revs[t], t); } return revs[t]; };
 const edit = (t: string) => { revs[t] = 5000 + titleOfRev.size; titleOfRev.set(revs[t], t); };
 const article = (t: string) => (t === '2025 Bolivian general election' ? BOL : `{{Infobox election\n| election_name = ${t}\n| election_date = {{Start date|2027|1|16}}\n}}`);
+const wikiCalls: string[] = []; let cutOff = false;
 const wikiArticles: Stub = (url) => {
   if (!url.startsWith('https://en.wikipedia.org/')) return undefined;
+  wikiCalls.push(url);
   const u = new URL(url);
-  // Content is asked by revision id; the revision check by title.
-  const byRev = (u.searchParams.get('revids') || '').split('|').filter(Boolean).map(Number);
+  // Content is asked by revision id; the revision check by title. `cutOff`: a grouped answer stops after
+  // its first revision, as Wikipedia's does when it would pass 8 MB.
+  const asked = (u.searchParams.get('revids') || '').split('|').filter(Boolean).map(Number);
+  const byRev = cutOff ? asked.slice(0, 1) : asked;
   const titles = byRev.length ? byRev.map((r) => titleOfRev.get(r)!) : (u.searchParams.get('titles') || '').split('|').filter(Boolean);
   const content = /content/.test(u.searchParams.get('rvprop') || '');
   if (content) contentReads += titles.length;
@@ -280,6 +284,7 @@ const n1 = await E.refreshElectionDetails(ctxOf(30 * 60_000));
 ok(n1.night >= 1 && n1.nextInMs && n1.nextInMs <= 10 * 60_000, 'with an election on polling day, the run asks to run again within 10 minutes', { night: n1.night, nextInMs: n1.nextInMs });
 ok(n1.recorded === 0 && G.getEntity('event:test-bol-2025').attrs.status === 'completed' && !changes('election').some((c: any) => c.key.startsWith('election:')), 'a fresh database: the first run is a silent baseline that includes the national result already declared', { recorded: n1.recorded });
 const reads1 = contentReads;
+ok(!wikiCalls.some((u) => (new URL(u).searchParams.get('revids') || '').split('|').length > 10), 'article texts are asked for at most 10 revisions to a request (Wikipedia cuts an answer off at 8 MB)', wikiCalls.map((u) => (new URL(u).searchParams.get('revids') || '').split('|').length).sort((a, b) => b - a)[0]);
 moveClock(5 * 60_000);
 const n2 = await E.refreshElectionDetails(ctxOf(30 * 60_000));
 ok(contentReads === reads1 && n2.read === 0 && n2.checked >= 1 && !n2.changed, 'five minutes later, nothing revised: only the revision ids are asked for, no article is downloaded', { contentReads, reads1, n2: n2.detail });
@@ -288,6 +293,21 @@ edit(nga.attrs.article || E.articleOf(nga));
 moveClock(5 * 60_000);
 const n3 = await E.refreshElectionDetails(ctxOf(30 * 60_000));
 ok(contentReads === reads1 + 1 && n3.read === 1 && n3.changed, 'an article edited since: that one article is read again', { contentReads, n3: n3.detail });
+{ // Election night: an article revised again and again keeps one copy, replaced each time (a copy per
+  // revision would hold hundreds of megabytes of the big US articles in memory and on disk).
+  const cacheDir = path.join(process.env.TERMINAL_DATA_DIR!, 'cache'); const files = () => fs.readdirSync(cacheDir).length;
+  const ngaTitle = nga.attrs.article || E.articleOf(nga); const filesBefore = files(), readsBefore = contentReads;
+  for (let k = 0; k < 4; k++) { edit(ngaTitle); moveClock(5 * 60_000); await E.refreshElectionDetails(ctxOf(30 * 60_000)); }
+  ok(contentReads === readsBefore + 4 && files() === filesBefore, 'an article revised four more times is read four more times, and its one stored copy is replaced each time', { reads: contentReads - readsBefore, files: [filesBefore, files()] });
+  // Three articles revised at once, and Wikipedia's grouped answer cut off after the first: the other
+  // two are asked for one by one, and every one is read.
+  const three = Object.keys(revs).filter((t) => t !== ngaTitle && t !== '2025 Bolivian general election').slice(0, 3);
+  for (const t of three) edit(t);
+  cutOff = true; const callsBefore = wikiCalls.length; moveClock(5 * 60_000);
+  const nc = await E.refreshElectionDetails(ctxOf(30 * 60_000)); cutOff = false;
+  const contentCalls = wikiCalls.slice(callsBefore).filter((u) => /content/.test(new URL(u).searchParams.get('rvprop') || ''));
+  ok(three.length === 3 && nc.read === 3 && !nc.stale && contentCalls.length === 3 && (new URL(contentCalls[0]).searchParams.get('revids') || '').split('|').length === 3, 'an answer cut off part-way: the revisions missing from it are asked for one by one, and all three are read', { read: nc.read, stale: nc.stale, detail: nc.detail, calls: contentCalls.length });
+}
 { // A restart while Wikipedia does not answer: the results read before stay, labelled as an older read.
   E._electionsTest.restart();
   const b = G.getEntity('event:test-bol-2025'); const { election: _gone, ...rest } = b.attrs; b.attrs = { ...rest, status: 'outcome-not-recorded' };
