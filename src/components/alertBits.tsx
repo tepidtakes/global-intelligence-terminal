@@ -52,7 +52,8 @@ export function AlertBell() {
     const t = setInterval(() => { if (!document.hidden) setTick((x) => x + 1); }, 60_000);
     return () => clearInterval(t);
   }, [user]);
-  // Browser notifications for alerts newer than the last one notified.
+  // Browser notifications for alerts newer than the last one notified. They come from this page while
+  // it is open; with every tab closed, only a rule's ntfy, Slack or Discord destination reaches you.
   useEffect(() => {
     if (!data?.latest?.length || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
     let last = ''; try { last = localStorage.getItem('git.lastNotified') || ''; } catch { /* storage off */ }
@@ -87,10 +88,12 @@ export function AlertBell() {
                 <span style={{ minWidth: 0 }}><span className="t">{a.change.title}</span><span className="tiny muted">{a.kindLabel} · {a.change.importance}/10 · {ago(a.createdAt)}</span></span>
               </Link>
             ))}
-          <div className="row" style={{ padding: '8px 10px', gap: 8 }}>
+          <div className="row wrap" style={{ padding: '8px 10px', gap: 8 }}>
             <Link className="btn sm primary" to="/alerts" onClick={() => setOpen(false)}>Open inbox</Link>
             {typeof Notification !== 'undefined' && Notification.permission === 'default' && <button className="btn sm" onClick={() => Notification.requestPermission().then(() => reload())}>Enable desktop notifications</button>}
           </div>
+          {/* Desktop notifications come from this page: with no tab open there are none. */}
+          <div className="tiny muted" style={{ padding: '0 10px 8px' }}>Desktop notifications appear only while the terminal is open in a browser tab. For your phone with the terminal closed, <Link to="/alerts?tab=rules" onClick={() => setOpen(false)}>give a rule an ntfy topic</Link>.</div>
         </div>
       )}
     </div>

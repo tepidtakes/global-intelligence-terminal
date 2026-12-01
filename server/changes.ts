@@ -72,6 +72,22 @@ export function recordChange(c: Change): boolean {
   return true;
 }
 
+const entityListeners: ((c: StoredChange, added: string[]) => void)[] = [];
+/** Called when entities are attached to a change already recorded (the alert engine offers it again
+ *  to the rules that now match it). */
+export function onEntitiesAdded(fn: (c: StoredChange, added: string[]) => void) { entityListeners.push(fn); }
+/** Attach entities found later to a recorded change (a story re-tagged once the knowledge web knows a
+ *  new organisation). The change itself is not altered; returns the ids that were new to it. */
+export function addEntities(key: string, ids: string[]): string[] {
+  if (!get('SELECT 1 AS x FROM change_feed WHERE key = ?', key)) return [];
+  const added: string[] = [];
+  for (const id of new Set(ids)) if (id && run('INSERT OR IGNORE INTO change_entities (change_key, entity_id) VALUES (?,?)', key, id).changes) added.push(id);
+  if (!added.length) return added;
+  const c = getChange(key)!;
+  for (const fn of entityListeners) { try { fn(c, added); } catch (e: any) { console.warn('[changes] listener failed:', e.message); } }
+  return added;
+}
+
 /** Record only items this producer has not seen before. The first run stores a silent baseline, but
  *  never from an empty snapshot (a source that answered with nothing has not been read), nor from one
  *  smaller than `minBaseline`: the producer is asked again next run. When trimming to `keep`, the

@@ -75,9 +75,13 @@ export function canonicalUrl(u: string) {
   } catch { return u; }
 }
 
-/** "Headline - Reuters" → "Headline" when the suffix is the publisher's name. */
+/** "Headline - Reuters" → "Headline" when the suffix is the publisher's name. A search result with no
+ *  headline of its own ("- International Monetary Fund | IMF") is left empty. */
 export function stripPublisherSuffix(title: string, publisher?: string) {
-  if (publisher) for (const sep of [' - ', ' | ', ' – ', ' — ']) if (title.endsWith(sep + publisher)) return title.slice(0, -(publisher.length + sep.length)).trim();
+  if (publisher) {
+    for (const sep of [' - ', ' | ', ' – ', ' — ']) if (title.endsWith(sep + publisher)) return title.slice(0, -(publisher.length + sep.length)).trim();
+    if (title.replace(/^[\s|–—-]+/, '') === publisher) return '';
+  }
   return title.replace(/\s+[|–—-]\s+(BBC News|Reuters|AP News|The Guardian|Al Jazeera|DW|France 24|NPR|CNBC)$/, '').trim();
 }
 
@@ -301,3 +305,50 @@ export const roleLabel: Record<RoleClass, string> = {
   ceo: 'Chief executive', chair: 'Chair', 'head-of-government': 'Head of government', 'head-of-state': 'Head of state',
   'finance-minister': 'Finance minister', 'central-bank-governor': 'Central bank governor', leader: 'Leader',
 };
+
+// ───────────────────────── Feed health: frozen and moved feeds ─────────────────────────
+const HOUR_MS = 3600_000, DAY_MS = 86400_000;
+export interface Spacing { /** Dated headlines within 90 days of the newest. */ n: number; newest?: number; oldest?: number; median?: number; longest?: number; }
+/** How often a feed publishes, from its dated headlines within 90 days of its newest (some feeds also
+ *  list a few evergreen pieces years old, which say nothing about that): the median gap between
+ *  headlines and the longest. `oldest` is the oldest headline listed at all. */
+export function feedSpacing(items: { published?: string }[], now = Date.now()): Spacing {
+  const ts = items.map((i) => Date.parse(i.published || '')).filter((x) => Number.isFinite(x) && x <= now + HOUR_MS).sort((a, b) => b - a);
+  if (!ts.length) return { n: 0 };
+  const recent = ts.filter((x) => x >= ts[0] - 90 * DAY_MS);
+  const gaps = recent.slice(1).map((x, i) => recent[i] - x).sort((a, b) => a - b);
+  return { n: recent.length, newest: ts[0], oldest: ts.at(-1), median: gaps.length >= 2 ? gaps[Math.floor(gaps.length / 2)] : undefined, longest: gaps.length >= 2 ? gaps.at(-1) : undefined };
+}
+/** What was learnt about a feed from its earlier answers (kept by the newsroom). */
+export interface LearntSpacing { median?: number; longest?: number; newest?: number; at: number; }
+/** How old a feed's newest headline may be before the feed counts as frozen: 7 days, 3 times its usual
+ *  gap between headlines, or 1.5 times the longest quiet spell it has had (official feeds go quiet for
+ *  two weeks around holidays), whichever is longest; 60 days for a feed that lists too few dated
+ *  headlines to learn from. */
+export function frozenAfter(sp: Spacing, learnt?: LearntSpacing) {
+  const median = sp.median ?? learnt?.median;
+  const longest = Math.max(sp.longest ?? 0, learnt?.longest ?? 0) || undefined;
+  if (median === undefined && longest === undefined) return 60 * DAY_MS;
+  return Math.max(7 * DAY_MS, 3 * (median ?? 0), 1.5 * (longest ?? 0));
+}
+/** RSS autodiscovery: the feeds a page lists in <link rel="alternate" type="application/rss+xml"> (or
+ *  Atom), as absolute addresses. Only these links are read from a publisher's homepage. */
+export function feedLinks(html: string, base: string) {
+  const out: string[] = [];
+  for (const m of html.matchAll(/<link\b[^>]*>/gi)) {
+    const tagText = m[0];
+    const v = (n: string) => { const a = new RegExp(`\\b${n}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i').exec(tagText); return a ? decodeEntities(a[1] ?? a[2] ?? a[3] ?? '').trim() : ''; };
+    if (!/(^|\s)alternate(\s|$)/i.test(v('rel')) || !/^application\/(rss|atom)\+xml\b/i.test(v('type')) || !v('href')) continue;
+    try { const u = new URL(v('href'), base); if (/^https?:$/.test(u.protocol) && !out.includes(u.toString())) out.push(u.toString()); } catch { /* not an address */ }
+  }
+  return out;
+}
+
+// ───────────────────────── Stories that grow ─────────────────────────
+/** A story's corroboration step and its importance: two trusted outlets (5), three (6), four or more
+ *  (7); with an official source, alone (6), with one more outlet (7), with two or more (8). Each
+ *  importance has its own step, so a story an official source published first still grows. */
+export function newsStep(outlets: number, official: boolean) {
+  const step = official ? (outlets >= 3 ? 'official-3+' : outlets === 2 ? 'official-2' : 'official') : outlets >= 4 ? '4+' : String(Math.max(2, outlets));
+  return { step, importance: Math.min(8, (official ? 6 : 4) + Math.min(3, Math.max(0, outlets - 1))) };
+}
