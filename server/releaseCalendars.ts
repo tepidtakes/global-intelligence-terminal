@@ -355,6 +355,9 @@ export interface ReaderDef {
   /** How a sentence names it ("the Census Bureau’s calendar"). */ name: string;
   /** Calendar indicators (or 'meeting') it can list. */ indicators: string[];
   /** The last date listed must be at least this many days ahead, else the calendar was not extended ("frozen"). */ aheadDays: number;
+  /** Its parts are consecutive years (one page or answer per year): the reading reaches as far as the
+   *  last of them. Otherwise its parts run side by side (one page per release), and it is as current
+   *  as the page that ends first. */ yearly?: boolean;
   firstDelayMs?: number;
   /** Bring the next run forward (the season a calendar is usually replaced). */ nextInMs?: (now: number) => number | undefined;
   /** The dates, and (for a rolling list) the last day the list reaches, when that says more than its last date. */
@@ -405,7 +408,7 @@ export const READERS: ReaderDef[] = [
     read: async (r) => (await r.page('upcoming', 'https://www150.statcan.gc.ca/n1/dai-quo/cal2-eng.htm', (t) => { const p = parseStatcanUpcoming(t); if (!p.through) throw new Error('Statistics Canada answered without its list of upcoming releases'); return p; })) || { dates: [] } },
   { id: 'nbs', name: 'the NBS release calendar', label: 'National Bureau of Statistics of China, release calendar', sourceId: 'nbs-china', url: 'https://www.stats.gov.cn/english/PressRelease/ReleaseCalendar/', everyMs: 7 * DAY, rhythm: 'one calendar a year, published in late December: read weekly, daily in December and January',
     nextInMs: (now) => ([11, 0].includes(new Date(now).getUTCMonth()) ? DAY : undefined),
-    indicators: ['cn-cpi', 'cn-activity'], aheadDays: 0,
+    indicators: ['cn-cpi', 'cn-activity'], aheadDays: 0, yearly: true,
     read: async (r) => {
       const base = 'https://www.stats.gov.cn/english/PressRelease/ReleaseCalendar/';
       const links = await r.page('index', base, (t) => requireRows(nbsCalendarLinks(t, base), 1, 'NBS calendar index'));
@@ -416,7 +419,7 @@ export const READERS: ReaderDef[] = [
       return out;
     } },
   { id: 'ep', name: 'the European Parliament’s open data', label: 'European Parliament open data: plenary sittings', sourceId: 'ep-open-data', url: 'https://data.europarl.europa.eu/en/developer-corner/opendata-api', everyMs: DAY, rhythm: 'this year’s sittings; next year’s once the Parliament loads them',
-    indicators: ['meeting'], aheadDays: 0,
+    indicators: ['meeting'], aheadDays: 0, yearly: true,
     read: async (r) => {
       const y = new Date(r.ctx.now).getUTCFullYear(); const out: ReadDate[] = [];
       // A year the API has not loaded yet answers 204 (no content): not published, not a failure.
@@ -495,9 +498,10 @@ export async function runReader(def: ReaderDef, ctx: JobContext): Promise<JobRes
   const before = reading(def.id);
   if (!dates.length && failed.length && parts.every((p) => p.error)) throw new Error(failed.map((p) => `${p.name}: ${p.error}`).join('; '));
   const fetched = parts.map((p) => p.fetchedAt).filter((x): x is string => !!x).sort();
-  // A reader of several pages is as current as the page that ends first; it is named.
+  // A reader of several pages side by side is as current as the page that ends first; it is named. One
+  // that reads a year per part (this year's calendar and next year's) reaches as far as the last year.
   const ends = parts.filter((p) => p.last).map((p) => ({ part: p.name, last: p.last! })).sort((a, b) => a.last.localeCompare(b.last));
-  const newest = through || ends[0]?.last;
+  const newest = through || (def.yearly ? ends.at(-1)?.last : ends[0]?.last);
   const next: Reading = { id: def.id, label: def.label, sourceId: def.sourceId, url: def.url, dates, coverage: coverageOf(dates), fetchedAt: fetched[0], stale: stale.length > 0 || failed.length > 0, readAt: iso(ctx.now), errors: [...failed.map((p) => `${p.name}: ${p.error}`), ...stale.map((p) => `${p.name}: older copy of ${p.fetchedAt?.slice(0, 10)}`)], newest };
   // A list of upcoming releases drops a release once it is out: the past ones an earlier reading
   // listed are kept for the calendar's look-back (45 days), so the release keeps its official date and
@@ -514,7 +518,7 @@ export async function runReader(def: ReaderDef, ctx: JobContext): Promise<JobRes
   const keyless = def.id === 'fred' && !(process.env.FRED_API_KEY || '').trim();
   const detail = keyless ? 'Not read: needs FRED_API_KEY (free). Without it, the agencies’ own calendars are used.'
     : !dates.length && through ? `The list reaches ${through}; no release the calendar grades is in it yet${next.errors.length ? `; ${next.errors.join('; ')}` : ''}`
-    : `${dates.length} date${dates.length === 1 ? '' : 's'}${indicators.length > 1 ? ` for ${indicators.length} releases` : ''}${dates.length ? `, ${dates[0].date} to ${dates.at(-1)!.end || dates.at(-1)!.date}` : ''}${ends.length > 1 && ends[0].last < ends.at(-1)!.last ? `; the ${ends[0].part} page ends first (${ends[0].last})` : ''}${ahead !== undefined && ahead < def.aheadDays ? `; the calendar reaches only ${ahead} days ahead` : ''}${next.errors.length ? `; ${next.errors.join('; ')}` : ''}`;
+    : `${dates.length} date${dates.length === 1 ? '' : 's'}${indicators.length > 1 ? ` for ${indicators.length} releases` : ''}${dates.length ? `, ${dates[0].date} to ${dates.at(-1)!.end || dates.at(-1)!.date}` : ''}${!def.yearly && ends.length > 1 && ends[0].last < ends.at(-1)!.last ? `; the ${ends[0].part} page ends first (${ends[0].last})` : ''}${ahead !== undefined && ahead < def.aheadDays ? `; the calendar reaches only ${ahead} days ahead` : ''}${next.errors.length ? `; ${next.errors.join('; ')}` : ''}`;
   const soon = def.nextInMs?.(ctx.now);
   return { detail: detail.slice(0, 600), fresh: !failed.length && !stale.length, fetchedAt: fetched[0], newest: keyless ? undefined : newest, changed, ...(soon ? { nextInMs: soon } : {}) };
 }

@@ -31,7 +31,9 @@ import { cached, fetchJson, fetchConditional, NOT_MODIFIED, requireRows, namePro
 import { economyWeight } from './web/weights.js';
 import { onConnectorRun } from './web/connectors.js';
 import { getEntity, listByType, relsOfType, stub } from './graph.js';
-import { policyRateDaily, fredSeries, EURO_AREA, type DailyRates } from './markets.js';
+import { policyRateDaily, parseCsv, EURO_AREA, type DailyRates } from './markets.js';
+import { netFetch } from './net.js';
+import { USER_AGENT } from './config.js';
 import { recordChange, emitNew, kvGet, kvSet, lateChange, type Change } from './changes.js';
 import { registerJob, type JobContext, type JobResult } from './schedule.js';
 import {
@@ -655,16 +657,35 @@ interface RunRead { ok: boolean; newest?: string; error?: string; fetchedAt?: st
 
 /** How long after a release its figure was read ("38 minutes", "5 hours", "2 days"). */
 const after = (fromIso: string, toIso: string) => { const m = Math.max(0, Math.round((Date.parse(toIso) - Date.parse(fromIso)) / 60_000)); return m < 120 ? `${m} minute${m === 1 ? '' : 's'}` : m < 48 * 60 ? `${Math.round(m / 60)} hours` : `${Math.round(m / 1440)} days`; };
+/** A FRED series for a release's result, with the time FRED last changed it (the Last-Modified of its
+ *  CSV, e.g. 25 November 2026 13:55 UTC for the GDP series, 25 minutes after the second estimate). */
+const fredSince = () => new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 27, 1)).toISOString().slice(0, 10);
+async function fredForResult(id: string, since: string, ttlSec: number) {
+  return cached(`fred:result:${id}:${since}`, ttlSec, async () => {
+    const url = `https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}&cosd=${since}`;
+    const res = await netFetch(url, { headers: { 'User-Agent': USER_AGENT }, timeoutMs: 20000 });
+    if (!res.ok) throw new Error(`${res.status} from fred.stlouisfed.org (${id})`);
+    const points = parseCsv(await res.text()).slice(1).map((r) => ({ t: r[0], v: parseFloat(r[1]) })).filter((p) => /^\d{4}-\d{2}-\d{2}$/.test(p.t) && Number.isFinite(p.v));
+    const changed = Date.parse(res.headers.get('last-modified') || '');
+    return { points: requireRows(points, 2, `FRED ${id}`), changedAt: Number.isFinite(changed) ? new Date(changed).toISOString() : undefined };
+  }, { grace: 0 });
+}
 async function usResult(ev: CalEvent, maxAgeSec: number, reads: Map<ResultSource, RunRead>): Promise<CalResult | undefined> {
   const def = US_RELEASES.find((r) => r.indicator === ev.indicator); if (!def?.series) return undefined;
   const parts: string[] = []; let first: ReturnType<typeof seriesResult> | undefined; let at = '';
   for (const spec of def.series) {
     // Asked from a start date that moves monthly (one cached copy, not one a day), and again every
     // quarter of an hour on release day: a release shows within minutes of FRED having it.
-    const since = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 27, 1)).toISOString().slice(0, 10);
-    const r = await fredSeries(spec.fred, since, Math.max(60, maxAgeSec), { grace: 0 });
-    const last = r.data.at(-1); if (last) noteRead(reads, 'fred', { ok: true, newest: periodEnd(last.t.slice(0, 7), spec.quarterly), fetchedAt: r.fetchedAt, due: maxAgeSec < 3600 });
-    const res = seriesResult(r.data, spec, ev.start);
+    const r = await fredForResult(spec.fred, fredSince(), Math.max(60, maxAgeSec));
+    // A quarterly series ends a quarter back by nature (some 90 days at a third estimate): it does not
+    // say whether FRED stopped updating, so FRED's newest date comes from its monthly series.
+    const last = r.data.points.at(-1); if (last) noteRead(reads, 'fred', { ok: !r.stale, newest: spec.quarterly ? undefined : periodEnd(last.t.slice(0, 7)), fetchedAt: r.fetchedAt, error: r.stale ? 'older copy' : undefined, due: maxAgeSec < 3600 });
+    // FRED last changed the series before this release: it does not have the release's figures yet.
+    // GDP's second and third estimates report a quarter the series already has from the estimate
+    // before, so the period alone cannot tell them apart. (A date placed by usual timing may be later
+    // than the real release, so this test is kept for dates an official calendar gives.)
+    if (ev.basis !== 'usual-timing' && r.data.changedAt && r.data.changedAt < ev.start) return undefined;
+    const res = seriesResult(r.data.points, spec, ev.start);
     if (!res) return undefined; // not published yet
     first ||= res; at = r.fetchedAt;
     // The previous period comes from the same download, so it is the figure as revised since it was first published.
@@ -1008,7 +1029,7 @@ export async function updateResults(ctx: Partial<JobContext> = {}): Promise<Resu
 /** Read a result source once (the daily check of how current it is), not for any event. */
 async function probe(src: ResultSource, reads: Map<ResultSource, RunRead>) {
   const day = 24 * 3600;
-  if (src === 'fred') { const r = await fredSeries('CPIAUCSL', new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 27, 1)).toISOString().slice(0, 10), day, { grace: 0 }); const last = r.data.at(-1); noteRead(reads, 'fred', { ok: !r.stale, newest: last ? periodEnd(last.t.slice(0, 7)) : undefined, fetchedAt: r.fetchedAt, error: r.stale ? 'older copy' : undefined }); }
+  if (src === 'fred') { const r = await fredForResult('CPIAUCSL', fredSince(), day); const last = r.data.points.at(-1); noteRead(reads, 'fred', { ok: !r.stale, newest: last ? periodEnd(last.t.slice(0, 7)) : undefined, fetchedAt: r.fetchedAt, error: r.stale ? 'older copy' : undefined }); }
   else if (src === 'eurostat') { const r = await eaHicpSeries(day); const last = r.data.at(-1); noteRead(reads, 'eurostat', { ok: !r.stale, newest: last ? periodEnd(last.t) : undefined, fetchedAt: r.fetchedAt, error: r.stale ? 'older copy' : undefined }); }
   else if (src === 'ons-cpi') { const r = await onsSeries(day); const last = r.data.points.at(-1); noteRead(reads, 'ons-cpi', { ok: !r.stale, newest: last ? periodEnd(last.t) : undefined, fetchedAt: r.fetchedAt, error: r.stale ? 'older copy' : undefined }); }
   else if (src === 'statcan-cpi') { const r = await statcanSeries(day); const last = parseStatcanCpi(r.data).points.at(-1); noteRead(reads, 'statcan-cpi', { ok: !r.stale, newest: last ? periodEnd(last.t) : undefined, fetchedAt: r.fetchedAt, error: r.stale ? 'older copy' : undefined }); }

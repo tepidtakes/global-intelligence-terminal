@@ -31,7 +31,7 @@ delete process.env.FRED_API_KEY;
 const FIX = 'scripts/fixtures/calendar';
 const fx = (f: string) => fs.readFileSync(path.join(FIX, f), 'utf8');
 // Nothing here may reach the network: each request is answered from a fixture, or fails loudly.
-type Route = { file?: string; body?: string; status?: number; type?: string };
+type Route = { file?: string; body?: string; status?: number; type?: string; headers?: Record<string, string> };
 const routes = new Map<string, Route>();
 const serve = (prefix: string, r: Route) => routes.set(prefix, r);
 const requests: string[] = [];
@@ -42,7 +42,7 @@ globalThis.fetch = (async (input: any, init?: any) => {
   if (!key) throw new Error(`offline check: no fixture for ${url}`);
   const r = routes.get(key)!;
   const body = r.status === 204 ? null : r.body ?? fx(r.file!);
-  return new Response(body, { status: r.status ?? 200, headers: { 'content-type': r.type ?? 'text/html' } });
+  return new Response(body, { status: r.status ?? 200, headers: { 'content-type': r.type ?? 'text/html', ...(r.headers || {}) } });
 }) as typeof fetch;
 const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
 const seed = (key: string, payload: unknown, fetchedAt = new Date().toISOString()) => {
@@ -210,6 +210,20 @@ setClock('2026-12-20T06:00:00Z'); SC._test.pin(Date.parse('2026-12-20T06:00:00Z'
 SC._test.only(['cal-nbs']); // only this job may run at that date
 await SC.runJobNow('cal-nbs');
 ok(st('cal-nbs').state === 'frozen' && /lists nothing after 2026-12-15/.test(JSON.stringify(CH.kvGet('sched:pending-source', []))), 'once the NBS calendar’s last date has passed with no new year published, it is frozen and a “calendar not extended” change is queued', st('cal-nbs'));
+// Next year's calendar is linked at the end of December. In January both years are read (this year's
+// and last year's): the job reaches to next December, not to the end of the old year, so it is no
+// longer frozen. (A made-up 2027 calendar: CPI on the 9th and activity data on the 16th, weekdays right.)
+const nbsKept = RC.reading('nbs');
+const WEEKDAY3 = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const nbsRow = (name: string, day: number) => `<tr><td>1</td><td>${name}</td>${Array.from({ length: 12 }, (_, m) => `<td>${day}/${WEEKDAY3[new Date(Date.UTC(2027, m, day)).getUTCDay()]}</td>`).join('')}</tr>`;
+serve('https://www.stats.gov.cn/english/PressRelease/ReleaseCalendar/', { body: fx('nbs-index.htm').replace('<ul>', '<ul><li><a href="./202612/t20261228_1.html">1.Regular Press Release Calendar of NBS in 2027</a></li>') });
+serve('https://www.stats.gov.cn/english/PressRelease/ReleaseCalendar/202612/t20261228_1.html', { body: `<html><body><h1>Regular Press Release Calendar of NBS in 2027</h1><table>${nbsRow('Monthly Report on Consumer Price Index (CPI)', 9)}${nbsRow('National Economic Performance', 16)}</table></body></html>` });
+setClock('2027-01-05T06:00:00Z'); SC._test.pin(Date.parse('2027-01-05T06:00:00Z')); CACHE.retryFailedNow();
+await SC.runJobNow('cal-nbs');
+ok(st('cal-nbs').state === 'ok' && st('cal-nbs').newest === '2027-12-16' && !/ends first|reaches only/.test(st('cal-nbs').detail) && /Calendar extended: .*now lists dates to 2027-12-16/.test(JSON.stringify(CH.kvGet('sched:pending-source', []))),
+  'in January, with last year’s and this year’s NBS calendars both read, the job reaches to 16 December 2027 and is no longer frozen (“calendar extended” is queued)', [st('cal-nbs').state, st('cal-nbs').newest, st('cal-nbs').detail]);
+serve('https://www.stats.gov.cn/english/PressRelease/ReleaseCalendar/', { file: 'nbs-index.htm' });
+CH.kvSet(RC.readingKey('nbs'), nbsKept);
 setClock('2026-12-01T06:05:00Z');
 SC._test.reset({ keepKv: true });
 
@@ -384,6 +398,30 @@ EC._test.setCalendar(EC._test.calendar().filter((e: any) => e.indicator?.startsW
 const upgradeRun = await EC.updateResults(ctxAt({ maxAgeSec: 800 }));
 ok(pce?.status === 'released' && pce.result?.period === '2026-10' && upgradeRun.recorded === 0 && changesOf("key = 'econ:rel:us-pce:2026-11-25'").length === 0 && !upgradeRun.attempted.includes('rel:us-pce:2026-11-25'),
   'the PCE result stored under its old usual-timing id is carried to the BEA’s date: the first run after the upgrade records nothing', [pce?.status, upgradeRun.recorded, upgradeRun.attempted]);
+
+console.log('\nResults: a later estimate of a quarter FRED already has (GDP third estimate)');
+// FRED's GDP series as served on 1 December 2026: the third quarter from the second estimate, with the
+// time FRED last changed the series (25 November, 13:55 UTC) in its Last-Modified header. The third
+// estimate is out at 08:30 ET on 23 December; FRED updates the series about half an hour later.
+const GDP_URL = 'https://fred.stlouisfed.org/graph/fredgraph.csv?id=A191RL1Q225SBEA';
+const gdpCsv = (q3: string) => `observation_date,A191RL1Q225SBEA\n2025-07-01,3.8\n2025-10-01,1.9\n2026-01-01,2.5\n2026-04-01,2.2\n2026-07-01,${q3}\n`;
+serve(GDP_URL, { body: gdpCsv('4.3'), type: 'text/csv', headers: { 'last-modified': 'Wed, 25 Nov 2026 13:55:45 GMT' } });
+const gdp3 = { id: 'rel:us-gdp:2026-12-23', kind: 'release', title: 'US GDP (third estimate)', placeIds: ['country:USA'], start: '2026-12-23T13:30:00.000Z', allDay: false, basis: 'official-live', sourceId: 'bea-schedule', importance: 8, importanceWhy: ['x'], status: 'scheduled', indicator: 'us-gdp', resultFrom: 'fred' } as any;
+SC._test.reset({ keepKv: true }); SC._test.pin(Date.parse('2026-12-23T13:32:15Z')); setClock('2026-12-23T13:32:15Z');
+const svGdp = CH.kvGet('econ:result-sources', {});
+for (const k of ['fred', 'eurostat', 'bis-policy', 'ons-cpi', 'statcan-cpi']) svGdp[k] = { ...(svGdp[k] || {}), lastReadAt: new Date().toISOString(), newest: '2026-11-30' }; // each read this morning: monthly data to November
+CH.kvSet('econ:result-sources', svGdp);
+EC.startCalendar(); SC._test.only(['calendar-results']);
+EC._test.setCalendar([gdp3]);
+const gdpEarly = await SC.runJobNow('calendar-results');
+ok(!gdp3.result && changesOf("key = 'econ:rel:us-gdp:2026-12-23'").length === 0, 'two minutes after the third estimate FRED still has the second (it last changed the series on 25 November): no result is posted', gdp3.result);
+ok(gdpEarly.newest === '2026-11-30' && gdpEarly.state !== 'frozen', 'a run that reads only the quarterly GDP series does not make FRED look three months old (the job is not flagged frozen)', [gdpEarly.state, gdpEarly.newest]);
+serve(GDP_URL, { body: gdpCsv('4.4'), type: 'text/csv', headers: { 'last-modified': 'Wed, 23 Dec 2026 13:56:02 GMT' } });
+SC._test.pin(Date.parse('2026-12-23T14:02:15Z')); setClock('2026-12-23T14:02:15Z');
+await SC.runJobNow('calendar-results');
+const gdpCh = changesOf("key = 'econ:rel:us-gdp:2026-12-23'");
+ok(/^real GDP \+4\.4% q\/q annualised \(prev\. \+2\.2%/.test(gdp3.result?.headline || '') && gdpCh.length === 1, 'once FRED has updated the series (13:56 UTC), the third estimate’s figure is posted, once', [gdp3.result?.headline, gdpCh.length]);
+serve(GDP_URL, { status: 404, body: 'gone' });
 
 console.log('\nResults: a provider that fails makes the run not fresh, named');
 setClock('2026-12-16T07:40:00Z');
