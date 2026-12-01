@@ -483,6 +483,17 @@ ok(DB.all("SELECT * FROM alert_matches WHERE rule_id = 'alliance'").length === 1
 await SC.runJobNow('news-retag');
 ok(DB.all("SELECT * FROM alert_matches WHERE rule_id = 'alliance'").length === 1, 'tagging again alerts no one twice');
 
+console.log('\nA full store takes in no headline it would drop again');
+// After a catch-up fills the store, feeds still list headlines older than all it keeps: taken in, they
+// would be dropped at the end of the run and counted as new headlines on every run.
+N._test.setMaxArticles(50); N._test.prune();
+const floorAt = Math.min(...[...N._test.articles.values()].map((a: any) => Date.parse(a.published)));
+const full = N._test.ingest(pubFeed('bbc-world'), channel([
+  item('Estonia and Latvia sign an older rail agreement', 'https://www.bbc.com/news/articles/older-rail', floorAt - HOUR),
+  item('Estonia and Latvia open a new ferry route today', 'https://www.bbc.com/news/articles/new-ferry', clock - MIN)]));
+ok(full.added === 1 && ![...N._test.articles.values()].some((a: any) => /older rail agreement/.test(a.title)), 'a headline older than everything a full store keeps is not taken in; a new one is', full);
+N._test.setMaxArticles(6000);
+
 console.log('\nGovernors and party leaders compared with the record');
 G.upsertEntity({ id: 'institution:test-bank', type: 'institution', name: 'Test Central Bank', depth: 'baseline', facts: [], attrs: {}, sources: ['wikidata-institutions'] });
 G.upsertEntity({ id: 'person:test-governor', type: 'person', name: 'Test Governor', depth: 'baseline', facts: [], attrs: {}, sources: ['wikidata-institutions'] });

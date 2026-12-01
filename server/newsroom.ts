@@ -127,7 +127,7 @@ export const FEEDS: FeedDef[] = [
 
 const REFRESH_MS = 30 * 60_000;
 const KEEP_DAYS = 14;
-const MAX_ARTICLES = 6000;
+let MAX_ARTICLES = 6000;
 const SIGNAL_KEEP_DAYS = 120;
 const HOUR = 3600_000, DAY = 86400_000;
 
@@ -190,7 +190,7 @@ function load() {
     lastRun = j.lastRun || null;
     lastBackfill = j.backfill || null;
   } catch { /* first run */ }
-  rebuildIndex();
+  rebuildIndex(); setFloor();
 }
 function save() {
   fs.mkdirSync(path.dirname(STORE), { recursive: true });
@@ -335,7 +335,7 @@ function ingest(feed: FeedDef, body: string | FeedItem[], now: string, late?: { 
     const title = stripPublisherSuffix(it.title, it.sourceName || pub?.name);
     if (title.length < 12) continue;
     const published = it.published && Date.parse(it.published) <= Date.now() + 3600_000 ? it.published : now;
-    if (Date.parse(published) < cutoff) continue;
+    if (Date.parse(published) < cutoff || Date.parse(published) < floor) continue;
     const url = canonicalUrl(it.url);
     const id = idFor(url);
     const prev = articles.get(id);
@@ -368,7 +368,17 @@ function prune() {
     const sorted = [...articles.values()].sort((a, b) => b.published.localeCompare(a.published));
     for (const a of sorted.slice(MAX_ARTICLES)) articles.delete(a.id);
   }
-  rebuildIndex();
+  rebuildIndex(); setFloor();
+}
+/** A full store keeps its newest headlines: one older than all of them would be dropped again at the
+ *  end of the run, and counted as new on every run (feeds keep listing it). After a catch-up fills the
+ *  store, such headlines are not taken in. */
+let floor = 0;
+function setFloor() {
+  floor = 0;
+  if (articles.size < MAX_ARTICLES) return;
+  let min = Infinity; for (const a of articles.values()) min = Math.min(min, Date.parse(a.published));
+  floor = Number.isFinite(min) ? min : 0;
 }
 
 // ───────────────────────── Reading a feed: frozen, moved and refused feeds ─────────────────────────
@@ -1013,7 +1023,8 @@ export function newsStatus() {
 /** For tests: ingest a feed body without the network, and the run's parts. */
 export const _test = {
   save, ingest: (feed: FeedDef, xml: string, late?: { since: string; before: number }) => { if (!tagger) tagger = buildTagger(); return ingest(feed, xml, new Date().toISOString(), late); },
-  articles, signals, health, reconcileSignals, emitNewsChanges, attachEntities, holders, load, searchDays, timeOff,
-  clear: () => { articles.clear(); signals.clear(); wordIndex.clear(); for (const f of FEEDS) health.set(f.id, baseHealth(f)); lastRun = null; lastBackfill = null; },
+  articles, signals, health, reconcileSignals, emitNewsChanges, attachEntities, holders, load, searchDays, timeOff, prune,
+  setMaxArticles: (n: number) => { MAX_ARTICLES = n; setFloor(); },
+  clear: () => { articles.clear(); signals.clear(); wordIndex.clear(); for (const f of FEEDS) health.set(f.id, baseHealth(f)); lastRun = null; lastBackfill = null; setFloor(); },
   reset: () => { started = false; },
 };
