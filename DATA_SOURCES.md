@@ -772,8 +772,9 @@ marked "to verify" against the Council decision: EU regimes are usually renewed 
 months, and on 1 December 2026 the Map showed 22 September 2029 for the Ukraine
 territorial-integrity listings and 30 October 2031 for chemical weapons. Regimes the UN adopted
 have no EU expiry: "set by the UN". The Map is for information; the Official Journal holds the
-binding acts, and the pages say so. A regime missing from two readings in a row is "no longer on
-the EU Sanctions Map".
+binding acts, and the pages say so. A regime missing from two readings in a row (two copies read
+on different days: the same copy served again after a restart does not count) is "no longer on the
+EU Sanctions Map".
 
 **US national emergencies.** Under the National Emergencies Act (50 U.S.C. 1622(d)) a national
 emergency ends on its anniversary unless the President publishes a notice continuing it in the 90
@@ -789,23 +790,30 @@ then unless continued or ended sooner: the terminal does not write "lapsed" on i
 **UN Security Council.** The UN Digital Library's voting data gives each resolution's title, and
 the title carries the date: S/RES/2838 (2026) extends UNISFA "until 15 Nov. 2027". The job reads
 this year's and last year's resolutions, keeps a date read earlier once its resolution leaves those
-two years (CTED's mandate runs to 5 January 2029 under S/RES/2810 (2025)), and links each to its
-record. A title with no date ("for a period of 12 months") is listed as such, with nothing computed
-in its place; a term of office ("appointment of the Prosecutor … until …") is not a deadline; a
-resolution the library has not catalogued yet is named. A mandate set for longer by an older
-resolution whose title gives no date (the 1267 Monitoring Team's) is not read.
+two years (CTED's mandate runs to 5 January 2029 under S/RES/2810 (2025)) and, when a later
+resolution renews such a mandate, says "renewed until …" for it; each is linked to its record. The
+library's search answers 100 records a page and counts only the records on the page, so each year
+is read page by page until a page comes back short; an answer cut short, or a page that is not a
+record list, is a failure and the last good copy stays in use. A title with no date ("for a period
+of 12 months") is listed as such, with nothing computed in its place; a term of office
+("appointment of the Prosecutor … until …") is not a deadline; a resolution the library has not
+catalogued yet is named. A mandate set for longer by an older resolution whose title gives no date
+(the 1267 Monitoring Team's) is not read.
 
 **Importance, warnings and outcomes.** Importance (1–10) = what lapses (an EU regime, a US
 emergency, a UN mission or sanctions: 4; a UN authorization 3; a panel of experts or a reporting
 request 2) + how much the target's economy matters (never the weight of the EU, the UN or the
 United States, which set the deadline) + the largest of: the breadth of an EU regime's trade,
 finance and energy measures (+1 from three kinds, +2 from ten), the listings under it (+1 from 100,
-+2 from 1,000) and +1 for one that applies worldwide. A warning is recorded seven days before each
-deadline, and the outcome once a later reading shows it: "renewed until …" (EU, UN), "continued
-until …" (US), "ended" (a UN extension called final), "no longer on the EU Sanctions Map"; a date
-that passed with nothing new reads "no new date read yet". The first reading of each source is a
-silent baseline; what is found after the terminal was not running is marked late; more than 20
-outcomes in one reading are summarised in one change.
++2 from 1,000; for the UN, only for sanctions and their panels) and +1 for one that applies
+worldwide; the calendar is graded again once the sanctions lists are read after a start. A warning
+is recorded seven days before each deadline, and the outcome once a later reading shows it:
+"renewed until …" (EU, UN), "continued until …" (US), "ended" (a UN extension called final), "no
+longer on the EU Sanctions Map"; a date that passed with nothing new reads "no new date read yet".
+The first reading of each source is a
+silent baseline; what a reading finds when the terminal being off or asleep delayed it by more
+than an hour is marked late (a restart or a night's sleep between two readings made on time
+delays nothing); more than 20 outcomes in one reading are summarised in one change.
 
 ## How the live updating works
 
