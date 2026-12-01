@@ -140,6 +140,8 @@ ok(onsDates[0] === '2026-12-16 07:00 2026-11' && R('ons').dates.every((d: any) =
 ok(has('stat-japan', 'jp-cpi', '2027-01-22') && EC.ruleDate({ kind: 'nth-weekday', weekday: 5, n: 3 }, 2027, 0) === '2027-01-15', 'Statistics Japan: national CPI on 22 January 2027 (the rule said 15 January)');
 const sc = R('statcan');
 ok(sc && sc.dates.length === 0 && sc.newest === '2026-12-11', 'Statistics Canada: the two-week list (to 11 December) does not have the CPI yet; the job reports how far the list reaches', sc);
+const scCpi = RC.parseStatcanUpcoming(fx('statcan-upcoming.htm').replace(/(<div class="rtitle">)[^<]*<span class="refper">[^<]*<\/span>/, '$1Consumer Price Index, <span class="refper">November 2026</span>'));
+ok(scCpi.dates.length === 1 && scCpi.dates[0].indicator === 'ca-cpi' && scCpi.dates[0].date === '2026-11-30' && scCpi.dates[0].time === '08:30' && scCpi.dates[0].period === '2026-11', 'Statistics Canada: once the list names the CPI (the saved page with its first release retitled), it is read on that day at 08:30, for November 2026', scCpi.dates);
 ok(has('nbs', 'cn-cpi', '2026-12-09') && has('nbs', 'cn-activity', '2026-12-15') && R('nbs').newest === '2026-12-15', 'NBS: CPI on 9 December and activity data on 15 December 2026, from the yearly calendar the index links to', R('nbs').dates.slice(-3));
 const ep = R('ep').dates;
 ok(ep.length === 16 && ep.some((d: any) => d.key === 'ep-plenary-2026-12-14-sxb' && d.end === '2026-12-17') && ep.some((d: any) => d.key === 'ep-plenary-2026-11-11-bxl'), 'European Parliament: 54 sitting days of 2026 become 16 part-sessions (Strasbourg and Brussels); 2027 answers “no content”, which is not a failure', ep.map((d: any) => d.key).slice(-4));
