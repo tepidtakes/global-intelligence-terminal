@@ -806,6 +806,7 @@ until …" (US), "ended" (a UN extension called final), "no longer on the EU San
 that passed with nothing new reads "no new date read yet". The first reading of each source is a
 silent baseline; what is found after the terminal was not running is marked late; more than 20
 outcomes in one reading are summarised in one change.
+
 ## How the live updating works
 
 ```

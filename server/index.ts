@@ -114,6 +114,8 @@ function upcomingEventsFor(id: string) {
       status: c.status === 'released' ? 'released' : c.status === 'result-pending' ? 'result pending' : c.status === 'held' ? 'held' : (c.end || c.start).slice(0, 10) < t ? 'date passed, no result recorded' : 'scheduled',
       href: c.entityId ? `/entity/${encodeURIComponent(c.entityId)}` : `/calendar?entity=${encodeURIComponent(id)}` });
     cal = [...items.filter((c) => (c.end || c.start).slice(0, 10) >= t).slice(0, 10), ...items.filter((c) => (c.end || c.start).slice(0, 10) < t).slice(-4)].map(view);
+    // Policy deadlines (server/deadlines.ts): they open the calendar's deadline view, and say their outcome in words, not "released".
+    cal = cal.map((c) => { const d = c.category === 'deadline' ? items.find((x) => x.id === c.id) : undefined; return d ? { ...c, href: `/calendar?view=due&place=${encodeURIComponent(id)}`, status: d.result?.headline || (c.date < t ? (d.deadline?.src === 'us' ? 'no continuation notice read yet' : 'no new date read yet') : d.deadline?.expected === 'end' ? 'expected: end' : 'expected: renewal') } : c; });
   }
   const listed = (x: (typeof linked)[number]) => !x.curated || !x.date || !cal.some((c) => eventClass(c.category) === eventClass(x.category) && c.date >= dayShift(String(x.date), -1) && c.date <= dayShift(String(x.endDate || x.date), 1));
   return [...linked.filter(listed).map(({ curated: _c, ...x }) => x), ...cal].sort((a, b) => String(a.date).localeCompare(String(b.date)));

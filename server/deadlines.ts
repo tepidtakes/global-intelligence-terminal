@@ -227,9 +227,12 @@ export function mergeEu(prev: SourceState | null, regimes: EuRegime[], readDay: 
         : { kind: 'changed', text: `Date brought forward to ${longDay(r.until)}`, newDate: r.until, at: r.amended || readDay, url: r.act?.url || euMapPage(r.id), act: r.act?.label };
     }
     const fresh = euDeadline(r, readDay);
-    const cur = had.find((d) => d.date === r.until && (!d.outcome || d.outcome.kind === 'removed'));
+    // The date the Map shows is open, whatever an earlier reading made of it: a regime back on the Map, or
+    // a date the Map moved and then moved back (a correction), reopens its deadline rather than adding a
+    // second one for the same day.
+    const cur = had.find((d) => d.date === r.until);
     // The same date read again: the latest reading's name, measures and act, the first day it was read.
-    if (cur) Object.assign(cur, { ...fresh, firstSeen: cur.firstSeen, outcome: cur.outcome?.kind === 'removed' ? undefined : cur.outcome, flags: cur.flags.includes('far') && !fresh.flags.includes('far') ? fresh.flags : cur.flags.length ? cur.flags : fresh.flags });
+    if (cur) Object.assign(cur, { ...fresh, firstSeen: cur.firstSeen, outcome: undefined, flags: cur.flags.includes('far') && !fresh.flags.includes('far') ? fresh.flags : cur.flags.length ? cur.flags : fresh.flags });
     s.deadlines.push(...had, ...(cur ? [] : [fresh]));
   }
   // Absent from this reading: once from two readings in a row, the open date is resolved as "no longer listed".
@@ -384,11 +387,14 @@ export const unRecordUrl = (id: string) => `https://digitallibrary.un.org/record
 const undocs = (symbol: string) => `https://undocs.org/${symbol.replace(/\s+/g, '')}`;
 export interface UnRecord { id: string; symbol: string; number: number; year: number; title: string; voted?: string; edited?: string; subjects: string[]; }
 const xmlText = (s: string) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&amp;/g, '&');
-/** MARCXML records: 001 id, 005 last edit, 245 title, 791 symbol, 991 subjects, 992 vote date. */
-export function parseUnXml(xml: string): { records: UnRecord[]; total?: number } {
+/** MARCXML records: 001 id, 005 last edit, 245 title, 791 symbol, 991 subjects, 992 vote date. `total` is the
+ *  library's "Search-Engine-Total-Number-Of-Results" comment, which counts the records in this answer (one
+ *  page), not every hit; `inPage` counts the complete <record> elements, so a cut answer shows as fewer. */
+export function parseUnXml(xml: string): { records: UnRecord[]; total?: number; inPage: number } {
   const total = /Search-Engine-Total-Number-Of-Results:\s*(\d+)/.exec(xml)?.[1];
   const records: UnRecord[] = [];
-  for (const chunk of xml.split('<record>').slice(1)) {
+  const chunks = xml.split('<record>').slice(1);
+  for (const chunk of chunks) {
     const fields = (tag: string, code: string) => [...chunk.matchAll(new RegExp(`<datafield tag="${tag}"[^>]*>([\\s\\S]*?)</datafield>`, 'g'))].map((m) => new RegExp(`<subfield code="${code}">([^<]*)</subfield>`).exec(m[1])?.[1]).filter((x): x is string => !!x).map(xmlText);
     const control = (tag: string) => new RegExp(`<controlfield tag="${tag}">([^<]*)</controlfield>`).exec(chunk)?.[1];
     const symbol = fields('791', 'a')[0] || ''; const m = /^S\/RES\/(\d+)\s*\((\d{4})\)$/.exec(symbol.replace(/\s+/g, ''));
@@ -398,7 +404,7 @@ export function parseUnXml(xml: string): { records: UnRecord[]; total?: number }
     records.push({ id: control('001') || '', symbol: `S/RES/${m[1]} (${m[2]})`, number: Number(m[1]), year: Number(m[2]), title: title.replace(/\s+/g, ' ').trim(), voted: /^\d{4}-\d{2}-\d{2}$/.test(voted || '') ? voted : undefined,
       edited: edited && /^\d{8}/.test(edited) ? `${edited.slice(0, 4)}-${edited.slice(4, 6)}-${edited.slice(6, 8)}` : undefined, subjects: fields('991', 'd') });
   }
-  return { records, total: total ? Number(total) : undefined };
+  return { records, total: total ? Number(total) : undefined, inPage: chunks.filter((c) => c.includes('</record>')).length };
 }
 export type UnKind = 'mission' | 'sanctions' | 'panel' | 'reporting' | 'authorization';
 export interface UnItem { phrase: string; until: string; final: boolean; kind: UnKind; key: string; targets: string[]; }
@@ -480,13 +486,25 @@ export function missingNumbers(records: UnRecord[], year: number) {
   const out: number[] = []; for (let i = 1; i < nums.length; i++) for (let n = nums[i - 1] + 1; n < nums[i] && out.length < 20; n++) out.push(n);
   return out;
 }
+/** Records a page of the library's search holds (`rg` in unUrl). */
+const UN_PAGE = 100;
+/** A year's resolutions, page by page while a page comes back full (the library gives no count of all the
+ *  hits). An answer cut short (fewer complete records than its own comment counts) or a sixth full page is
+ *  a failure, so the last good copy stays in use. A record without a symbol or a title is not a resolution
+ *  to read, and is passed over. */
 async function readUnYear(year: number, ctx: Pick<JobContext, 'maxAgeSec'>) {
   return readDaily(`due:un-res:${year}`, ctx.maxAgeSec, async () => {
-    const first = parseUnXml(await fetchText(unUrl(year), { Accept: 'application/xml' }, 45000));
-    const records = [...first.records];
-    for (let from = 101; first.total && records.length < first.total && from <= 401; from += 100) records.push(...parseUnXml(await fetchText(unUrl(year, from), { Accept: 'application/xml' }, 45000)).records);
-    if (first.total && records.length < first.total) throw new Error(`UN Digital Library ${year}: ${records.length} of ${first.total} records read; the last good copy stays in use`);
-    return records;
+    const records: UnRecord[] = [];
+    for (let from = 1; from <= 4 * UN_PAGE + 1; from += UN_PAGE) {
+      const xml = await fetchText(unUrl(year, from), { Accept: 'application/xml' }, 45000);
+      // A year with no resolution yet is an empty <collection>; a page of another kind (an error or a check page) is no reading.
+      if (!/<collection\b/.test(xml)) throw new Error(`UN Digital Library ${year}: the answer is not a MARCXML record list (${xml.replace(/\s+/g, ' ').slice(0, 80)}); the last good copy stays in use`);
+      const page = parseUnXml(xml);
+      if (page.total !== undefined && page.inPage < page.total) throw new Error(`UN Digital Library ${year}: the answer was cut short (${page.inPage} of the ${page.total} records it announced); the last good copy stays in use`);
+      records.push(...page.records);
+      if (page.inPage < UN_PAGE) return records;
+    }
+    throw new Error(`UN Digital Library ${year}: more than ${5 * UN_PAGE} records, more than a year of resolutions; the last good copy stays in use`);
   });
 }
 
@@ -506,8 +524,10 @@ function baseOf(d: Pick<Deadline, 'src' | 'kind'>): [number, string] {
 }
 type Listings = { n: number; what: string } | null | undefined;
 /** Offline checks: listings as the sanctions lists would give them. */
-let listingsStub: ((d: Pick<Deadline, 'src' | 'codes' | 'targets'>) => Listings) | null = null;
-function listingsOf(d: Pick<Deadline, 'src' | 'codes' | 'targets'>): Listings {
+let listingsStub: ((d: Pick<Deadline, 'src' | 'kind' | 'codes' | 'targets'>) => Listings) | null = null;
+function listingsOf(d: Pick<Deadline, 'src' | 'kind' | 'codes' | 'targets'>): Listings {
+  // A UN mission, authorization or reporting request has no listings under it: only sanctions and their panels do.
+  if (d.src === 'un' && d.kind !== 'sanctions' && d.kind !== 'panel') return undefined;
   if (listingsStub) return listingsStub(d);
   if (!sanctionsStatus()) return null; // the lists have not been read since the start
   if (d.src === 'eu') {
@@ -588,12 +608,14 @@ export function outcomeChanges(src: DueSource, deadlines: Deadline[]): Change[] 
   for (const d of deadlines) {
     if (!d.outcome) continue;
     const g = gradeDeadline(d); const o = d.outcome;
-    const importance = o.kind === 'renewed' ? g.importance - 1 : o.kind === 'removed' || o.kind === 'ended' ? g.importance + 1 : g.importance;
+    // An end the Council announced (a "final extension") is the expected outcome: no higher than the deadline.
+    const announced = o.kind === 'ended' && d.expected === 'end';
+    const importance = o.kind === 'renewed' ? g.importance - 1 : (o.kind === 'removed' || o.kind === 'ended') && !announced ? g.importance + 1 : g.importance;
     const what = d.src === 'eu' ? `EU sanctions — ${d.name}` : d.src === 'us' ? `US — ${d.name} (${d.act?.label.replace(/^Declared by /, '')})` : `UN Security Council — ${d.name}`;
     out.push({
       key: `deadline:${o.kind}:${d.item}:${d.date}${o.newDate ? `:${o.newDate}` : ''}`, kind: 'deadline', entityIds: entitiesOf(d), grp: `deadline-outcome:${d.item}:${d.date}`,
       title: `${o.kind === 'renewed' ? (d.src === 'us' ? `Continued until ${longDay(o.newDate!)}` : `Renewed until ${longDay(o.newDate!)}`) : o.kind === 'changed' ? 'Date changed' : o.kind === 'removed' ? 'No longer listed' : 'Ended'}: ${what}`,
-      detail: `${o.text}. It was due ${longDay(d.date)}.${o.act ? ` ${o.act}.` : ''} Importance ${Math.max(1, Math.min(10, importance))}/10 · ${g.importanceWhy.join(' · ')}${o.kind === 'renewed' ? ' (one lower: the usual outcome)' : o.kind === 'removed' || o.kind === 'ended' ? ' (one higher: a lapse is not the usual outcome)' : ''}`,
+      detail: `${o.text}. It was due ${longDay(d.date)}.${o.act ? ` ${o.act}.` : ''} Importance ${Math.max(1, Math.min(10, importance))}/10 · ${g.importanceWhy.join(' · ')}${o.kind === 'renewed' ? ' (one lower: the usual outcome)' : announced ? ' (the end the Council announced)' : o.kind === 'removed' || o.kind === 'ended' ? ' (one higher: a lapse is not the usual outcome)' : ''}`,
       url: o.url || d.url, sourceId: DUE_SOURCES[src].sourceId, quality: 'official', importance, at: o.at,
     });
   }
@@ -628,8 +650,10 @@ const summaryOf = (src: DueSource, what: string, lateSince?: number) => (rest: C
   title: `${rest.length} more ${what} from the ${DUE_SOURCES[src].label} in one reading`, detail: `${rest.slice(0, 8).map((c) => c.title).join('; ')}${rest.length > 8 ? '…' : ''}. The DUE view lists each.${lateSince !== undefined ? ` Found after the terminal was not running, since ${new Date(lateSince).toISOString().slice(0, 16).replace('T', ' ')} UTC.` : ''}`,
   sourceId: DUE_SOURCES[src].sourceId, quality: 'official', importance: 4, at: new Date().toISOString(),
 });
-/** Since the last good run, was the terminal off or asleep? Then what a run finds is marked late. */
-const lateSince = (ctx: Pick<JobContext, 'lastSuccessAt'>) => (ctx.lastSuccessAt !== undefined && gaps().some((g) => Date.parse(g.to) > ctx.lastSuccessAt!) ? ctx.lastSuccessAt : undefined);
+/** Did the terminal being off or asleep delay this reading? Then what it finds is marked late: a recorded
+ *  gap ended more than an hour after the reading was due (the last good run plus the day). A restart or a
+ *  night's sleep between two readings made on time delays nothing, and marks nothing late. */
+export const lateSince = (ctx: Pick<JobContext, 'lastSuccessAt'>, everyMs = DAY) => (ctx.lastSuccessAt !== undefined && gaps().some((g) => Date.parse(g.to) > ctx.lastSuccessAt! + everyMs + HOUR) ? ctx.lastSuccessAt : undefined);
 
 // ───────────────────────── The jobs ─────────────────────────
 /** `stale`: the data is an older copy (labelled with its date); `incomplete`: a secondary part (the links to the
@@ -658,7 +682,10 @@ export async function runEu(ctx: JobContext): Promise<JobResult> {
   try { r = await readEu(ctx); } catch (e) { failed('eu', e); }
   const today = isoDay(ctx.now); const prev = dueState('eu');
   // A copy older than this run (the source failed): the deadlines stay as last read, labelled with that date.
-  const state = r.stale && prev?.deadlines.length ? { ...prev } : mergeEu(prev, r.data, today);
+  // The copy merged last time, served again (a restart or "Run now" within the day): not a new reading, so
+  // a regime it lacks is not counted absent a second time ("two readings in a row" means two copies read).
+  const sameCopy = !!prev?.deadlines.length && prev.fetchedAt === r.fetchedAt;
+  const state = (r.stale || sameCopy) && prev?.deadlines.length ? { ...prev } : mergeEu(prev, r.data, today);
   kvSet(EU_REGIMES_KV, { fetchedAt: r.fetchedAt, regimes: r.data });
   const withDate = r.data.filter((x) => x.until);
   const newest = r.data.map((x) => x.amended).filter((x): x is string => !!x).sort().at(-1);
@@ -798,7 +825,8 @@ export function deadlinesStatus(place?: string, nowMs = Date.now()) {
     for (const p of new Set([...d.targets, DUE_SOURCES[src].imposer])) counts.set(p, (counts.get(p) || 0) + 1);
   }
   const places = [...counts].map(([id, count]) => ({ ...stub(id), id, count })).filter((p) => p.name).sort((a, b) => b.count - a.count || String(a.name).localeCompare(String(b.name)));
-  return { sources, noDeadline, pending, places, disclaimer: EU_MAP_DISCLAIMER };
+  // The place asked for, by name, even when nothing is aimed at it or set by it (the page never shows a bare id).
+  return { sources, noDeadline, pending, places, place: place ? stub(place) || undefined : undefined, disclaimer: EU_MAP_DISCLAIMER };
 }
 export function registerDeadlineRoutes(api: Router) {
   api.get('/deadlines/eu', (_req, res) => res.json(euRegimesView()));

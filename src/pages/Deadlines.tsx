@@ -88,7 +88,7 @@ export function DeadlinesView() {
     .sort((a: any, b: any) => (range === 'past' ? b.start.localeCompare(a.start) : a.start.localeCompare(b.start)) || b.importance - a.importance), [data, from, to, srcs, range]);
   const months = useMemo(() => { const m = new Map<string, any[]>(); for (const e of events) { const k = e.start.slice(0, 7); (m.get(k) || m.set(k, []).get(k)!).push(e); } return [...m]; }, [events]);
   const places: any[] = status.data?.places || [];
-  const placeName = places.find((p) => p.id === place)?.name;
+  const placeName = places.find((p) => p.id === place)?.name || status.data?.place?.name;
   /** How many upcoming deadlines (any importance) the place chosen has; null for everyone's. */
   const upcoming: number | null = place ? places.find((p) => p.id === place)?.count || 0 : null;
   const sources: any[] = status.data?.sources || [];
@@ -101,7 +101,7 @@ export function DeadlinesView() {
       <div className="tfilters">
         <select className="input" style={{ maxWidth: 280 }} value={place} onChange={(e) => { setSp(e.target.value ? { view: 'due', place: e.target.value } : { view: 'due' }); setRange(e.target.value ? 'all' : 'quarter'); }} aria-label="Country or organisation">
           <option value="">🌐 All countries and organisations</option>
-          {place && !placeName && <option value={place}>{place}</option>}
+          {place && !places.some((p) => p.id === place) && <option value={place}>{placeName || 'This place'} (0)</option>}
           {places.map((p) => <option key={p.id} value={p.id}>{p.flag || TYPE_ICON[p.type] || ''} {p.name} ({p.count})</option>)}
         </select>
         <div className="seg" role="group" aria-label="Period">{RANGES.map(([k, l]) => <button key={k} className={range === k ? 'on' : ''} aria-pressed={range === k} onClick={() => setRange(k)}>{l}</button>)}</div>
@@ -112,9 +112,9 @@ export function DeadlinesView() {
           {Object.entries(SRC).map(([k, v]) => <button key={k} className={`btn sm${srcs.includes(k) ? ' primary' : ''}`} aria-pressed={srcs.includes(k)} title={v.long} onClick={() => setSrcs(srcs.includes(k) ? srcs.filter((x) => x !== k) : [...srcs, k])}>{v.label}</button>)}
           {srcs.length > 0 && <button className="linkish small" onClick={() => setSrcs([])}>All sources</button>}
         </div>
-        {place && <AlertButton entityId={place} name={placeName || place} type={place.split(':')[0]} />}
+        {place && <AlertButton entityId={place} name={placeName || 'this place'} type={place.split(':')[0]} />}
       </div>
-      {place && <div className="small" style={{ marginBottom: 8 }}>Deadlines aimed at {placeName || place}, or set by it. <Link to="/calendar?view=due">All deadlines</Link></div>}
+      {place && <div className="small" style={{ marginBottom: 8 }}>Deadlines aimed at {placeName || 'this place'}, or set by it. <Link to="/calendar?view=due">All deadlines</Link></div>}
       {loading && !data ? <Loading lines={6} /> : error ? <Unavailable>{error.message}</Unavailable>
         : !events.length ? <Unavailable>{neverRead ? 'The deadline sources have not been read yet: the terminal reads the EU Sanctions Map, the Federal Register and the UN Digital Library a few minutes after it starts, then daily.' : <>No deadline{place ? ` for ${placeName || 'this place'}` : ''} {range === 'past' ? 'in the past 45 days' : `in this period`} at importance {min}+{srcs.length ? ` from ${srcs.map((s) => SRC[s].label).join(', ')}` : ''}.{range !== 'all' && (upcoming === null || upcoming > 0) ? <> <button className="linkish" onClick={() => setRange('all')}>Show all{upcoming ? ` ${upcoming}` : ''} upcoming</button></> : null}</>}</Unavailable>
         : months.map(([m, list]) => (
