@@ -510,6 +510,24 @@ freshYear('<!DOCTYPE html><html><head><title>Service unavailable</title></head><
 const html = await unRun(y2031 + 2 * 3600_000);
 ok(/^UN Digital Library 2031: the answer is not a MARCXML record list \(<!DOCTYPE html>/.test(html), 'a page of another kind (an error page answered with 200) is a failure, never an empty year', html);
 
+// ───────────────────────── After a start: grades once the sanctions lists are in ─────────────────────────
+console.log('\nAfter a start: the calendar is built again once the sanctions lists are read');
+// The calendar is built 8 s after a start, the lists are read from 15 s: without a second build, every
+// deadline would say "Listings not counted" (and grade lower) until the calendar's next round, 6 hours on.
+const S = await imp('server/sanctions.ts');
+SC._test.reset({ keepKv: true }); D._test.reset();
+const T9 = RealDate.parse('2031-02-01T09:00:00Z'); setClock(T9); SC._test.pin(T9); SC._test.setSpacing(0); SC._test.setParallel(20);
+let calendarBuilds = 0;
+SC.registerJob({ id: 'calendar', label: 'Calendar (offline stand-in)', group: 'calendar', everyMs: 6 * 3600_000, firstDelayMs: 8000, sourceIds: [], run: async () => { calendarBuilds++; return {}; } });
+SC.registerJob({ id: 'sanctions', label: 'Sanctions lists (offline stand-in)', group: 'lists', everyMs: 3600_000, firstDelayMs: 15000, sourceIds: [],
+  run: async () => { S._test.setState({ at: new Date().toISOString(), lists: {}, byCountry: new Map(), byName: new Map(), programs: { US: new Map(), EU: new Map(), UK: new Map(), UN: new Map() } }); return {}; } });
+D.startDeadlines(); SC._test.only(['calendar', 'sanctions']); SC.startScheduler();
+await at(T9 + 10_000); const firstBuild = calendarBuilds;
+await at(T9 + 16_000); await at(T9 + 50_000); const secondBuild = calendarBuilds;
+await at(T9 + 3600_000 + 20_000);
+ok(firstBuild === 1 && secondBuild === 2 && calendarBuilds === 2, 'built at the start without the lists, built again within a minute of their first reading, and not again on the next hourly reading', { firstBuild, secondBuild, calendarBuilds });
+S._test.reset(); SC._test.reset({ keepKv: true });
+
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
 if (failures) { console.log(`\n${failures} deadline check${failures === 1 ? '' : 's'} failed`); process.exit(1); }
 console.log('\nAll deadline checks passed');

@@ -24,7 +24,7 @@
 // The light job 'deadline-warnings' records one warning when a deadline enters its last seven days.
 import type { Router } from 'express';
 import { cached, fetchJson, fetchText, requireRows, nameProvider } from './cache.js';
-import { registerJob, runJobSoon, gaps, jobStatus, type JobContext, type JobResult } from './schedule.js';
+import { registerJob, runJobSoon, onJobRun, gaps, jobStatus, type JobContext, type JobResult } from './schedule.js';
 import { registerChangeKind, recordChange, kvGet, kvSet, lateChange, type Change } from './changes.js';
 import { countryIdByName, getEntity, stub } from './graph.js';
 import { countryIso, sanctionsFor, sanctionsStatus, regimesOf } from './sanctions.js';
@@ -772,10 +772,14 @@ export function runWarnings(ctx: Pick<JobContext, 'now' | 'lastSuccessAt'>): Job
   return { detail: `${events.length} deadline${events.length === 1 ? '' : 's'} within seven days${recorded ? `; ${recorded} warning${recorded === 1 ? '' : 's'} recorded` : ''}${baseline ? `; ${baseline} source${baseline === 1 ? '' : 's'} seeded silently` : ''}${waiting.length ? `; waiting for the first reading of ${waiting.join(', ')}` : ''}`, recorded, changed: recorded > 0 };
 }
 
-let started = false;
+let started = false, listening = false, listsIn = false;
 /** Called by startCalendar (server/econCalendar.ts): the three sources daily, the warnings hourly. */
 export function startDeadlines() {
   if (started) return; started = true;
+  // The grades count the sanctions lists' entries, which the 'sanctions' job reads seconds after a start,
+  // after the calendar's first build: the first time the lists are in, the calendar is built again, so no
+  // deadline keeps "Listings not counted" (and a lower grade) until the calendar's next round, 6 hours on.
+  if (!listening) { listening = true; onJobRun((s) => { if (listsIn || s.id !== 'sanctions' || !sanctionsStatus()) return; listsIn = true; runJobSoon('calendar', 30_000); }); }
   // The Council amends regimes several times a month; an expiry date moves when a regime is renewed.
   registerJob({ id: 'due-eu', label: 'Policy deadlines: EU sanctions regimes (EU Sanctions Map)', group: 'calendar', everyMs: 24 * HOUR, firstDelayMs: 2 * 60_000, sourceIds: ['eu-sanctions-map'],
     rhythm: 'the Council amends regimes several times a month and renews each every 6 or 12 months; read daily (the API sends no validators)', expectNewestDays: 90, run: runEu });
@@ -833,4 +837,4 @@ export function registerDeadlineRoutes(api: Router) {
   api.get('/deadlines/status', (req, res) => res.json(deadlinesStatus(req.query.place ? String(req.query.place) : undefined)));
 }
 
-export const _test = { reset: () => { started = false; }, FAR_MONTHS, LOOK_BACK_DAYS, setListings: (fn: typeof listingsStub) => { listingsStub = fn; } };
+export const _test = { reset: () => { started = false; listsIn = false; }, FAR_MONTHS, LOOK_BACK_DAYS, setListings: (fn: typeof listingsStub) => { listingsStub = fn; } };
