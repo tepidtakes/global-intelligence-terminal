@@ -35,6 +35,8 @@ export function pct(v: number | null | undefined, digits = 2, signed = true) {
 export function fmtDate(s?: string | null, withTime = false) {
   if (!s) return DASH;
   if (/^\d{4}$/.test(s)) return s;
+  // A month ("2026-10") is a month wherever the reader lives: "Oct 2026", never a day shifted by the time zone.
+  if (/^\d{4}-\d{2}$/.test(s)) { const m = new Date(Date.UTC(Number(s.slice(0, 4)), Number(s.slice(5, 7)) - 1, 1)); return isNaN(+m) ? s : m.toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' }); }
   const d = new Date(s.length === 10 ? s + 'T12:00:00' : s);
   if (isNaN(+d)) return s;
   return withTime ? d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : d.toLocaleDateString(undefined, { dateStyle: 'medium' });

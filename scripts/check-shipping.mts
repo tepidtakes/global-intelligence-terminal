@@ -269,6 +269,8 @@ const via = await R.overlaysData(['chokepoints']);
 ok(via.overlays.chokepoints?.points.length === 9 && via.overlays.chokepoints.fetchedAt === atCp && !Object.keys(via.errors).length, 'the points are served through the map registry');
 const vl = await R.registeredLayer('portcalls', {});
 ok(vl?.values?.EGY?.value === -1.8, 'the country layer is served through the map registry');
+ok(S.PORTCALLS_ON_VIEW?.id === S.KEYS.countries && S.PORTCALLS_ON_VIEW.sourceIds.join() === 'imf-portwatch' && /port-calls layer is shown/.test(S.PORTCALLS_ON_VIEW.why) && /^registerOnView\(PORTCALLS_ON_VIEW\);/m.test(fs.readFileSync('server/index.ts', 'utf8')),
+  'the map’s port-calls layer is declared as read on view (every country’s port calls), and the server registers it, so the Data page lists it with its reason', S.PORTCALLS_ON_VIEW);
 
 console.log('Routes');
 const api = express.Router();

@@ -161,8 +161,22 @@ let closesFor: (s: string) => number[] | null = (s) => Array(25).fill(s.endsWith
 let changeFor: (s: string) => number | undefined = () => undefined;
 const sparkCalls: string[][] = []; const sparkRanges: string[] = [];
 let yahooDown = false;
-globalThis.fetch = (async (u: any) => {
+// The 10-year yields' newest closes, read hourly by the market watch: Canada's last 10 observations (Valet
+// `recent`), Japan's file of the month (asked with its ETag). Each agrees with the curve held unless a case
+// says otherwise.
+let valetRecent: () => { d: string; v: number }[] = () => yd.map((d) => ({ d, v: 3 }));
+const bocAsked: string[] = []; const mofAsked: (string | undefined)[] = [];
+const jgbMonth = () => `Interest Rate\nDate,1Y,2Y,5Y,10Y,20Y,30Y\n${yd.map((d) => `${d.replaceAll('-', '/')},0.5,1.0,1.5,3,3.5,3.8`).join('\n')}\n`;
+globalThis.fetch = (async (u: any, init?: any) => {
   const url = String(u?.url || u);
+  if (url.startsWith('https://www.bankofcanada.ca/valet/observations/')) {
+    bocAsked.push(url);
+    if (url.startsWith('https://www.bankofcanada.ca/valet/observations/BD.CDN.10YR.DQ.YLD/json?recent=')) return new Response(JSON.stringify({ observations: valetRecent().map((o) => ({ d: o.d, 'BD.CDN.10YR.DQ.YLD': { v: String(o.v) } })) }), { status: 200, headers: { 'content-type': 'application/json' } });
+  }
+  if (url === 'https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/jgbcme.csv') {
+    const inm = (init?.headers || {})['If-None-Match']; mofAsked.push(inm);
+    return inm === '"jgb-1"' ? new Response(null, { status: 304, headers: { etag: '"jgb-1"' } }) : new Response(jgbMonth(), { status: 200, headers: { 'content-type': 'text/csv', etag: '"jgb-1"' } });
+  }
   if (url.startsWith('https://query1.finance.yahoo.com/v7/finance/spark?')) {
     if (yahooDown) throw new Error('offline check: Yahoo is down');
     const syms = decodeURIComponent(new URL(url).searchParams.get('symbols') || '').split(',');
@@ -234,18 +248,51 @@ const nkDays = [...new Set(nk.map((c: any) => c.key.split(':')[2]))].sort();
 const missed = last4.slice(1, 4);
 ok(missed.every((d) => nk.some((c: any) => c.key === `mkt:^N225:${d}:down:3`)) && nkDays.length === 4, 'after four trading days without a check, each day’s 3.5% fall is recorded once, with that day’s date in its key', nkDays);
 const lateOne = CH.getChange(`mkt:^N225:${missed[0]}:down:3`);
-ok(/Found after the terminal was not running/.test(lateOne?.detail || '') && lateOne.importance === 3 && lateOne.at.startsWith(missed[0]), 'a missed day is marked as found late, one point less important, dated by its own day', lateOne);
+ok(/Found late: its source could not be read since/.test(lateOne?.detail || '') && lateOne.importance === 3 && lateOne.at.startsWith(missed[0]), 'a missed day (no time off recorded) is marked as found late, its source not read since the last check, one point less important, dated by its own day', lateOne);
 const todayNk = CH.getChange(`mkt:^N225:${today}:down:3`);
 ok(todayNk && !/Found after/.test(todayNk.detail || ''), 'today’s move is not marked late');
 const n1 = CH.recentChanges({ kinds: ['market'], limit: 500 }).length;
 fresh(); await SC._test.tick(T0 + 61_000 + 30 * 60_000); await SC._test.idle();
 ok(CH.recentChanges({ kinds: ['market'], limit: 500 }).length === n1, 'the next check records none of them again');
+// Currencies' missed days are walked back too, from their complete daily bars (close to close, labelled so),
+// with no agreement asked of Yahoo's change (their bars close at another time than its previous close);
+// a future's never (Brent's history jumps 6% where one contract rolls into the next).
+const last3 = weekdays(4), seen3 = { day: last3[0], at: new Date(Date.parse(`${last3[0]}T20:00:00Z`)).toISOString() };
+CH.kvSet(MW.LAST_KV, { ...CH.kvGet(MW.LAST_KV, {}), 'JPY=X': seen3, 'BZ=F': seen3 });
+closesFor = (s) => s === 'JPY=X' ? [...Array(22).fill(150), 151.8, 153.6216, 153.6216] : s === 'BZ=F' ? [...Array(22).fill(80), 75, 75, 75] : Array(25).fill(s.endsWith('=X') ? 1 : 100);
+changeFor = (s) => (s === 'JPY=X' ? 0.4 : undefined); // Yahoo's own change today, against its own previous close
+// An hour on, Canada's 10-year close of today is 20 bp higher; Japan's month file held two hours is unchanged.
+clearKey('curve:CAN:recent'); bocAsked.length = 0;
+valetRecent = () => yd.map((d, i) => ({ d, v: i === yd.length - 1 ? 3.2 : 3 }));
+if (fs.existsSync(cacheFile('curve:JPN:month'))) { const f = cacheFile('curve:JPN:month'); const held = JSON.parse(fs.readFileSync(f, 'utf8')); fs.writeFileSync(f, JSON.stringify({ ...held, fetchedAt: new Date(Date.now() - 2 * 3600_000).toISOString() })); CA._test.forget('curve:JPN:month'); }
+mofAsked.length = 0;
+fresh(); await SC._test.tick(T0 + 61_000 + 40 * 60_000); await SC._test.idle();
+const canNew = CH.getChange(`y10:CAN:${yd[2]}:up:15`);
+ok(bocAsked.length === 1 && /BD\.CDN\.10YR\.DQ\.YLD\/json\?recent=10$/.test(bocAsked[0]) && !bocAsked.some((u) => /\/group\//.test(u)) && canNew?.kind === 'yield' && /up 20 bp to 3\.20%/.test(canNew.title),
+  'the hourly round reads Canada’s last 10 closes (Valet “recent”, about 2 KB), not the year of both groups, and records today’s new close', { asked: bocAsked, change: canNew?.title });
+ok(mofAsked.length === 1 && mofAsked[0] === '"jgb-1"' && !/JPN 10-year yield/.test(SC.jobStatus('market-watch')?.detail || ''), 'Japan’s file of the month is asked with the ETag of the copy held: “not modified”, nothing downloaded again', { mofAsked, detail: SC.jobStatus('market-watch')?.detail });
+valetRecent = () => yd.map((d, i) => ({ d, v: i === yd.length - 1 ? 3.2 : 3 }));
+const yen = [last3[1], last3[2]].map((d) => CH.getChange(`fx:JPY:${d}:down:1`));
+ok(yen.every((c, i) => c && /Found late: its source could not be read since/.test(c.detail || '') && c.at.startsWith([last3[1], last3[2]][i]) && /The change is between the two daily closes/.test(c.detail || '') && /weakened 1\.2%/.test(c.title)),
+  'a currency’s missed days (the yen down 1.2% on each of two days) are recorded late, each by its own day, from the daily bars close to close (said so)', yen.map((c: any) => c && [c.key, c.title, c.at]));
+ok(!CH.recentChanges({ kinds: ['market'], limit: 500 }).some((c: any) => c.key.startsWith(`mkt:BZ=F:${last3[1]}`) || c.key.startsWith(`mkt:BZ=F:${last3[2]}`)), 'a future’s missed days are not walked back: a contract roll in its history is no move');
+// A normal night: the last check was ten minutes before midnight in London, when Yahoo's own change for the
+// day was −0.89%; the bars give that day −1.09% close to close (another close time). The first check after
+// midnight does not measure the watched day again from its bar: only days the checks never saw are walked back.
+{
+  const fx = { symbol: 'JPY=X', currency: 'JPY', tz: 'Europe/London', gmtoffset: 0, type: 'CURRENCY' };
+  const night = MW.dayMoves({ ...fx, time: '2026-12-01T00:04:00Z', price: 151.70, changePct: 0.03, points: [{ t: '2026-11-27', c: 150 }, { t: '2026-11-30', c: 151.65 }, { t: '2026-12-01', c: 151.70 }] }, '2026-11-30', Date.parse('2026-12-01T00:05:00Z'), true, 'bars');
+  const away = MW.dayMoves({ ...fx, time: '2026-12-03T00:04:00Z', price: 151.70, changePct: 0.03, points: [{ t: '2026-11-27', c: 150 }, { t: '2026-11-30', c: 151.65 }, { t: '2026-12-01', c: 151.65 }, { t: '2026-12-02', c: 153.50 }, { t: '2026-12-03', c: 151.70 }] }, '2026-11-30', Date.parse('2026-12-03T00:05:00Z'), true, 'bars');
+  ok(night.moves.map((m: any) => m.day).join() === '2026-12-01' && away.moves.map((m: any) => m.day).join() === '2026-12-01,2026-12-02,2026-12-03' && away.moves.find((m: any) => m.day === '2026-12-02')?.pct < -1,
+    'a currency’s day already watched (the last check’s) is not measured again from its bar after midnight; the days the checks never saw are', { night: night.moves.map((m: any) => [m.day, m.pct.toFixed(2)]), away: away.moves.map((m: any) => [m.day, m.pct.toFixed(2)]) });
+}
+changeFor = () => undefined;
 
 // Fifteen trading days off: the last ten one by one, the rest in one summary.
 const last16 = weekdays(16);
 CH.kvSet(MW.LAST_KV, { ...CH.kvGet(MW.LAST_KV, {}), '^GDAXI': { day: last16[0], at: new Date(Date.parse(`${last16[0]}T20:00:00Z`)).toISOString() } });
 closesFor = (s) => s === '^GDAXI' ? Array.from({ length: 25 }, (_, i) => 100 * Math.pow(0.97, Math.max(0, i - 9))) : Array(25).fill(s.endsWith('=X') ? 1 : 100);
-fresh(); await SC._test.tick(T0 + 61_000 + 40 * 60_000); await SC._test.idle();
+fresh(); await SC._test.tick(T0 + 61_000 + 50 * 60_000); await SC._test.idle();
 const dax = CH.recentChanges({ kinds: ['market'], limit: 500 }).filter((c: any) => c.key.startsWith('mkt:^GDAXI:'));
 const daxDays = [...new Set(dax.map((c: any) => c.key.split(':')[2]))];
 const summary = CH.recentChanges({ kinds: ['market'], limit: 500 }).filter((c: any) => c.key.startsWith('mkt:older:'));
@@ -279,9 +326,9 @@ ok(daxDays.length === MW.CATCH_UP.tradingDays && summary.length === 1 && /more m
 
 // A failing quote source: no move, the round is not fresh, retried within 5 minutes.
 yahooDown = true; fresh(); NET.resetHosts();
-await SC._test.tick(T0 + 61_000 + 50 * 60_000); await SC._test.idle();
+await SC._test.tick(T0 + 61_000 + 60 * 60_000); await SC._test.idle();
 const down = SC.jobStatus('market-watch');
-ok(down?.lastOutcome === 'stale' && /Not current/.test(down.detail || '') && down.retryAt && Date.parse(down.retryAt) - (T0 + 61_000 + 50 * 60_000) <= 5 * 60_000 + 1000, 'Yahoo failing: the round says so, is not fresh, and is tried again within 5 minutes', { outcome: down?.lastOutcome, retryAt: down?.retryAt, detail: down?.detail });
+ok(down?.lastOutcome === 'stale' && /Not current/.test(down.detail || '') && down.retryAt && Date.parse(down.retryAt) - (T0 + 61_000 + 60 * 60_000) <= 5 * 60_000 + 1000, 'Yahoo failing: the round says so, is not fresh, and is tried again within 5 minutes', { outcome: down?.lastOutcome, retryAt: down?.retryAt, detail: down?.detail });
 yahooDown = false; NET.resetHosts();
 SC._test.reset(); SC._test.unpin();
 
@@ -389,7 +436,7 @@ globalThis.fetch = (async (u: any, init?: any) => {
 }) as any;
 const officialKeys = M.OFFICIAL_RATES.map((o: any) => `rate-official:${o.area}`);
 const freshOfficial = () => officialKeys.forEach(clearKey);
-// The BIS's latest readings, as the central-bank job keeps them (the calendar's rates:hist comes from here).
+// The BIS's latest readings, as the central-bank job keeps them.
 seed('bis:policy:latest', Object.fromEntries(['USA', 'GBR', 'CAN', 'AUS', ...M.EURO_AREA].map((iso: string) => [iso, { value: 2.5, date: '2026-11-24', bank: 'test', area: M.EURO_AREA.includes(iso) ? 'XM' : iso.slice(0, 2), stale: false }])));
 CA._test.forget('bis:policy:latest');
 const bisOld = M.parseBisDaily(fxm('bis-cbpol-five.csv'));
@@ -434,8 +481,28 @@ ok(r3.recorded === 1 && CH.getChange(bocKey)?.sourceId === 'boc-policy-rate' && 
 rbaStatus = 500; freshOfficial(); NET.resetHosts();
 const r4 = await MW.checkOfficialRates({ now: NOWR + 15 * DAYMS, maxAgeSec: 3300 });
 ok(r4.problems.some((p: string) => /Reserve Bank of Australia/.test(p)) && r4.lines.length === 4, 'one bank’s series failing (the RBA’s table): the round names it, is not fresh, and the other four are read', r4.problems);
+const policyRhythm = /id: 'policy-rates'[\s\S]*?rhythm: '([^']*)'/.exec(fs.readFileSync('server/marketWatch.ts', 'utf8'))?.[1] || '';
+ok(!!policyRhythm && !/calendar/i.test(policyRhythm) && (CH.kvGet('rates:last', null) !== null) && !(await imp('server/db.ts')).all("SELECT k FROM kv WHERE k LIKE 'rates:hist:%'").length,
+  'the policy-rates job says what it does: no calendar in its rhythm (nothing in the calendar reads its readings), and no rates:hist kept after its runs; rates:last stays for the central-bank job', { rhythm: policyRhythm });
 rbaStatus = 200; NET.resetHosts();
 ok(officialAsked.some((u) => /cosd=\d{4}-01-01/.test(u)) && officialAsked.every((u) => !/cosd=20(2[0-4])/.test(u)), 'the window starts on 1 January of last year, worked out at each read');
+// A long absence: fifteen moves of the Fed's range since the last reading (built here, one a month): the 12
+// newest one by one, the 3 oldest in one change, none dropped unsaid.
+{
+  const fedSteps = Array.from({ length: 16 }, (_, i) => new Date(Date.UTC(2025, 6 + i, 1)).toISOString().slice(0, 10));
+  const rows = (upper: boolean) => { const out: string[] = []; for (let t = Date.parse('2025-06-01T00:00:00Z'); t <= Date.parse('2026-12-20T00:00:00Z'); t += DAYMS) { const d = new Date(t).toISOString().slice(0, 10); const k = fedSteps.filter((x) => x <= d).length; const mid = k % 2 ? 4.125 : 3.875; out.push(`${d},${(upper ? mid + 0.125 : mid - 0.125).toFixed(3)}`); } return out; };
+  fedU = 'observation_date,DFEDTARU\n' + rows(true).join('\n') + '\n'; fedL = 'observation_date,DFEDTARL\n' + rows(false).join('\n') + '\n';
+  CH.kvSet(M.OFFICIAL_SEEN_KV ?? MW.OFFICIAL_SEEN_KV, { ...CH.kvGet(MW.OFFICIAL_SEEN_KV, {}), US: '2025-07-15' });
+  freshOfficial();
+  const nRate = CH.recentChanges({ kinds: ['rate'], limit: 500 }).length;
+  const r5 = await MW.checkOfficialRates({ now: Date.parse('2026-12-21T12:00:00Z'), maxAgeSec: 3300, lastSuccessAt: Date.parse('2025-07-15T12:00:00Z') });
+  const fresh5 = CH.recentChanges({ kinds: ['rate'], limit: 500 }).slice(0, CH.recentChanges({ kinds: ['rate'], limit: 500 }).length - nRate);
+  const one = fresh5.filter((c: any) => c.key.startsWith('rate:USA:')), more = fresh5.filter((c: any) => c.key.startsWith('rate:official-more:'));
+  const newest12 = fedSteps.slice(1).slice(-12);
+  ok(r5.found === 15 && r5.recorded === 13 && one.length === 12 && newest12.every((d) => one.some((c: any) => c.key.startsWith(`rate:USA:${d}:`))) && more.length === 1 && /^3 more policy-rate moves, from 1 Aug 2025 to 1 Oct 2025, from the banks’ own series$/.test(more[0].title) && more[0].importance === 5 && /Federal Reserve/.test(more[0].detail),
+    'fifteen moves found at once: the 12 newest one by one, the 3 oldest in one change naming them', { found: r5.found, recorded: r5.recorded, one: one.length, more: more.map((c: any) => c.title) });
+  fedU = fxm('fred-dfedtaru.csv'); fedL = fxm('fred-dfedtarl.csv'); freshOfficial();
+}
 
 // Holiday weeks: the Bank of Canada's series and the Bank of England's and Bank of Canada's curves run two
 // business days behind, so on 30 Dec 2026 their newest day is 23 Dec. Through the scheduler's own rule, the
@@ -467,6 +534,7 @@ const isoList = CUR.parseIsoList(isoXml);
 ok(isoList.published === '2026-09-17' && isoList.entries.length > 250 && isoList.entries.some((e: any) => e.country === 'BULGARIA' && e.code === 'EUR') && isoList.entries.some((e: any) => e.code === 'CHE' && e.fund), 'the ISO 4217 list: its publication date, every entry, funds marked', { published: isoList.published, n: isoList.entries.length });
 ok(CUR.matchCountry('CURAÇAO') === 'CUW' && CUR.matchCountry('SINT MAARTEN (DUTCH PART)') === 'SXM' && CUR.matchCountry('KOREA (THE REPUBLIC OF)') === 'KOR' && CUR.matchCountry('BOLIVIA (PLURINATIONAL STATE OF)') === 'BOL' && CUR.matchCountry('TANZANIA, UNITED REPUBLIC OF') === 'TZA' && CUR.matchCountry('FALKLAND ISLANDS (THE) [MALVINAS]') === 'FLK' && !CUR.matchCountry('EUROPEAN UNION'),
   'ISO’s country names are matched to countries (accents, “(THE)”, “(… OF)”, “X, Y OF”, brackets); a union is not a country');
+ok(CUR.matchCountry('HOLY SEE (THE)') === 'VAT' && CUR.matchCountry('KOREA (THE REPUBLIC OF)') === 'KOR' && CUR.matchCountry('KOREA (THE DEMOCRATIC PEOPLE’S REPUBLIC OF)') === 'PRK', 'ISO’s “HOLY SEE (THE)” is the Vatican (the part of “Holy See (Vatican City State)” before its bracket), while a part two countries share (Korea) decides nothing', CUR.matchCountry('HOLY SEE (THE)'));
 const rec0 = CUR.reconcile(isoList, new Date().toISOString(), () => ['XXX']);
 const isoOf = (iso3: string) => rec0.decisions.find((d: any) => d.iso3 === iso3)?.iso.join(',');
 ok(isoOf('KOR') === 'KRW' && isoOf('PRK') === 'KPW' && isoOf('COD') === 'CDF' && isoOf('COG') === 'XAF' && isoOf('USA') === 'USD', 'the two Koreas and the two Congos each get their own currency: a bare “KOREA” is never taken for the South when the North is named in full; funds (USN) are left out', ['KOR', 'PRK', 'COD', 'COG', 'USA'].map((i) => `${i} ${isoOf(i)}`));

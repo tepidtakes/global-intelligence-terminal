@@ -34,6 +34,8 @@ const ok = (cond: unknown, label: string, detail?: unknown) => { console.log(`${
 const MIN = 60_000, HOUR = 3600_000, DAY = 86400_000;
 
 const DB = await imp('server/db.ts');
+// A change feed from before a change could belong to one reader: no owner column (changes.ts adds it).
+DB.db.exec('CREATE TABLE change_feed (key TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, detail TEXT, url TEXT, source_id TEXT, quality TEXT, importance INTEGER NOT NULL, magnitude REAL, grp TEXT, at TEXT NOT NULL, created_at TEXT NOT NULL)');
 const CH = await imp('server/changes.ts');
 const SC = await imp('server/schedule.ts');
 const iso = (ms: number) => new RealDate(ms).toISOString();
@@ -57,6 +59,14 @@ const bytestring = 'Cannot convert argument to a ByteString because the characte
 DB.run('INSERT INTO alert_outbox (id, user_id, rule_id, change_key, created_at, sent_at, error) VALUES (?,?,?,?,?,?,?)', 'o-recent', 'u0', 'r0', 'old:ntfy', iso(clock - HOUR), iso(clock - HOUR), bytestring);
 DB.run('INSERT INTO alert_outbox (id, user_id, rule_id, change_key, created_at, sent_at, error) VALUES (?,?,?,?,?,?,?)', 'o-removed', 'u0', 'r0', 'old:ntfy', iso(clock - HOUR), iso(clock - HOUR), 'rule removed');
 DB.run('INSERT INTO alert_outbox (id, user_id, rule_id, change_key, created_at, sent_at, error) VALUES (?,?,?,?,?,?,?)', 'o-old', 'u0', 'r0', 'old:ntfy', iso(clock - 3 * DAY), iso(clock - 3 * DAY), 'HTTP 500');
+// Earlier versions recorded a failing delivery as a public change naming its owner's rules: another
+// reader's default rule heard it (their inbox) and their phone rule queued it.
+addUser('u-leak');
+const leakKey = 'source:delivery-failing:ntfy.sh:0123456789ab:2026-11-30T08:00:00.000Z';
+CH.recordChange(change({ key: leakKey, kind: 'source', entityIds: [], sourceId: 'terminal-audit', quality: 'live', title: 'Alert deliveries to ntfy.sh have failed for an hour: HTTP 502', detail: 'Failing since 2026-11-30 08:00 UTC (rule “Someone else’s private watch”).', importance: 6 }));
+DB.run("INSERT INTO alert_events (id, user_id, rule_id, change_key, created_at) VALUES ('e-leak', 'u-leak', 'r-leak', ?, ?)", leakKey, iso(clock - HOUR));
+DB.run('INSERT INTO alert_outbox (id, user_id, rule_id, change_key, created_at) VALUES (?,?,?,?,?)', 'o-leak', 'u-leak', 'r-leak', leakKey, iso(clock - HOUR));
+CH.kvSet('alerts:dest:ntfy.sh:0123456789ab', { sent: [], failingSince: clock - 2 * HOUR, failingRecorded: true, rules: ['Someone else’s private watch'] });
 
 const AL = await imp('server/alerts.ts');
 const C = await imp('server/data/curated.ts');
@@ -74,6 +84,11 @@ ok(ob('o-recent').sent_at && calls.at(-1)?.url === 'https://ntfy.sh/' && JSON.pa
 CH.recordChange(change({ key: 'news:0123456789abcdef:4+', kind: 'news', grp: 'news:0123456789abcdef', magnitude: 4, entityIds: ['country:UKR'], title: 'Old story, now everywhere', importance: 7 }));
 ok(!DB.get("SELECT 1 AS x FROM alert_events WHERE change_key = 'news:0123456789abcdef:4+'"), 'the same story reaching four outlets after the upgrade does not alert that rule again');
 DB.run("UPDATE alert_rules SET enabled = 0 WHERE id = 'r0'"); AL.invalidateRules();
+ok((DB.all('PRAGMA table_info(change_feed)') as any[]).some((c) => c.name === 'owner') && DB.get("SELECT owner FROM change_feed WHERE key = 'old:ntfy'")?.owner === null, 'the change feed gains an owner column; earlier changes stay public');
+ok(!DB.get('SELECT 1 AS x FROM change_feed WHERE key = ?', leakKey) && !DB.get("SELECT 1 AS x FROM alert_events WHERE id = 'e-leak'") && !DB.get('SELECT 1 AS x FROM alert_matches WHERE change_key = ?', leakKey) && !DB.get("SELECT 1 AS x FROM alert_outbox WHERE id = 'o-leak'"),
+  'the upgrade removes an earlier public delivery notice, with the inbox row another reader got, its match and its queued delivery');
+const legacyDest = CH.kvGet('alerts:dest:ntfy.sh:0123456789ab', {} as any);
+ok(legacyDest.failingRecorded === false && legacyDest.rules === undefined && legacyDest.failingSince, 'that destination’s state is kept, but it will say so again, privately, if it still fails', legacyDest);
 
 // ───────────────────────── Matching ─────────────────────────
 console.log('\nAlerts');
@@ -352,6 +367,46 @@ CH.recordChange({ key: 'audit:schedule-ending:all:abc', kind: 'data', entityIds:
 ok(DB.get("SELECT 1 AS x FROM alert_events WHERE user_id = 'u0' AND change_key = 'audit:schedule-ending:all:abc'"), 'an audit warning that a hand-kept schedule runs out lands there too');
 const detail = SC.jobStatus('alert-delivery')?.detail || '';
 ok(/pending|nothing waiting/.test(detail), 'the job’s line on the Data page says what waits', detail);
+
+console.log('\nOne reader’s delivery notices stay theirs');
+// Sign-in on, readers A, B and C. A's phone topic fails for an hour; C's rule uses the same topic. The
+// notice names the reader's rules, so each gets their own and nobody else sees it: not B's inbox (B's
+// default rule hears every source change of 5+), not B's rule for every source change at 1+, not B's
+// deliveries, not the change feed signed out or signed in as B. Likewise the recovery.
+for (const u of ['uA', 'uB', 'uC']) { addUser(u); AL.ensureDefaultRules(u); }
+const addRule = (id: string, user: string, name: string, config: any) => DB.run('INSERT INTO alert_rules (id, user_id, name, config, enabled, created_at, updated_at) VALUES (?,?,?,?,1,?,?)', id, user, name, JSON.stringify(config), iso(clock), iso(clock));
+addRule('a1', 'uA', 'My private Iran watch', { entities: ['country:IRN'], minImportance: 5, webhook: { url: 'https://ntfy.sh/a-private', format: 'ntfy' } });
+addRule('c1', 'uC', 'C’s Iran desk', { entities: ['country:IRN'], minImportance: 5, webhook: { url: 'https://ntfy.sh/a-private', format: 'ntfy' } });
+addRule('b1', 'uB', 'Every source change to my phone', { kinds: ['source'], anyOfKinds: true, minImportance: 1, webhook: { url: 'https://ntfy.sh/b-phone', format: 'ntfy' } });
+AL.invalidateRules();
+answer = (c) => (c.body.includes('"topic":"a-private"') ? new Response('<html>Bad gateway</html>', { status: 502, statusText: 'Bad Gateway' }) : new Response('{"id":"x"}', { status: 200 }));
+const destA = AL._test.destKey('https://ntfy.sh/a-private');
+const notices = (kind: string) => DB.all('SELECT key, owner, title, detail FROM change_feed WHERE key LIKE ? ORDER BY key', `source:delivery-${kind}:${destA}:%`) as any[];
+const tA = clock;
+CH.recordChange(change({ key: 'conflict:irn:1', kind: 'conflict', entityIds: ['country:IRN'], title: 'Strikes near Isfahan', importance: 7 }));
+for (let i = 0; i < 30 && clock - tA < 2 * HOUR; i++) { await AL.flushOutbox(); clock += 5 * MIN; }
+const failingN = notices('failing'); const forA = failingN.find((n) => n.owner === 'uA'), forC = failingN.find((n) => n.owner === 'uC');
+ok(failingN.length === 2 && forA && forC, 'an hour of failures: one notice for each reader whose alerts wait there, each owned by its reader', failingN.map((n) => [n.key, n.owner]));
+ok(forA && forC && /“My private Iran watch”/.test(forA.detail) && !/C’s Iran desk/.test(forA.detail) && /“C’s Iran desk”/.test(forC.detail) && !/My private Iran watch/.test(forC.detail), 'each names only its own reader’s rules', failingN.map((n) => n.detail));
+const inboxOf = (u: string) => (DB.all("SELECT change_key FROM alert_events WHERE user_id = ? AND change_key LIKE 'source:delivery-%'", u) as any[]).map((r) => r.change_key);
+ok(forA && inboxOf('uA').length === 1 && inboxOf('uA')[0] === forA.key, 'A’s inbox has A’s notice, with A’s rule name (A’s default rule heard it)', inboxOf('uA'));
+ok(inboxOf('uB').length === 0, 'B’s inbox has nothing of it, though B’s default rule hears every source change of 5+', inboxOf('uB'));
+const bHeard = () => DB.all("SELECT change_key FROM alert_matches WHERE rule_id = 'b1' AND change_key LIKE 'source:delivery-%'").length + DB.all("SELECT change_key FROM alert_outbox WHERE user_id = 'uB' AND change_key LIKE 'source:delivery-%'").length;
+ok(bHeard() === 0, 'B’s rule for every source change does not hear it, and nothing of it goes to B’s phone', bHeard());
+const bDel = JSON.stringify(AL.deliveriesFor('uB'));
+ok(!bDel.includes('Iran') && !/"failingSince":"/.test(bDel), 'B’s deliveries show nothing of A’s destination', bDel);
+const feed = (viewer?: string) => CH.recentChanges({ kinds: ['source'], limit: 100, viewer }).filter((c: any) => c.key.includes(destA)).map((c: any) => c.key);
+ok(feed().length === 0 && feed('uB').length === 0 && forA && feed('uA').join() === forA.key, 'the change feed: nothing of it signed out or signed in as B; signed in as A, A’s own notice', { out: feed(), b: feed('uB'), a: feed('uA') });
+ok(/api\.get\('\/changes', \(req: AuthedRequest, res\) => \{\n[^\n]*\n[^\n]*viewer: req\.userId/.test(fs.readFileSync('server/index.ts', 'utf8')), '/api/changes reads the feed as the signed-in reader (signed out: public changes only)');
+ok(CH.countChanges(['country:IRN'], iso(tA - MIN), 1) >= 1 && !CH.getChange(forA?.key)?.entityIds.length, 'the notice carries no entity, so profiles and note badges never count it');
+let appendErr = ''; try { AL.appendToNote('uB', forA?.key, { daily: 'B’s day' }); } catch (e: any) { appendErr = e.message; }
+ok(/no longer stored/.test(appendErr), 'B cannot copy A’s notice into a note by its key', appendErr);
+answer = () => new Response('{"id":"x"}', { status: 200 });
+clock += HOUR; await AL.flushOutbox();
+const backN = notices('back');
+ok(backN.length === 2 && backN.some((n) => n.owner === 'uA' && /“My private Iran watch”/.test(n.detail)) && backN.some((n) => n.owner === 'uC'), 'when it works again, each reader told it failed is told it works, privately', backN.map((n) => [n.key, n.owner]));
+ok(bHeard() === 0 && inboxOf('uB').length === 0 && !feed().some((k: string) => k.includes('delivery-back')) && !feed('uB').some((k: string) => k.includes('delivery-back')), 'B hears and sees nothing of the recovery either (B’s rule at 1+ would hear a public one)');
+DB.run("UPDATE alert_rules SET enabled = 0 WHERE user_id IN ('uA', 'uB', 'uC')"); AL.invalidateRules();
 
 console.log('\nHousekeeping');
 CH.recordChange(change({ key: 'gone:1', kind: 'conflict', entityIds: ['country:UKR'], title: 'Will be pruned', importance: 7 }));

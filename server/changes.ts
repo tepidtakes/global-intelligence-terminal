@@ -5,6 +5,7 @@
 // so starting the terminal never floods the feed with old news.
 import { db, all, get, run, now } from './db.js';
 import type { DataQuality } from '../shared/types.js';
+import { currentRun, type LateWhy } from './runScope.js';
 
 db.exec(`
 CREATE TABLE IF NOT EXISTS change_feed (
@@ -16,6 +17,9 @@ CREATE TABLE IF NOT EXISTS change_entities (change_key TEXT NOT NULL, entity_id 
 CREATE INDEX IF NOT EXISTS change_entities_entity_idx ON change_entities(entity_id);
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at TEXT NOT NULL);
 `);
+// A change owned by one reader (their alert deliveries failing, naming their rules) is shown and
+// matched only for them; rows without an owner (every earlier one) are public, as before.
+if (!(db.prepare('PRAGMA table_info(change_feed)').all() as any[]).some((c) => c.name === 'owner')) db.exec('ALTER TABLE change_feed ADD COLUMN owner TEXT');
 
 type CoreKind = 'news' | 'signal' | 'election' | 'leader' | 'conflict' | 'market' | 'fx' | 'yield' | 'rate' | 'econ' | 'econ-upcoming' | 'sanctions' | 'tariff' | 'igo' | 'mayor' | 'data' | 'source';
 /** The core kinds, plus any a feature module adds with registerChangeKind (disaster alerts, shipping…). */
@@ -41,6 +45,7 @@ export interface Change {
   /** 1–10: how much the change matters (alerts filter on it). */ importance: number;
   /** Size of a move (percent or basis points) for market kinds; rules compare it with their thresholds. */ magnitude?: number;
   /** Changes in one group are versions of the same event (a price move crossing 2 %, then 5 %): views show the largest. */ grp?: string;
+  /** One reader's own change (a user id): only that reader sees it, and only their rules hear it. Unset: public. */ owner?: string;
   at: string;
 }
 export interface StoredChange extends Change { createdAt: string; }
@@ -64,8 +69,8 @@ const clampImp = (n: number) => Math.max(1, Math.min(10, Math.round(n)));
 /** Store a change once (by key) and notify listeners. Returns false if it was already recorded. */
 export function recordChange(c: Change): boolean {
   const ts = now();
-  const r = run('INSERT OR IGNORE INTO change_feed (key, kind, title, detail, url, source_id, quality, importance, magnitude, grp, at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-    c.key, c.kind, c.title.slice(0, 400), c.detail?.slice(0, 1000) ?? null, c.url ?? null, c.sourceId, c.quality, clampImp(c.importance), c.magnitude ?? null, c.grp ?? null, c.at, ts);
+  const r = run('INSERT OR IGNORE INTO change_feed (key, kind, title, detail, url, source_id, quality, importance, magnitude, grp, at, created_at, owner) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+    c.key, c.kind, c.title.slice(0, 400), c.detail?.slice(0, 1000) ?? null, c.url ?? null, c.sourceId, c.quality, clampImp(c.importance), c.magnitude ?? null, c.grp ?? null, c.at, ts, c.owner ?? null);
   if (!r.changes) return false;
   for (const id of new Set(c.entityIds)) run('INSERT OR IGNORE INTO change_entities (change_key, entity_id) VALUES (?,?)', c.key, id);
   for (const fn of listeners) { try { fn({ ...c, importance: clampImp(c.importance) }); } catch (e: any) { console.warn('[changes] listener failed:', e.message); } }
@@ -115,10 +120,22 @@ export function emitNew(producer: string, items: Change[], keep = 20000, opts: {
 }
 
 const fmtSince = (since: number | string) => { const d = new Date(since); return Number.isFinite(d.getTime()) ? `${d.toISOString().slice(0, 16).replace('T', ' ')} UTC` : String(since); };
-/** A change found on the first run after the terminal was not running (or asleep): the detail says
- *  so and the importance is one lower, since it is no longer news as it happens. */
-export function lateChange(c: Change, since: number | string): Change {
-  const note = `Found after the terminal was not running, since ${fmtSince(since)}.`;
+const fmtHours = (ms: number) => { const h = Math.round(ms / 3600_000); return h >= 48 ? `${Math.round(ms / 86400_000)} days` : `${h} hour${h === 1 ? '' : 's'}`; };
+/** Why a change found now was not found since `since`: given (`why`, a job's ctx.behind), else judged
+ *  by the job's run from the scheduler's recorded gaps (server/schedule.ts whyLate); outside any run
+ *  (a direct call), "not running". */
+export function lateWhy(since: number | string, why?: LateWhy): LateWhy {
+  const t = typeof since === 'number' ? since : Date.parse(since);
+  return why ?? (Number.isFinite(t) ? currentRun()?.why(t) : undefined) ?? { why: 'not running', offMs: 0 };
+}
+/** A change found late: the detail says why (the terminal was not running, the computer was asleep,
+ *  or its source could not be read since `since`) and the importance is one lower, since it is no
+ *  longer news as it happens. */
+export function lateChange(c: Change, since: number | string, why?: LateWhy): Change {
+  const w = lateWhy(since, why);
+  const note = w.why === 'asleep' ? `Found after the computer was asleep, since ${fmtSince(since)}.`
+    : w.why === 'unread' ? `Found late: its source could not be read since ${fmtSince(since)}${w.offMs >= 3600_000 ? ` (the terminal was also not running for ${fmtHours(w.offMs)} of that time)` : ''}.`
+    : `Found after the terminal was not running, since ${fmtSince(since)}.`;
   return { ...c, detail: c.detail ? `${c.detail.replace(/\.?\s*$/, '.')} ${note}` : note, importance: Math.max(1, c.importance - 1) };
 }
 
@@ -126,6 +143,7 @@ export function lateChange(c: Change, since: number | string): Change {
 const rowToChange = (r: any): StoredChange => ({
   key: r.key, kind: r.kind, title: r.title, detail: r.detail ?? undefined, url: r.url ?? undefined, sourceId: r.source_id, quality: r.quality,
   importance: r.importance, magnitude: r.magnitude ?? undefined, grp: r.grp ?? undefined, at: r.at, createdAt: r.created_at,
+  ...(r.owner ? { owner: r.owner } : {}),
   entityIds: all<any>('SELECT entity_id FROM change_entities WHERE change_key = ?', r.key).map((x) => x.entity_id),
 });
 /** Keep only the largest version of grouped changes (e.g. one price move crossing several thresholds). */
@@ -143,29 +161,33 @@ function collapseGroups(list: StoredChange[]) {
 
 export function getChange(key: string) { const r = get<any>('SELECT * FROM change_feed WHERE key = ?', key); return r ? rowToChange(r) : undefined; }
 
-/** Changes concerning any of these entities, newest first. */
-export function changesFor(entityIds: string[], o: { since?: string; limit?: number; minImportance?: number } = {}) {
+/** Rows a reader may see: public ones, and their own (`viewer`, the signed-in user's id; none: public only). */
+const visible = (viewer?: string | null) => (viewer ? { sql: '(f.owner IS NULL OR f.owner = ?)', args: [viewer] } : { sql: 'f.owner IS NULL', args: [] as string[] });
+
+/** Changes concerning any of these entities, newest first (only those `viewer` may see). */
+export function changesFor(entityIds: string[], o: { since?: string; limit?: number; minImportance?: number; viewer?: string | null } = {}) {
   if (!entityIds.length) return [];
-  const ids = [...new Set(entityIds)].slice(0, 900);
+  const ids = [...new Set(entityIds)].slice(0, 900); const v = visible(o.viewer);
   const rows = all<any>(`SELECT DISTINCT f.* FROM change_feed f JOIN change_entities e ON e.change_key = f.key
-    WHERE e.entity_id IN (${ids.map(() => '?').join(',')}) AND f.created_at > ? AND f.importance >= ? ORDER BY f.created_at DESC LIMIT ?`,
-  ...ids, o.since || '', o.minImportance || 1, (o.limit || 50) * 3);
+    WHERE e.entity_id IN (${ids.map(() => '?').join(',')}) AND f.created_at > ? AND f.importance >= ? AND ${v.sql} ORDER BY f.created_at DESC LIMIT ?`,
+  ...ids, o.since || '', o.minImportance || 1, ...v.args, (o.limit || 50) * 3);
   return collapseGroups(rows.map(rowToChange)).slice(0, o.limit || 50);
 }
 
-export function recentChanges(o: { since?: string; kinds?: string[]; minImportance?: number; limit?: number } = {}) {
-  const kinds = o.kinds?.length ? o.kinds : null;
-  const rows = all<any>(`SELECT * FROM change_feed WHERE created_at > ? AND importance >= ? ${kinds ? `AND kind IN (${kinds.map(() => '?').join(',')})` : ''} ORDER BY created_at DESC LIMIT ?`,
-    o.since || '', o.minImportance || 1, ...(kinds || []), (o.limit || 100) * 3);
+/** The newest changes (only those `viewer` may see). */
+export function recentChanges(o: { since?: string; kinds?: string[]; minImportance?: number; limit?: number; viewer?: string | null } = {}) {
+  const kinds = o.kinds?.length ? o.kinds : null; const v = visible(o.viewer);
+  const rows = all<any>(`SELECT * FROM change_feed f WHERE created_at > ? AND importance >= ? ${kinds ? `AND kind IN (${kinds.map(() => '?').join(',')})` : ''} AND ${v.sql} ORDER BY created_at DESC LIMIT ?`,
+    o.since || '', o.minImportance || 1, ...(kinds || []), ...v.args, (o.limit || 100) * 3);
   return collapseGroups(rows.map(rowToChange)).slice(0, o.limit || 100);
 }
 
-/** How many changes concern each entity set since a time (for "N updates" badges on notes). */
-export function countChanges(entityIds: string[], since: string, minImportance = 4) {
+/** How many changes concern each entity set since a time (for "N updates" badges on notes; only those `viewer` may see). */
+export function countChanges(entityIds: string[], since: string, minImportance = 4, viewer?: string | null) {
   if (!entityIds.length) return 0;
-  const ids = [...new Set(entityIds)].slice(0, 900);
+  const ids = [...new Set(entityIds)].slice(0, 900); const v = visible(viewer);
   return get<any>(`SELECT COUNT(DISTINCT COALESCE(f.grp, f.key)) AS n FROM change_feed f JOIN change_entities e ON e.change_key = f.key
-    WHERE e.entity_id IN (${ids.map(() => '?').join(',')}) AND f.created_at > ? AND f.importance >= ?`, ...ids, since, minImportance)?.n || 0;
+    WHERE e.entity_id IN (${ids.map(() => '?').join(',')}) AND f.created_at > ? AND f.importance >= ? AND ${v.sql}`, ...ids, since, minImportance, ...v.args)?.n || 0;
 }
 
 /** Drop changes older than 120 days (alerts that point at them are dropped too). Run daily and at

@@ -585,6 +585,10 @@ P({ slug: 'hakeem-jeffries', name: 'Hakeem Jeffries', aliases: ['Jeffries'], nat
   education: 'Binghamton University (BA); Georgetown University (MPP); NYU School of Law (JD)',
   summary: 'House Democratic Leader (Minority Leader) since January 2023; Representative for New York’s 8th district since 2013.',
   roles: [{ type: 'holds_office', to: 'country:USA', role: 'House Minority Leader', from: '2023-01-03', sourceId: 'congress' }] });
+// The id the Congress loader gives him (person:us-<bioguide>), so watchlists and notes made on it keep working.
+P({ slug: 'us-t000250', name: 'John Thune', aliases: ['Senator Thune', 'Thune'], nationality: 'United States', born: '7 January 1961', party: 'us-republican', sourceId: 'congress',
+  summary: 'Senate Majority Leader since January 2025; US Senator from South Dakota since January 2005, and its Representative in the House from 1997 to 2003.',
+  roles: [{ type: 'holds_office', to: 'country:USA', role: 'Senate Majority Leader', from: '2025-01-03', sourceId: 'congress' }] });
 P({ slug: 'josh-shapiro', name: 'Josh Shapiro', aliases: ['Joshua Shapiro', 'Governor Shapiro'], nationality: 'United States', born: '20 June 1973, Kansas City, Missouri', party: 'us-democratic', sourceId: 'pa-gov',
   education: 'University of Rochester (BA); Georgetown University Law Center (JD)',
   summary: '48th Governor of Pennsylvania (since January 2023). Previously Pennsylvania Attorney General (2017–2023), chair of the Montgomery County Board of Commissioners and a state representative.',

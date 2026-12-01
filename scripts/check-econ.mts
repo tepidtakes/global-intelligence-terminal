@@ -130,6 +130,26 @@ ok(jan8 && jan8.time === '08:30' && jan8.period === '2026-12' && requests.slice(
 ok(rPages.fresh === true && rPages.newest === '2027-10-29' && /the eci page ends first \(2027-10-29\)/.test(rPages.detail), 'the pages’ job reports newest = the last date of the page that ends first (ECI), and names it', rPages);
 ok(rIcs.newest === '2026-12-17' && /reaches only 16 days ahead/.test(rIcs.detail) && icsR.coverage['us-jobs'].to === '2026-12', 'the iCalendar ends in December 2026: its job says it reaches only 16 days ahead', rIcs);
 for (const id of ['bea', 'census', 'eurostat', 'ons', 'stat-japan', 'statcan', 'nbs', 'ep', 'wb-meetings']) await runReader(id);
+{ // FRED's release calendar (with a key) gives at most 1,000 dates an answer and says how many it has
+  // (count): it is read page after page to the end. Built here: 1,350 dates, a CPI release four months on
+  // only on the second page.
+  process.env.FRED_API_KEY = 'offline-check';
+  const now = Date.now(), dayAt = (k: number) => new Date(now + k * 86400_000).toISOString().slice(0, 10);
+  const base = `https://api.stlouisfed.org/fred/releases/dates?api_key=offline-check&file_type=json&realtime_start=${dayAt(-14)}&realtime_end=${dayAt(120)}&include_release_dates_with_no_data=true&sort_order=asc&limit=1000`;
+  const other = (n: number, k0: number) => Array.from({ length: n }, (_, i) => ({ release_id: 9000 + i, release_name: `H.${i} Other weekly release`, date: dayAt(k0 + Math.floor(i / 20)) }));
+  const cpiLate = dayAt(110);
+  serve(`${base}&offset=0`, { type: 'application/json', body: JSON.stringify({ count: 1350, offset: 0, limit: 1000, release_dates: [...Array.from({ length: 6 }, (_, i) => ({ release_id: 50, release_name: 'Employment Situation', date: dayAt(3 + 7 * i) })), ...other(994, 0)] }) });
+  serve(`${base}&offset=1000`, { type: 'application/json', body: JSON.stringify({ count: 1350, offset: 1000, limit: 1000, release_dates: [...other(349, 60), { release_id: 10, release_name: 'Consumer Price Index', date: cpiLate }] }) });
+  // The copy the version before kept under the part 'dates' (a plain list of dates) is not read as a page.
+  seed('cal-fred:dates', [{ indicator: 'us-cpi', date: dayAt(5), label: 'old copy' }]);
+  const n0 = requests.length;
+  let fredErr = ''; await runReader('fred').catch((e: any) => { fredErr = e.message; });
+  const fredAsked = requests.slice(n0).filter((u) => u.includes('api.stlouisfed.org/fred/releases/dates'));
+  const fr = RC.reading('fred');
+  ok(!fredErr && fredAsked.length === 2 && /&offset=0$/.test(fredAsked[0]) && /&offset=1000$/.test(fredAsked[1]) && fr?.dates.some((d: any) => d.indicator === 'us-cpi' && d.date === cpiLate) && fr.newest === cpiLate,
+    'FRED’s release calendar is read page after page to its count (1,350 dates: two pages of 1,000): a date only on the second page is listed, and the list reaches it (a copy the version before kept is not read as a page)', { error: fredErr, asked: fredAsked.length, dates: fr?.dates.length, newest: fr?.newest });
+  delete process.env.FRED_API_KEY; CH.kvSet(RC.readingKey('fred'), null);
+}
 const R = (id: string) => RC.reading(id);
 const has = (id: string, ind: string, date: string) => R(id)?.dates.some((d: any) => d.indicator === ind && d.date === date);
 ok(has('census', 'us-retail', '2027-01-15') && has('census', 'us-housing', '2027-01-20') && has('census', 'us-durables', '2027-01-27') && R('census').coverage['us-retail'].from === '2027-01', 'Census: retail sales 15 Jan 2027, housing starts 20 Jan, durable goods 27 Jan; the 2027 list starts in January', R('census').coverage);
@@ -416,10 +436,15 @@ dropDisk('bis:policy:daily'); dropDisk('econ:ea-hicp-fpd'); CACHE.retryFailedNow
 dbRun("DELETE FROM change_feed WHERE key = 'econ:rel:ea-hicp-flash:2026-12-01'"); // recorded by an earlier step of this check
 const boeNov ={ id: 'cb:GBR:2026-11-05', kind: 'central-bank', title: 'Bank of England (MPC) rate decision', placeIds: ['country:GBR'], start: '2026-11-05T12:00:00.000Z', allDay: false, basis: 'official-live', sourceId: 'boe-mpc', importance: 8, importanceWhy: ['x'], status: 'scheduled', resultFrom: 'bis-policy' };
 const flashUp = { ...flashEv, result: undefined, status: 'scheduled', note: undefined, resultFrom: 'eurostat' };
-EC._test.setCalendar([boeNov, flashUp]);
+// The GDP second estimate of 25 November (six days before), which the previous version never listed (it
+// placed US GDP by rule), as FRED served it on 1 December.
+serve('https://fred.stlouisfed.org/graph/fredgraph.csv?id=A191RL1Q225SBEA', { body: 'observation_date,A191RL1Q225SBEA\n2025-07-01,3.8\n2025-10-01,1.9\n2026-01-01,2.5\n2026-04-01,2.2\n2026-07-01,4.3\n', type: 'text/csv', headers: { 'last-modified': 'Wed, 25 Nov 2026 13:55:45 GMT' } });
+const gdp2Up = { id: 'rel:us-gdp:2026-11-25', kind: 'release', title: 'US GDP (second estimate)', placeIds: ['country:USA'], start: '2026-11-25T13:30:00.000Z', allDay: false, basis: 'official-live', sourceId: 'bea-schedule', importance: 8, importanceWhy: ['x'], status: 'scheduled', indicator: 'us-gdp', resultFrom: 'fred' } as any;
+EC._test.setCalendar([boeNov, flashUp, gdp2Up]);
 const upgraded = await EC.updateResults(ctxAt({ maxAgeSec: 800 }));
 const boeHeld = CH.kvGet('econ:results', {})['cb:GBR:2026-11-05'];
-ok(boeHeld?.headline === 'Raised 25 bp to 4.00%' && changesOf("key = 'econ:cb:GBR:2026-11-05'").length === 0 && upgraded.seededSilently === 1, 'the Bank of England’s decision of 26 days ago is filled in silently (older than the 10 days the previous version looked back)', [boeHeld?.headline, upgraded]);
+ok(boeHeld?.headline === 'Raised 25 bp to 4.00%' && changesOf("key = 'econ:cb:GBR:2026-11-05'").length === 0, 'the Bank of England’s decision of 26 days ago is filled in silently (older than the 10 days the previous version looked back)', [boeHeld?.headline, upgraded]);
+ok(gdp2Up.result?.headline?.startsWith('real GDP +4.3%') && changesOf("key = 'econ:rel:us-gdp:2026-11-25'").length === 0 && upgraded.seededSilently === 2, 'the six-day-old GDP second estimate the previous version never listed is filled in silently too (a release older than a day at the upgrade), not announced', [gdp2Up.result?.headline, upgraded]);
 ok(upgraded.recorded === 1 && changesOf("key = 'econ:rel:ea-hicp-flash:2026-12-01'").length === 1 && flashUp.result?.headline?.startsWith('Inflation 3.7%'), 'the euro-area flash of this morning, which the previous version could not read, is announced', [upgraded.recorded, flashUp.result?.headline]);
 dbRun("DELETE FROM kv WHERE k IN ('econ:results-upgraded-at')");
 CH.kvSet('econ:results', { ...keptResults, ...CH.kvGet('econ:results', {}) });

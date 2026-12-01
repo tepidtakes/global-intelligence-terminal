@@ -11,7 +11,7 @@
 //     publishes monthly). The API needs a free key: without one no request is sent.
 // Every country's own applied tariff rates come from the World Bank (providers.ts, TM.TAX.*).
 import { publishRun } from './live.js';
-import { cached, fetchJson } from './cache.js';
+import { cached, fetchJson, notJsonError } from './cache.js';
 import { netFetch } from './net.js';
 import { getEntity } from './graph.js';
 import { recordChange, lateChange, kvGet, kvSet, type Change } from './changes.js';
@@ -189,7 +189,7 @@ async function fetchCensusMonth(month: string, refused?: string) {
   if (res.status === 204 || (res.ok && !text.trim())) throw new Error(`no Census data for ${month} yet`);
   if (!res.ok) throw new Error(/key/i.test(text) && /invalid|missing/i.test(text) ? CENSUS_BAD_KEY : `${res.status} from api.census.gov: ${text.slice(0, 160)}`);
   let j: unknown;
-  try { j = JSON.parse(text); } catch { throw new Error(/<html/i.test(text) && /key/i.test(text) ? CENSUS_BAD_KEY : `Non-JSON response from api.census.gov: ${text.slice(0, 160)}`); }
+  try { j = JSON.parse(text); } catch (e) { throw /<html/i.test(text) && /key/i.test(text) ? new Error(CENSUS_BAD_KEY) : notJsonError('https://api.census.gov/', text, res.headers.get('content-type'), e); }
   const rows = parseCensusImports(j);
   if (!rows.some((r) => r.placeId === 'world' || r.placeId?.startsWith('country:'))) throw new Error(`no Census data for ${month} yet`);
   return rows;

@@ -59,6 +59,7 @@ import { startPredictionMarkets } from './predictionMarkets.js';
 import { registerRiskRoutes, RISK_ON_VIEW } from './risk.js';
 import { registerCentralBankRoutes, CBANK_ON_VIEW } from './centralBanks.js';
 import { registerShippingRoutes } from './shipping.js';
+import { PORTCALLS_ON_VIEW } from './shipping.js';
 import { registerHazardRoutes } from './hazards.js';
 import { registerTravelRoutes } from './travelAdvice.js';
 import { registerUnrestRoutes } from './unrest.js';
@@ -728,9 +729,9 @@ api.get('/tariffs/place/:id', wrap(async (req, res) => {
   res.json({ ...tariffsFor(e.id), wb, status: tariffsStatus() });
 }));
 // What changed recently for an entity (profiles), or across everything (?entity omitted).
-api.get('/changes', (req, res) => {
+api.get('/changes', (req: AuthedRequest, res) => {
   const ids = String(req.query.entity || '').split(',').filter((x) => getEntity(x));
-  const o = { since: req.query.since ? String(req.query.since) : undefined, limit: Math.min(100, Number(req.query.limit) || 20), minImportance: Number(req.query.min) || 1 };
+  const o = { since: req.query.since ? String(req.query.since) : undefined, limit: Math.min(100, Number(req.query.limit) || 20), minImportance: Number(req.query.min) || 1, viewer: req.userId };
   const list = ids.length ? changesFor(ids, o) : recentChanges({ ...o, kinds: req.query.kind ? String(req.query.kind).split(',') : undefined });
   res.json({ changes: list.map((c) => ({ ...c, icon: CHANGE_KINDS[c.kind]?.icon, kindLabel: CHANGE_KINDS[c.kind]?.label, entities: c.entityIds.map((id) => stub(id)).filter(Boolean).slice(0, 6) })), kinds: CHANGE_KINDS });
 });
@@ -836,6 +837,7 @@ registerOnView({ id: 'eurostat', label: 'Spending by function (Eurostat COFOG)',
 registerOnView({ id: 'usgs', label: 'Earthquakes of the past week (USGS)', sourceIds: ['usgs-earthquakes'], why: 'The earthquake points on the map and the strongest quakes on the disasters page: read when shown, kept 10 minutes. Strong earthquakes also come as GDACS alerts, which the disaster-alerts job reads every 15 minutes.' });
 registerOnView(CBANK_ON_VIEW); // Kalshi's central-bank decision markets: an open CBANK page re-reads them after 15 minutes
 registerOnView(RISK_ON_VIEW); // the IMF's Outlook figures in the risk inputs, read through the IMF loader when a page shows them
+registerOnView(PORTCALLS_ON_VIEW); // every country's port calls, read when the map's port-calls layer is shown
 api.get('/provenance/status', (_req, res) => {
   res.json({ jobs: jobsStatus(), gaps: gaps(), keys: keysStatus(), onView: onViewList(), scheduler: schedulerStatus(), providers: providerRows(), live: liveStatus, news: newsStatus(), calendar: calendarStatus(), sanctions: sanctionsStatus(), tariffs: tariffsStatus(), reserves: reservesStatus(), web: { connectors: connectorsStatus(), stats: webStats(), catalog: catalogStatus(), weights: weightsStatus() }, net: hostHealth(), stream: streamStatus(), agreement: agreementStatus(), coverage: coverage(), generatedAt: new Date().toISOString() });
 });

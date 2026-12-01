@@ -274,5 +274,15 @@ const inArea = (a: string) => keys.filter((k) => k.area === a);
 const overlap = ['Anywhere', 'In the command line'].flatMap((a) => ['a', '1', '/', 'Enter', 'Tab', 'Escape', 'ArrowUp', 'ArrowDown', 'F1'].filter((key) => inArea(a).filter((k) => k.is(ev(key))).length > 1).map((key) => `${a}: ${key}`));
 ok(!overlap.length, 'no key means two things in the same place', overlap);
 
+console.log('Dates as the pages show them');
+// A newest date that is only a month (ten-year yields, reserves) is shown as that month, in any time
+// zone: before, "2026-10" became "Oct 1, 2026", and "Sep 30, 2026" in New York.
+const FMT = await imp('src/format.ts');
+const tzWas = process.env.TZ; const monthIn: Record<string, string> = {};
+for (const tz of ['UTC', 'America/New_York', 'Pacific/Auckland']) { process.env.TZ = tz; monthIn[tz] = `${FMT.fmtDate('2026-10')} | ${FMT.fmtDate('2026-01')} | ${FMT.fmtDate('2026')}`; }
+if (tzWas === undefined) delete process.env.TZ; else process.env.TZ = tzWas;
+ok(Object.values(monthIn).every((v) => v === 'Oct 2026 | Jan 2026 | 2026'), 'a month reads as the month (“Oct 2026”), and a year as the year, in UTC, New York and Auckland', monthIn);
+ok(/15/.test(FMT.fmtDate('2026-10-15')) && /Oct/.test(FMT.fmtDate('2026-10-15')) && FMT.fmtDate(null) === '—' && FMT.fmtDate('not a date') === 'not a date', 'a full day still reads as that day; nothing is a dash; text that is no date is shown as given');
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll terminal checks passed');
 process.exit(failures ? 1 : 0);

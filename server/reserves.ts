@@ -122,16 +122,26 @@ export function jodiCollector(sinceMonth: string) {
   };
 }
 export const JODI_URL = 'https://www.jodidata.org/_resources/files/downloads/oil-data/world_primary_csv.zip';
+/** Each file's own date (its Last-Modified), kept with the copy in use (kv reserves:file-dates): a
+ *  release is dated by it, not by when the terminal read it. A 304 confirms the held copy's date. */
+const FILE_DATES = 'reserves:file-dates';
+function noteFileDate(file: 'jodi' | 'usda', lastModified: string | undefined) {
+  const d = kvGet<Record<string, string>>(FILE_DATES, {});
+  if (lastModified && Number.isFinite(Date.parse(lastModified))) d[file] = new Date(lastModified).toISOString(); else delete d[file];
+  kvSet(FILE_DATES, d);
+}
+export const fileDate = (file: 'jodi' | 'usda') => kvGet<Record<string, string>>(FILE_DATES, {})[file];
 /** A whole JODI file has crude stocks for about 50 countries; fewer than this is not the file (the last
  *  good copy stays). The checks lower it for their trimmed file. */
 export const RESERVES_LIMITS = { jodiCountries: 10 };
 async function jodiOil(opts: ReadOpts = {}) {
   return cached('reserves:jodi:v1', 7 * 86400, async (v?: Conditional) => {
     const buf = await fetchBufferConditional(JODI_URL, v, 180000);
-    if (buf === NOT_MODIFIED) return NOT_MODIFIED;
+    if (buf === NOT_MODIFIED) { noteFileDate('jodi', v?.lastModified); return NOT_MODIFIED; }
     const since = new Date(Date.now() - 30 * 31 * 86400_000).toISOString().slice(0, 7);
     const col = jodiCollector(since); await zipLines(buf, (l) => col.line(l));
     const out = col.result(); if (Object.keys(out).length < RESERVES_LIMITS.jodiCountries) throw new Error(`The JODI file had recent crude-oil stocks for ${Object.keys(out).length} countries: not the whole file, so it is not used`);
+    noteFileDate('jodi', v?.next?.lastModified);
     return out;
   }, { maxAgeSec: opts.maxAgeSec, grace: opts.grace, conditional: true });
 }
@@ -182,9 +192,10 @@ export const USDA_URL = 'https://apps.fas.usda.gov/psdonline/downloads/psd_grain
 async function usdaGrains(opts: ReadOpts = {}) {
   return cached('reserves:usda-psd:v1', 7 * 86400, async (v?: Conditional) => {
     const buf = await fetchBufferConditional(USDA_URL, v, 180000);
-    if (buf === NOT_MODIFIED) return NOT_MODIFIED;
+    if (buf === NOT_MODIFIED) { noteFileDate('usda', v?.lastModified); return NOT_MODIFIED; }
     const col = psdCollector(new Date().getUTCFullYear() - 2); await zipLines(buf, (l) => col.line(l));
     const out = col.result(); if (!out.wheat?.rows.length) throw new Error('USDA file had no recent grain stocks');
+    noteFileDate('usda', v?.next?.lastModified);
     return out;
   }, { maxAgeSec: opts.maxAgeSec, grace: opts.grace, conditional: true });
 }
@@ -398,9 +409,13 @@ const recordRelease = (c: Change, lateSince?: number) => (recordChange(lateSince
 export const lateSinceOf = (ctx: { gapMs?: number; lastSuccessAt?: number }, everyMs: number) => (ctx.lastSuccessAt != null && (ctx.gapMs ?? 0) >= everyMs ? ctx.lastSuccessAt : undefined);
 /** Both reserves jobs ask every 3 hours whether their files changed. */
 const EVERY_3H = 3 * 3600_000;
+/** When a release came out: its file's own date, else (a file that carries none) when it was read, said. */
+const publishedAt = (fileAt: string | undefined, fetchedAt: string) => (fileAt
+  ? { at: fileAt, words: `Published ${fileAt.slice(0, 16).replace('T', ' ')} UTC (the file’s own date); read ${fetchedAt.slice(0, 10)}.` }
+  : { at: fetchedAt, words: `The file carries no date: dated by when it was read, ${fetchedAt.slice(0, 16).replace('T', ' ')} UTC.` });
 /** A new month in the JODI file is one change, naming the largest reporters' moves from the month
- *  before; the first file ever read is the starting point. */
-export function noteJodiRelease(data: NonNullable<typeof oil>['data'], fetchedAt: string, lateSince?: number) {
+ *  before; the first file ever read is the starting point. Dated by the file's own date (`fileAt`). */
+export function noteJodiRelease(data: NonNullable<typeof oil>['data'], fetchedAt: string, lateSince?: number, fileAt = fileDate('jodi')) {
   const months = Object.values(data).map((v) => v.latest.month).sort();
   const newest = months.at(-1); if (!newest) return 0;
   const prev = kvGet<string | null>('reserves:jodi:month', null);
@@ -411,12 +426,14 @@ export function noteJodiRelease(data: NonNullable<typeof oil>['data'], fetchedAt
     const before = v.history.at(-2); const pct = before?.stocks ? ((v.latest.stocks! / before.stocks) - 1) * 100 : undefined;
     return `${getEntity(`country:${iso3}`)?.name || iso3} ${(v.latest.stocks! / 1000).toFixed(1)} m barrels${pct != null ? ` (${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}% on the month)` : ''}`;
   });
+  const when = publishedAt(fileAt, fetchedAt);
   return recordRelease({ key: `jodi:${newest}`, kind: 'econ', entityIds: reporters.map(([iso3]) => `country:${iso3}`).slice(0, 40), title: `JODI: crude-oil stocks for ${monthWords(newest)} published (${reporters.length} countries so far)`,
-    detail: `Closing crude stocks as each government reported them to the Joint Organisations Data Initiative: ${big.join('; ')}. Read ${fetchedAt.slice(0, 10)}. Importance 3: monthly statistics.`,
-    url: 'https://www.jodidata.org/oil/', sourceId: 'jodi-oil', quality: 'official', importance: 3, at: fetchedAt }, lateSince);
+    detail: `Closing crude stocks as each government reported them to the Joint Organisations Data Initiative: ${big.join('; ')}. ${when.words} Importance 3: monthly statistics.`,
+    url: 'https://www.jodidata.org/oil/', sourceId: 'jodi-oil', quality: 'official', importance: 3, at: when.at }, lateSince);
 }
-/** A new USDA file (a new WASDE month) is one change, with the world ending stocks before and after. */
-export function noteUsdaRelease(data: NonNullable<typeof grains>['data'], fetchedAt: string, lateSince?: number) {
+/** A new USDA file (a new WASDE month) is one change, with the world ending stocks before and after,
+ *  dated by the file's own date (`fileAt`). */
+export function noteUsdaRelease(data: NonNullable<typeof grains>['data'], fetchedAt: string, lateSince?: number, fileAt = fileDate('usda')) {
   const world = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, { year: v.year, stocks: v.world.stocks }]));
   const sig = crypto.createHash('sha1').update(JSON.stringify(world)).digest('hex').slice(0, 12);
   const prev = kvGet<{ sig: string; world: typeof world } | null>('reserves:usda:world', null);
@@ -426,9 +443,10 @@ export function noteUsdaRelease(data: NonNullable<typeof grains>['data'], fetche
     const b = prev.world[k]; const same = b && b.year === w.year;
     return `${GRAINS[k]?.label || k} ${w.year}: ${(w.stocks / 1000).toFixed(1)} m t${same && b.stocks ? ` (${w.stocks >= b.stocks ? '+' : '−'}${Math.abs((w.stocks / b.stocks - 1) * 100).toFixed(1)}%)` : b ? ` (was ${b.year})` : ''}`;
   });
+  const when = publishedAt(fileAt, fetchedAt);
   return recordRelease({ key: `usda-psd:${sig}`, kind: 'econ', entityIds: Object.values(GRAINS).map((g) => g.commodity), title: 'USDA revised its world grain stock projections',
-    detail: `World ending stocks as now projected by the USDA’s Production, Supply and Distribution database (revised with each WASDE report): ${parts.join('; ')}. Read ${fetchedAt.slice(0, 10)}. Importance 4: the monthly world supply estimate.`,
-    url: 'https://apps.fas.usda.gov/psdonline/app/index.html', sourceId: 'usda-psd', quality: 'official', importance: 4, at: fetchedAt }, lateSince);
+    detail: `World ending stocks as now projected by the USDA’s Production, Supply and Distribution database (revised with each WASDE report): ${parts.join('; ')}. ${when.words} Importance 4: the monthly world supply estimate.`,
+    url: 'https://apps.fas.usda.gov/psdonline/app/index.html', sourceId: 'usda-psd', quality: 'official', importance: 4, at: when.at }, lateSince);
 }
 let reservesSig: string | null = null;
 

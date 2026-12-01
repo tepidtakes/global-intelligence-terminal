@@ -116,6 +116,8 @@ function concerns(rule: Rule, c: Change) {
 
 export function matches(rule: Rule, c: Change) {
   const cfg = rule.config;
+  // A reader's own change (their deliveries failing, naming their rules) is heard only by their rules.
+  if (c.owner && c.owner !== rule.userId) return false;
   if (cfg.kinds?.length && !cfg.kinds.includes(c.kind)) return false;
   // Market moves: the change's magnitude is the threshold bucket it crossed; one alert per rule per move.
   if (c.kind === 'market' || c.kind === 'fx' || c.kind === 'yield') {
@@ -282,7 +284,10 @@ interface DestState {
   sent: number[]; quota?: number; remaining?: number; resetAt?: number; waitUntil?: number;
   failingSince?: number; failingRecorded?: boolean; lastError?: string; lastErrorAt?: number; lastOkAt?: number; lastAttemptAt?: number;
   /** The status line of the last failed answer ("HTTP 429 Too Many Requests"), for one-line summaries. */ lastStatus?: string;
-  heldSince?: number; heldUntil?: number; rules?: string[];
+  heldSince?: number; heldUntil?: number;
+  /** Earlier versions: the names of the rules using this destination, whoever's (no longer written). */ rules?: string[];
+  /** The names of each reader's rules that use this destination (user id → up to five names). */ rulesBy?: Record<string, string[]>;
+  /** The readers told it is failing (each told once, privately); each is told when it works again. */ told?: string[];
   /** After a failed message, the destination's next try (the failed alerts' own retry time): what
    *  waits behind them waits with them, so a failing destination gets one request per retry. */
   retryAt?: number;
@@ -303,15 +308,17 @@ const slotFreesAt = (s: DestState, t: number) => {
   return Math.max(t + MIN, s.resetAt && s.resetAt > t && (s.remaining ?? 1) <= 0 ? Math.min(byWindow, s.resetAt) : byWindow);
 };
 
-/** "Source" changes about deliveries: no entity, the terminal's own judgement, the destination's answer. */
-function deliveryChange(state: 'failing' | 'back', key: string, s: DestState, t: number, ruleNames: string[]) {
-  const label = destLabel(key); const since = s.failingSince ?? t;
+/** "Source" changes about deliveries: no entity, the terminal's own judgement, the destination's answer.
+ *  Each belongs to one reader (`owner`), since it names their rules: only they see it and only their
+ *  rules hear it; a destination several readers use gets one change per reader, naming only theirs. */
+function deliveryChange(state: 'failing' | 'back', key: string, s: DestState, t: number, owner: string) {
+  const label = destLabel(key); const since = s.failingSince ?? t; const ruleNames = s.rulesBy?.[owner] || [];
   const rules = ruleNames.length ? ` (${ruleNames.length === 1 ? 'rule' : 'rules'} ${ruleNames.map((n) => `“${n}”`).join(', ')})` : '';
   return recordChange(state === 'failing'
-    ? { key: `source:delivery-failing:${key}:${iso(since)}`, kind: 'source', entityIds: [], sourceId: 'terminal-audit', quality: 'live', importance: 6, at: iso(t),
+    ? { key: `source:delivery-failing:${key}:${iso(since)}:${owner}`, kind: 'source', owner, entityIds: [], sourceId: 'terminal-audit', quality: 'live', importance: 6, at: iso(t),
       title: `Alert deliveries to ${label} have failed for an hour: ${s.lastError || 'no answer'}`,
       detail: `Failing since ${hhmm(since)}${rules}. Each alert is tried again after 1, 5, 15 and 60 minutes, then hourly, for 24 hours; the inbox has them all. Importance 6: alerts are not reaching your phone or chat.` }
-    : { key: `source:delivery-back:${key}:${iso(since)}`, kind: 'source', entityIds: [], sourceId: 'terminal-audit', quality: 'live', importance: 3, at: iso(t),
+    : { key: `source:delivery-back:${key}:${iso(since)}:${owner}`, kind: 'source', owner, entityIds: [], sourceId: 'terminal-audit', quality: 'live', importance: 3, at: iso(t),
       title: `Alert deliveries to ${label} work again`,
       detail: `They failed from ${hhmm(since)} to ${hhmm(t)}${rules}; the alerts that waited are being sent. Importance 3: a recovery.` });
 }
@@ -352,7 +359,8 @@ export async function flushOutbox(t = Date.now()) {
   }
   for (const [key, groups] of byDest) {
     const s = loadDest(key);
-    s.rules = [...new Set([...(s.rules || []), ...groups.map((g) => g.rule.name)])].slice(-5);
+    const by = (s.rulesBy ??= {});
+    for (const g of groups) by[g.rule.userId] = [...new Set([...(by[g.rule.userId] || []), g.rule.name])].slice(-5);
     // The destination asked us to wait (429 or 503 with Retry-After), or failed and is tried again
     // later: nothing goes before then.
     const blocked = Math.max(s.waitUntil ?? 0, s.retryAt ?? 0);
@@ -388,7 +396,8 @@ export async function flushOutbox(t = Date.now()) {
           if (res.ok) {
             markSent(rows, t); sent += rows.length; s.sent.push(t); avail = Math.min(avail - 1, lim.remaining ?? Infinity);
             s.heldSince = undefined; s.heldUntil = undefined; // a message went: any hold is over (a new one starts afresh)
-            if (s.failingRecorded && deliveryChange('back', key, s, t, s.rules || [])) recorded++;
+            for (const u of s.told || []) if (deliveryChange('back', key, s, t, u)) recorded++;
+            s.told = undefined;
             // It works again: what waited behind its failures goes on the next run (within a minute), not
             // at each alert's own retry time, which after a few failures is an hour away.
             if (s.failingSince !== undefined) run('UPDATE alert_outbox SET next_attempt_at = ? WHERE dest = ? AND sent_at IS NULL AND given_up_at IS NULL AND next_attempt_at > ?', iso(t), key, iso(t));
@@ -413,11 +422,17 @@ export async function flushOutbox(t = Date.now()) {
   }
   // A destination failing for an hour is said once, also while it has asked us to wait (an ntfy
   // daily quota answers 429 with a wait of hours): judged for every destination with alerts waiting.
+  // Each reader with alerts waiting there is told once, privately, naming only their own rules.
   for (const { dest } of all<{ dest: string }>('SELECT DISTINCT dest FROM alert_outbox WHERE sent_at IS NULL AND given_up_at IS NULL AND dest IS NOT NULL')) {
     const s = loadDest(dest);
-    if (s.failingSince === undefined || s.failingRecorded || t - s.failingSince < HOUR) continue;
-    if (deliveryChange('failing', dest, s, t, s.rules || [])) recorded++;
-    s.failingRecorded = true; saveDest(dest, s);
+    if (s.failingSince === undefined || t - s.failingSince < HOUR) continue;
+    const told = new Set(s.told || []); const before = told.size;
+    for (const { user_id: u } of all<{ user_id: string }>('SELECT DISTINCT user_id FROM alert_outbox WHERE dest = ? AND sent_at IS NULL AND given_up_at IS NULL', dest)) {
+      if (told.has(u)) continue;
+      if (deliveryChange('failing', dest, s, t, u)) recorded++;
+      told.add(u);
+    }
+    if (told.size !== before || !s.failingRecorded) { s.told = [...told]; s.failingRecorded = true; saveDest(dest, s); }
   }
   return { due: due.length, sent, messages, failedMessages, gaveUp, held, recorded };
 }
@@ -460,6 +475,28 @@ if (!kvGet('alerts:outbox-v2', false)) {
     SELECT e.rule_id, e.change_key, e.user_id, COALESCE(f.grp, CASE WHEN e.change_key LIKE 'news:%' THEN e.change_key END), e.created_at
     FROM alert_events e LEFT JOIN change_feed f ON f.key = e.change_key WHERE e.rule_id IS NOT NULL`);
   kvSet('alerts:outbox-v2', true);
+}
+// Earlier versions recorded a failing delivery as a public change naming its owner's rules, so every
+// reader's default rule heard it. Once: those changes go, with every inbox row, match and delivery
+// made for them (they describe a state: if it persists, it is recorded again, for its owner only),
+// and each destination learns whose rules use it.
+if (!kvGet('alerts:private-deliveries-v1', false)) {
+  const leaked = "(change_key LIKE 'source:delivery-failing:%' OR change_key LIKE 'source:delivery-back:%') AND change_key NOT IN (SELECT key FROM change_feed WHERE owner IS NOT NULL)";
+  for (const t of ['alert_events', 'alert_matches', 'alert_outbox']) run(`DELETE FROM ${t} WHERE ${leaked}`);
+  run(`DELETE FROM change_entities WHERE ${leaked}`);
+  run("DELETE FROM change_feed WHERE owner IS NULL AND (key LIKE 'source:delivery-failing:%' OR key LIKE 'source:delivery-back:%')");
+  const rulesBy = new Map<string, Record<string, string[]>>();
+  for (const r of all<any>('SELECT * FROM alert_rules ORDER BY created_at').map(rowToRule)) {
+    if (!r.config.webhook?.url) continue;
+    const by = rulesBy.get(destKey(r.config.webhook.url)) || rulesBy.set(destKey(r.config.webhook.url), {}).get(destKey(r.config.webhook.url))!;
+    by[r.userId] = [...(by[r.userId] || []), r.name].slice(-5);
+  }
+  for (const { k } of all<{ k: string }>("SELECT k FROM kv WHERE k LIKE 'alerts:dest:%'")) {
+    const st = kvGet<DestState>(k, { sent: [] });
+    st.failingRecorded = false; st.told = undefined; st.rules = undefined; st.rulesBy = rulesBy.get(k.slice('alerts:dest:'.length)) || {};
+    kvSet(k, st);
+  }
+  kvSet('alerts:private-deliveries-v1', true);
 }
 /** Once a day: inbox rows and matches whose change the feed no longer keeps (120 days), and
  *  deliveries made or given up more than a week ago. */
@@ -546,7 +583,7 @@ export function deliveriesFor(userId: string, t = Date.now()) {
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 /** Append an alert to a note (or today's daily note) as a dated, sourced line with entity links. */
 export function appendToNote(userId: string, changeKey: string, target: { noteId?: string; daily?: string }) {
-  const c = getChange(changeKey); if (!c) throw new Error('This change is no longer stored.');
+  const c = getChange(changeKey); if (!c || (c.owner && c.owner !== userId)) throw new Error('This change is no longer stored.');
   let noteId = target.noteId;
   if (!noteId && target.daily) {
     noteId = findNoteByTitle(userId, target.daily);
@@ -665,14 +702,14 @@ export function registerAlertRoutes(r: express.Router) {
     const n = loadNote(req.userId!, req.params.id);
     if (!n) return res.status(404).json({ error: 'Note not found' });
     const since = String(req.query.since || n.updatedAt);
-    res.json({ since, changes: changesFor(n.entityIds || [], { since, limit: 30, minImportance: Number(req.query.min) || 3 }).map((c) => ({ ...c, entities: c.entityIds.map((id) => stub(id)).filter(Boolean).slice(0, 6), icon: CHANGE_KINDS[c.kind]?.icon })) });
+    res.json({ since, changes: changesFor(n.entityIds || [], { since, limit: 30, minImportance: Number(req.query.min) || 3, viewer: req.userId }).map((c) => ({ ...c, entities: c.entityIds.map((id) => stub(id)).filter(Boolean).slice(0, 6), icon: CHANGE_KINDS[c.kind]?.icon })) });
   });
   // "N updates" badges for the research list: changes on each note's entities since it was last edited.
   r.get('/notes-updates', (req: AuthedRequest, res) => {
     const u = req.userId!; const out: Record<string, number> = {};
     for (const n of all<any>('SELECT id, updated_at FROM notes WHERE user_id = ? ORDER BY updated_at DESC LIMIT 300', u)) {
       const ids = all<any>('SELECT entity_id FROM note_entities WHERE note_id = ?', n.id).map((x) => x.entity_id);
-      const k = countChanges(ids, n.updated_at); if (k) out[n.id] = k;
+      const k = countChanges(ids, n.updated_at, 4, u); if (k) out[n.id] = k;
     }
     res.json(out);
   });

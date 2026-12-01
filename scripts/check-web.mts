@@ -329,9 +329,11 @@ seedCP(cpPayload({ leaders: CPF.leaders.filter((l: any) => l.person !== 'Q269909
 const cp1 = await CON.runConnector('curated-politics');
 const st1 = CP.curatedPoliticsStatus().findings;
 ok(cp1.ok && !cp1.stale && st1.some((f: any) => f.id === 'person:keir-starmer' && f.to === 'party:uk-labour' && f.status === 'confirmed') && st1.some((f: any) => f.id === 'person:rachel-reeves' && f.status === 'confirmed'), 'the party leader and the Chancellor confirmed by Wikidata while their statements were open', st1.filter((f: any) => /starmer|reeves/.test(f.id)));
-ok(['person:mike-johnson', 'person:chuck-schumer', 'person:hakeem-jeffries'].every((id) => st1.some((f: any) => f.id === id && f.status === 'confirmed')), 'the Speaker and the congressional leaders confirmed by leadership_roles in the congress-legislators list', st1.filter((f: any) => /johnson|schumer|jeffries/.test(f.id)));
+ok(['person:mike-johnson', 'person:us-t000250', 'person:chuck-schumer', 'person:hakeem-jeffries'].every((id) => st1.some((f: any) => f.id === id && f.status === 'confirmed')), 'the four congressional leaders (the Speaker, the Senate Majority Leader John Thune under the id the Congress list gives him, and the two minority leaders) confirmed by leadership_roles in the congress-legislators list', st1.filter((f: any) => /johnson|t000250|schumer|jeffries/.test(f.id)));
 ok(!CH.recentChanges({ kinds: ['leader'] }).some((c: any) => c.key.startsWith('officeholder:')), 'the first run is a silent baseline');
 // After: Burnham leads Labour from 17 July 2026; Reeves's term as Chancellor ends on 20 July 2026.
+const openLink = (to: string, from: string, type = 'leads') => G.relsOfType(to, type, 'in').find((r: any) => r.from === from && !r.origin);
+const notesBefore = { starmer: openLink('party:uk-labour', 'person:keir-starmer')?.note, reeves: openLink('country:GBR', 'person:rachel-reeves', 'holds_office')?.note, staleStarmer: G.getEntity('person:keir-starmer').attrs?.staleNote };
 seedCP(cpPayload());
 const cp2 = await CON.runConnector('curated-politics');
 const starmerParty = G.relsOfType('party:uk-labour', 'leads', 'in').find((r: any) => r.from === 'person:keir-starmer' && !r.origin);
@@ -344,6 +346,20 @@ ok(closed.length === 2 && closed.some((c: any) => /Labour Party: Andy Burnham le
 const cp3 = await CON.runConnector('curated-politics');
 ok(CH.recentChanges({ kinds: ['leader'] }).filter((c: any) => c.key.startsWith('officeholder:')).length === 2 && /2 closed by newer live records/.test(cp3.detail) && !/new change/.test(cp3.detail) && G.getEntity('party:uk-labour').attrs?.leaderNotes?.some((n: string) => /Andy Burnham/.test(n)),
   'a second run records nothing new, and still counts and notes the terms it closed', cp3.detail);
+// Wikidata takes the closures back (the edits reverted): both hand-checked terms are open again, their
+// own notes back and the person's flag gone, said once; a further run records nothing.
+seedCP(cpPayload({ leaders: CPF.leaders.filter((l: any) => l.person !== 'Q269909').map((l: any) => (l.person === 'Q6383803' ? { ...l, end: undefined } : l)), positions: CPF.positions.map((p: any) => (p.office === 'Q531471' ? { ...p, end: undefined } : p)) }));
+const cpBack = await CON.runConnector('curated-politics');
+const starmerBack = openLink('party:uk-labour', 'person:keir-starmer'), reevesBack = openLink('country:GBR', 'person:rachel-reeves', 'holds_office');
+const reopenedCh = () => CH.recentChanges({ kinds: ['leader'], limit: 500 }).filter((c: any) => c.key.startsWith('officeholder:reopened:'));
+ok(starmerBack && !starmerBack.validTo && starmerBack.note === notesBefore.starmer && reevesBack && !reevesBack.validTo && reevesBack.note === notesBefore.reeves && G.getEntity('person:keir-starmer').attrs?.staleNote === notesBefore.staleStarmer && /0 closed by newer live records/.test(cpBack.detail),
+  'the source takes the closures back: both terms are open again, with their own notes, and the person is no longer flagged', { starmer: starmerBack, reeves: reevesBack?.validTo, detail: cpBack.detail });
+ok(reopenedCh().length === 2 && reopenedCh().every((c: any) => c.importance === 5 && c.kind === 'leader' && /is open again/.test(c.title)) && reopenedCh().some((c: any) => c.key === 'officeholder:reopened:party:party:uk-labour:party-leader:person:keir-starmer:2026-07-17'),
+  'one “leader” change for each term opened again (importance 5: a correction by the source)', reopenedCh().map((c: any) => [c.key, c.title]));
+await CON.runConnector('curated-politics');
+ok(reopenedCh().length === 2 && CH.recentChanges({ kinds: ['leader'], limit: 500 }).filter((c: any) => c.key.startsWith('officeholder:')).length === 4, 'a third run records nothing more');
+seedCP(cpPayload()); await CON.runConnector('curated-politics'); // closed again, as the checks below expect
+ok(openLink('party:uk-labour', 'person:keir-starmer')?.validTo === '2026-07-17' && CH.recentChanges({ kinds: ['leader'], limit: 500 }).filter((c: any) => c.key.startsWith('officeholder:')).length === 4, 'closed again by the same records: the same closure, not announced a second time');
 { const fr = CP.reconcile(cpPayload(), CPF.congress, { wikidata: '2026-11-30T23:02:59Z', congress: '2026-11-30T22:33:34Z' });
   const lab = fr.find((f: any) => f.link.person.id === 'person:keir-starmer' && f.status === 'closed'); const spk = fr.find((f: any) => f.link.person.id === 'person:mike-johnson');
   ok(/read 2026-11-30 23:02 UTC/.test(lab?.text || '') && /read 2026-11-30 22:33 UTC/.test(spk?.text || ''), 'each note gives the retrieval time of the source it rests on (Wikidata for the party leader, the Congress list for the Speaker)', [lab?.text, spk?.text]); }

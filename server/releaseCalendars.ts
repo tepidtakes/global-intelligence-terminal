@@ -12,7 +12,7 @@
 // What a reader covers is reported per indicator and month, so the calendar knows which months it
 // still has to place by the agency's usual timing, and says why.
 import crypto from 'node:crypto';
-import { cached, fetchConditional, nameProvider, requireRows, NOT_MODIFIED, type Conditional } from './cache.js';
+import { cached, fetchConditional, nameProvider, requireRows, notJsonError, NOT_MODIFIED, type Conditional } from './cache.js';
 import { netFetch } from './net.js';
 import { USER_AGENT } from './config.js';
 import { kvGet, kvSet } from './changes.js';
@@ -389,7 +389,19 @@ export const READERS: ReaderDef[] = [
     read: async (r) => {
       const key = (process.env.FRED_API_KEY || '').trim(); if (!key) return [];
       const from = new Date(r.ctx.now - 14 * DAY).toISOString().slice(0, 10), to = new Date(r.ctx.now + 120 * DAY).toISOString().slice(0, 10);
-      return (await r.json('dates', `https://api.stlouisfed.org/fred/releases/dates?api_key=${encodeURIComponent(key)}&file_type=json&realtime_start=${from}&realtime_end=${to}&include_release_dates_with_no_data=true&sort_order=asc&limit=1000`, (j) => rowsOf<ReadDate>(5, 'FRED release calendar')(fredDates(j)))) || [];
+      const base = `https://api.stlouisfed.org/fred/releases/dates?api_key=${encodeURIComponent(key)}&file_type=json&realtime_start=${from}&realtime_end=${to}&include_release_dates_with_no_data=true&sort_order=asc&limit=1000`;
+      // FRED gives at most 1,000 dates an answer and says how many it has (count): read page after page to
+      // the end (at most 10), so the later months are FRED's dates, not the usual timing. The list is as
+      // current as its last page reaches.
+      const out: ReadDate[] = [];
+      for (let page = 0; page < 10; page++) {
+        // Parts p0, p1…: the copy an earlier version kept under 'dates' (a plain list) is never read as a page.
+        const got = await r.json(`p${page}`, `${base}&offset=${page * 1000}`, (j) => ({ count: Number(j?.count) || 0, dates: page ? fredDates(j) : rowsOf<ReadDate>(5, 'FRED release calendar')(fredDates(j)) }));
+        if (!got) break; // that page failed: what was read stays in use, and the run is not fresh
+        out.push(...got.dates);
+        if ((page + 1) * 1000 >= got.count) break;
+      }
+      return { dates: out, ...(out.length ? { through: out.map((d) => d.end || d.date).sort().at(-1) } : {}) };
     } },
   { id: 'eurostat', name: 'Eurostat’s release calendar', label: 'Eurostat euro-indicator release calendar', sourceId: 'eurostat-calendar', url: 'https://ec.europa.eu/eurostat/news/release-calendar', everyMs: DAY, rhythm: 'a year or more ahead, edited as releases are set',
     indicators: ['ea-hicp-flash', 'ea-gdp-flash', 'ea-unemployment'], aheadDays: 45,
@@ -447,7 +459,7 @@ async function postJson(url: string, body: string, timeoutMs = 30_000) {
   const res = await netFetch(url, { method: 'POST', headers: { 'User-Agent': USER_AGENT, 'Content-Type': 'application/json', Accept: 'application/json' }, body, timeoutMs } as any);
   const text = await res.text();
   if (!res.ok) throw new Error(`${res.status} from ${new URL(url).host}: ${text.slice(0, 160)}`);
-  try { return JSON.parse(text); } catch { throw new Error(`Non-JSON response from ${new URL(url).host}: ${text.slice(0, 160)}`); }
+  try { return JSON.parse(text); } catch (e) { throw notJsonError(url, text, res.headers.get('content-type'), e); }
 }
 /** A JSON GET that tells "no content" (204) apart from an answer. */
 async function getJson(url: string, allow204 = false, timeoutMs = 60_000) {
@@ -456,7 +468,7 @@ async function getJson(url: string, allow204 = false, timeoutMs = 60_000) {
   const text = await res.text();
   if (!res.ok) throw new Error(`${res.status} from ${new URL(url).host}: ${text.slice(0, 160)}`);
   if (!text.trim() && allow204) return { __noContent: true };
-  try { return JSON.parse(text); } catch { throw new Error(`Non-JSON response from ${new URL(url).host}: ${text.slice(0, 160)}`); }
+  try { return JSON.parse(text); } catch (e) { throw notJsonError(url, text, res.headers.get('content-type'), e); }
 }
 export { postJson };
 
