@@ -144,6 +144,10 @@ ok(tur?.outcome?.kind === 'removed' && tur.outcome.text === 'No longer on the EU
   'absent from two readings in a row: “No longer on the EU Sanctions Map”, recorded once', tur?.outcome);
 const s5 = D.mergeEu(s4, D.parseEuRegimes(euWith({ 7: { expiration: null } })), '2026-12-13');
 ok(s5.missing['eu:49'] === undefined && s5.deadlines.filter((d: any) => d.item === 'eu:49').length === 1, 'back on the Map: counted afresh, no second deadline for the same date');
+const ven3 = s3.deadlines.filter((d: any) => d.item === 'eu:44');
+ok(ven3.length === 2 && ven3[0].date === '2027-01-10' && !ven3[0].outcome && ven3[1].date === '2028-01-10' && ven3[1].outcome?.kind === 'changed' && ven3[1].outcome.text === 'Date brought forward to 10 January 2027'
+  && [s1, s2, s3, s4, s5].every((x: any) => new Set(x.deadlines.map((d: any) => `${d.item}:${d.date}`)).size === x.deadlines.length),
+  'a date the Map moves (Venezuela to 10 January 2028, s2) and moves back (a correction, s3): 10 January 2027 is open again, once, and the later date reads “Date brought forward”; never two deadlines for one regime and day (one calendar id each)', ven3.map((d: any) => [d.date, d.outcome?.text]));
 
 // ───────────────────────── US: anniversaries and the 90-day window ─────────────────────────
 console.log('US national emergencies: anniversaries from the declaring orders, the 90-day window');
@@ -210,6 +214,9 @@ const unisfa = un.deadlines.filter((d: any) => d.item === 'un:acr:UNISFA');
 ok(unisfa[0]?.date === '2026-11-15' && unisfa[0].outcome?.text === 'Renewed until 15 November 2027 by S/RES/2838 (2026)' && unisfa[0].outcome.at === '2026-11-13' && unisfa[1]?.date === '2027-11-15' && !unisfa[1].outcome, 'UNISFA: renewed on 13 November, two days before its date');
 const unmha = un.deadlines.find((d: any) => d.item === 'un:acr:UNMHA' && d.date === '2026-03-31');
 ok(unmha?.expected === 'end' && unmha.outcome?.kind === 'ended' && /S\/RES\/2813 \(2026\) called the extension to 31 March 2026 final/.test(unmha.outcome.text), 'UNMHA, extended a final time to 31 March 2026: “Ended”, as the resolution said it would', unmha?.outcome);
+const unmhaCh = D.outcomeChanges('un', un.deadlines).find((c: any) => c.key === 'deadline:ended:un:acr:UNMHA:2026-03-31');
+ok(unmhaCh && unmhaCh.importance === D.gradeDeadline(unmha).importance && /\(the end the Council announced\)$/.test(unmhaCh.detail) && !/one higher/.test(unmhaCh.detail),
+  'its change is graded as the deadline itself: an end the Council announced is the expected outcome, not a lapse one point higher', unmhaCh && [unmhaCh.importance, unmhaCh.detail]);
 ok(un.deadlines.find((d: any) => d.item === 'un:acr:MINURSO' && d.date === '2026-10-31' && !d.outcome) && un.deadlines.find((d: any) => d.item === 'un:acr:UNIFIL' && d.date === '2026-12-31')?.expected === 'end',
   'MINURSO’s 31 October 2026 has no later resolution in the library yet: open (“No new date read yet”); UNIFIL’s 31 December 2026 is expected to end');
 ok(un.noDeadline.some((x: any) => x.item === 'un:S/RES/2834 (2026)' && /^No date to read: “for a period of 12 months”/.test(x.why)) && !un.noDeadline.some((x: any) => x.item === 'un:S/RES/2795 (2025)') && JSON.stringify(un.noDeadline.map((x: any) => x.item).sort()) === '["un:S/RES/2816 (2026)","un:S/RES/2831 (2026)","un:S/RES/2834 (2026)"]',
@@ -227,6 +234,11 @@ ok(sect.importance === 6 && /Broad trade, finance and energy measures \(\d+ kind
   && venG.importance === 4 && drc.importance === 4 && rusInt.importance === 5 && hr.importance === 5,
   'the stated rule: the Russia sectoral regime (broad measures) and the Iran emergency (thousands of listings) at 6, above small regimes (Venezuela, the DR Congo: 4); thematic regimes +1 for applying worldwide', { sect, venG, irnUs, rusInt, drc, hr });
 ok(!venG.importanceWhy.some((w: string) => /Euro area|United States/.test(w)) && !irnUs.importanceWhy.some((w: string) => /United States: largest economy/.test(w)), 'graded by the target, never by the EU or the United States that set the deadline', [venG.importanceWhy, irnUs.importanceWhy]);
+D._test.setListings(null);
+D._test.setListings(() => ({ n: 5000, what: 'listings (offline stand-in)' }));
+const unamaG = g(un.deadlines.find((d: any) => d.item === 'un:acr:UNAMA' && !d.outcome)), carG = g(un.deadlines.find((d: any) => d.item === 'un:sanctions:CAF' && !d.outcome)), panelG = g(un.deadlines.find((d: any) => d.item === 'un:panel:CAF' && !d.outcome));
+ok(!unamaG.importanceWhy.some((w: string) => /listings/.test(w)) && carG.importanceWhy.some((w: string) => /^5,000 listings \(offline stand-in\): \+2$/.test(w)) && panelG.importanceWhy.some((w: string) => /listings/.test(w)),
+  'a UN mission is graded without listings (nothing is listed under a mission, whatever its country’s entries on the UN list); UN sanctions and their panels with them', [unamaG.importanceWhy, carG.importanceWhy]);
 D._test.setListings(null);
 
 // ───────────────────────── The jobs, with nobody looking ─────────────────────────
@@ -350,6 +362,32 @@ ok(JSON.stringify(lateWarn) === JSON.stringify(['deadline:warn:un:acr:AUSSOM:202
 const nAfter = changes().length;
 await at(BACK + 25 * 3600_000);
 ok(changes().length === nAfter, 'the next day’s readings record nothing more: caught up exactly once', changes().length - nAfter);
+// A night's sleep between two readings made on time delays nothing: what the next reading finds is not late.
+// Synthetic: the Council renews Guatemala's regime (59) to 13 January 2028 (amendment of 14 December), read on 28 December.
+const mapNow = { ...venEdit, 59: { expiration: brusselsMidnight('2028-01-13'), amendment: brusselsMidnight('2026-12-14') } };
+await at(RealDate.parse('2026-12-27T22:00:00Z'));
+serve(D.EU_MAP_URL, JSON.stringify(euWith(mapNow)));
+await at(RealDate.parse('2026-12-28T07:00:00Z'), SC._test.mono() + 60_000); // asleep from 22:00 to 07:00: the wall clock jumps, the monotonic one does not
+const slept = SC.gaps()[0];
+await at(RealDate.parse('2026-12-28T10:30:00Z')); // the daily reading, due at 10:00
+const gua = change('deadline:renewed:eu:59:2027-01-13:2028-01-13');
+const guaDue = D.dueState('eu').deadlines.find((d: any) => d.item === 'eu:59' && d.date === '2027-01-13');
+ok(slept?.kind === 'asleep' && slept.minutes === 540 && js('due-eu').lastReason === 'regular' && gua && !/Found after/.test(gua.detail || '') && gua.importance === D.gradeDeadline(guaDue).importance - 1 && gua.at === '2026-12-14',
+  'asleep overnight (22:00 to 07:00) before the daily reading at 10:00, made on time: the renewal it finds is not marked late, nor graded down for it', [slept, gua && [gua.importance, gua.detail]]);
+// Tunisia's regime (33) missing from one reading, then a restart within the day: the copy served again is not a second reading.
+serve(D.EU_MAP_URL, JSON.stringify(euWith(mapNow, [33])));
+await at(RealDate.parse('2026-12-29T10:40:00Z'));
+const miss1 = D.dueState('eu').missing?.['eu:33'];
+SC._test.reset({ keepKv: true }); D._test.reset();
+const RESTART = RealDate.parse('2026-12-29T11:30:00Z');
+setClock(RESTART); SC._test.pin(RESTART); SC._test.setSpacing(0); SC._test.setParallel(20);
+D.startDeadlines(); SC._test.only(JOBS); SC.startScheduler();
+await at(RESTART + 7 * 60_000);
+ok(miss1 === 1 && js('due-eu').lastReason === 'start' && js('due-eu').state === 'ok' && D.dueState('eu').missing?.['eu:33'] === 1 && !D.dueState('eu').deadlines.some((d: any) => d.item === 'eu:33' && d.outcome) && !changes('key LIKE ?', 'deadline:removed:eu:33:%').length,
+  'a regime missing from one reading, then a restart within the day: the copy read again is the same reading, so it is still absent once, not “no longer on the Map”', { miss1, after: D.dueState('eu').missing });
+serve(D.EU_MAP_URL, JSON.stringify(euWith(mapNow)));
+await at(RealDate.parse('2026-12-30T11:45:00Z'));
+ok(D.dueState('eu').missing?.['eu:33'] === undefined && !changes('key LIKE ?', 'deadline:removed:%33%').length, 'back in the next day’s reading: counted afresh, nothing recorded');
 // A reading with more than 20 new outcomes: 20 one by one, the rest in one summary.
 const many = Array.from({ length: 25 }, (_, i) => ({ key: `deadline:test:${i}`, kind: 'deadline', entityIds: ['igo:un'], title: `Test outcome ${i}`, sourceId: 'un-digital-library', quality: 'official', importance: 4, at: '2026-12-20' }));
 const base = D.postNew('test-cap', many.slice(0, 2), { summary: () => { throw new Error('no summary on a baseline'); } });
@@ -427,6 +465,8 @@ const status = D.deadlinesStatus(undefined, Date.now());
 ok(status.sources.length === 3 && status.sources.every((s: any) => s.readAt && s.sourceId && s.rule) && status.places.some((p: any) => p.id === 'igo:eu') && status.places.some((p: any) => p.id === 'country:RUS'),
   'the DUE view gets each source’s state and rule, and the places with deadlines');
 ok(D.deadlinesStatus('country:IRN', Date.now()).noDeadline.some((x: any) => x.item === 'eu:18' && x.why === 'No EU expiry date: set by the UN'), 'Iran’s: the non-proliferation regime the UN set has no EU date, said so');
+const fra = D.deadlinesStatus('country:FRA', Date.now());
+ok(fra.place?.name === 'France' && !fra.places.some((p: any) => p.id === 'country:FRA') && D.deadlinesStatus(undefined, Date.now()).place === undefined, 'a place with no deadline is named (France) for the page, which never shows a bare id', fra.place);
 
 // ───────────────────────── The function, the sources ─────────────────────────
 console.log('\nFunction and sources');
@@ -446,6 +486,29 @@ ok(D.DEADLINE_SOURCE_IDS.every((id: string) => ids.has(id)) && Object.values(D.D
 const docs = fs.readFileSync('DATA_SOURCES.md', 'utf8'), readme = fs.readFileSync('README.md', 'utf8'), arch = fs.readFileSync('docs/ARCHITECTURE.md', 'utf8');
 ok(/sanctionsmap\.eu/.test(docs) && /digitallibrary\.un\.org/.test(docs) && /\bDUE\b/.test(readme) && /deadlines\.ts/.test(arch), 'DATA_SOURCES.md, the README and ARCHITECTURE.md describe them');
 ok(!unmatchedByJobs.length && !unmatched.some((u) => /sanctionsmap|federalregister|digitallibrary/.test(u)), 'the jobs asked only the three sources, each from a fixture (only the calendar build’s own pages were refused offline)', { unmatchedByJobs, unmatched: unmatched.slice(0, 5) });
+
+// ───────────────────────── UN: reading a year page by page ─────────────────────────
+console.log('\nUN Digital Library: pages, cut answers, other pages');
+// The library's "Search-Engine-Total-Number-Of-Results" comment counts the records in the answer (one page of
+// rg=100), not every hit, and an empty year has no comment at all (both seen on the live library, 1 December 2026).
+const unRec = (n: number, year: number, title?: string) => `<record>\n  <controlfield tag="001">${9000000 + n}</controlfield>\n${title === undefined ? '' : `  <datafield tag="245" ind1=" " ind2=" ">\n    <subfield code="a">${title}</subfield>\n  </datafield>\n`}  <datafield tag="791" ind1=" " ind2=" ">\n    <subfield code="a">S/RES/${n}(${year})</subfield>\n  </datafield>\n  <datafield tag="992" ind1=" " ind2=" ">\n    <subfield code="a">${year}-06-01</subfield>\n  </datafield>\n</record>`;
+const unPage = (recs: string[], announced: number | null = recs.length) => `<?xml version="1.0" encoding="UTF-8"?>\n${announced === null ? '' : `<!-- Search-Engine-Total-Number-Of-Results: ${announced} -->\n`}<collection xmlns="http://www.loc.gov/MARC21/slim">\n${recs.join('\n')}\n</collection>`;
+const titled = (n: number, year: number) => unRec(n, year, `Security Council resolution ${n} (${year}) [on the maintenance of international peace and security]`);
+serve(D.unUrl(2030), unPage(Array.from({ length: 100 }, (_, i) => titled(3000 + i, 2030))), 200, 'application/xml');
+serve(D.unUrl(2030, 101), unPage([titled(3100, 2030), unRec(3101, 2030), titled(3102, 2030)]), 200, 'application/xml');
+serve(D.unUrl(2031), unPage([], null), 200, 'application/xml');
+const y2031 = RealDate.parse('2031-01-10T10:00:00Z'); setClock(y2031);
+const unRun = (now: number) => D.runUn({ reason: 'manual', now, gapMs: 0, maxAgeSec: 85800 }).then(() => 'ok', (e: any) => String(e?.message || e));
+const paged = await unRun(y2031);
+ok(paged === 'ok' && requests.includes(D.unUrl(2030, 101)) && !requests.includes(D.unUrl(2030, 201)) && D.dueState('un').counts.resolutions === 102 && !D.dueState('un').error,
+  'a full page of 100 is followed by the next page; the year ends at a page that is not full; a record without a title is passed over without failing the source; an empty year (no count at all) is read as empty', [paged, D.dueState('un').counts]);
+const freshYear = (xml: string, type = 'application/xml') => { CACHE._test.forget('due:un-res:2031'); fs.rmSync(cacheFile('due:un-res:2031'), { force: true }); serve(D.unUrl(2031), xml, 200, type); };
+freshYear(unPage([titled(3200, 2031), titled(3201, 2031).replace('</record>', '')], 2));
+const cut = await unRun(y2031 + 3600_000);
+ok(/^UN Digital Library 2031: the answer was cut short \(1 of the 2 records it announced\); the last good copy stays in use$/.test(cut) && /cut short/.test(D.dueState('un').error || ''), 'an answer cut short (fewer complete records than it announced) is a failure, not a reading', cut);
+freshYear('<!DOCTYPE html><html><head><title>Service unavailable</title></head><body>Please try again later</body></html>', 'text/html');
+const html = await unRun(y2031 + 2 * 3600_000);
+ok(/^UN Digital Library 2031: the answer is not a MARCXML record list \(<!DOCTYPE html>/.test(html), 'a page of another kind (an error page answered with 200) is a failure, never an empty year', html);
 
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
 if (failures) { console.log(`\n${failures} deadline check${failures === 1 ? '' : 's'} failed`); process.exit(1); }
