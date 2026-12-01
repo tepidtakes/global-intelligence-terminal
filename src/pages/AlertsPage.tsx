@@ -114,7 +114,7 @@ function Rules() {
                 <div className="small">{describeWatch(r.config, kinds.data?.kinds)}</div>
                 <div className="small muted">{r.config.anyOfKinds ? '' : `${r.config.kinds?.length ? kindNames(r.config.kinds, kinds.data?.kinds) : 'All kinds'} · `}importance {r.config.minImportance ?? 5} and up</div>
                 <div className={`small${line.warn ? ' bad' : ''}`}>{line.warn && <span aria-hidden>⚠ </span>}{line.text}</div>
-                {r.auto && <div className="tiny muted" style={{ marginTop: 2 }}>Added for you: it says here when a data source stops, freezes or comes back, when an alert could not be delivered, and when the audit finds a problem (a hand-kept schedule about to run out, figures that disagree). Edit it to send these to your phone, or pause or delete it.</div>}
+                {r.auto && <div className="tiny muted" style={{ marginTop: 2 }}>Added for you: at importance 5 and up, it puts here a data source that stops or freezes, alerts that cannot reach your phone or chat, and the data changes the terminal’s own checks record (a hand-kept schedule about to run out, a new IMF forecast, a country’s currency or income group changing). Recoveries are importance 3, below its minimum. Edit it to send these to your phone, or pause or delete it.</div>}
               </div>
               <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                 <button className="btn sm" onClick={async () => { await api(`/alerts/rules/${r.id}`, { method: 'PUT', body: { enabled: !r.enabled } }); reload(); }}>{r.enabled ? 'Pause' : 'Resume'}</button>
