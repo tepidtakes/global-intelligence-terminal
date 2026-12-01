@@ -515,6 +515,15 @@ table.data th.sortable:hover { color: var(--text); }
 .calDay .bd { padding-top: 4px; }
 .calTable td { vertical-align: top; }
 .calTable tr.done td { background: color-mix(in srgb, var(--good) 5%, transparent); }
+.calTable td.calTime { width: 92px; } .calTable td.calImp { width: 54px; } .calTable td.calResult { min-width: 200px; }
+/* Phones: the result goes under the event (a row of its own in the event's column), so nothing scrolls sideways. */
+@media (max-width: 760px) {
+  .calTable, .calTable tbody { display: block; }
+  .calTable tr { display: grid; grid-template-columns: 70px 44px minmax(0, 1fr); border-bottom: 1px solid var(--border); }
+  table.data.calTable td { border-bottom: 0; }
+  .calTable td.calTime, .calTable td.calImp { width: auto; }
+  .calTable td.calResult { grid-column: 3; min-width: 0; padding-top: 0; }
+}
 .basis { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; border: 1px solid currentColor; border-radius: 3px; padding: 0 4px; cursor: help; }
 .basis.ok { color: var(--good); } .basis.warn { color: var(--warn); border-style: dashed; }
 

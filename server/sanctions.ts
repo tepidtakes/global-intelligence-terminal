@@ -483,7 +483,10 @@ export async function refreshSanctions(ctx?: Partial<Pick<JobContext, 'maxAgeSec
   const now = ctx?.now ?? Date.now();
   const results = await Promise.allSettled(LIST_IDS.map((id) => loadList(id, { maxAgeSec: ctx?.maxAgeSec })));
   const lists: State['lists'] = {}; const changes: Change[] = []; const loaded: Record<string, ListCopy> = {};
-  let newPublications = 0;
+  // newInfo: publications that added or removed entries, or that the terminal recorded a change about
+  // (a renumbered list, a mass removal, a confirmed shrink): a first read, or a list re-dated with the
+  // same entries, is read but brings nothing new.
+  let newPublications = 0, newInfo = 0;
   LIST_IDS.forEach((id, i) => {
     const r = results[i];
     if (r.status !== 'fulfilled') { lists[id] = { count: state?.lists[id]?.count ?? 0, error: String((r.reason as any)?.message || r.reason).slice(0, 300), fetchedAt: state?.lists[id]?.fetchedAt, stale: !!state?.lists[id]?.fetchedAt }; return; }
@@ -492,6 +495,7 @@ export async function refreshSanctions(ctx?: Partial<Pick<JobContext, 'maxAgeSec
     if (!rec || rec.loadedAt !== copy.loadedAt) {
       newPublications++;
       const p = processPublication(id, copy, now);
+      if (!p.baseline && (p.newOnes.length || p.removed.length || p.rebaseline || p.massRemoval || copy.confirmedShrink)) newInfo++;
       changes.push(...changesOf(id, copy, p, { now, lastSuccessAt: ctx?.lastSuccessAt, gapMs: ctx?.gapMs }));
     }
     lists[id] = { count: copy.listings.length, fetchedAt: copy.fetchedAt, stale: copy.stale, ...(copy.stale && lastError.get(id) ? { error: lastError.get(id) } : {}), published: copy.published, loadedAt: copy.loadedAt, unmatched: copy.unmatched?.reduce((a, [, n]) => a + n, 0) };
@@ -509,7 +513,7 @@ export async function refreshSanctions(ctx?: Partial<Pick<JobContext, 'maxAgeSec
   }
   let recorded = 0;
   for (const c of changes) if (recordChange(c)) recorded++;
-  return { state: state!, recorded, newPublications, rebuilt: state!.built === built };
+  return { state: state!, recorded, newPublications, newInfo, rebuilt: state!.built === built };
 }
 
 function buildState(loaded: Record<string, ListCopy>, lists: State['lists'], built: string, now: number) {
@@ -632,7 +636,7 @@ export function startSanctions() {
       const oldest = dated[0];
       return {
         detail: `${lists.map(([id, l]) => `${id} ${l?.error && !l.fetchedAt ? `failed (${l.error.slice(0, 80)})` : `${(l?.count || 0).toLocaleString('en-US')}${l?.published ? ` (published ${fmtDate(l.published)})` : ''}${l?.stale ? `, older copy${l.error ? `: ${l.error.slice(0, 120)}` : ''}` : ''}`}`).join(' · ')}${r.newPublications ? `; ${r.newPublications} new publication${r.newPublications === 1 ? '' : 's'} read` : '; no list changed, nothing downloaded'}${r.recorded ? `, ${r.recorded} change${r.recorded === 1 ? '' : 's'} recorded` : ''}${oldest ? `; the oldest list is ${oldest[0]}’s` : ''}`,
-        fresh: !bad.length, fetchedAt: fetched[0], newest: oldest?.[1]?.published, recorded: r.recorded, changed: r.newPublications > 0,
+        fresh: !bad.length, fetchedAt: fetched[0], newest: oldest?.[1]?.published, recorded: r.recorded, changed: r.newInfo > 0,
         counts: Object.fromEntries(lists.map(([id, l]) => [id, l?.count || 0])),
       };
     },

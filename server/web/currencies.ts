@@ -57,13 +57,19 @@ export function nameVariants(raw: string) {
  *  "TANZANIA" of "TANZANIA, UNITED REPUBLIC OF"): tried only after every full form, and only for a
  *  country no other entry of the list names in full (Korea and Congo each have two). */
 const bareName = (raw: string) => /^(.*?) \(/.exec(raw)?.[1] ?? /^(.*?), /.exec(raw)?.[1];
-/** Country names as the graph knows them (names, aliases, Wikidata's names in other languages). */
+/** Country names as the graph knows them (names, aliases, Wikidata's names in other languages), and the
+ *  part of a name before a bracket ("Holy See" of "Holy See (Vatican City State)", which ISO writes
+ *  "HOLY SEE (THE)") when no other country's name has that part. */
 function nameIndex() {
-  const idx = new Map<string, string>();
+  const idx = new Map<string, string>(); const before = new Map<string, Set<string>>();
   for (const e of listByType('country')) {
     if (!e.iso3) continue;
-    for (const n of [e.name, ...(e.aliases || []), ...((e.attrs?.altNames as string[] | undefined) || [])]) { const k = normName(n); if (k.length > 2 && !idx.has(k)) idx.set(k, e.iso3); }
+    for (const n of [e.name, ...(e.aliases || []), ...((e.attrs?.altNames as string[] | undefined) || [])]) {
+      const k = normName(n); if (k.length > 2 && !idx.has(k)) idx.set(k, e.iso3);
+      const b = /^(.+?)\s*\(/.exec(n)?.[1]; const kb = b ? normName(b) : ''; if (kb.length > 2) (before.get(kb) || before.set(kb, new Set()).get(kb)!).add(e.iso3);
+    }
   }
+  for (const [k, isos] of before) if (isos.size === 1 && !idx.has(k)) idx.set(k, [...isos][0]);
   return idx;
 }
 const lookup = (v: string, idx: Map<string, string>) => idx.get(normName(v)) || countryIdByName(v)?.slice(8);

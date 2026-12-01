@@ -183,6 +183,32 @@ SC._test.reset(); const T0 = Date.now(); SC._test.pin(T0); SC._test.only(['sanct
 await SC._test.tick(T0 + 15_000); await SC._test.idle();
 const js = SC.jobStatus('sanctions');
 ok(js.everyMs === 3600_000 && js.state === 'ok' && js.newest === '2026-11-23T17:32:46.000Z' && /the oldest list is US’s/.test(js.detail) && js.expectNewestDays === 60, 'the job runs every hour by itself; its newest date is the oldest list’s, named in the detail', { every: js.everyMs, state: js.state, newest: js.newest, detail: js.detail });
+// "Last new information" on the Data page: only a publication that added or removed entries. A first
+// read, and a list re-dated with the same entries (a new ETag), are read but bring nothing new.
+{
+  const ageLists = async () => { await new Promise((r) => setTimeout(r, 150)); /* the disk copies are written in the background */ for (const id of S.LIST_IDS) { const f = cacheFile(`sanctions:${id}:v2`); try { const e = JSON.parse(fs.readFileSync(f, 'utf8')); e.fetchedAt = new Date(Date.now() - 2 * 3600_000).toISOString(); fs.writeFileSync(f, JSON.stringify(e)); } catch { /* none */ } CA._test.forget(`sanctions:${id}:v2`); } CA.retryFailedNow('sanctions'); };
+  S._test.reset(); for (const id of S.LIST_IDS) CH.kvSet(`sanctions:records:${id}`, null);
+  forget(...S.LIST_IDS.map((id: string) => `sanctions:${id}:v2`));
+  SC._test.state('sanctions').lastNewAt = undefined;
+  const first = await SC.runJobNow('sanctions');
+  pub.UK = { ...pub.UK, etag: '"uk-redated"' }; await ageLists();
+  const redated = await SC.runJobNow('sanctions');
+  pub.UK = { ...pub.UK, etag: '"uk-one-more"', text: `${pub.UK.text}\n${ukRow('TST0900', 'TEST PERSON 900')}` }; await ageLists();
+  const designated = await SC.runJobNow('sanctions');
+  ok(first.lastOutcome === 'fresh' && !first.lastNewAt && /4 new publications read/.test(first.detail || '') && redated.lastOutcome === 'fresh' && !redated.lastNewAt && /1 new publication read/.test(redated.detail || ''), 'a first read of the four lists, then a UK list re-dated with the same entries: both read, neither is “last new information”', { first: [first.lastNewAt, first.detail], redated: [redated.lastNewAt, redated.detail] });
+  ok(!!designated.lastNewAt && /1 new publication read, 1 change recorded/.test(designated.detail || ''), 'one new designation: “last new information” is set', { lastNewAt: designated.lastNewAt, detail: designated.detail });
+}
+// The hourly check reads headers only: an address that stopped redirecting and answers with the whole
+// file (5 MB here) is not downloaded by the check.
+{
+  let pulled = 0;
+  const big = () => new ReadableStream({ pull(ctrl) { if (pulled >= 5_000_000) { ctrl.close(); return; } pulled += 16384; ctrl.enqueue(new Uint8Array(16384)); } });
+  const was = globalThis.fetch;
+  globalThis.fetch = (async (input: unknown, init: any = {}) => (String(input) === `${OFAC}SDN.CSV` && init.redirect === 'manual' ? new Response(big(), { status: 200, headers: { 'content-type': 'text/csv' } }) : was(input as any, init))) as typeof fetch;
+  const h = await CA.headInfo(`${OFAC}SDN.CSV`, { method: 'GET', redirect: 'manual' });
+  globalThis.fetch = was;
+  ok(h.status === 200 && pulled < 64 * 1024, 'OFAC’s address answering 200 with the whole 5 MB list: the check reads its headers, under 64 KB of the body', { status: h.status, pulled });
+}
 SC._test.reset();
 globalThis.fetch = (async (u: any) => { throw new Error(`offline check: no network (${u})`); }) as typeof fetch;
 }

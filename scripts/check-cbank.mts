@@ -421,6 +421,15 @@ const j2 = await CB.cbankRefresh();
 ok(j2.fresh && j2.recorded === 0 && rateChanges().length === 1 && j2.changed === false, 'three hours later the same data records nothing again and tells no page', [j2.recorded, j2.changed]);
 const d2 = await M.policyRateDaily();
 ok((asked.get(RELEASE(askedFrom)) || 0) >= 1 && (asked.get(URL_DAILY) || 0) === dailyAsked2 && /no new release since the copy held/.test(j2.detail) && Math.abs(Date.parse(d2.fetchedAt) - Date.now()) < 60_000 && d2.data.series.US.last.t === '2026-11-27', 'with no new release the job asks the BIS from an hour before its copy (a 450-byte answer) and downloads nothing; the copy counts as checked now, figures unchanged', [asked.get(RELEASE(askedFrom)), j2.detail]);
+// The inflation copies (read once a day) are six hours old now; the round's own reads (the BIS's, Kalshi's)
+// are not: the round is dated by its own reads, so the Data page does not call it "did not refresh".
+const imfAt2 = (await M.imfCpi()).fetchedAt;
+const notRefreshed2 = Date.now() - Date.parse(j2.fetchedAt) > CB.CBANK_JOB.everyMs + 10 * 60_000; // the scheduler's rule
+ok(Date.now() - Date.parse(imfAt2) > 5 * 3600_000 && Date.now() - Date.parse(j2.fetchedAt) < 60_000 && !notRefreshed2, 'inflation copies six hours old (due once a day) do not date the round: its retrieval time is its own reads’, so it is not flagged “did not refresh”', [imfAt2, j2.fetchedAt]);
+// A restart: the next round with the same figures is no new information (the fingerprint is kept).
+CB._test.forgetSig();
+const jr = await CB.cbankRefresh();
+ok(jr.recorded === 0 && jr.changed === false && typeof Ch.kvGet(CB._test.SIG_KV, null) === 'string', 'after a restart, a round with the same figures is not new information (their fingerprint is kept in cbank:sig), so “last new information” stays where it was', [jr.changed, jr.detail]);
 // A week after the last full download, the series is downloaded whatever the release check says.
 const dlWas = Ch.kvGet('downloaded:bis:policy:daily', null);
 Ch.kvSet('downloaded:bis:policy:daily', new Date(Date.now() - 8 * 86400_000).toISOString());
@@ -434,7 +443,7 @@ served.set('https://api.imf.org/x?a=1&updatedAfter=x&detail=serieskeysonly', () 
 ok(await released('https://stats.bis.org/api/v1/data/WS_CBPOL/D./all?format=csv', 'x') === true && await released('https://api.imf.org/x?a=1', 'x') === false && await released('https://stats.bis.org/api/v1/data/WS_CBPOL/D./all?format=csv', askedFrom) === false, 'a release check: series keys mean a release; the BIS’s 404 “No data” and the IMF’s empty answer mean none');
 
 const mwRecorded = await MW.checkPolicyRates();
-ok(mwRecorded === 0 && rateChanges().length === 1 && Ch.kvGet('rates:last', null)?.USA?.value === 4.125 && Ch.kvGet('rates:hist:USA', []).at(-1)?.value === 4.125, 'the market watch no longer records the move itself (no second change for it), and still keeps the readings the calendar compares', Ch.kvGet('rates:last', null)?.USA);
+ok(mwRecorded === 0 && rateChanges().length === 1 && Ch.kvGet('rates:last', null)?.USA?.value === 4.125 && (DB.all("SELECT k FROM kv WHERE k LIKE 'rates:hist:%'") as any[]).length === 0, 'the market watch no longer records the move itself (no second change for it); it keeps the BIS’s latest readings (rates:last) and no history nothing reads (rates:hist)', Ch.kvGet('rates:last', null)?.USA);
 
 // Updating from the market watch's readings: the first run carries on from rates:last (no baseline).
 kvDel('cbank:rates');
@@ -639,6 +648,8 @@ ok(s5.runs === runsAwake + 2 && s5.lastOutcome === 'fresh' && s5.nextKind === 'r
 const fedAsked5 = asked.get(URL_K('KXFEDDECISION')) || 0;
 const s6 = await step(Date.parse(s5.nextAt) - Date.now());
 ok(s6.runs === s5.runs + 1 && s6.lastReason === 'regular' && (asked.get(URL_K('KXFEDDECISION')) || 0) === fedAsked5 + 1, 'and makes that run by itself, reading Kalshi again', [s6.runs - s5.runs, s6.lastReason]);
+const imfAt6 = (await M.imfCpi()).fetchedAt;
+ok(s6.lastOutcome === 'fresh' && s6.notRefreshed === false && Date.parse(s6.lastRunAt) - Date.parse(imfAt6) > 3 * H + 10 * 60_000 && Date.parse(s6.fetchedAt) > Date.parse(imfAt6) && Date.parse(s6.lastRunAt) - Date.parse(s6.fetchedAt) <= 3 * H, 'on the Data page that round is not “did not refresh”: its inflation copies are over 3 hours old but due only once a day, and the round is dated by its own reads (none older than its interval)', [s6.notRefreshed, s6.fetchedAt, imfAt6, s6.lastRunAt]);
 SC._test.reset();
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll central-bank checks passed');

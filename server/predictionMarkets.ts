@@ -4,14 +4,16 @@
 // Markets are matched to election profiles by place (country / US state / city), office,
 // timing and candidate names; anything that does not match clearly is left out.
 // Kept current by two jobs: 'market-lists' reads both platforms' open election and politics markets
-// every 6 hours, page after page to the end (with a cap, said when reached); 'prediction-markets'
+// every 6 hours, page after page to the end (with a cap, said when reached; Kalshi's whole catalogue,
+// then the markets of the events that match an election the terminal follows); 'prediction-markets'
 // reads again, every 15 minutes, the prices of the markets matched to elections within 120 days, and
 // records an 'odds' change when the favourite changes or a candidate moves by 10 points or more.
-import { cached, fetchJson, nameProvider, requireRows, type CacheOpts } from './cache.js';
+import crypto from 'node:crypto';
+import { cached, fetchJson, heldCopy, nameProvider, requireRows, type CacheOpts, type Cached } from './cache.js';
 import { getEntity, relsOfType, normName, listByType } from './graph.js';
 import { getTagger } from './newsroom.js';
 import type { Entity } from '../shared/types.js';
-import { registerJob, type JobContext } from './schedule.js';
+import { registerJob, onJobRun, runJobSoon, type JobContext } from './schedule.js';
 import { kvGet, kvSet, recordChange, registerChangeKind } from './changes.js';
 import { lateFound } from './augment.js';
 
@@ -80,11 +82,35 @@ export function normalizeKalshi(events: any[]): PredictionMarket[] {
 
 // ───────────────────────── Fetching ─────────────────────────
 // Polymarket's Gamma API serves at most 100 events a page (a page asked for 200 has 100), so a page
-// of 100 means more may follow; Kalshi pages by cursor. Each list is read to the end, up to a cap.
-export const PM_LIMIT = 100, PM_MAX_PAGES = 20, KALSHI_MAX_PAGES = 40;
+// of 100 means more may follow; each tag's list is read to the end, up to a cap.
+// Kalshi lists every open event: 18,755 on 1 December 2026, 94 pages of 200 (a larger page is refused,
+// and `category=` is ignored). With their markets nested a page is 3.65 MB; without, about 150 KB. So
+// its list is read in two steps (readKalshi): the catalogue, every open event without its markets,
+// cursor after cursor to the last (at most 150 pages; `truncated` only when that cap stops it), keeping
+// the election and politics events (9,135 that day); then the markets of only the events whose title
+// and sub-title pass scoreMarket's text tests (election words, place, office, year) for an election the
+// terminal follows, one event at a time as pricesById reads them, those read longest ago first, at most
+// 200 a run (the rest on the next run, which comes sooner while some were never read).
+// Kalshi refuses requests after 30–40 in a row from one address, so a catalogue read can stop part-way
+// (a refusal, a timeout, a bad cursor): it keeps its cursor and continues from it when the job is tried
+// again; until it is complete, matching uses the last complete catalogue together with what the part-read
+// found, and no event is dropped because a part-read did not list it. Requests are paced by the host's
+// limit in server/net.ts, which honours Retry-After.
+export const PM_LIMIT = 100, PM_MAX_PAGES = 20, KALSHI_MAX_PAGES = 150, KALSHI_MARKETS_PER_RUN = 200;
 const PM_TAGS = ['elections', 'world-elections', 'politics'];
 const LIST_TTL = 6 * 3600;
-export interface MarketList { markets: PredictionMarket[]; truncated: boolean; pages: number; events: number; }
+const KALSHI_API = 'https://api.elections.kalshi.com/trade-api/v2';
+/** What a Kalshi read found: the catalogue matched against, this run's catalogue step, and the markets. */
+export interface KalshiRead {
+  /** The catalogue used: when it was read to its end, its pages, the events read and those kept (elections and politics). */
+  catalogue: { at?: string; pages: number; read: number; kept: number; truncated: boolean };
+  /** This run: read to its end ('complete'), held one young enough ('not due'), or stopped part-way ('part', continued on the retry). */
+  step: 'complete' | 'not due' | 'part';
+  part?: { pages: number; read: number; kept: number; error: string; since: string };
+  /** Events matched to a followed election, markets read this run, matched events never read, and why the market pass stopped. */
+  matched: number; marketsRead: number; neverRead: number; marketsError?: string;
+}
+export interface MarketList { markets: PredictionMarket[]; truncated: boolean; pages: number; events: number; kalshi?: KalshiRead; }
 type Get = (url: string) => Promise<any>;
 const get: Get = (url) => fetchJson(url, BROWSER, 30000);
 /** Every open Polymarket event under the election and politics tags, page after page until a page has
@@ -105,22 +131,153 @@ export async function readPolymarket(fetchPage: Get = get): Promise<MarketList> 
   }
   return { markets: requireRows(markets, 1, 'Polymarket election markets'), truncated, pages, events: seen.size };
 }
-/** Every open Kalshi event with its markets, cursor after cursor until none is left, at most 40 pages
- *  (`truncated` when reached). Election and politics events only are kept. */
-export async function readKalshi(fetchPage: Get = get): Promise<MarketList> {
-  const markets: PredictionMarket[] = []; let cursor = '', pages = 0, truncated = false, events = 0;
-  do {
-    if (pages >= KALSHI_MAX_PAGES) { truncated = true; break; }
-    const j = await fetchPage(`https://api.elections.kalshi.com/trade-api/v2/events?status=open&with_nested_markets=true&limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
-    pages++;
-    events += (j?.events || []).length;
-    markets.push(...normalizeKalshi(j?.events || []));
-    cursor = j?.cursor || '';
-  } while (cursor);
-  return { markets: requireRows(markets, 1, 'Kalshi election markets'), truncated, pages, events };
+
+/** One event of Kalshi's catalogue, as kept (no markets, none of its other fields). */
+export interface CatalogueEvent { t: string; s?: string; title: string; sub?: string; cat: string; }
+interface Catalogue { at: string; pages: number; read: number; truncated: boolean; events: CatalogueEvent[]; }
+interface PartRead { cursor: string; pages: number; read: number; events: CatalogueEvent[]; since: string; error: string; }
+/** The last complete catalogue (cache), a part-read to continue (kv), and when each matched event's markets were read (kv). */
+const CATALOGUE_KEY = 'pm:kalshi:catalogue:v1', PART_KV = 'pm:kalshi:catalogue-part', READS_KV = 'pm:kalshi:reads', FOLLOWED_KV = 'pm:kalshi:followed';
+/** The list pages read: built by the market-lists job. The previous version's list (every election and
+ *  politics market of 40 pages) stands in until the first build after the upgrade, labelled older. */
+export const KALSHI_LIST_KEY = 'pm:kalshi:lists:v3', KALSHI_OLD_KEY = 'pm:kalshi:lists:v2';
+const KEEP_CATEGORY = /election|politic/i;
+const brief = (e: any): CatalogueEvent => ({ t: String(e.event_ticker), ...(e.series_ticker ? { s: String(e.series_ticker) } : {}), title: String(e.title || ''), ...(e.sub_title ? { sub: String(e.sub_title) } : {}), cat: String(e.category || '') });
+/** An error in words: a status line keeps its status and host, not the body that came with it. */
+const errText = (e: unknown) => String((e as any)?.message || e).replace(/^(\d{3}) from ([^\s:]+): .*$/s, (_m, st: string, host: string) => `${st} from ${host}${st === '429' ? ' (too many requests)' : ''}`).slice(0, 160);
+const utc = (iso?: string) => (iso ? `${iso.slice(0, 16).replace('T', ' ')} UTC` : 'never');
+
+/** The catalogue step: the held complete catalogue when it is younger than `maxAgeMs` and no part-read is
+ *  waiting; else read on (from a part-read's cursor, or from the first page) to the last cursor or the cap. */
+async function readCatalogue(fetchPage: Get, o: { cap: number; maxAgeMs: number; now: number }): Promise<{ held?: Catalogue; step: KalshiRead['step']; part?: PartRead }> {
+  const held = (await heldCopy<Catalogue>(CATALOGUE_KEY))?.data;
+  const part = kvGet<PartRead | null>(PART_KV, null);
+  if (held && !part && o.now - Date.parse(held.at) < o.maxAgeMs) return { held, step: 'not due' };
+  let cursor = part?.cursor || '', pages = part?.pages || 0, read = part?.read || 0, truncated = false;
+  const kept = new Map((part?.events || []).map((e) => [e.t, e]));
+  const since = part?.since ?? new Date(o.now).toISOString();
+  try {
+    do {
+      if (pages >= o.cap) { truncated = true; break; }
+      const j = await fetchPage(`${KALSHI_API}/events?status=open&limit=200${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      if (!Array.isArray(j?.events)) throw new Error('Kalshi answered without a list of events');
+      pages++; read += j.events.length;
+      for (const e of j.events) if (e?.event_ticker && KEEP_CATEGORY.test(String(e.category || ''))) kept.set(String(e.event_ticker), brief(e));
+      cursor = typeof j.cursor === 'string' ? j.cursor : '';
+    } while (cursor);
+  } catch (e) {
+    const error = errText(e);
+    // A cursor Kalshi no longer takes (a refusal other than "too many requests"): the retry starts again from the first page.
+    const badCursor = !!cursor && /^4\d\d from/.test(error) && !/^429 /.test(error);
+    const p: PartRead = { cursor: badCursor ? '' : cursor, pages: badCursor ? 0 : pages, read: badCursor ? 0 : read, events: [...kept.values()], since, error: badCursor ? `${error} (the cursor was refused: read again from the first page)` : error };
+    kvSet(PART_KV, p);
+    return { held, step: 'part', part: p };
+  }
+  if (!kept.size) { // read to its end with no election or politics event: not a catalogue
+    const p: PartRead = { cursor: '', pages: 0, read: 0, events: [], since, error: `${pages} page${pages === 1 ? '' : 's'} with no election or politics event (an empty answer)` };
+    kvSet(PART_KV, p);
+    return { held, step: 'part', part: p };
+  }
+  const events = [...kept.values()];
+  // A read stopped by the cap is not the whole list: it drops none of the events the last complete one had.
+  if (truncated && held) for (const e of held.events) if (!kept.has(e.t)) events.push(e);
+  const cat: Catalogue = { at: new Date().toISOString(), pages, read, truncated, events };
+  await cached(CATALOGUE_KEY, 365 * 86400, async () => cat, { maxAgeSec: 0, grace: 0 });
+  kvSet(PART_KV, null);
+  return { held: cat, step: 'complete' };
+}
+
+/** The elections the terminal follows (not over yet), as scoreMarket reads them. */
+export function followedElections(day = new Date().toISOString().slice(0, 10)) {
+  return listByType('event').filter((e) => e.attrs?.category === 'election' && String(e.attrs?.endDate || e.attrs?.date || '') >= day)
+    .map((e) => ({ id: e.id, input: electionMatchInput(e) })).filter((x) => !!x.input.place && !!x.input.date);
+}
+const followedSig = (f: ReturnType<typeof followedElections>) => crypto.createHash('sha1').update(JSON.stringify(f.map((x) => [x.id, x.input.place?.id, x.input.officeText, x.input.date, x.input.endDate]))).digest('hex');
+/** The catalogue events whose title and sub-title pass scoreMarket's text tests for one of these elections. */
+export function kalshiMatches(events: CatalogueEvent[], inputs: ReturnType<typeof electionMatchInput>[]) {
+  const out: string[] = [];
+  for (const ev of events) {
+    if (!ELECTION_WORDS.test(`${ev.title} ${ev.sub || ''}`)) continue; // with no outcomes yet, scoreMarket needs election words
+    const m: PredictionMarket = { platform: 'kalshi', id: ev.t, title: ev.title, subtitle: ev.sub, url: '', outcomes: [] };
+    if (inputs.some((i) => scoreMarket(m, i) !== undefined)) out.push(ev.t);
+  }
+  return out;
+}
+/** The markets of the matched events, read by event, never-read first and then those read longest ago,
+ *  at most `max` this run; the others keep the markets read before. An event Kalshi no longer has (404)
+ *  is dropped; any other failure stops the pass (the job is tried again soon). */
+async function readMatchedMarkets(matched: string[], held: PredictionMarket[], fetchPage: Get, max: number) {
+  const reads = kvGet<Record<string, string> | null>(READS_KV, null) || {};
+  const want = new Set(matched);
+  const markets = new Map(held.filter((m) => m.platform === 'kalshi' && want.has(m.id)).map((m) => [m.id, m]));
+  const order = [...matched].sort((a, b) => (reads[a] || '').localeCompare(reads[b] || ''));
+  let readCount = 0, error: string | undefined;
+  for (const t of order.slice(0, max)) {
+    try {
+      const j = await fetchPage(`${KALSHI_API}/events/${encodeURIComponent(t)}?with_nested_markets=true`);
+      const m = j?.event ? normalizeKalshi([{ ...j.event, markets: j.event.markets || j.markets || [] }])[0] : undefined;
+      const at = new Date().toISOString();
+      if (m) markets.set(t, { ...m, updatedAt: at }); else markets.delete(t);
+      reads[t] = at; readCount++;
+    } catch (e) {
+      const msg = errText(e);
+      if (/^404 from/.test(msg)) { markets.delete(t); reads[t] = new Date().toISOString(); readCount++; continue; } // closed since the catalogue listed it
+      error = msg; break;
+    }
+  }
+  const kept: Record<string, string> = {}; for (const t of matched) if (reads[t]) kept[t] = reads[t];
+  kvSet(READS_KV, kept);
+  return { markets: [...markets.values()], readCount, neverRead: matched.filter((t) => !kept[t]).length, error };
+}
+/** Kalshi's election markets: the catalogue (read to its end when due, else the one held), the events
+ *  matched to the elections the terminal follows, and their markets (see above). Throws only when there
+ *  is no catalogue at all to match against. */
+export async function readKalshi(fetchPage: Get = get, o: { cap?: number; perRun?: number; maxAgeSec?: number; now?: number } = {}): Promise<MarketList> {
+  const now = o.now ?? Date.now();
+  const c = await readCatalogue(fetchPage, { cap: o.cap ?? KALSHI_MAX_PAGES, maxAgeMs: (o.maxAgeSec ?? LIST_TTL - 600) * 1000, now });
+  // Matching: the last complete catalogue, with what a part-read has found since (never fewer events).
+  const events = new Map((c.held?.events || []).map((e) => [e.t, e]));
+  for (const e of c.part?.events || []) events.set(e.t, e);
+  if (!events.size) throw new Error(`Kalshi’s catalogue could not be read (${c.part?.error || 'no answer'}); it is continued on the retry`);
+  const followed = followedElections();
+  const matched = kalshiMatches([...events.values()], followed.map((f) => f.input));
+  kvSet(FOLLOWED_KV, followedSig(followed));
+  const before = (await heldCopy<MarketList>(KALSHI_LIST_KEY))?.data ?? (await heldCopy<MarketList>(KALSHI_OLD_KEY))?.data;
+  const r = await readMatchedMarkets(matched, before?.markets || [], fetchPage, o.perRun ?? KALSHI_MARKETS_PER_RUN);
+  const cat = c.held;
+  return {
+    markets: r.markets, truncated: !!cat?.truncated, pages: cat?.pages ?? c.part?.pages ?? 0, events: cat?.read ?? c.part?.read ?? 0,
+    kalshi: { catalogue: { at: cat?.at, pages: cat?.pages ?? 0, read: cat?.read ?? 0, kept: cat?.events.length ?? 0, truncated: !!cat?.truncated }, step: c.step,
+      ...(c.part ? { part: { pages: c.part.pages, read: c.part.read, kept: c.part.events.length, error: c.part.error, since: c.part.since } } : {}),
+      matched: matched.length, marketsRead: r.readCount, neverRead: r.neverRead, ...(r.error ? { marketsError: r.error } : {}) },
+  };
+}
+/** The market-lists job's Kalshi step: read, then keep the list for pages and the odds job. */
+async function refreshKalshi(ctx: JobContext) {
+  const list = await readKalshi(get, { maxAgeSec: ctx.maxAgeSec });
+  await cached(KALSHI_LIST_KEY, 365 * 86400, async () => list, { maxAgeSec: 0, grace: 0 });
+  return list;
+}
+/** In words, for the job's detail: the catalogue used, and the markets read. */
+export function kalshiDetail(k: KalshiRead) {
+  const c = k.catalogue, n = (x: number) => x.toLocaleString('en-US');
+  const counts = `${n(c.kept)} election and politics events of ${n(c.read)} open, ${c.pages} page${c.pages === 1 ? '' : 's'}`;
+  const cat = k.step === 'complete' ? (c.truncated ? `catalogue cut at its cap of ${c.pages} pages after ${n(c.read)} events (${n(c.kept)} election and politics events, with those the last complete read had)` : `catalogue read to its end (${counts})`)
+    : k.step === 'not due' ? `catalogue of ${utc(c.at)} (${counts})`
+    : `catalogue read part-way (${k.part!.pages} page${k.part!.pages === 1 ? '' : 's'}, ${n(k.part!.read)} events since ${utc(k.part!.since)}; stopped: ${k.part!.error}), continued from there on the retry; matched meanwhile against ${c.at ? `the catalogue of ${utc(c.at)} (${counts})` : 'no complete catalogue yet'} and the ${n(k.part!.kept)} events read so far`;
+  const rest = k.matched - k.marketsRead;
+  return `Kalshi: ${cat}; markets read for ${n(k.marketsRead)} of ${n(k.matched)} matched${rest > 0 ? (k.marketsError ? ` (stopped: ${k.marketsError}; the rest on the retry)` : '; the rest next run') : ''}`;
+}
+/** Kalshi's list as the market-lists job last built it (pages never read Kalshi's catalogue themselves);
+ *  before the first build after the upgrade, the list the previous version kept, labelled older. */
+async function kalshiHeld(): Promise<Cached<MarketList>> {
+  const v3 = await heldCopy<MarketList>(KALSHI_LIST_KEY);
+  if (v3) { const at = v3.data.kalshi?.catalogue.at ?? v3.fetchedAt; return { ...v3, stale: Date.now() - Date.parse(at) > (LIST_TTL + 3600) * 1000 }; }
+  const v2 = await heldCopy<MarketList>(KALSHI_OLD_KEY);
+  if (v2) return { ...v2, stale: true };
+  throw new Error('not read yet: the market-lists job reads Kalshi’s list');
 }
 async function polymarket(opts: CacheOpts = {}, ttl = LIST_TTL) { return cached('pm:polymarket:lists:v2', ttl, () => readPolymarket(), opts); }
-async function kalshi(opts: CacheOpts = {}, ttl = LIST_TTL) { return cached('pm:kalshi:lists:v2', ttl, () => readKalshi(), opts); }
 
 /** Prices read again by id for the markets that matter now (elections within 120 days). */
 export async function pricesById(list: { platform: PredictionMarket['platform']; id: string }[], fetchPage: Get = get) {
@@ -144,7 +301,7 @@ export type MarketStatus = Record<string, { ok: boolean; count?: number; fetched
 /** Both lists as last read, with the watched markets' newer prices. `opts`/`ttl` from the jobs; a page
  *  takes what is held (served at once while a refresh runs). */
 export async function allMarkets(opts: CacheOpts = {}, ttl = LIST_TTL) {
-  const [p, k] = await Promise.allSettled([polymarket(opts, ttl), kalshi(opts, ttl)]);
+  const [p, k] = await Promise.allSettled([polymarket(opts, ttl), kalshiHeld()]);
   const markets: PredictionMarket[] = []; const status: MarketStatus = {};
   for (const [name, r] of [['polymarket', p], ['kalshi', k]] as const) {
     if (r.status === 'fulfilled') {
@@ -329,18 +486,30 @@ export async function refreshOdds(ctx?: JobContext, read: Get = get) {
     fresh: !problem, fetchedAt: watched.size ? pricesAt : Object.values(lists.status).map((s) => s.fetchedAt).filter((x): x is string => !!x).sort()[0], recorded, changed: recorded > 0, counts: { elections: ahead.length, watched: watched.size } };
 }
 
+let listening = false;
 export function startPredictionMarkets() {
   registerJob({
     id: 'market-lists', label: 'Prediction-market lists (Polymarket, Kalshi)', group: 'politics', everyMs: 6 * 3600_000, firstDelayMs: 90_000, sourceIds: ['polymarket', 'kalshi'],
-    rhythm: 'markets open and close any day: every open election and politics market, read every 6 hours',
+    rhythm: 'markets open and close any day: every open election and politics market, read every 6 hours; Kalshi’s whole catalogue, then the markets of events matched to followed elections',
     run: async (ctx) => {
+      // Kalshi first: its catalogue and the matched events' markets, kept for pages and the odds job.
+      let k: MarketList | undefined, kErr: string | undefined;
+      try { k = await refreshKalshi(ctx); } catch (e) { kErr = errText(e); }
       const r = await allMarkets({ maxAgeSec: ctx.maxAgeSec, grace: 0 });
-      const st = Object.entries(r.status);
-      const bad = st.filter(([, s]) => !s.ok || s.stale).map(([k, s]) => `${PLATFORM[k as PredictionMarket['platform']].name} ${s.ok ? `on its copy of ${s.fetchedAt?.slice(0, 16).replace('T', ' ')} UTC` : `unavailable (${s.error})`}`);
-      return { detail: `${st.map(([k, s]) => `${PLATFORM[k as PredictionMarket['platform']].name}: ${s.ok ? `${s.count} markets from ${s.pages} page${s.pages === 1 ? '' : 's'}${s.truncated ? `, cut at the cap of ${k === 'kalshi' ? KALSHI_MAX_PAGES : PM_MAX_PAGES} pages${k === 'kalshi' ? '' : ' a tag'}` : ''}` : 'unavailable'}`).join('; ')}${bad.length ? ` — ${bad.join('; ')}` : ''}`,
-        fresh: !bad.length, fetchedAt: st.map(([, s]) => s.fetchedAt).filter((x): x is string => !!x).sort()[0], counts: Object.fromEntries(st.map(([k, s]) => [k, s.count || 0])) };
+      const p = r.status.polymarket, kx = k?.kalshi;
+      const poly = p.ok ? `Polymarket: ${p.count} markets from ${p.pages} page${p.pages === 1 ? '' : 's'}${p.truncated ? `, cut at the cap of ${PM_MAX_PAGES} pages a tag` : ''}${p.stale ? ` (on its copy of ${utc(p.fetchedAt)})` : ''}` : `Polymarket unavailable (${p.error})`;
+      const kal = kx ? kalshiDetail(kx) : `Kalshi unavailable (${kErr})${r.status.kalshi?.ok ? `; its list of ${utc(r.status.kalshi.fetchedAt)} stays in use` : ''}`;
+      const fresh = p.ok && !p.stale && !!kx && kx.step !== 'part' && !kx.marketsError;
+      // While matched events were never read, the next run comes sooner (they are read 200 at a time).
+      const backlog = !!kx && fresh && kx.neverRead > 0;
+      const fetched = [p.ok ? p.fetchedAt : undefined, kx?.catalogue.at].filter((x): x is string => !!x).sort();
+      return { detail: `${poly}; ${kal}`, fresh, fetchedAt: fetched[0], ...(backlog ? { nextInMs: 10 * 60_000 } : {}),
+        counts: { polymarket: p.count || 0, kalshi: r.status.kalshi?.count || 0, ...(kx ? { kalshiCatalogue: kx.catalogue.kept, kalshiMatched: kx.matched, kalshiMarketsRead: kx.marketsRead } : {}) } };
     },
   });
+  // A live-data run that changes the elections followed: match Kalshi's catalogue again soon (the
+  // catalogue held is used; only the markets of newly matched events are read).
+  if (!listening) { listening = true; onJobRun((st) => { if (st.id === 'live-data' && st.lastOutcome !== 'failed' && followedSig(followedElections()) !== kvGet<string | null>(FOLLOWED_KV, null)) runJobSoon('market-lists', 60_000); }); }
   registerJob({
     id: 'prediction-markets', label: 'Election odds (prediction markets within 120 days)', group: 'politics', everyMs: 15 * 60_000, firstDelayMs: 4 * 60_000, sourceIds: ['polymarket', 'kalshi'],
     rhythm: 'traded continuously: prices of markets matched to elections within 120 days, every 15 minutes',

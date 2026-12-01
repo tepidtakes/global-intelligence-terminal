@@ -4,19 +4,22 @@
 //     the currencies of the largest economies against the dollar (Yahoo Finance, delayed), and the
 //     official daily 10-year yields of the US, Canada, Japan and the UK;
 //   • daily moves of watched companies, and of the currencies of watched countries beyond the benchmarks;
-//   • policy-rate decisions the day they take effect, from the largest banks' own series, and the BIS's
-//     latest policy rates kept for the calendar's decision results (job 'policy-rates', hourly). Each
-//     move has the key the central-bank job gives the BIS's later reading of it, so it is announced once.
+//   • policy-rate decisions the day they take effect, from the largest banks' own series (job
+//     'policy-rates', hourly), which also keeps the BIS's latest reading of each area (rates:last: the
+//     central-bank job carries on from it the first time it runs on a database). Each move has the key
+//     the central-bank job gives the BIS's later reading of it, so it is announced once.
 // A move is recorded once per threshold it crosses (2 %, 3 %, 5 % …); each rule picks the threshold
 // it asked for, and views show only the largest version of the same move. After the terminal was off
 // or asleep, the daily history in the quotes is walked back to the last check (at most 10 trading
-// days): each missed day's moves are recorded with that day's date and marked as found late, and
-// anything older is summarised in one change.
+// days; share indices and currencies, not futures, whose history runs through contract rolls): each
+// missed day's moves are recorded with that day's date and marked as found late, and anything older is
+// summarised in one change.
 import crypto from 'node:crypto';
 import { getEntity, listByType, geoChain, entities, relsOfType } from './graph.js';
 import { getQuote } from './providers.js';
-import { fxFor, yieldCurve, policyRates, tenYearBoard, EURO_AREA, mapLimit, currencyUsers, spark, tradingDay, isStale, OFFICIAL_RATES, officialRates, rateKeyValue, type SparkSeries, type OfficialRateSource, type OfficialRates, type RateStep } from './markets.js';
+import { fxFor, tenYearRecent, policyRates, tenYearBoard, EURO_AREA, mapLimit, currencyUsers, spark, tradingDay, isStale, OFFICIAL_RATES, officialRates, rateKeyValue, type SparkSeries, type OfficialRateSource, type OfficialRates, type RateStep } from './markets.js';
 import { recordChange, kvGet, kvSet, lateChange, type Change } from './changes.js';
+import { run as dbRun } from './db.js';
 import { allWatchedEntities, BUCKETS } from './alerts.js';
 import { registerJob, type JobContext } from './schedule.js';
 import { nameProvider } from './cache.js';
@@ -98,16 +101,18 @@ export interface DayMove { day: string; pct: number; close: number; prevClose?: 
 /** Yahoo's own change on the latest day for a quote (for a quote per US dollar, the currency's change). */
 export const yahooDayChange = (s: SparkSeries, invert = false) => (s.changePct == null || !Number.isFinite(s.changePct) ? undefined : invert ? (1 / (1 + s.changePct / 100) - 1) * 100 : s.changePct);
 /** The day-on-day moves of one series on the days from `fromDay` (the exchange's own days), oldest
- *  first, and whether its daily history can be trusted for the days before the latest.
+ *  first, and whether its daily history agrees with Yahoo's own change on the latest day.
  *  • The latest day's move is Yahoo's own change on the day, as its pages show it. The daily closes in
  *    the history do not always agree with it: a future's history runs on through a contract roll (Brent
  *    "fell 6.3%" the day the February contract became the front month, on 1 Dec 2026, when Yahoo gave
  *    +1.9%), and currencies' daily bars close at another time than Yahoo's previous close.
- *  • Earlier days (catching up after time off) come from the daily closes, only when the history gives
- *    the latest day's move as Yahoo does (within a quarter point, or a tenth of the move) and only
- *    for `history` series (share indices: no rolls).
+ *  • Earlier days (catching up after time off) come from the daily closes: for `history` true (share
+ *    indices, no rolls) only when the history gives the latest day's move as Yahoo does (within a quarter
+ *    point, or a tenth of the move); for 'bars' (currencies) from each complete day's bar, close to close,
+ *    without that test (their bars close at another time than Yahoo's previous close, so the two differ
+ *    by design); for false (futures, whose history runs through contract rolls) never.
  *  `invert` for quotes per US dollar: the currency gained when fewer of its units buy a dollar. */
-export function dayMoves(s: SparkSeries, fromDay: string, nowMs: number, invert = false, history = true): { moves: DayMove[]; consistent: boolean } {
+export function dayMoves(s: SparkSeries, fromDay: string, nowMs: number, invert = false, history: boolean | 'bars' = true): { moves: DayMove[]; consistent: boolean } {
   // The trading day of the latest quote and of now (a future's evening session is the next day's).
   const latestDay = tradingDay(Date.parse(s.time), s), today = tradingDay(nowMs, s);
   const bars = s.points.map((p) => ({ t: p.t, c: p.c }));
@@ -122,7 +127,7 @@ export function dayMoves(s: SparkSeries, fromDay: string, nowMs: number, invert 
   const yahoo = yahooDayChange(s, invert);
   const newestHist = hist.find((m) => m.day === latestDay);
   const consistent = yahoo == null || !newestHist || Math.abs(newestHist.pct - yahoo) <= Math.max(0.25, Math.abs(yahoo) / 10);
-  const moves: DayMove[] = history && consistent ? hist.filter((m) => m.day >= fromDay && m.day < latestDay) : [];
+  const moves: DayMove[] = history === 'bars' ? hist.filter((m) => m.day >= fromDay && m.day < latestDay && m.final) : history && consistent ? hist.filter((m) => m.day >= fromDay && m.day < latestDay) : [];
   if (latestDay >= fromDay) {
     if (yahoo != null) moves.push({ day: latestDay, pct: yahoo, close: s.price, final: latestDay < today, yahooChange: true });
     else if (newestHist) moves.push(newestHist);
@@ -176,8 +181,9 @@ function recordBenchmark(b: Benchmark, s: SparkSeries, last: LastSeen, now: numb
   const seen = last[b.symbol];
   // First check of this symbol: today only (nothing older is news, and a first run must not backfill).
   const from = seen?.day ?? today;
-  // Earlier days only from share indices' closes (futures roll from one contract to the next).
-  const { moves, consistent } = dayMoves(s, from, now, b.kind === 'currency', b.kind === 'index');
+  // Earlier days from share indices' closes and currencies' daily bars (close to close); never futures',
+  // which roll from one contract to the next.
+  const { moves, consistent } = dayMoves(s, from, now, b.kind === 'currency', b.kind === 'index' ? true : b.kind === 'currency' ? 'bars' : false);
   const keep = moves.slice(-CATCH_UP.tradingDays), older = moves.slice(0, -CATCH_UP.tradingDays);
   const late = !!seen && now - Date.parse(seen.at) > CATCH_UP.lateAfterMs;
   let recorded = 0; const lateMoves: DayMove[] = [];
@@ -267,7 +273,8 @@ export async function checkMarkets(ctx: Partial<JobContext> = {}) {
   // Daily 10-year yields: the four official closes, read within the hour.
   for (const iso of DAILY_YIELD) {
     try {
-      const c = await yieldCurve(iso, { maxAgeSec: 3300, grace: 0 });
+      // The newest closes only (Canada's and Japan's without the year of history), merged with the curve held.
+      const c = await tenYearRecent(iso, { maxAgeSec: 3300, grace: 0 });
       if (!c) continue;
       // Read hourly by design (one official close a day): left out of the round's retrieval time, which is
       // that of the quotes read each round, so the Data page does not call a copy under an hour old "did
@@ -395,6 +402,21 @@ export function officialMoveChange(src: OfficialRateSource, st: RateStep, read: 
   };
 }
 
+/** Moves beyond the 12 newest, found together after a long absence: one change naming them (as the
+ *  central-bank job's moreChange does for the BIS's). */
+export function officialMoreChange(rest: { src: OfficialRateSource; st: RateStep; read: OfficialRates; fetchedAt: string }[], since: number | undefined, now: number): Change {
+  const each = rest.map((f) => officialMoveChange(f.src, f.st, f.read, f.fetchedAt, now));
+  const days = rest.map((f) => f.st.t).sort(); const oldest = days[0], newest = days.at(-1)!;
+  const items = rest.map((f, i) => `${each[i].title.replace(/^The /, '')} (from ${dateWords(f.st.t)})`);
+  const shown: string[] = []; let len = 0;
+  for (const it of items) { if (shown.length && len + it.length > 560) break; shown.push(it); len += it.length + 2; }
+  return {
+    key: `rate:official-more:${hash(rest.map((f) => `${f.src.code}:${f.st.t}:${rateKeyValue(f.st.v)}`).sort().join('|'))}`, kind: 'rate', entityIds: [...new Set(each.flatMap((c) => c.entityIds))],
+    title: `${rest.length} more policy-rate move${rest.length === 1 ? '' : 's'}, ${oldest === newest ? `on ${dateWords(newest)}` : `from ${dateWords(oldest)} to ${dateWords(newest)}`}, from the banks’ own series`,
+    detail: `Found together after the banks’ own series had not been read since ${since ? utc(new Date(since).toISOString()) : 'the last check'}: the 12 newest moves are recorded one by one, these in one change: ${shown.join('; ')}${shown.length < items.length ? `; and ${items.length - shown.length} more` : ''}. Each took effect on the day given, as the bank’s own series dates it. Importance 5: older moves, summarised.`,
+    url: rest[0].src.url, sourceId: rest[0].src.sourceId, quality: 'official', importance: 5, at: `${newest}T12:00:00Z`,
+  };
+}
 export async function checkOfficialRates(ctx: Partial<JobContext> = {}) {
   const now = ctx.now ?? Date.now();
   const seen = kvGet<Record<string, string>>(OFFICIAL_SEEN_KV, {}); const nextSeen: Record<string, string> = {};
@@ -418,22 +440,25 @@ export async function checkOfficialRates(ctx: Partial<JobContext> = {}) {
   // Found more than an hour after the last fresh round (the terminal was off or asleep): marked as late.
   const late = ctx.lastSuccessAt != null && now - ctx.lastSuccessAt > 2 * HOUR;
   let recorded = 0;
-  for (const f of found.sort((a, b) => b.st.t.localeCompare(a.st.t)).slice(0, 12)) {
+  const newestFirst = found.sort((a, b) => b.st.t.localeCompare(a.st.t));
+  for (const f of newestFirst.slice(0, 12)) {
     const c = officialMoveChange(f.src, f.st, f.read, f.fetchedAt, now);
     if (recordChange(late ? lateChange(c, ctx.lastSuccessAt!) : c)) recorded++;
   }
+  // More than 12 (a long absence): the older ones in one change, none dropped unsaid.
+  if (newestFirst.length > 12 && recordChange(officialMoreChange(newestFirst.slice(12), ctx.lastSuccessAt, now))) recorded++;
   kvSet(OFFICIAL_SEEN_KV, { ...seen, ...nextSeen });
   await checkPolicyRates();
-  if (bisLatestFailed) problems.push('BIS latest policy rates (for the calendar) not read');
+  if (bisLatestFailed) problems.push('BIS latest policy rates not read');
   const oldest = newest.sort((a, b) => a.day.localeCompare(b.day))[0];
   return { recorded, problems, lines, baseline, newest: oldest, fetchedAt: fetched.sort()[0], found: found.length };
 }
 
-/** The BIS's latest reading of each area, kept as rates:last and in a short history (rates:hist, which
- *  the calendar's decision results compare before and after a meeting). Each move becomes a change in
- *  the central-bank job (recordRateMoves in server/centralBanks.ts) from the BIS daily series, and in the
- *  'policy-rates' job from the largest banks' own series, under the same key: this records none (it
- *  returns 0, the number it recorded, as it always has). */
+/** The BIS's latest reading of each area, kept as rates:last (read once by the central-bank job, which
+ *  carries on from it the first time it runs on a database: server/centralBanks.ts seedFromWatch). Each
+ *  move becomes a change in the central-bank job (recordRateMoves in server/centralBanks.ts) from the BIS
+ *  daily series, and in the 'policy-rates' job from the largest banks' own series, under the same key:
+ *  this records none (it returns 0, the number it recorded, as it always has). */
 let bisLatestFailed = false;
 export async function checkPolicyRates() {
   let r; try { r = await policyRates(); bisLatestFailed = false; } catch { bisLatestFailed = true; return 0; }
@@ -444,9 +469,6 @@ export async function checkPolicyRates() {
     const area = v.area === 'XM' ? 'XM' : iso;
     if (seenArea.has(area)) continue; seenArea.add(area);
     snap[area] = { value: v.value, date: v.date };
-    // Keep a short history of rates per area (calendar results compare before and after a meeting).
-    const hk = `rates:hist:${area}`; const hist = kvGet<{ date: string; value: number }[]>(hk, []);
-    if (!hist.length || hist[hist.length - 1].value !== v.value) kvSet(hk, [...hist, { date: v.date, value: v.value }].slice(-40));
   }
   kvSet('rates:last', { ...(prev || {}), ...snap });
   return 0;
@@ -456,6 +478,8 @@ nameProvider('rate-official', 'Central banks’ own policy-rate series (FRED, EC
 let started = false;
 export function startMarketWatch() {
   if (started) return; started = true;
+  // A short history earlier versions kept per area (rates:hist:<area>) that nothing reads: removed once.
+  dbRun("DELETE FROM kv WHERE k LIKE 'rates:hist:%'");
   // Nothing is published here: a move that crosses a threshold enters the change feed, and changed
   // quotes are announced by the cache, each when it happens. Delayed quotes move all trading day.
   registerJob({
@@ -480,7 +504,7 @@ export function startMarketWatch() {
   registerJob({
     id: 'policy-rates', label: 'Policy-rate decisions the day they apply (Fed, ECB, Bank of England, Bank of Canada, RBA)', group: 'markets', everyMs: HOUR, firstDelayMs: 50_000,
     sourceIds: OFFICIAL_RATES.map((o) => o.sourceId).concat('bis-policy'), expectNewestDays: NEWEST_DAYS.policyRates,
-    rhythm: 'each bank’s own series from the day a new rate applies (the Bank of Canada a business day or two later); the BIS weekly, for the calendar',
+    rhythm: 'each bank’s own series from the day a new rate applies (the Bank of Canada a business day or two later), read hourly; the BIS’s latest readings with them',
     run: async (ctx) => {
       const r = await checkOfficialRates(ctx);
       const detail = [

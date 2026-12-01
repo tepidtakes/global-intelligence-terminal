@@ -962,6 +962,11 @@ const LATE_AFTER_MS = 30 * 60_000;
 const OUT_AFTER_MS = 2 * 60_000;
 /** How long after a release the version before this one looked for its result (every source). */
 const PREVIOUS_WINDOW_DAYS = 10;
+/** A release (not a central-bank decision) that version did not hold when this one took over: it had
+ *  it under another id (carried over), or never listed it (it placed some US releases by rule), so one
+ *  out more than a day before the upgrade was never news on this install. A decision keeps the 10 days:
+ *  the BIS publishes them days late, so that version could still have posted one. */
+const UPGRADE_RELEASE_DAYS = 1;
 /** The agencies' calendars (reader ids) a result source's releases are listed from. A source counts as
  *  read on this database only from a build that holds each of them (or whose job has tried and read
  *  nothing): before that the calendar lacks their past releases, and seeding the source then would
@@ -1034,7 +1039,7 @@ export async function updateResults(ctx: Partial<JobContext> = {}): Promise<Resu
     stored[e.id] = res; e.result = res; e.status = 'released'; composeNote(e); if (!isCb || res.sourceId === 'bis-policy') recordLast();
     // A source read for the first time on this database, or a release older than the window the
     // previous version used when this one took over: filled in, not announced.
-    if (!seeded.has(src) || (!had && upgradedAt !== null && t < upgradedAt - PREVIOUS_WINDOW_DAYS * DAY)) { run.seededSilently++; continue; }
+    if (!seeded.has(src) || (!had && upgradedAt !== null && t < upgradedAt - (isCb ? PREVIOUS_WINDOW_DAYS : UPGRADE_RELEASE_DAYS) * DAY)) { run.seededSilently++; continue; }
     const code = bankCode(bankArea(e));
     const bp = isCb && res.previous != null && res.actual != null ? Math.round((res.actual - res.previous) * 100) : undefined;
     const base: Change = {

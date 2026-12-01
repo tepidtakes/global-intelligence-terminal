@@ -12,7 +12,7 @@
 //                              Economic Projections (via FRED); fed funds futures (CBOT, delayed)
 //   Analyst consensus ........ Yahoo Finance quoteSummary (broker estimates, delayed)
 import { netFetch } from './net.js';
-import { cached, fetchJson, fetchText, fetchConditional, nameProvider, NOT_MODIFIED, type Cached, type Conditional, type NotModified } from './cache.js';
+import { cached, fetchJson, fetchText, fetchConditional, nameProvider, requireRows, NOT_MODIFIED, type Cached, type Conditional, type NotModified } from './cache.js';
 import { USER_AGENT } from './config.js';
 import { kvGet, kvSet } from './changes.js';
 import { entities, getEntity } from './graph.js';
@@ -820,18 +820,21 @@ async function canadaCurve(opts: LoadOpts = {}) {
   }, { grace: opts.grace, maxAgeSec: opts.maxAgeSec });
 }
 
+/** The MOF's JGB yield CSV (this month's file, or the history): a "Date" header row, then one row a day (2026/11/30). */
+export function parseJgbCsv(csv: string): Curve[] {
+  const rows = parseCsv(csv); const hi = rows.findIndex((r) => r[0] === 'Date'); if (hi < 0) return [];
+  const h = rows[hi];
+  return rows.slice(hi + 1).map((r) => {
+    const [y, m, d] = r[0].split('/');
+    const points = h.slice(1).map((lab, i) => ({ label: lab.replace('Y', ' Yr'), years: parseInt(lab), value: parseFloat(r[i + 1]) })).filter((p) => Number.isFinite(p.value));
+    return { date: `${y}-${m?.padStart(2, '0')}-${d?.padStart(2, '0')}`, points };
+  }).filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(r.date));
+}
+const JGB_MONTH = 'https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/jgbcme.csv';
 async function japanCurve(opts: LoadOpts = {}) {
   return cached('curve:JPN', lifetime(6 * 3600, opts.maxAgeSec), async () => {
-    const parse = (csv: string) => {
-      const rows = parseCsv(csv); const hi = rows.findIndex((r) => r[0] === 'Date'); if (hi < 0) return [];
-      const h = rows[hi];
-      return rows.slice(hi + 1).map((r) => {
-        const [y, m, d] = r[0].split('/');
-        const points = h.slice(1).map((lab, i) => ({ label: lab.replace('Y', ' Yr'), years: parseInt(lab), value: parseFloat(r[i + 1]) })).filter((p) => Number.isFinite(p.value));
-        return { date: `${y}-${m?.padStart(2, '0')}-${d?.padStart(2, '0')}`, points };
-      }).filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(r.date));
-    };
-    const cur = parse(await fetchText('https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/jgbcme.csv', {}, 25000));
+    const parse = parseJgbCsv;
+    const cur = parse(await fetchText(JGB_MONTH, {}, 25000));
     // The history since 1974 (about 1 MB) changes once a month: kept a day on its own, so an hourly
     // refresh of this month's file does not download it again.
     let hist: Curve[] = [];
@@ -885,6 +888,32 @@ async function euroCurve() {
 }
 
 export function curveAvailable(iso3: string) { return ['USA', 'CAN', 'JPN', 'GBR'].includes(iso3) || EURO_AREA.includes(iso3) || iso3 === 'EUR'; }
+
+/** For the market watch, hourly: the 10-year yield's newest closes without the whole curve. The Bank of
+ *  Canada's Valet gives the last 10 observations of the 10-year benchmark (about 2 KB, where the year of
+ *  both groups the full curve reads is about 190 KB); the MOF's file of the month is asked with the ETag
+ *  of the copy held (only the MOF sends validators) and downloaded only when it changed. Both are merged
+ *  with the full curve, which keeps its 6-hour lifetime (what pages read). The US and UK curves are read
+ *  whole, as before. */
+export async function tenYearRecent(iso3: string, opts: LoadOpts = {}): Promise<(CurveResult & { fetchedAt: string; stale: boolean }) | null> {
+  if (iso3 !== 'CAN' && iso3 !== 'JPN') return yieldCurve(iso3, opts);
+  const full = await yieldCurve(iso3).catch(() => null);
+  const o = { grace: opts.grace, maxAgeSec: opts.maxAgeSec };
+  const r = iso3 === 'CAN'
+    ? await cached('curve:CAN:recent', lifetime(3600, opts.maxAgeSec), async () => requireRows(parseValet(await fetchJson('https://www.bankofcanada.ca/valet/observations/BD.CDN.10YR.DQ.YLD/json?recent=10', {}, 20000), 'BD.CDN.10YR.DQ.YLD').map(([date, value]) => ({ date, value })), 1, 'Bank of Canada 10-year yield'), o)
+    : await cached('curve:JPN:month', lifetime(3600, opts.maxAgeSec), async (v?: Conditional) => {
+      const t = await fetchConditional(JGB_MONTH, v, {}, 25000);
+      return t === NOT_MODIFIED ? t : requireRows(tenRecentOf(parseJgbCsv(t).sort((a, b) => b.date.localeCompare(a.date)), 31), 1, 'MOF JGB yields of the month');
+    }, { ...o, conditional: true });
+  // The recent read wins for its days; older days come from the full curve.
+  const byDay = new Map((full?.tenRecent || []).map((x) => [x.date, x.value]));
+  for (const x of r.data) byDay.set(x.date, x.value);
+  const tenRecent = [...byDay].map(([date, value]) => ({ date, value })).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 15);
+  const newest = tenRecent[0]; if (!newest) return full;
+  const latest = full && full.latest.date >= newest.date ? full.latest : { date: newest.date, points: [{ label: '10 Yr', years: 10, value: newest.value }] };
+  const base = full || { name: iso3 === 'CAN' ? 'Government of Canada benchmark bond yields' : 'Japanese Government Bond yields', sourceId: iso3 === 'CAN' ? 'bank-of-canada' : 'mof-japan' };
+  return { ...base, latest, tenRecent, fetchedAt: r.fetchedAt, stale: r.stale } as CurveResult & { fetchedAt: string; stale: boolean };
+}
 
 /** `opts` (the market watch): the daily curves read with its age limit, so a new close is found within the hour. */
 export async function yieldCurve(iso3: string, opts: LoadOpts = {}): Promise<(CurveResult & { fetchedAt: string; stale: boolean }) | null> {

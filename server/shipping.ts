@@ -850,6 +850,9 @@ export async function countryPorts(iso3: string) {
 // ───────────────────────── The map, the change feed, routes ─────────────────────────
 registerOverlay('chokepoints', async () => { const { view, fetchedAt, stale } = await chokepointView(); return overlayFrom(view, fetchedAt, stale); });
 registerLayer('portcalls', async () => { const r = await cached(KEYS.countries, TTL, fetchCountries); return portCallsLayer(r.data, r.fetchedAt, r.stale); });
+/** The port-calls layer reads every country's port calls when the map shows it (reference figures, no
+ *  change kind): declared with registerOnView in server/index.ts, so the Data page lists it with its reason. */
+export const PORTCALLS_ON_VIEW = { id: KEYS.countries, label: 'Port calls by country, for the map layer (IMF PortWatch)', sourceIds: [SOURCE_ID], why: 'Ship calls at each country’s ports compared with a year earlier: read when the map’s port-calls layer is shown, kept 12 hours. The chokepoints are read by the shipping job, and one country’s ports when its profile opens.' };
 nameProvider('portwatch', 'IMF PortWatch (chokepoints, ports, disruptions)', SOURCE_ID);
 
 /** A pinned layer PortWatch no longer has: once per episode, a "source" change that says so and names

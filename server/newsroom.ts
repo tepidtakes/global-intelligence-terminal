@@ -15,15 +15,16 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
 import { DATA_DIR } from './db.js';
-import { fetchText } from './cache.js';
+import { fetchText, whatCameInstead } from './cache.js';
 import { entities, getEntity, relsOfType, normName, stub } from './graph.js';
 import {
-  parseFeed, canonicalUrl, stripPublisherSuffix, titleKey, sameStory, Tagger, extractSignals, roleLabel, feedSpacing, frozenAfter, feedLinks, newsStep,
+  parseFeed, canonicalUrl, stripPublisherSuffix, titleKey, sameStory, Tagger, extractSignals, roleLabel, feedSpacing, frozenAfter, feedLinks, newsStep, decodeEntities,
   type TermSpec, type Tag, type SignalKind, type RoleClass, type FeedItem, type Spacing, type LearntSpacing,
 } from './newsParse.js';
 import { publisherById, publisherForDomain, publisherForName, tierForDomain, TIER_INFO, isTrusted, cleanDomain, type PublisherTier } from '../shared/newsSources.js';
 import type { Entity, Fact } from '../shared/types.js';
-import { emitNew, recordChange, lateChange, addEntities, getChange, kvGet, kvSet, type Change } from './changes.js';
+import { emitNew, recordChange, lateChange, lateWhy, addEntities, getChange, kvGet, kvSet, type Change } from './changes.js';
+import type { LateWhy } from './runScope.js';
 import { registerJob, runJobSoon, gaps } from './schedule.js';
 import { onConnectorRun } from './web/connectors.js';
 import { centralBankOf } from './web/wikidata.js';
@@ -40,8 +41,12 @@ export type FeedTopic = 'world' | 'business' | 'official';
  *  logs in to a publisher and never stores article text. `site`: what a Google News search of the
  *  publisher reads (a domain, or a domain and path such as imf.org/en/News); `wire`: one of the five
  *  wire searches, searched again day by day after time off. */
-export interface FeedDef { id: string; name: string; url: string; topic: FeedTopic; publisherId?: string; kind: 'publisher' | 'search'; fallbacks?: string[]; paywalled?: boolean; site?: string; wire?: boolean; }
+export interface FeedDef { id: string; name: string; url: string; topic: FeedTopic; publisherId?: string; kind: 'publisher' | 'search'; fallbacks?: string[]; paywalled?: boolean; site?: string; wire?: boolean;
+  /** Not RSS: 'nato-json' is NATO's own news list (the JSON its news pages load). */ format?: 'nato-json';
+  /** When its own list cannot be read, its site is searched instead (a headline search, labelled so). */ searchWhenDown?: boolean; }
 const gn = (q: string) => `https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-US&gl=US&ceid=US:en`;
+/** NATO's news list, newest first (what its news pages load; 39 KB). */
+export const NATO_NEWS_LIST = 'https://www.nato.int/content/nato/en/news-and-events/articles/news/jcr:content/root/container/general_search.search.json?searchText=&searchType=wcm&sortBy=dateDesc&pageSize=10&page=1&urlTags=&selectedTagsFilter=&languages=&startDate=&endDate=';
 const search = (site: string, o: Omit<FeedDef, 'url' | 'kind' | 'site'>): FeedDef => ({ ...o, url: gn(`site:${site} when:1d`), kind: 'search', site });
 export const FEEDS: FeedDef[] = [
   // Wire services and paywalled papers publish no open feed: their headlines come via a Google News site search.
@@ -117,17 +122,22 @@ export const FEEDS: FeedDef[] = [
   // More official sources
   { id: 'whitehouse', name: 'The White House — news', url: 'https://www.whitehouse.gov/news/feed/', topic: 'official', kind: 'publisher' },
   { id: 'eu-council', name: 'Council of the EU — press releases', url: 'https://www.consilium.europa.eu/en/rss/pressreleases.ashx', topic: 'official', publisherId: 'eu', kind: 'publisher' },
-  // NATO's own feed answers 404 and its homepage advertises none: its news through a Google News search
-  // of its main site only (site:nato.int also brings its commands' and agencies' subdomains: course
-  // catalogues, archive pages, procurement notices; 94 results in a week against 15, 1 December 2026).
-  search('www.nato.int', { id: 'nato-news', name: 'NATO — news (via Google News)', topic: 'official' }),
+  // NATO's RSS feed answers 404, and neither its homepage nor its news page advertises a feed (checked 1
+  // December 2026): its news is read from the list its own news pages load (JSON, its 10 newest, each
+  // dated by NATO; keyless, sent no cookie). Only when that list cannot be read is its main site searched
+  // on Google News (site:nato.int also brings its commands' and agencies' subdomains: course catalogues,
+  // archive pages, procurement notices; 94 results in a week against 15), labelled "headline search".
+  { id: 'nato-news', name: 'NATO — news', url: NATO_NEWS_LIST, topic: 'official', kind: 'publisher', format: 'nato-json', site: 'www.nato.int', searchWhenDown: true },
   { id: 'boj-news', name: 'Bank of Japan — what’s new', url: 'https://www.boj.or.jp/en/rss/whatsnew.xml', topic: 'official', publisherId: 'boj', kind: 'publisher' },
   { id: 'rba-media', name: 'Reserve Bank of Australia — media releases', url: 'https://www.rba.gov.au/rss/rss-cb-media-releases.xml', topic: 'official', kind: 'publisher' },
 ];
 
 const REFRESH_MS = 30 * 60_000;
-const KEEP_DAYS = 14;
-let MAX_ARTICLES = 6000;
+// Headlines naming an entity (about three in four) are kept 14 days: profiles list 21 days of news and
+// meeting signals read 14. The rest are kept 72 hours (the story window). At most 20,000 (about 16 MB
+// of store.json); over that, the oldest go first.
+const KEEP_DAYS = 14, UNTAGGED_HOURS = 72;
+let MAX_ARTICLES = 20000;
 const SIGNAL_KEEP_DAYS = 120;
 const HOUR = 3600_000, DAY = 86400_000;
 
@@ -138,6 +148,7 @@ export interface StoredArticle {
   published: string; firstSeen: string; feeds: string[]; topics: FeedTopic[];
   tags: Tag[]; key: string[]; cluster: string;
   /** First seen on the first run after the terminal was not running (or asleep) since this time. */ late?: string;
+  /** Known only from a search (Google's date, not the publisher's own): an official one alone makes no story. */ viaSearch?: boolean;
 }
 /** How a feed was read this time: its listed address, an official fallback, an address its publisher's
  *  homepage advertises (found automatically), or a Google News search for its site (headline search). */
@@ -159,9 +170,13 @@ export interface NewsSignal {
 export interface Backfill {
   at: string; gapFrom: string; days: string[]; notSearched?: { from: string; to: string; days: number };
   windows: { day: string; feed: string; items: number; added: number; truncated: boolean; error?: string }[];
-  sites: { site: string; from: string; to: string; items: number; added: number; truncated: boolean; error?: string }[];
+  sites: { site: string; from: string; to: string; items: number; added: number; truncated: boolean; error?: string; feed?: string }[];
   added: number; complete: boolean;
+  /** A later try of an unfinished catch-up (only its failed searches), and what is still not done after it. */
+  retry?: boolean; failedDays?: string[]; failedSites?: PendingSite[];
 }
+/** A site search of a catch-up, kept to be tried again. */
+export interface PendingSite { site: string; from: string; to: string; feed: string; }
 
 const articles = new Map<string, StoredArticle>();
 const signals = new Map<string, NewsSignal>();
@@ -339,11 +354,20 @@ function ingest(feed: FeedDef, body: string | FeedItem[], now: string, late?: { 
     const url = canonicalUrl(it.url);
     const id = idFor(url);
     const prev = articles.get(id);
-    if (prev) { if (!prev.feeds.includes(feed.id)) prev.feeds.push(feed.id); if (!prev.topics.includes(feed.topic)) prev.topics.push(feed.topic); continue; }
+    if (prev) {
+      if (!prev.feeds.includes(feed.id)) prev.feeds.push(feed.id); if (!prev.topics.includes(feed.topic)) prev.topics.push(feed.topic);
+      // The publisher's own feed lists one a search found first: its date is the publisher's.
+      if (prev.viaSearch && feed.kind !== 'search') { prev.viaSearch = undefined; prev.published = published; }
+      continue;
+    }
     const tier: PublisherTier = pub?.tier || tierForDomain(domain);
     const summary = feed.kind === 'search' ? undefined : it.summary && it.summary !== title ? it.summary.slice(0, 320) : undefined;
     const key = titleKey(title);
-    const a: StoredArticle = { id, url: it.url, title, summary, publisher, publisherId: pub?.id, domain, tier, published, firstSeen: now, feeds: [feed.id], topics: [feed.topic], tags: tagger ? tagger.tag(title, summary) : [], key, cluster: id };
+    const tags = tagger ? tagger.tag(title, summary) : [];
+    // One naming no entity is kept 72 hours: an older one would be dropped again at the end of the run (and counted as new on every run).
+    if (!tags.length && Date.parse(published) < Date.now() - UNTAGGED_HOURS * HOUR) continue;
+    const a: StoredArticle = { id, url: it.url, title, summary, publisher, publisherId: pub?.id, domain, tier, published, firstSeen: now, feeds: [feed.id], topics: [feed.topic], tags, key, cluster: id };
+    if (feed.kind === 'search') a.viaSearch = true;
     if (late && Date.parse(published) < late.before) a.late = late.since;
     // Same story already stored (another outlet, or a re-worded headline)? Join its cluster.
     const t = Date.parse(published);
@@ -362,8 +386,8 @@ function ingest(feed: FeedDef, body: string | FeedItem[], now: string, late?: { 
 }
 
 function prune() {
-  const cutoff = Date.now() - KEEP_DAYS * 86400_000;
-  for (const [id, a] of articles) if (Date.parse(a.published) < cutoff) articles.delete(id);
+  const cutoff = Date.now() - KEEP_DAYS * 86400_000, untagged = Date.now() - UNTAGGED_HOURS * HOUR;
+  for (const [id, a] of articles) { const p = Date.parse(a.published); if (p < cutoff || (!a.tags.length && p < untagged)) articles.delete(id); }
   if (articles.size > MAX_ARTICLES) {
     const sorted = [...articles.values()].sort((a, b) => b.published.localeCompare(a.published));
     for (const a of sorted.slice(MAX_ARTICLES)) articles.delete(a.id);
@@ -402,11 +426,31 @@ interface Read { url: string; via: FeedVia; items: FeedItem[]; sp: Spacing; kind
 type ReadResult = { ok: true; read: Read } | { ok: false; error: string; frozen?: { url: string; newest: number } };
 /** One request per address per run, however many feeds share it (CNBC's two feeds, one site search). */
 const fetchFeed = (ctx: RunCtx, url: string, headers: Record<string, string> = ACCEPT) => { let p = ctx.memo.get(url); if (!p) { p = fetchText(url, headers, 20000); ctx.memo.set(url, p); } return p; };
+/** NATO's news list as feed items: title, address and day (its pageDate), and its summary (cut as a
+ *  feed's is when stored). Nothing else of it is kept (no image, no article text). */
+export function parseNatoList(text: string): FeedItem[] {
+  const j = JSON.parse(text);
+  if (!Array.isArray(j?.pages)) throw new Error('no list of pages');
+  const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+  const out: FeedItem[] = [];
+  for (const p of j.pages) {
+    const title = decodeEntities(String(p?.title || '')).trim(), link = String(p?.link || '').trim();
+    if (!title || !link.startsWith('/')) continue;
+    const m = /^(\d{1,2}) ([A-Za-z]+) (\d{4})$/.exec(String(p?.pageDate || '').trim()); const mi = m ? MONTHS.indexOf(m[2].toLowerCase()) : -1;
+    const url = new URL(link, 'https://www.nato.int'); url.searchParams.delete('selectedLocale');
+    out.push({ title, url: url.toString(), ...(m && mi >= 0 ? { published: new Date(Date.UTC(Number(m[3]), mi, Number(m[1]))).toISOString() } : {}), ...(p?.description ? { summary: decodeEntities(String(p.description)).trim() } : {}), sourceName: 'NATO', sourceUrl: 'https://www.nato.int' });
+  }
+  return out;
+}
 async function tryAddress(ctx: RunCtx, f: FeedDef, url: string): Promise<{ items: FeedItem[]; sp: Spacing; frozen: boolean } | { error: string; status?: number }> {
+  const natoList = f.format === 'nato-json' && url === f.url;
   let xml: string;
-  try { xml = await fetchFeed(ctx, url); } catch (e: any) { return { error: String(e?.message || e).slice(0, 200), status: statusOf(e) }; }
-  const items = parseFeed(xml);
+  try { xml = await fetchFeed(ctx, url, natoList ? { Accept: 'application/json' } : ACCEPT); } catch (e: any) { return { error: String(e?.message || e).slice(0, 200), status: statusOf(e) }; }
+  let items: FeedItem[];
+  if (natoList) { try { items = parseNatoList(xml); } catch { return { error: `not NATO’s news list: ${whatCameInstead(xml)}` }; } }
+  else items = parseFeed(xml);
   if (!items.length) {
+    if (natoList) return { error: 'NATO’s news list is empty' };
     // A site search that matched nothing in the last day is an empty channel: read, no headline today
     // (NATO's or the IMF's news on a quiet weekend). A wire service with none, or any other empty
     // answer (a page that is not a feed), is a failure.
@@ -452,7 +496,8 @@ async function readFeed(ctx: RunCtx, f: FeedDef, h: FeedHealth): Promise<ReadRes
     const d = await discover(ctx, f, new Set(addrs.map((a) => a.url)));
     if (d) { kvSet(foundKv(f.id), { url: d.read.url, foundAt: iso(ctx.t), homepage: d.homepage }); return { ok: true, read: d.read }; }
   }
-  if (f.kind === 'publisher' && refused) {
+  // Refused by its CDN, or (searchWhenDown) its own list not read: its site through a headline search.
+  if (f.kind === 'publisher' && (refused || (f.searchWhenDown && !frozen))) {
     const url = gn(`site:${siteOf(f)} when:1d`);
     const r = await tryAddress(ctx, f, url);
     if (!('error' in r) && !r.frozen) return { ok: true, read: { url, via: 'headline search', items: r.items, sp: r.sp, kind: 'search' } };
@@ -499,12 +544,13 @@ function timeOff(since: number) {
   return { ms, end };
 }
 const DAYS_KV = 'news:backfill-days', SITES_KV = 'news:backfill-sites';
-async function backfill(ctx: RunCtx, gapFrom: number, answers: Map<string, { oldest?: number; read: boolean }>, late: { since: string; before: number }): Promise<Backfill> {
+/** `retry`: a later try of an unfinished catch-up: only the days and site searches that failed. */
+async function backfill(ctx: RunCtx, gapFrom: number, answers: Map<string, { oldest?: number; read: boolean }>, late: { since: string; before: number }, retry?: { days: string[]; sites: PendingSite[] }): Promise<Backfill> {
   const t = ctx.t, now = iso(t);
-  const days = searchDays(gapFrom, t);
-  const searched = days.slice(0, BACKFILL_DAYS), skipped = days.slice(BACKFILL_DAYS);
+  const days = retry ? retry.days : searchDays(gapFrom, t);
+  const searched = retry ? days : days.slice(0, BACKFILL_DAYS), skipped = retry ? [] : days.slice(BACKFILL_DAYS);
   const doneDays = new Set(kvGet<string[]>(DAYS_KV, [])), doneSites = new Set(kvGet<string[]>(SITES_KV, []));
-  const r: Backfill = { at: now, gapFrom: iso(gapFrom), days: searched.filter((d) => !doneDays.has(d)), windows: [], sites: [], added: 0, complete: true };
+  const r: Backfill = { at: now, gapFrom: iso(gapFrom), days: searched.filter((d) => !doneDays.has(d)), windows: [], sites: [], added: 0, complete: true, ...(retry ? { retry: true } : {}) };
   const wires = FEEDS.filter((f) => f.wire && f.site);
   const tasks: { url: string; feed: FeedDef; done: (items: number, added: number, error?: string) => void }[] = [];
   for (const d of r.days) for (const f of wires) {
@@ -524,19 +570,27 @@ async function backfill(ctx: RunCtx, gapFrom: number, answers: Map<string, { old
     if (!prev || to > prev.to) sites.set(site, { f, to, rank });
   }
   const siteKey = (site: string) => `${site}|${r.gapFrom}`;
-  for (const [site, x] of [...sites].filter(([site]) => !doneSites.has(siteKey(site))).sort((a, b) => a[1].rank - b[1].rank).slice(0, BACKFILL_SITES)) {
-    tasks.push({ url: gn(`site:${site} after:${from} before:${x.to}`), feed: { ...x.f, kind: 'search' }, done: (items, added, error) => { r.sites.push({ site, from, to: x.to, items, added, truncated: items >= 100, error }); if (!error) doneSites.add(siteKey(site)); } });
-  }
+  const siteTask = (site: string, f: FeedDef, sFrom: string, to: string) => tasks.push({ url: gn(`site:${site} after:${sFrom} before:${to}`), feed: { ...f, kind: 'search' },
+    done: (items, added, error) => { r.sites.push({ site, from: sFrom, to, items, added, truncated: items >= 100, error, feed: f.id }); if (!error) doneSites.add(siteKey(site)); } });
+  if (retry) { for (const x of retry.sites) { const f = FEEDS.find((y) => y.id === x.feed); if (f && !doneSites.has(siteKey(x.site))) siteTask(x.site, f, x.from, x.to); } }
+  else for (const [site, x] of [...sites].filter(([site]) => !doneSites.has(siteKey(site))).sort((a, b) => a[1].rank - b[1].rank).slice(0, BACKFILL_SITES)) siteTask(site, x.f, from, x.to);
   // Two at a time (news.google.com's own limit in server/net.ts paces them further).
   const queue = [...tasks];
   await Promise.all([0, 1].map(async () => {
     for (let k = queue.shift(); k; k = queue.shift()) {
-      try { const g = ingest(k.feed, await fetchFeed(ctx, k.url), now, late); r.added += g.added; k.done(g.items, g.added); }
-      catch (e: any) { r.complete = false; k.done(0, 0, String(e?.message || e).slice(0, 160)); }
+      try {
+        const body = await fetchFeed(ctx, k.url); const items = parseFeed(body);
+        // An answer that is not a feed (Google's "unusual traffic" page answers 200) fails, as in tryAddress,
+        // and so does a wire service with nothing in a whole day: the search is tried again, never taken as done.
+        if (!items.length && (k.feed.wire || !/<rss\b[^>]*>\s*<channel\b/i.test(body))) throw new Error(/<rss\b/i.test(body) ? 'No items in feed' : `not a feed: ${whatCameInstead(body)}`);
+        const g = ingest(k.feed, items, now, late); r.added += g.added; k.done(g.items, g.added);
+      } catch (e: any) { r.complete = false; k.done(0, 0, String(e?.message || e).slice(0, 160)); }
     }
   }));
   for (const d of r.days) if (r.windows.filter((w) => w.day === d && !w.error).length === wires.length) doneDays.add(d);
   kvSet(DAYS_KV, [...doneDays].sort().slice(-40)); kvSet(SITES_KV, [...doneSites].slice(-400));
+  r.failedDays = r.days.filter((d) => !doneDays.has(d));
+  r.failedSites = r.sites.filter((x) => x.error && x.feed).map((x) => ({ site: x.site, from: x.from, to: x.to, feed: x.feed! }));
   if (skipped.length) {
     r.notSearched = { from: skipped.at(-1)!, to: skipped[0], days: skipped.length };
     recordChange({ key: `source:news-backfill:not-searched:${r.gapFrom}`, kind: 'source', entityIds: [], sourceId: 'terminal-audit', quality: 'live', importance: 4, at: now,
@@ -551,7 +605,7 @@ let running: Promise<void> | null = null;
 /** Read every feed (and, after time off, search the gap again), then update stories, signals and the
  *  change feed. `gapFrom`: the start of the last run that worked, when the terminal was off since;
  *  `backAt`: when it came back (headlines published after that were not missed while it was off). */
-export function refreshNews(o: { gapFrom?: number; backAt?: number } = {}) {
+export function refreshNews(o: { gapFrom?: number; backAt?: number; behind?: LateWhy; retry?: { days: string[]; sites: PendingSite[] } } = {}) {
   if (running) return running;
   running = (async () => {
     if (!tagger) tagger = buildTagger();
@@ -583,11 +637,11 @@ export function refreshNews(o: { gapFrom?: number; backAt?: number } = {}) {
     };
     await Promise.all(Array.from({ length: 6 }, () => worker()));
     kvSet(GAPS_KV, ctx.gaps);
-    if (late) { lastBackfill = await backfill(ctx, o.gapFrom!, answers, late); added += lastBackfill.added; }
+    if (late) { lastBackfill = await backfill(ctx, o.gapFrom!, answers, late, o.retry); added += lastBackfill.added; }
     prune();
     lastRun = { at: now, ok, failed, added };
     reconcileSignals();
-    emitNewsChanges(t);
+    emitNewsChanges(t, o.behind);
     feedChanges(t);
     save();
     console.log(`[news] ${ok}/${FEEDS.length} feeds ok, ${added} new headlines${late ? ` (${lastBackfill?.added ?? 0} from searching the time off since ${late.since})` : ''}, ${articles.size} stored, ${signals.size} signals`);
@@ -641,6 +695,27 @@ export function newsFreshness(ok: number, feeds: Pick<FeedHealth, 'ok' | 'lastOk
   const alive = feeds.filter((h) => h.ok || (!!h.lastOk && h.lastOk >= weekAgo)).length;
   return { fresh: ok > 0 && ok >= 0.9 * alive, alive, dead: feeds.length - alive };
 }
+// ───────────────────────── An unfinished catch-up ─────────────────────────
+// Some searches of a catch-up failed: the catch-up is kept (kv news:backfill-pending) and continued by
+// later runs: its failed searches again 5 and 15 minutes after the first try (the run asks the scheduler
+// for that time), then every 2 hours, for 24 hours of the terminal running; then it is given up and
+// said once (importance 4, like the days not searched). The news itself stays fresh meanwhile: the
+// feeds are read. A new gap meanwhile makes one catch-up from the earlier start to the later end.
+const PENDING_KV = 'news:backfill-pending';
+export interface PendingCatchUp { gapFrom: number; backAt: number; firstTry: number; lastTry: number; tries: number; days: string[]; sites: PendingSite[]; }
+const RETRY_AFTER = [5 * 60_000, 15 * 60_000], RETRY_EVERY = 2 * HOUR, GIVE_UP_AFTER = DAY;
+export const nextTry = (p: PendingCatchUp) => p.lastTry + (RETRY_AFTER[p.tries - 1] ?? RETRY_EVERY);
+const pendingCount = (p: PendingCatchUp) => p.days.length + p.sites.length;
+const pendingWords = (p: PendingCatchUp) => [p.days.length ? `${p.days.length} day${p.days.length === 1 ? '' : 's'} of wire searches` : '', p.sites.length ? `${p.sites.length} site search${p.sites.length === 1 ? '' : 'es'}` : ''].filter(Boolean).join(' and ');
+function gaveUp(p: PendingCatchUp, b: Backfill, t: number) {
+  const wiresOf = (d: string) => b.windows.filter((w) => w.day === d && w.error).map((w) => FEEDS.find((f) => f.id === w.feed)?.name.replace(/ \(via Google News\)$/, '') || w.feed);
+  const parts = [...p.days.map((d) => `${d} (${wiresOf(d).join(', ') || 'the wire searches'})`), ...p.sites.map((x) => `${x.site} from ${x.from} to ${x.to}`)];
+  const answers = [...new Set([...b.windows, ...b.sites].map((x) => x.error).filter((x): x is string => !!x))].slice(0, 3);
+  recordChange({ key: `source:news-backfill:failed:${iso(p.gapFrom)}`, kind: 'source', entityIds: [], sourceId: 'terminal-audit', quality: 'live', importance: 4, at: iso(t),
+    title: `News from the time off since ${fmtTime(p.gapFrom)} was not all searched again: ${parts.length} search${parts.length === 1 ? '' : 'es'} kept failing`,
+    detail: `Not searched: ${parts.join('; ').slice(0, 500)}. Tried ${p.tries} times over ${Math.round((t - p.firstTry) / HOUR)} hours of the terminal running (5 and 15 minutes after the first try, then every 2 hours)${answers.length ? `; the last answers: ${answers.join('; ')}` : ''}. Headlines from those searches may be missing; the feeds are read as usual. Importance 4: a gap in the news record.` });
+}
+
 /** The connectors whose new entities a stored headline can name: re-tagged soon after they change. */
 const RETAG_AFTER = new Set(['wikidata-countries', 'wikidata-organizations', 'wikidata-central-banks', 'wikidata-companies']);
 let started = false;
@@ -662,8 +737,20 @@ export function startNews() {
       // off is searched again (ctx.lastSuccessAt, kept across restarts). Hours of stale runs while the
       // terminal ran are not time off: those runs read the feeds, and the wire searches cover a day.
       const off = ctx.lastSuccessAt !== undefined && ctx.gapMs > 0 ? timeOff(ctx.lastSuccessAt) : { ms: 0, end: 0 };
-      const gapFrom = off.ms > 2 * HOUR ? ctx.lastSuccessAt : undefined;
-      await refreshNews({ gapFrom, backAt: off.end });
+      const gap = off.ms > 2 * HOUR ? { gapFrom: ctx.lastSuccessAt!, backAt: off.end } : undefined;
+      // An unfinished catch-up: continued when its next try is due (a new gap merges with it).
+      const pending = kvGet<PendingCatchUp | null>(PENDING_KV, null);
+      const merged = gap && pending ? { gapFrom: Math.min(gap.gapFrom, pending.gapFrom), backAt: Math.max(gap.backAt, pending.backAt) } : gap;
+      const retry = !merged && pending && ctx.now >= nextTry(pending) ? pending : undefined;
+      const search = merged ?? retry;
+      await refreshNews({ gapFrom: search?.gapFrom, backAt: search?.backAt, behind: ctx.behind, retry: retry ? { days: retry.days, sites: retry.sites } : undefined });
+      const b = search ? lastBackfill : null;
+      let left: PendingCatchUp | null = pending;
+      if (b) {
+        left = b.complete ? null : { gapFrom: search!.gapFrom, backAt: search!.backAt, firstTry: retry?.firstTry ?? ctx.now, lastTry: ctx.now, tries: (retry?.tries ?? 0) + 1, days: b.failedDays || [], sites: b.failedSites || [] };
+        if (left && ctx.now - left.firstTry - timeOff(left.firstTry).ms >= GIVE_UP_AFTER) { gaveUp(left, b, ctx.now); left = null; }
+        kvSet(PENDING_KV, left);
+      }
       const r = lastRun || { at: undefined, ok: 0, failed: 0, added: 0 }; // feeds are read afresh on every run (no cache)
       publishRun('news', r.added > 0);
       // The news web's links come from these headlines: worked out again right after them.
@@ -673,12 +760,14 @@ export function startNews() {
       let newest = ''; for (const a of articles.values()) if (a.published > newest && a.published <= soon) newest = a.published;
       const f = newsFreshness(r.ok, [...health.values()]);
       const frozen = [...health.values()].filter((h) => h.frozen);
-      const b = gapFrom !== undefined ? lastBackfill : null;
-      const caught = b ? `; after time off since ${fmtTime(b.gapFrom)}: ${b.days.length} day${b.days.length === 1 ? '' : 's'} and ${b.sites.length} site${b.sites.length === 1 ? '' : 's'} searched again, ${b.added} headlines found${b.windows.some((w) => w.truncated) || b.sites.some((s) => s.truncated) ? ' (at least: some searches hit the 100-headline limit)' : ''}${b.notSearched ? `, ${b.notSearched.days} earlier day${b.notSearched.days === 1 ? '' : 's'} not searched` : ''}${b.complete ? '' : ', some searches failed and are tried again'}` : '';
+      const caught = b ? `; after time off since ${fmtTime(b.gapFrom)}: ${b.retry ? 'the searches that had failed tried again, ' : ''}${b.days.length} day${b.days.length === 1 ? '' : 's'} and ${b.sites.length} site${b.sites.length === 1 ? '' : 's'} searched again, ${b.added} headlines found${b.windows.some((w) => w.truncated) || b.sites.some((s) => s.truncated) ? ' (at least: some searches hit the 100-headline limit)' : ''}${b.notSearched ? `, ${b.notSearched.days} earlier day${b.notSearched.days === 1 ? '' : 's'} not searched` : ''}${b.complete ? '' : ', some searches failed and are tried again'}` : '';
+      const waiting = left ? `; catch-up pending: ${pendingWords(left)} to try again at ${fmtTime(nextTry(left))}` : '';
+      // The run is fresh when the feeds were read: a catch-up that is not finished is continued on its own ladder.
+      const soonMs = left ? Math.max(60_000, nextTry(left) - ctx.now) : undefined;
       return {
-        detail: `${r.ok} of ${FEEDS.length} feeds read${frozen.length ? `, ${frozen.length} frozen (${frozen.map((h) => `${h.name} since ${h.newestItemAt?.slice(0, 10)}`).slice(0, 3).join('; ')}${frozen.length > 3 ? '…' : ''})` : ''}${f.dead ? ` (${f.dead} not read in the last week)` : ''}, ${r.added} new headlines, ${articles.size.toLocaleString('en-US')} stored${caught}`,
-        fresh: f.fresh && (!b || b.complete), fetchedAt: r.at, newest: newest || undefined, changed: r.added > 0,
-        counts: { feeds: r.ok, failed: r.failed, added: r.added, notReadForAWeek: f.dead, frozen: frozen.length, ...(b ? { backfilled: b.added } : {}) },
+        detail: `${r.ok} of ${FEEDS.length} feeds read${frozen.length ? `, ${frozen.length} frozen (${frozen.map((h) => `${h.name} since ${h.newestItemAt?.slice(0, 10)}`).slice(0, 3).join('; ')}${frozen.length > 3 ? '…' : ''})` : ''}${f.dead ? ` (${f.dead} not read in the last week)` : ''}, ${r.added} new headlines, ${articles.size.toLocaleString('en-US')} stored${caught}${waiting}`,
+        fresh: f.fresh, fetchedAt: r.at, newest: newest || undefined, changed: r.added > 0, ...(soonMs !== undefined && soonMs < REFRESH_MS ? { nextInMs: soonMs } : {}),
+        counts: { feeds: r.ok, failed: r.failed, added: r.added, notReadForAWeek: f.dead, frozen: frozen.length, ...(b ? { backfilled: b.added } : {}), ...(left ? { catchUpPending: pendingCount(left) } : {}) },
       };
     },
   });
@@ -846,7 +935,10 @@ export function reconcileSignals() {
 const STEPS_KV = 'news:steps';
 type Steps = Record<string, { key: string; imp: number; at: string; rec?: boolean }>;
 const titleTags = (list: StoredArticle[]) => [...new Set(list.flatMap((a) => a.tags.filter((t) => t.in === 'title').map((t) => t.id)))];
-function emitNewsChanges(t = Date.now()) {
+/** An official headline from the source's own feed or list (its own date). One known only from a search
+ *  carries Google's date, which can be a years-old page's: alone it makes no story, it needs a second outlet. */
+const officialDated = (a: StoredArticle) => a.tier === 'official' && !a.viaSearch;
+function emitNewsChanges(t = Date.now(), behind?: LateWhy) {
   const cutoff = iso(t - 72 * HOUR), now = iso(t);
   const clusters = clusterInfo();
   const outlet = (a: StoredArticle) => a.publisherId || a.publisher;
@@ -856,21 +948,21 @@ function emitNewsChanges(t = Date.now()) {
     if (!recent.length) continue;
     const pubs = new Set(recent.map(outlet));
     const official = recent.some((a) => a.tier === 'official');
-    if (pubs.size < 2 && !official) continue;
+    if (pubs.size < 2 && !recent.some(officialDated)) continue;
     const tags = titleTags(list);
     if (!tags.length) continue;
     const { step, importance } = newsStep(pubs.size, official);
     // When it reached this step: the headline that brought the outlet (or the official source) that made it.
     const byTime = [...recent].sort((a, b) => a.published.localeCompare(b.published));
-    let reached = byTime[byTime.length - 1]; const seen = new Set<string>(); let off = false;
-    for (const a of byTime) { seen.add(outlet(a)); off ||= a.tier === 'official'; if ((seen.size >= 2 || off) && newsStep(seen.size, off).step === step) { reached = a; break; } }
+    let reached = byTime[byTime.length - 1]; const seen = new Set<string>(); let off = false, offDated = false;
+    for (const a of byTime) { seen.add(outlet(a)); off ||= a.tier === 'official'; offDated ||= officialDated(a); if ((seen.size >= 2 || offDated) && newsStep(seen.size, off).step === step) { reached = a; break; } }
     // Found late: the story reaches this step only with headlines this run found from the time off (by
     // a catch-up search). Which headline is the earlier one does not matter: one carried before the gap
     // and one only the catch-up found make a story because of the time off.
     const foundLate = recent.filter((a) => a.late && a.firstSeen === now);
     const without = recent.filter((a) => !(a.late && a.firstSeen === now));
     const wPubs = new Set(without.map(outlet)).size, wOff = without.some((a) => a.tier === 'official');
-    const late = foundLate.length && (wPubs >= 2 || wOff ? newsStep(wPubs, wOff).importance : 0) < importance ? foundLate[0].late : undefined;
+    const late = foundLate.length && (wPubs >= 2 || without.some(officialDated) ? newsStep(wPubs, wOff).importance : 0) < importance ? foundLate[0].late : undefined;
     const lead = [...recent].sort((a, b) => TIER_INFO[a.tier].rank - TIER_INFO[b.tier].rank || a.published.localeCompare(b.published))[0];
     const names = [...new Set(recent.map((a) => a.publisher))];
     cands.push({ cid, imp: importance, late, c: {
@@ -904,9 +996,11 @@ function emitNewsChanges(t = Date.now()) {
   });
   if (lateOnes.length > LATE_CAP) {
     const n = lateOnes.length - LATE_CAP; const since = lateOnes[0].late!;
+    // Said as the run is behind: the terminal was off, the computer asleep, or the feeds unread.
+    const w = lateWhy(since, behind).why;
     if (recordChange({ key: `news:late-summary:${since}`, kind: 'news', entityIds: [], sourceId: 'trusted-news', quality: 'reported', importance: 4, at: iso(t),
-      title: `${n} more corroborated stories from while the terminal was not running are in the newsroom`,
-      detail: `Not running since ${fmtTime(since)}. The ${LATE_CAP} carried by the most outlets were recorded one by one; these ${n} were not, so the feed and your alerts are not flooded.` })) recorded++;
+      title: `${n} more corroborated stories ${w === 'asleep' ? 'from while the computer was asleep' : w === 'unread' ? 'found late' : 'from while the terminal was not running'} are in the newsroom`,
+      detail: `${w === 'asleep' ? 'Asleep' : w === 'unread' ? 'The feeds could not be read' : 'Not running'} since ${fmtTime(since)}. The ${LATE_CAP} carried by the most outlets were recorded one by one; these ${n} were not, so the feed and your alerts are not flooded.` })) recorded++;
   }
   // Stories whose headlines have all left the store are forgotten a little after them.
   const forget = iso(t - (KEEP_DAYS + 2) * DAY);
@@ -942,12 +1036,13 @@ function clusterInfo() {
 const publishersOf = (list: StoredArticle[]) => [...new Map(list.map((a) => [a.publisherId || a.publisher, { name: a.publisher, tier: a.tier, url: a.url }])).values()]
   .sort((a, b) => TIER_INFO[a.tier].rank - TIER_INFO[b.tier].rank);
 
-export interface NewsItem { id: string; title: string; url: string; summary?: string; publisher: string; domain: string; tier: PublisherTier; date: string; origin: 'feed' | 'search'; corroboration: number; alsoReportedBy: { name: string; tier: PublisherTier; url: string }[]; mention?: 'title' | 'summary'; tags?: { id: string; name: string; type: string; flag?: string }[]; cluster?: string; }
+export interface NewsItem { id: string; title: string; url: string; summary?: string; publisher: string; domain: string; tier: PublisherTier; date: string; origin: 'feed' | 'search'; corroboration: number; alsoReportedBy: { name: string; tier: PublisherTier; url: string }[]; mention?: 'title' | 'summary'; tags?: { id: string; name: string; type: string; flag?: string }[]; cluster?: string;
+  /** Found late (first seen on a run after time off since this time): in a story list, only when every headline of the story was. */ late?: string; }
 
 export function toItem(a: StoredArticle, clusters: Map<string, StoredArticle[]>, entityId?: string): NewsItem {
   const pubs = publishersOf(clusters.get(a.cluster) || [a]);
   return {
-    id: a.id, title: a.title, url: a.url, summary: a.summary, publisher: a.publisher, domain: a.domain, tier: a.tier, date: a.published, origin: 'feed', cluster: a.cluster,
+    id: a.id, title: a.title, url: a.url, summary: a.summary, publisher: a.publisher, domain: a.domain, tier: a.tier, date: a.published, origin: 'feed', cluster: a.cluster, ...(a.late ? { late: a.late } : {}),
     corroboration: pubs.filter((p) => isTrusted(p.tier)).length, alsoReportedBy: pubs.filter((p) => p.name !== a.publisher).slice(0, 8),
     mention: entityId ? a.tags.find((t) => t.id === entityId)?.in : undefined,
     tags: a.tags.filter((t) => t.in === 'title' || t.via === 'name').slice(0, 8).map((t) => { const s = stub(t.id); return s && { id: s.id, name: s.name, type: s.type, flag: s.flag }; }).filter(Boolean) as NewsItem['tags'],
@@ -986,6 +1081,7 @@ export function latestStories(o: { topic?: string; entityId?: string; type?: str
     if (q && !pool.some((a) => a.title.toLowerCase().includes(q))) continue;
     const lead = [...pool].sort((a, b) => TIER_INFO[a.tier].rank - TIER_INFO[b.tier].rank || a.published.localeCompare(b.published))[0];
     const item = toItem(lead, clusters);
+    if (item.late && !pool.every((a) => a.late)) delete item.late; // a story found late only if all of it was
     if ((o.minCorroboration || 0) > item.corroboration) continue;
     // Union of tags across the story's headlines.
     const tagIds = new Set<string>(); for (const a of list) for (const t of a.tags) if (t.in === 'title') tagIds.add(t.id);
@@ -1009,12 +1105,19 @@ export function countryAttention(hours = 48) {
 
 export function allSignals() { return [...signals.values()].map(signalView).sort((a, b) => b.lastSeen.localeCompare(a.lastSeen)); }
 
+/** The days of headlines held: the 14 days headlines naming an entity are kept, or fewer while the cap
+ *  holds the store to a shorter span (the oldest such headline kept). */
+function keepSpan() {
+  if (articles.size < MAX_ARTICLES) return KEEP_DAYS;
+  let oldest = Infinity; for (const a of articles.values()) if (a.tags.length) oldest = Math.min(oldest, Date.parse(a.published));
+  return Number.isFinite(oldest) ? Math.max(1, Math.min(KEEP_DAYS, Math.floor((Date.now() - oldest) / DAY))) : KEEP_DAYS;
+}
 export function newsStatus() {
   const byTier: Record<string, number> = {};
   for (const a of articles.values()) byTier[a.tier] = (byTier[a.tier] || 0) + 1;
   const tagged = [...articles.values()].filter((a) => a.tags.length).length;
   return {
-    lastRun, refreshMinutes: REFRESH_MS / 60_000, keepDays: KEEP_DAYS, articles: articles.size, stories: clusterInfo().size, tagged, byTier,
+    lastRun, refreshMinutes: REFRESH_MS / 60_000, keepDays: keepSpan(), articles: articles.size, stories: clusterInfo().size, tagged, byTier,
     signals: { total: signals.size, corroborated: [...signals.values()].filter((s) => s.strength !== 'single-source').length, differsFromRecord: [...signals.values()].filter((s) => s.status === 'differs-from-record' && s.strength !== 'single-source').length },
     feeds: [...health.values()], frozen: [...health.values()].filter((h) => h.frozen).length, lateStories: [...articles.values()].filter((a) => a.late).length, backfill: lastBackfill,
   };
@@ -1023,7 +1126,7 @@ export function newsStatus() {
 /** For tests: ingest a feed body without the network, and the run's parts. */
 export const _test = {
   save, ingest: (feed: FeedDef, xml: string, late?: { since: string; before: number }) => { if (!tagger) tagger = buildTagger(); return ingest(feed, xml, new Date().toISOString(), late); },
-  articles, signals, health, reconcileSignals, emitNewsChanges, attachEntities, holders, load, searchDays, timeOff, prune,
+  articles, signals, health, reconcileSignals, emitNewsChanges, attachEntities, holders, load, searchDays, timeOff, prune, PENDING_KV, maxArticles: () => MAX_ARTICLES,
   setMaxArticles: (n: number) => { MAX_ARTICLES = n; setFloor(); },
   clear: () => { articles.clear(); signals.clear(); wordIndex.clear(); for (const f of FEEDS) health.set(f.id, baseHealth(f)); lastRun = null; lastBackfill = null; setFloor(); },
   reset: () => { started = false; },

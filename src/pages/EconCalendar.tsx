@@ -87,8 +87,8 @@ export function EconCalendarView({ fixedPlace }: { fixedPlace?: string }) {
               <table className="data calTable">
                 <tbody>{list.map((e: any) => (
                   <tr key={e.id} className={e.status === 'released' ? 'done' : ''}>
-                    <td className="tab small" style={{ width: 92 }}>{localTime(e)}{e.timeLabel && !e.allDay && <div className="tiny muted">{e.timeLabel}</div>}</td>
-                    <td style={{ width: 54 }}><Importance n={e.importance} why={e.importanceWhy} /></td>
+                    <td className="tab small calTime">{localTime(e)}{e.timeLabel && !e.allDay && <div className="tiny muted">{e.timeLabel}</div>}</td>
+                    <td className="calImp"><Importance n={e.importance} why={e.importanceWhy} /></td>
                     <td>
                       <div>{KINDS.find((k) => k[0] === e.kind)?.[2]} {e.entityId ? <Link to={`/entity/${encodeURIComponent(e.entityId)}`}><strong>{e.title}</strong></Link> : <strong>{e.title}</strong>}{e.end && e.end !== e.start.slice(0, 10) && <span className="tiny muted"> · until {new Date(`${e.end}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}</span>}</div>
                       <div className="tiny muted row wrap" style={{ gap: 6 }}>
@@ -98,7 +98,7 @@ export function EconCalendarView({ fixedPlace }: { fixedPlace?: string }) {
                       </div>
                       {e.note && <div className="tiny muted">{e.note}</div>}
                     </td>
-                    <td className="small" style={{ minWidth: 200 }}>
+                    <td className="small calResult">
                       {e.result ? <><strong title={[e.result.computed, e.result.readNote].filter(Boolean).join(' · ') || undefined}>{e.result.headline}</strong><div className="tiny muted"><SourceRef id={e.result.sourceId} prefix="" />{e.result.effective && <> · in effect from {fmtDate(e.result.effective)}</>}{e.result.retrievedAt && <> · retrieved {ago(e.result.retrievedAt)}</>}</div>{e.result.computed && <div className="tiny muted">{e.result.computed}</div>}</>
                         : <span className="muted">{noResult(e, today)}</span>}
                     </td>

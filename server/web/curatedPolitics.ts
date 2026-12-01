@@ -135,12 +135,26 @@ export function roleMatches(role: string, label: string) {
 }
 
 // ───────────────────────── Reconciling ─────────────────────────
-export interface Finding { link: Checked; status: 'confirmed' | 'closed' | 'verify'; text: string; successor?: { name: string; start?: string; id?: string }; end?: string; sourceId: string; url?: string; }
+export interface Finding { link: Checked; status: 'confirmed' | 'closed' | 'verify'; text: string; successor?: { name: string; start?: string; id?: string }; end?: string; sourceId: string; url?: string;
+  /** A term this connector had closed that the source lists again: the end it had (the link is open again). */ reopenedFrom?: string; readAt?: string; }
 const samePerson = (p: Entity, name: string) => [p.name, ...(p.aliases || [])].some((n) => normName(n) === normName(name));
-/** Close a curated link: its end, a note naming the source and the successor, the person flagged. */
+/** Close a curated link: its end, a note naming the source and the successor, the person flagged. The
+ *  link's own note and the person's earlier flag are kept, for a source that takes the closure back. */
 function close(c: Checked, end: string, note: string, staleNote: string) {
-  c.rel.validTo = end; c.rel.note = note; c.rel.data = { ...(c.rel.data || {}), closedBy: 'curated-politics' };
+  const first = c.rel.data?.closedBy !== 'curated-politics';
+  c.rel.data = { ...(c.rel.data || {}), closedBy: 'curated-politics', staleNote, ...(first ? { noteBefore: c.rel.note, staleNoteBefore: c.person.attrs?.staleNote } : {}) };
+  c.rel.validTo = end; c.rel.note = note;
   c.person.attrs = { ...(c.person.attrs || {}), staleNote };
+}
+/** The source lists again a term this connector closed (an edit reverted, a record corrected): the link
+ *  is open again, with its own note back and the person's flag removed. Returns the end it had. */
+function reopen(c: Checked): string | undefined {
+  const d = c.rel.data; if (d?.closedBy !== 'curated-politics' || !c.rel.validTo) return undefined;
+  const end = c.rel.validTo;
+  const { closedBy: _c, noteBefore, staleNote, staleNoteBefore, ...rest } = d;
+  c.rel.validTo = undefined; c.rel.note = noteBefore; c.rel.data = Object.keys(rest).length ? rest : undefined;
+  if (c.person.attrs?.staleNote === staleNote) { const { staleNote: _s, ...a } = c.person.attrs!; c.person.attrs = staleNoteBefore ? { ...a, staleNote: staleNoteBefore } : a; }
+  return end;
 }
 /** One pass over the curated links against the data read (and the graph's live links). Mutates the
  *  links it closes; returns what it found about each. */
@@ -159,8 +173,8 @@ export function reconcile(d: PoliticsData, seats: any[] | null, fetchedAt: strin
       const mine = all.filter((l) => samePerson(c.person, l.name) || l.person === d.people[c.person.id]);
       const url = wdUrl(q);
       if (now.some((l) => mine.includes(l))) {
-        const others = now.filter((l) => !mine.includes(l));
-        out.push({ link: c, status: others.length && !/co-?leader/i.test(role) ? 'verify' : 'confirmed', text: others.length && !/co-?leader/i.test(role) ? `${c.place.name}: Wikidata lists ${now.map((l) => `${l.name}${l.start ? ` (since ${fmtDay(l.start)})` : ''}`).join(' and ')} as leading the party (${read}); the hand-checked record names ${c.person.name} alone. Verify with the party.` : `${c.person.name} confirmed as ${role} of ${c.place.name} by Wikidata (${read}).`, sourceId: 'wikidata', url });
+        const others = now.filter((l) => !mine.includes(l)); const back = reopen(c);
+        out.push({ link: c, ...(back ? { reopenedFrom: back, readAt: at.wikidata } : {}), status: others.length && !/co-?leader/i.test(role) ? 'verify' : 'confirmed', text: others.length && !/co-?leader/i.test(role) ? `${c.place.name}: Wikidata lists ${now.map((l) => `${l.name}${l.start ? ` (since ${fmtDay(l.start)})` : ''}`).join(' and ')} as leading the party (${read}); the hand-checked record names ${c.person.name} alone. Verify with the party.` : `${c.person.name} confirmed as ${role} of ${c.place.name} by Wikidata (${read}).`, sourceId: 'wikidata', url });
         continue;
       }
       const after = now.filter((l) => l.start && l.start > VERIFIED_THROUGH).sort((a, b) => (b.preferred ? 1 : 0) - (a.preferred ? 1 : 0) || (b.start || '').localeCompare(a.start || ''));
@@ -182,7 +196,7 @@ export function reconcile(d: PoliticsData, seats: any[] | null, fetchedAt: strin
       const mine = d.positions.filter((p) => p.person === q && roleMatches(role, p.label));
       if (!mine.length) continue; // the record does not list this office: nothing to compare
       const url = wdUrl(q);
-      if (mine.some((p) => inForce(p, t))) { out.push({ link: c, status: 'confirmed', text: `${c.person.name} confirmed as ${role} by Wikidata (${read}).`, sourceId: 'wikidata', url }); continue; }
+      if (mine.some((p) => inForce(p, t))) { const back = reopen(c); out.push({ link: c, ...(back ? { reopenedFrom: back, readAt: at.wikidata } : {}), status: 'confirmed', text: `${c.person.name} confirmed as ${role} by Wikidata (${read}).`, sourceId: 'wikidata', url }); continue; }
       const end = mine.map((p) => p.end).filter((e): e is string => !!e).sort().at(-1);
       if (!end || end > t || !mine.every((p) => p.end)) continue;
       const offices = new Set(mine.map((p) => p.office));
@@ -197,7 +211,7 @@ export function reconcile(d: PoliticsData, seats: any[] | null, fetchedAt: strin
       const holders = seats.flatMap((p: any) => (p.leadership_roles || []).filter((r: any) => leadershipTitle(r.title || '') === want && inForce({ start: r.start, end: r.end }, t)).map((r: any) => ({ name: p.name?.official_full || `${p.name?.first} ${p.name?.last}`, names: [p.name?.official_full, `${p.name?.first} ${p.name?.last}`, p.name?.nickname ? `${p.name.nickname} ${p.name.last}` : ''].filter(Boolean) as string[], start: r.start as string })));
       if (!holders.length) continue;
       const url = 'https://github.com/unitedstates/congress-legislators';
-      if (holders.some((h) => h.names.some((n: string) => samePerson(c.person, n)))) { out.push({ link: c, status: 'confirmed', text: `${c.person.name} confirmed as ${role} by the congress-legislators list (${readCongress}).`, sourceId: 'congress-legislators', url }); continue; }
+      if (holders.some((h) => h.names.some((n: string) => samePerson(c.person, n)))) { const back = reopen(c); out.push({ link: c, ...(back ? { reopenedFrom: back, readAt: at.congress } : {}), status: 'confirmed', text: `${c.person.name} confirmed as ${role} by the congress-legislators list (${readCongress}).`, sourceId: 'congress-legislators', url }); continue; }
       const s = holders.sort((a, b) => b.start.localeCompare(a.start))[0];
       if (s.start > VERIFIED_THROUGH) {
         const note = `Term end inferred from the congress-legislators list, which records ${s.name} as ${role} from ${fmtDay(s.start)} — after this entry was verified (${AS_OF_TEXT}); ${readCongress}.`;
@@ -207,7 +221,12 @@ export function reconcile(d: PoliticsData, seats: any[] | null, fetchedAt: strin
     } else if (c.kind === 'igo') {
       // The organisation-leader links the Wikidata connector loads (a term announced to end stays until then).
       const live = relsOfType(c.place.id, 'leads', 'in').filter((r) => r.origin === 'wikidata-org-leaders' && !r.validTo);
-      if (!live.length || live.some((r) => r.from === c.person.id || samePerson(c.person, getEntity(r.from)?.name || ''))) continue;
+      if (live.length && live.some((r) => r.from === c.person.id || samePerson(c.person, getEntity(r.from)?.name || ''))) {
+        const back = reopen(c);
+        if (back) out.push({ link: c, reopenedFrom: back, status: 'confirmed', text: `${c.person.name} is listed again as ${role} of ${c.place.name} by Wikidata.`, sourceId: 'wikidata-orgs', url: c.place.attrs?.wikidata ? wdUrl(c.place.attrs.wikidata) : undefined });
+        continue;
+      }
+      if (!live.length) continue;
       const after = live.filter((r) => r.validFrom && r.validFrom.slice(0, 10) > VERIFIED_THROUGH && roleMatches((r.role || '').split(',')[0], role)).sort((a, b) => (b.validFrom || '').localeCompare(a.validFrom || ''));
       if (!after.length) continue;
       // The connector writes a start on 1 January as its year ("2027"): the day itself is wanted here.
@@ -271,12 +290,20 @@ export async function checkCuratedPolitics(ctx?: JobContext) {
     const org = f.link.place.attrs?.wikidata; const person = getEntity(f.successor.id)?.attrs?.wikidata;
     return !!org && !!person && !!orgSeen?.has(`orgleader:${org}:${person}:${f.successor.start}`);
   };
-  const items: Change[] = findings.filter((f) => f.status === 'closed' && !announcedByOrgs(f)).map((f) => ({
+  // A closure the source takes back is one change too (importance 5: a correction by the source).
+  const reopened: Change[] = findings.filter((f) => f.reopenedFrom).map((f) => ({
+    key: `officeholder:reopened:${f.link.kind}:${f.link.place.id}:${slug(f.link.rel.role || '')}:${f.link.person.id}:${f.reopenedFrom}`, kind: 'leader',
+    entityIds: [f.link.place.id, f.link.person.id, ...(f.link.place.parentId ? [f.link.place.parentId] : [])],
+    title: `${f.link.place.name}: ${f.link.person.name} is listed again as ${f.link.kind === 'party' ? 'its leader' : f.link.rel.role}; the hand-checked term closed on ${fmtDay(f.reopenedFrom)} is open again`,
+    detail: `${f.text} The term had been closed on ${fmtDay(f.reopenedFrom)} because the source then recorded another holder or an end; it no longer does. Importance 5: a correction by the source.`,
+    url: f.url, sourceId: f.sourceId, quality: f.sourceId === 'congress-legislators' ? 'official' : 'community', importance: 5, at: f.readAt || new Date().toISOString(),
+  }));
+  const items: Change[] = [...reopened, ...findings.filter((f) => f.status === 'closed' && !announcedByOrgs(f)).map((f) => ({
     key: `officeholder:${f.link.kind}:${f.link.place.id}:${slug(f.link.rel.role || '')}:${f.link.person.id}:${f.end}`, kind: 'leader',
     entityIds: [f.link.place.id, f.link.person.id, ...(f.successor?.id ? [f.successor.id] : []), ...(f.link.place.parentId ? [f.link.place.parentId] : [])],
     title: f.successor ? `${f.link.place.name}: ${f.successor.name} ${f.link.kind === 'party' ? 'leads the party' : `is ${f.link.rel.role}`}${f.successor.start ? ` (since ${fmtDay(f.successor.start)})` : ''}; ${f.link.person.name}’s hand-checked term is closed` : `${f.link.person.name}: term as ${f.link.rel.role} of ${f.link.place.name} ended ${fmtDay(f.end)} (hand-checked term closed)`,
     detail: f.text, url: f.url, sourceId: f.sourceId, quality: f.sourceId === 'congress-legislators' ? 'official' : 'community', importance: f.link.kind === 'party' || f.link.kind === 'congress' ? 6 : 7, at: `${(f.successor?.start || f.end || today())}T00:00:00Z`,
-  }));
+  }) as Change)];
   const r = emitNew('officeholders', items, 5000, { minBaseline: stale ? Infinity : 0 });
   const n = (s: Finding['status']) => findings.filter((f) => f.status === s).length;
   const missing = [wd.status === 'rejected' ? `Wikidata unavailable (${String(wd.reason?.message || wd.reason).slice(0, 80)})` : '', cong.status === 'rejected' ? 'the Congress list unavailable' : ''].filter(Boolean);
