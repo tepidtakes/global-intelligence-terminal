@@ -142,8 +142,9 @@ export async function runMeetingSignals(ctx: Pick<JobContext, 'now'>) {
     detail: `Date reported by ${reportedBy(m)} (“${m.headline}”). Not on an official calendar the terminal reads yet. Importance 5: a meeting date announced in the news.`,
     url: m.url, sourceId: 'trusted-news', quality: 'reported', importance: 5, at: m.firstSeen,
   }));
-  // Nothing reported is a real first state: a date reported later is new.
-  const r = emitNew('meeting-signals', items, undefined, { minBaseline: 0 });
+  // Nothing reported is a real first state (a date reported later is new), but only once the newsroom
+  // holds stories: with none (the news not read since the start), what is found later would all be "new".
+  const r = stories.length ? emitNew('meeting-signals', items, undefined, { minBaseline: 0 }) : { recorded: 0 };
   const upcoming = list.filter((m) => m.date >= new Date(now).toISOString().slice(0, 10));
   return { detail: `${stories.length} trusted stories read; ${upcoming.length} meeting date${upcoming.length === 1 ? '' : 's'} reported by two trusted outlets or one official source${upcoming.length ? ` (${upcoming.slice(0, 4).map((m) => `${ORGANISERS.find((o) => o.id === m.org)!.name} ${m.date}`).join(', ')})` : ''}`, changed: changed || r.recorded > 0, recorded: r.recorded };
 }

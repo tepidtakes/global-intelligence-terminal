@@ -347,6 +347,8 @@ const NR = await imp('server/newsroom.ts');
 const MS = await imp('server/meetingSignals.ts');
 const rss = (title: string, link: string) => `<?xml version="1.0"?><rss version="2.0"><channel><title>x</title><item><title>${title}</title><link>${link}</link><pubDate>${new Date().toUTCString()}</pubDate><description>${title}.</description></item></channel></rss>`;
 NR._test.clear();
+const none = await MS.runMeetingSignals({ now: Date.now() });
+ok(none.recorded === 0 && CH.kvGet('seen:meeting-signals', null) === null, 'a run before the newsroom holds any story (the news not read yet) does not take “nothing reported” as the first state', CH.kvGet('seen:meeting-signals', null));
 NR._test.ingest({ id: 'check-reuters', name: 'Reuters', url: 'https://www.reuters.com/x', topic: 'world', publisherId: 'reuters', kind: 'publisher' }, rss('OPEC+ to meet on 4 January to decide on February output', 'https://www.reuters.com/business/energy/opec-meet-4-january-2026-11-18/'));
 const one = await MS.runMeetingSignals({ now: Date.now() });
 ok(MS.meetingSignals().length === 0 && one.recorded === 0, 'one trusted story “OPEC+ to meet on 4 January”: not enough, nothing is listed', [MS.meetingSignals(), one]);
