@@ -247,6 +247,10 @@ ok(rw1.fresh && rw1.recorded === 0 && /World Development Indicators 11 Nov 2026/
   'the first round reads every edition date and keeps it as the starting point: nothing announced; the oldest edition is the job’s newest date', { detail: rw1.detail, newest: rw1.newest });
 const rw2 = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
 ok(rw2.recorded === 0 && !rw2.editions.length, 'an unchanged date records nothing');
+// The World Bank's country list (income groups) is read daily by design: a copy half a day old is no round that "did not refresh".
+await ageCopy('wb:countrymeta', 12 * 3600_000);
+const rwAged = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
+ok(rwAged.fresh && !!rwAged.fetchedAt && Date.parse(rwAged.fetchedAt) > Date.now() - 10 * 60_000, 'the round’s retrieval time is that of the edition dates it read; the country list, read daily by design (held 12 hours here), does not make it a run that “did not refresh”', { fetchedAt: rwAged.fetchedAt, detail: rwAged.detail });
 // The World Bank publishes a new edition of the WDI.
 wdiDate = '2027-02-20'; wbLast = '2027-02-20';
 for (const k of ['wb:sources:all']) clearKey(k);

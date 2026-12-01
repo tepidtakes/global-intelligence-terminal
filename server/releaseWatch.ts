@@ -228,8 +228,10 @@ export async function watchReleases(ctx: Partial<JobContext> = {}): Promise<Watc
     } else lines.push(`FOMC projections of ${dateWords(st.sep.lastModified.slice(0, 10))}`);
   } catch (e: any) { problems.push(`FOMC projections (FRED): ${String(e?.message || e).slice(0, 140)}`); }
 
-  // ── World Bank income groups (a fresh copy each day; each country that moved group is one change)
-  try { const m = await wbCountryMeta({ maxAgeSec: 24 * 3600 - 600, grace: 0 }); fetched.push(m.fetchedAt); if (m.stale) problems.push('World Bank country list: an older copy is in use'); }
+  // ── World Bank income groups (a fresh copy each day; each country that moved group is one change). Read
+  // daily by design, so left out of the round's retrieval time (that of the edition dates read each round):
+  // a copy under a day old is no run that "did not refresh". A copy that could not be read again is named.
+  try { const m = await wbCountryMeta({ maxAgeSec: 24 * 3600 - 600, grace: 0 }); if (m.stale) problems.push('World Bank country list: an older copy is in use'); }
   catch (e: any) { problems.push(`World Bank country list: ${String(e?.message || e).slice(0, 140)}`); }
 
   kvSet(STATE_KV, st);

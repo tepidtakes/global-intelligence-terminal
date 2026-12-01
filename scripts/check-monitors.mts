@@ -178,6 +178,8 @@ for (const [key, name, src] of [['treasury:curve', 'US Treasury par yield curve'
   clearKey(key);
   const latest = curve(yd[2], key === 'treasury:curve' ? 4.40 : 3), previous = curve(yd[1], key === 'treasury:curve' ? 4.20 : 3);
   seed(key, { name, latest, previous, sourceId: src, tenRecent: [latest, previous, curve(yd[0], 3)].map((c) => ({ date: c.date, value: c.points[1].value })) });
+  // Read 40 minutes ago: the round reads the curves hourly by design (one official close a day).
+  const held = JSON.parse(fs.readFileSync(cacheFile(key), 'utf8')); fs.writeFileSync(cacheFile(key), JSON.stringify({ ...held, fetchedAt: new Date(Date.now() - 40 * 60_000).toISOString() }));
 }
 const set = await MW.benchmarkSet();
 const groups = [set.indices, set.futures, set.currencies].map((l: any[]) => l.map((b) => b.symbol));
@@ -204,6 +206,7 @@ const spx = CH.getChange(`mkt:^GSPC:${today}:down:5`);
 ok(ruleCount === 0 && mw?.lastOutcome && mw.runs === 1 && spx?.kind === 'market' && spx.magnitude === 5 && spx.entityIds.includes('country:USA') && spx.sourceId === 'yahoo-finance' && spx.quality === 'delayed',
   'with no alert rule and no page open, one market-watch run records the S&P 500’s 5% fall: kind market, magnitude 5, the United States as its entity, a delayed quote', { rules: ruleCount, runs: mw?.runs, spx });
 ok(/\^GSPC/.test(spx?.detail || '') && /Delayed quote from Yahoo Finance/.test(spx?.detail || '') && /fell 5\.0%/.test(spx?.title || ''), 'its detail names the symbol, the level and its time, and says the quote is delayed', spx);
+ok(!!mw?.fetchedAt && Date.parse(mw.fetchedAt) > Date.now() - 10 * 60_000 && !mw.notRefreshed, 'the round’s retrieval time is that of the quotes it read; the 10-year curves, read hourly by design (held 40 minutes here), do not make it a run that “did not refresh”', { fetchedAt: mw?.fetchedAt, notRefreshed: mw?.notRefreshed });
 const rub = CH.getChange(`fx:RUB:${today}:down:10`);
 ok(rub?.kind === 'fx' && rub.magnitude === 10 && rub.entityIds.includes('country:RUS') && !!CH.getChange(`fx:RUB:${today}:down:5`), 'a 10% devaluation is an fx change at every threshold up to 10%, with the country as its entity', rub);
 ok(!CH.getChange(`mkt:BZ=F:${today}:down:2`) && !CH.getChange(`mkt:BZ=F:${today}:down:5`), 'a future’s contract roll is no move: the latest day’s change is Yahoo’s own (+1.9%), not the jump between two contracts’ closes');

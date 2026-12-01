@@ -247,7 +247,9 @@ export async function checkMarkets(ctx: Partial<JobContext> = {}) {
     try {
       const c = await yieldCurve(iso, { maxAgeSec: 3300, grace: 0 });
       if (!c) continue;
-      t.fetched.push(c.fetchedAt);
+      // Read hourly by design (one official close a day): left out of the round's retrieval time, which is
+      // that of the quotes read each round, so the Data page does not call a copy under an hour old "did
+      // not refresh". A curve that could not be read again is still named below, and the round not fresh.
       t.newest.push({ what: `${iso} 10-year`, day: c.latest.date });
       if (c.stale) { t.problems.push(`${iso} 10-year yield: an older copy (read ${utc(c.fetchedAt)}) is in use`); continue; }
       const id = `y10:${iso}`; const seen = last[id]; const today = new Date(now).toISOString().slice(0, 10);
