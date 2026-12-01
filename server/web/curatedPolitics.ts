@@ -19,7 +19,7 @@ import { registerConnector, onConnectorRun } from './connectors.js';
 import { sparql, qidOf, countryCodeGaps } from './wikidata.js';
 import { entities, getEntity, relsOfType, listByType, normName, currentRels } from '../graph.js';
 import { AS_OF, AS_OF_TEXT, VERIFIED_THROUGH } from '../data/curated.js';
-import { emitNew, type Change } from '../changes.js';
+import { emitNew, getChange, type Change } from '../changes.js';
 import { registerAuditCheck, CATEGORY_LABEL, type Issue } from '../consistency.js';
 import { congressData, onLiveRefresh } from '../augment.js';
 import { runJobSoon, type JobContext } from '../schedule.js';
@@ -210,7 +210,8 @@ export function reconcile(d: PoliticsData, seats: any[] | null, fetchedAt: strin
       if (!live.length || live.some((r) => r.from === c.person.id || samePerson(c.person, getEntity(r.from)?.name || ''))) continue;
       const after = live.filter((r) => r.validFrom && r.validFrom.slice(0, 10) > VERIFIED_THROUGH && roleMatches((r.role || '').split(',')[0], role)).sort((a, b) => (b.validFrom || '').localeCompare(a.validFrom || ''));
       if (!after.length) continue;
-      const s = after[0]; const name = getEntity(s.from)?.name || s.from; const start = s.validFrom!.slice(0, 10);
+      // The connector writes a start on 1 January as its year ("2027"): the day itself is wanted here.
+      const s = after[0]; const name = getEntity(s.from)?.name || s.from; const start = /^\d{4}$/.test(s.validFrom!) ? `${s.validFrom}-01-01` : s.validFrom!.slice(0, 10);
       const note = `Term end inferred from Wikidata, which records ${name} as ${role} of ${c.place.name} from ${fmtDay(start)} — after this entry was verified (${AS_OF_TEXT}).`;
       close(c, start, note, `Wikidata records ${name} as ${role} of ${c.place.name} since ${fmtDay(start)}. This profile was last verified in ${AS_OF_TEXT}.`);
       out.push({ link: c, status: 'closed', text: note, successor: { name, start, id: s.from }, end: start, sourceId: 'wikidata-orgs', url: c.place.attrs?.wikidata ? wdUrl(c.place.attrs.wikidata) : undefined });
@@ -258,14 +259,22 @@ export async function checkCuratedPolitics(ctx?: JobContext) {
   for (const g of lastGoverning) notes(g.country, g.text);
   lastFindings = findings;
   refreshMemberCounts();
-  // Closures are changes ('leader'); the first run is a silent baseline, and "nothing closed" is a real state.
-  const items: Change[] = findings.filter((f) => f.status === 'closed').map((f) => ({
+  // Closures are changes ('leader'); the first run is a silent baseline, and "nothing closed" is a real state,
+  // but not when a source could not be read (a partial snapshot is never a baseline). A new head of an
+  // organisation is announced by the Wikidata connector that loads the link (producer 'org-leaders'):
+  // closing the hand-checked term then adds no second announcement of the same event.
+  const announcedByOrgs = (f: Finding) => {
+    if (f.link.kind !== 'igo' || !f.successor?.id || !f.successor.start) return false;
+    const org = f.link.place.attrs?.wikidata; const person = getEntity(f.successor.id)?.attrs?.wikidata;
+    return !!org && !!person && !!getChange(`orgleader:${org}:${person}:${f.successor.start}`);
+  };
+  const items: Change[] = findings.filter((f) => f.status === 'closed' && !announcedByOrgs(f)).map((f) => ({
     key: `officeholder:${f.link.kind}:${f.link.place.id}:${slug(f.link.rel.role || '')}:${f.link.person.id}:${f.end}`, kind: 'leader',
     entityIds: [f.link.place.id, f.link.person.id, ...(f.successor?.id ? [f.successor.id] : []), ...(f.link.place.parentId ? [f.link.place.parentId] : [])],
     title: f.successor ? `${f.link.place.name}: ${f.successor.name} ${f.link.kind === 'party' ? 'leads the party' : `is ${f.link.rel.role}`}${f.successor.start ? ` (since ${fmtDay(f.successor.start)})` : ''}; ${f.link.person.name}’s hand-checked term is closed` : `${f.link.person.name}: term as ${f.link.rel.role} of ${f.link.place.name} ended ${fmtDay(f.end)} (hand-checked term closed)`,
     detail: f.text, url: f.url, sourceId: f.sourceId, quality: f.sourceId === 'congress-legislators' ? 'official' : 'community', importance: f.link.kind === 'party' || f.link.kind === 'congress' ? 6 : 7, at: `${(f.successor?.start || f.end || today())}T00:00:00Z`,
   }));
-  const r = emitNew('officeholders', items, 5000, { minBaseline: 0 });
+  const r = emitNew('officeholders', items, 5000, { minBaseline: stale ? Infinity : 0 });
   const n = (s: Finding['status']) => findings.filter((f) => f.status === s).length;
   const missing = [wd.status === 'rejected' ? `Wikidata unavailable (${String(wd.reason?.message || wd.reason).slice(0, 80)})` : '', cong.status === 'rejected' ? 'the Congress list unavailable' : ''].filter(Boolean);
   return {

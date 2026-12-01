@@ -347,6 +347,30 @@ ok(CH.recentChanges({ kinds: ['leader'] }).filter((c: any) => c.key.startsWith('
 { const fr = CP.reconcile(cpPayload(), CPF.congress, { wikidata: '2026-11-30T23:02:59Z', congress: '2026-11-30T22:33:34Z' });
   const lab = fr.find((f: any) => f.link.person.id === 'person:keir-starmer' && f.status === 'closed'); const spk = fr.find((f: any) => f.link.person.id === 'person:mike-johnson');
   ok(/read 2026-11-30 23:02 UTC/.test(lab?.text || '') && /read 2026-11-30 22:33 UTC/.test(spk?.text || ''), 'each note gives the retrieval time of the source it rests on (Wikidata for the party leader, the Congress list for the Speaker)', [lab?.text, spk?.text]); }
+{ // A new head of an organisation from 1 January (written here: NATO's Secretary-General leaves on that
+  // day, a successor starts it). The Wikidata connector links and announces the successor; closing the
+  // hand-checked term reads the start as a day and adds no second announcement of the same event.
+  const natoRows = [row('Q7184', 'Q900001', 'Mark Rutte', 'Secretary-General', '2024-10-01', '2027-01-01'), row('Q7184', 'Q999002', 'Successor Nato', 'Secretary-General', '2027-01-01')];
+  W.applyOrganizations({ memberships: memUN, orgs, leaders: [...W.parseHolders(rows('orgLeaders'), 'org').filter((h: any) => h.of !== 'Q7184'), ...W.parseHolders(natoRows, 'org')] }, new Date().toISOString(), '2027-01-02');
+  const natoNews = () => CH.recentChanges({ kinds: ['leader'], limit: 500 }).filter((c: any) => c.entityIds.includes('igo:nato'));
+  ok(natoNews().length === 1 && natoNews()[0].key === 'orgleader:Q7184:Q999002:2027-01-01', 'the connector announces the new Secretary-General once', natoNews().map((c: any) => c.key));
+  const cpN = await CON.runConnector('curated-politics');
+  const rutte = G.relsOfType('igo:nato', 'leads', 'in').find((r: any) => r.from === 'person:mark-rutte' && !r.origin);
+  ok(rutte?.validTo === '2027-01-01' && /from 1 January 2027/.test(rutte.note || '') && !/Invalid/.test(`${rutte.note} ${G.getEntity('person:mark-rutte')?.attrs?.staleNote}`), 'the hand-checked term is closed on the successor’s first day, written as a date (the connector stores a 1 January start as its year)', { validTo: rutte?.validTo, note: rutte?.note, detail: cpN.detail });
+  ok(natoNews().length === 1, 'closing the hand-checked term adds no second announcement of the same new Secretary-General', natoNews().map((c: any) => c.title));
+  W.applyOrganizations({ memberships: memUN, orgs, leaders: W.parseHolders(rows('orgLeaders'), 'org') }, new Date().toISOString()); // back to the sample data
+}
+{ // A first run that could not read one of its sources is not the baseline: a run that reads both is.
+  const wdKey = 'wd:curated-politics:v1'; const realCP = CH.kvGet('seen:officeholders', null);
+  CH.kvSet('seen:officeholders', null); CACHE._test.forget(wdKey); fs.rmSync(path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update(wdKey).digest('hex') + '.json'), { force: true });
+  stub = () => undefined; // Wikidata does not answer; the Congress list is held
+  const part = await CON.runConnector('curated-politics');
+  ok(part.ok && part.stale === true && CH.kvGet('seen:officeholders', null) === null, 'with Wikidata unreadable on a first run, nothing is taken as the baseline (the run is stale and tried again)', { detail: part.detail, seen: CH.kvGet('seen:officeholders', null) });
+  seedCP(cpPayload()); CACHE.retryFailedNow(wdKey);
+  const full = await CON.runConnector('curated-politics');
+  ok(!full.stale && (CH.kvGet('seen:officeholders', null)?.keys?.length ?? 0) >= 2, 'the next run, reading both sources, is the baseline', CH.kvGet('seen:officeholders', null));
+  CH.kvSet('seen:officeholders', realCP);
+}
 ok(CP.leadershipTitle('Speaker of the House of Representatives') === CP.leadershipTitle('Speaker of the House') && CP.roleMatches('Vice-Chancellor and Minister of Finance', 'Federal Minister of Finance') && !CP.roleMatches('Chancellor of the Exchequer', 'Member of the 59th Parliament of the United Kingdom')
   && !CP.roleMatches('Chancellor of the Exchequer', 'Shadow Chancellor of the Exchequer') && !CP.roleMatches('Prime Minister', 'Deputy Prime Minister of the United Kingdom') && CP.roleMatches('Vice-Chancellor and Minister of Finance', 'Vice-Chancellor of Germany'),
   'role names are matched word by word, part by part; a shadow, deputy or vice office is another office');
