@@ -135,7 +135,7 @@ export async function cofogFor(placeId: string, opts: { maxAgeSec?: number; grac
 
 /** The EU aggregate's spending by function, kept current by the weekly 'eu-spending' job; a year new to
  *  the terminal (Eurostat publishes each year's figures about ten months after it ends) is one change,
- *  marked as found late when the round came later than a week after the last fresh one (`lateSince`). */
+ *  marked as found late (`lateSince`) when the round missed a whole week beyond the regular one. */
 export async function refreshEuSpending(ctx: { maxAgeSec?: number; lateSince?: number } = {}) {
   const c = await cofogFor('igo:eu', { maxAgeSec: ctx.maxAgeSec, grace: 0 });
   if (!c) throw new Error('The EU aggregate is not covered');
@@ -247,6 +247,7 @@ export async function budgetFor(placeId: string) {
 export function fiscalSig(r: Awaited<ReturnType<typeof usFiscal>>) {
   return crypto.createHash('sha1').update(JSON.stringify([r.debt?.latest, r.interest && [r.interest.date, r.interest.fytdTotal], r.rates && [r.rates.date, r.rates.marketable], r.mts?.deficit && [r.mts.deficit.latestMonth, r.mts.deficit.latest, r.mts.receipts?.latest, r.mts.outlays?.latest]])).digest('hex').slice(0, 16);
 }
+const EU_SPENDING_EVERY = 7 * 86400_000;
 export function startBudgets() {
   // US debt: posted each working day, checked every 6 hours (also records the "passed $N trillion" change).
   registerJob({
@@ -267,10 +268,11 @@ export function startBudgets() {
   });
   // Spending by function, EU aggregate: annual, published by Eurostat about ten months after the year.
   registerJob({
-    id: 'eu-spending', label: 'EU government spending by function (Eurostat COFOG)', group: 'markets', everyMs: 7 * 86400_000, firstDelayMs: 120_000, sourceIds: ['eurostat-cofog'],
+    id: 'eu-spending', label: 'EU government spending by function (Eurostat COFOG)', group: 'markets', everyMs: EU_SPENDING_EVERY, firstDelayMs: 120_000, sourceIds: ['eurostat-cofog'],
     rhythm: 'once a year (each year’s figures about ten months after it ends), with revisions', expectNewestDays: 400,
     run: async (ctx) => {
-      const c = await refreshEuSpending({ maxAgeSec: ctx.maxAgeSec, lateSince: ctx.lastSuccessAt != null && ctx.gapMs > 0 ? ctx.lastSuccessAt : undefined });
+      // Late only when a whole round was missed: a round minutes after it was due (ctx.gapMs is almost never 0) is on time.
+      const c = await refreshEuSpending({ maxAgeSec: ctx.maxAgeSec, lateSince: ctx.lastSuccessAt != null && ctx.gapMs >= EU_SPENDING_EVERY ? ctx.lastSuccessAt : undefined });
       const total = c.items.find((i) => i.code === 'TOTAL');
       return { detail: `EU aggregate ${c.year}${c.provisional ? ' (provisional)' : ''}: total spending ${total ? `${total.value.toFixed(1)}% of GDP` : 'not given'}, ${c.items.length} functions; Eurostat updated ${c.updated || '—'}${c.stale ? '; an older copy is in use' : ''}${c.recorded ? '; a new year recorded' : ''}`,
         fresh: !c.stale, fetchedAt: c.fetchedAt, newest: c.updated, recorded: c.recorded, changed: c.recorded > 0 };

@@ -180,6 +180,24 @@ const eu3 = await B.refreshEuSpending({ maxAgeSec: 600, lateSince: offSince });
 const late26 = CH.getChange('cofog:eu:2026');
 ok(eu3.year === '2026' && eu3.recorded === 1 && /Found after the terminal was not running/.test(late26?.detail || '') && late26?.importance === 2, 'a new year found after the terminal was off for more than a week: one change, marked as found late, one point less important', { year: eu3.year, detail: late26?.detail, importance: late26?.importance });
 
+// Through the weekly job, as the scheduler runs it: a round a few minutes after it was due (ctx.gapMs is
+// almost never 0) is on time; one that missed a whole week is late.
+{
+  const relabel = (j: any, years: string[]) => ({ ...j, dimension: { ...j.dimension, time: { ...j.dimension.time, category: { index: Object.fromEntries(years.map((y, i) => [y, i])), label: Object.fromEntries(years.map((y) => [y, y])) } } } });
+  const runEu = async (years: string[], sinceFresh: number) => {
+    cofogAnswer = () => JSON.stringify(relabel(with2026, years)); clearKey('eurostat:cofog:EU27_2020:v2');
+    const st = SCe._test.state('eu-spending'); st.lastFreshAt = Date.now() - sinceFresh; st.lastOkAt = st.lastFreshAt;
+    return SCe.runJobNow('eu-spending');
+  };
+  const j27 = await runEu(['2025', '2026', '2027'], 7 * 86400_000 + 5 * 60_000);
+  const c27 = CH.getChange('cofog:eu:2027');
+  const j28 = await runEu(['2026', '2027', '2028'], 15 * 86400_000);
+  const c28 = CH.getChange('cofog:eu:2028');
+  ok(j27.lastOutcome === 'fresh' && !!c27 && !/Found after/.test(c27.detail || '') && c27.importance === 3 && !!c28 && /Found after the terminal was not running/.test(c28.detail || '') && c28.importance === 2,
+    'the weekly job: a new year found by a round five minutes after it was due is on time; one found after a fortnight without a fresh round is marked late', { onTime: c27?.detail?.slice(-80), late: c28?.detail?.slice(-80) });
+  cofogAnswer = () => JSON.stringify(cofogFx);
+}
+
 console.log('\nUS fiscal: read within the round, pages told only when the figures change');
 LIVE.flush();
 const sig1 = B.fiscalSig(await B.usFiscal());
@@ -396,6 +414,14 @@ await ageCopy('reserves:eia-wpsr:v1', 4 * 3600_000);
 us = await SCr.runJobNow('us-oil-stocks');
 const sprCh = CH.getChange('spr:2026-11-27');
 ok(us.lastOutcome === 'fresh' && /down 6\.1 million barrels in the week to 2026-11-27/.test(sprCh?.title || '') && /Found after the terminal was not running/.test(sprCh?.detail || '') && sprCh?.importance === 3, 'a 6-million-barrel weekly SPR release found after a missed interval: one change, marked as found late', { title: sprCh?.title, detail: sprCh?.detail });
+// The week after, found by a round on time (a minute after its 3-hour interval, as the scheduler runs them): not late.
+wpsrBody = () => fx('reserves', 'wpsr-table4.csv').replace('"STUB_1","11/20/26","11/13/26"', '"STUB_1","12/04/26","11/27/26"').replace('"SPR","273.465","276.361"', '"SPR","261.000","267.400"');
+wpsrLm = 'Wed, 09 Dec 2026 15:30:00 GMT';
+{ const st = SCr._test.state('us-oil-stocks'); st.lastFreshAt = Date.now() - 3 * 3600_000 - 60_000; st.lastOkAt = st.lastFreshAt; }
+await ageCopy('reserves:eia-wpsr:v1', 4 * 3600_000);
+us = await SCr.runJobNow('us-oil-stocks');
+const sprOnTime = CH.getChange('spr:2026-12-04');
+ok(us.lastOutcome === 'fresh' && /down 6\.4 million barrels in the week to 2026-12-04/.test(sprOnTime?.title || '') && !/Found after/.test(sprOnTime?.detail || '') && sprOnTime?.importance === 4, 'the next week’s release found by a round a minute after its 3-hour interval: on time, not marked late', { title: sprOnTime?.title, detail: sprOnTime?.detail });
 
 console.log('\nGas storage: the key it needs, said where the figures would be');
 const deRes = await R.reservesFor('country:DEU');

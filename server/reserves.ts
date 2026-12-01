@@ -391,8 +391,13 @@ const monthWords = (ym: string) => new Date(`${ym}-15T12:00:00Z`).toLocaleDateSt
 /** A release found by a round that ran later than its interval after the last fresh one (the terminal
  *  was off or the source failed): said so, one point less important (rule 5). `lateSince`: that fresh run. */
 const recordRelease = (c: Change, lateSince?: number) => (recordChange(lateSince != null ? lateChange(c, lateSince) : c) ? 1 : 0);
-/** The time of the last fresh run when this round is later than one interval after it, else undefined. */
-export const lateSinceOf = (ctx: { gapMs?: number; lastSuccessAt?: number }) => (ctx.lastSuccessAt != null && (ctx.gapMs ?? 0) > 0 ? ctx.lastSuccessAt : undefined);
+/** The time of the last fresh run when this round missed at least one whole interval (`everyMs`) beyond the
+ *  regular one (the terminal was off, or the source failed for that long), else undefined. A round that
+ *  starts seconds or minutes after it was due (timer slack, the scheduler's queue) is on time: ctx.gapMs
+ *  is almost never exactly 0, so "any gap" would mark every release as found late. */
+export const lateSinceOf = (ctx: { gapMs?: number; lastSuccessAt?: number }, everyMs: number) => (ctx.lastSuccessAt != null && (ctx.gapMs ?? 0) >= everyMs ? ctx.lastSuccessAt : undefined);
+/** Both reserves jobs ask every 3 hours whether their files changed. */
+const EVERY_3H = 3 * 3600_000;
 /** A new month in the JODI file is one change, naming the largest reporters' moves from the month
  *  before; the first file ever read is the starting point. */
 export function noteJodiRelease(data: NonNullable<typeof oil>['data'], fetchedAt: string, lateSince?: number) {
@@ -433,14 +438,14 @@ export function startReserves() {
   // JODI and USDA publish monthly (USDA with each WASDE report, JODI around the 20th): asked every 3
   // hours whether the file changed, so a release is found within 3 hours, and only then downloaded.
   registerJob({
-    id: 'reserves', label: 'Oil and grain stocks (JODI, USDA)', group: 'markets', everyMs: 3 * 3600_000, firstDelayMs: 45000, sourceIds: ['jodi-oil', 'usda-psd', 'gie-agsi'],
+    id: 'reserves', label: 'Oil and grain stocks (JODI, USDA)', group: 'markets', everyMs: EVERY_3H, firstDelayMs: 45000, sourceIds: ['jodi-oil', 'usda-psd', 'gie-agsi'],
     rhythm: 'monthly releases (USDA with each WASDE report); asked every 3 hours whether the files changed', expectNewestDays: 120,
     run: async (ctx) => {
       const opts = { maxAgeSec: ctx.maxAgeSec, grace: 0 };
       const [, listing] = await Promise.allSettled([refreshReserves(opts), agsiCountries({ maxAgeSec: 7 * 86400 - 600, grace: 0 })]);
       if (!oil && !grains) throw new Error(`JODI: ${oilError || 'not read'}; USDA: ${grainError || 'not read'}`.slice(0, 300));
       let recorded = 0;
-      const lateSince = lateSinceOf(ctx);
+      const lateSince = lateSinceOf(ctx, EVERY_3H);
       if (oil && !oil.stale) recorded += noteJodiRelease(oil.data, oil.fetchedAt, lateSince);
       if (grains && !grains.stale) recorded += noteUsdaRelease(grains.data, grains.fetchedAt, lateSince);
       // Open pages are told only when the figures changed, not after every check.
@@ -457,7 +462,7 @@ export function startReserves() {
   // The EIA's weekly table: Wednesdays at 10:30 Eastern (a day later in holiday weeks), asked every 3
   // hours with its Last-Modified date and downloaded only when it changed.
   registerJob({
-    id: 'us-oil-stocks', label: 'US Strategic Petroleum Reserve and commercial crude stocks (EIA, weekly)', group: 'markets', everyMs: 3 * 3600_000, firstDelayMs: 40000, sourceIds: ['eia-spr'],
+    id: 'us-oil-stocks', label: 'US Strategic Petroleum Reserve and commercial crude stocks (EIA, weekly)', group: 'markets', everyMs: EVERY_3H, firstDelayMs: 40000, sourceIds: ['eia-spr'],
     rhythm: 'weekly, usually Wednesday (a day later in holiday weeks)', expectNewestDays: 14,
     run: async (ctx) => {
       const u = await usOilStocks({ maxAgeSec: ctx.maxAgeSec, grace: 0 });
@@ -469,7 +474,7 @@ export function startReserves() {
         if (lastWeek && move != null && Math.abs(move) >= SPR_MOVE_KBBL && recordRelease({ key: `spr:${u.week}`, kind: 'econ', entityIds: ['country:USA', 'commodity:crude-oil'],
           title: `US Strategic Petroleum Reserve ${move > 0 ? 'up' : 'down'} ${(Math.abs(move) / 1000).toFixed(1)} million barrels in the week to ${u.week}`,
           detail: `${(u.spr / 1000).toFixed(1)} million barrels on ${u.week}, from ${(u.sprPrev! / 1000).toFixed(1)} the week before (${u.via}). Importance 4: a weekly move of ${SPR_MOVE_KBBL / 1000} million barrels or more is a release or a refill, not drift.`,
-          url: 'https://www.eia.gov/petroleum/supply/weekly/', sourceId: 'eia-spr', quality: 'official', importance: 4, at: `${u.week}T00:00:00Z` }, lateSinceOf(ctx))) recorded++;
+          url: 'https://www.eia.gov/petroleum/supply/weekly/', sourceId: 'eia-spr', quality: 'official', importance: 4, at: `${u.week}T00:00:00Z` }, lateSinceOf(ctx, EVERY_3H))) recorded++;
       }
       return { detail: `SPR ${(u.spr / 1000).toFixed(1)} million barrels in the week to ${u.week}${u.commercial ? `; commercial crude ${(u.commercial / 1000).toFixed(1)} million` : ''} (${u.via})${u.stale ? '; an older copy is in use' : ''}`, fresh: !u.stale, fetchedAt: u.fetchedAt, newest: u.week, recorded, changed: recorded > 0 };
     },
