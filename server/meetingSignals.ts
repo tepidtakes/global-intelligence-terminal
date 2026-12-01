@@ -50,8 +50,12 @@ export interface ReportedMeeting {
 const MON = '(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?';
 // A date that follows "on", "for" or "from", as in "OPEC+ to meet on 4 January", "summit set for
 // June 14-16", "leaders meet on Thursday, Dec. 17": a bare date elsewhere in a headline is too often
-// about something else (a deadline, a vote, the day a story was written).
-const DATE_RE = new RegExp(`\\b(?:on|for|from)\\s+(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,?\\s+)?(?:(\\d{1,2})(?:\\s*[-–]\\s*(\\d{1,2}))?(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MON}|${MON}\\s+(\\d{1,2})(?:\\s*[-–]\\s*(\\d{1,2}))?(?:st|nd|rd|th)?)(?:,?\\s+(20\\d\\d))?\\b`, 'gi');
+// about something else (a deadline, a vote, the day a story was written). A single date after "from"
+// is usually when a decision applies ("output hike from Jan. 1"), so "from" counts only before a range
+// ("from June 14-16"). When the meeting was moved ("delays meeting to Nov 30 from Nov 26"), the date
+// after "to" or "until" is the new one and the date after "from" the old one.
+const DATE_RE = new RegExp(`\\b(on|for|from|to|until)\\s+(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day,?\\s+)?(?:(\\d{1,2})(?:\\s*(?:[-–]|to)\\s*(\\d{1,2}))?(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MON}|${MON}\\s+(\\d{1,2})(?:\\s*(?:[-–]|to)\\s*(\\d{1,2}))?(?:st|nd|rd|th)?)(?:,?\\s+(20\\d\\d))?\\b`, 'gi');
+const MOVED = /\b(?:postpon(?:e|es|ed|ing)|delay(?:s|ed|ing)?|reschedul(?:e|es|ed|ing)|mov(?:e|es|ed|ing)|push(?:es|ed|ing)? back|br(?:ing|ings|ought) forward)\b/i;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const pad = (n: number) => String(n).padStart(2, '0');
 function ymd(y: number, m: number, d: number) { const t = new Date(Date.UTC(y, m, d)); return t.getUTCMonth() === m && t.getUTCDate() === d ? `${y}-${pad(m + 1)}-${pad(d)}` : undefined; }
@@ -63,10 +67,13 @@ function ymd(y: number, m: number, d: number) { const t = new Date(Date.UTC(y, m
 export function datesIn(text: string, storyDate: string): { org: OrganiserId; date: string; end?: string }[] {
   const out: { org: OrganiserId; date: string; end?: string }[] = [];
   const story = storyDate.slice(0, 10); const storyMs = Date.parse(`${story}T12:00:00Z`);
+  const moved = MOVED.test(text);
   for (const o of ORGANISERS) {
     if (!o.re.test(text) || !o.meeting.test(text)) continue;
     for (const m of text.matchAll(DATE_RE)) {
-      const [, d1, d2, mon1, mon2, d3, d4, yr] = m;
+      const [, word, d1, d2, mon1, mon2, d3, d4, yr] = m;
+      const w = word.toLowerCase(), range = !!(d2 || d4);
+      if (moved ? w === 'from' : w === 'to' || w === 'until' || (w === 'from' && !range)) continue;
       const mi = MONTHS.indexOf((mon1 || mon2 || '').toLowerCase().slice(0, 3)); if (mi < 0) continue;
       const first = Number(d1 || d3), last = Number(d2 || d4 || first);
       let year = yr ? Number(yr) : Number(story.slice(0, 4));
