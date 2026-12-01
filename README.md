@@ -321,6 +321,23 @@ its premise, and the order in which they are being closed, is in
   margin) and V-Dem's index. Both annual sources are checked by their edition dates every six
   hours with nobody looking, and each new edition is recorded once as a *Governance & democracy
   index updates* change. Tested offline by `npm run check:risk`.
+- **Policy deadlines** (`DUE`, the calendar's *Policy deadlines* tab `/calendar?view=due`; `IRN DUE`
+  for one country or organisation): the dates on which policies lapse unless renewed. The EU's
+  sanctions regimes, each by its full name, with the date it applies until (read in Brussels time
+  from the EU Sanctions Map: Venezuela's to 10 January 2027), the measures it imposes and its
+  Council Decision on EUR-Lex; a date more than 18 months ahead is marked "to verify", and a regime
+  the UN set says "no EU expiry date: set by the UN". The US national emergencies behind most US
+  sanctions programmes, each at its anniversary, with its declaring executive order and its last
+  continuation notice in the Federal Register (an emergency ends on its anniversary unless the
+  President publishes a continuation notice in the 90 days before it). UN Security Council
+  mandates and sanctions renewals, at the date each resolution's title sets (a resolution with no
+  date says so). Each date is a calendar event of the kind *Policy deadlines*, graded 1–10 by a
+  stated rule, on the calendar of the country it concerns and of the EU, the United States or the
+  UN; a warning is recorded seven days before, and the outcome once the source shows it ("renewed
+  until …", "continued until …", or "no new date read yet": never "lapsed" unless the source says
+  so). The EU regimes' measures and dates also appear as lines under the EU programmes in the
+  sanctions sections. The three sources are read daily with nobody looking. Tested offline by
+  `npm run check:deadlines`.
 - **One profile template** for 12 entity types (country, state, county, city, region,
   IGO, person, party, company, commodity, industry, event) with facts, relationships
   (bidirectional), timeline, events, news, your notes and sources.

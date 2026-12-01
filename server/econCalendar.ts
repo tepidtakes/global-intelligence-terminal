@@ -41,9 +41,10 @@ import {
   type IcsEvent, type ReadDate, type Reading, type SeriesSpec, type Transform,
 } from './releaseCalendars.js';
 import { startMeetingSignals, meetingSignals, reportedBy, ORGANISERS } from './meetingSignals.js';
+import { startDeadlines, deadlineEvents, DEADLINE_SOURCE_IDS, type DeadlineInfo } from './deadlines.js';
 export { zonedToUtc, parseIcs, US_RELEASES, type IcsEvent };
 
-export type CalKind = 'release' | 'central-bank' | 'igo' | 'budget' | 'election' | 'event';
+export type CalKind = 'release' | 'central-bank' | 'igo' | 'budget' | 'election' | 'event' | 'deadline';
 export type DateBasis = 'official-live' | 'official-curated' | 'official-page' | 'page-unconfirmed' | 'official-rule' | 'usual-timing' | 'to-verify' | 'reference-live' | 'reported';
 export interface CalResult {
   headline: string; actual?: number; previous?: number; unit?: string; period?: string; sourceId: string; retrievedAt: string; url?: string;
@@ -58,6 +59,7 @@ export interface CalEvent {
   result?: CalResult; note?: string; entityId?: string; indicator?: string;
   /** The source the terminal reads this release's or decision's result from; absent when it reads none. */
   resultFrom?: string;
+  /** Policy deadlines (kind 'deadline', server/deadlines.ts): the regime, emergency or mandate, its rule and its acts. */ deadline?: DeadlineInfo;
 }
 
 const DAY = 86400_000;
@@ -897,6 +899,7 @@ export async function buildCalendar(o: { maxAgeSec?: number } = {}) {
     if ((e.end || e.start).slice(0, 10) < iso(from) || e.start.slice(0, 10) > iso(to)) continue;
     if (!all.has(e.id)) all.set(e.id, e); // first source wins (official calendars come first)
   }
+  for (const e of deadlineEvents()) if (!all.has(e.id)) all.set(e.id, e); // policy deadlines: 45 days back to the furthest date read (server/deadlines.ts)
   const stored = resultsStore(), missed = missedStore();
   // A release placed by usual timing before an official calendar listed it may hold its result under
   // the old id (usual:<indicator>:<guessed day>): carried over to the official date, silently, so the
@@ -1105,7 +1108,7 @@ function resultsSummary(nowMs = Date.now()) {
 function emitUpcoming() {
   const nowMs = Date.now();
   const soon = calendarFor({ from: isoDay(nowMs - DAY), to: isoDay(nowMs + 2 * DAY) });
-  emitNew('econ-upcoming', soon.filter((e) => e.importance >= 6 && e.basis !== 'usual-timing' && e.basis !== 'page-unconfirmed' && !(e.kind === 'central-bank' && e.basis === 'to-verify')).filter((e) => { const t = Date.parse(e.start); return t > nowMs && t < nowMs + 24 * 3600_000; })
+  emitNew('econ-upcoming', soon.filter((e) => e.importance >= 6 && e.kind !== 'deadline' && e.basis !== 'usual-timing' && e.basis !== 'page-unconfirmed' && !(e.kind === 'central-bank' && e.basis === 'to-verify')).filter((e) => { const t = Date.parse(e.start); return t > nowMs && t < nowMs + 24 * 3600_000; })
     .map((e): Change => ({ key: `upcoming:${e.id}`, kind: e.kind === 'igo' ? 'igo' : 'econ-upcoming', entityIds: e.entityId ? [...new Set([...e.placeIds, e.entityId])] : e.placeIds, title: `Within 24 h: ${e.title}${e.timeLabel ? ` (${e.timeLabel})` : ''}${e.basis === 'official-page' ? ' — date as read from the bank’s page' : e.basis === 'reported' ? ' — date as reported in the news' : ''}`, detail: [...e.importanceWhy, e.basisNote].filter(Boolean).join(' · '),
       url: e.url, sourceId: e.sourceId, quality: e.basis === 'reference-live' ? 'community' : e.basis === 'reported' ? 'reported' : 'official', importance: Math.max(1, e.importance - 1), at: e.start })), undefined, { minBaseline: 0 }); // nothing due within 24 h is a real state
 }
@@ -1124,7 +1127,7 @@ export function calendarFor(o: { from?: string; to?: string; place?: string; min
   // A summit that is both a curated event in the web and a calendar entry is listed once.
   const graph = graphEvents(fromD, toD).filter((g) => !calendar.some((c) => c.id === g.id || (g.kind === 'igo' && c.kind === 'igo' && sameMeeting(c, g))));
   return [...calendar, ...graph].sort((a, b) => a.start.localeCompare(b.start)).filter((e) => (!o.from || (e.end || e.start).slice(0, 10) >= o.from) && (!o.to || e.start.slice(0, 10) <= o.to) && e.importance >= (o.minImportance || 1)
-    && (!o.kinds?.length || o.kinds.includes(e.kind)) && (!places.size || e.placeIds.some((p) => places.has(p))));
+    && (!o.kinds?.length || o.kinds.includes(e.kind)) && (!places.size || e.placeIds.some((p) => places.has(p) && (e.kind !== 'deadline' || p === o.place))));
 }
 /** Places with events (for the per-country / per-organisation picker). */
 export function calendarPlaces() {
@@ -1200,6 +1203,7 @@ export function listWarnings() {
 export function calendarSourceIds() {
   const from = new Date(Date.now() - 45 * DAY), to = new Date(Date.now() + 400 * DAY);
   return [...new Set([...bankEvents(), ...usualEvents(from, to, []), ...igoEvents([]), ...budgetEvents(from, to)].map((e) => e.sourceId)
+    .concat(DEADLINE_SOURCE_IDS)
     .concat(READERS.map((r) => r.sourceId), ['fred', 'eurostat', 'bis-policy', 'ons-cpi', 'statcan-cpi', 'trusted-news', 'wikidata', 'terminal-audit'], OFFICIAL_RATES.filter((o) => Object.values(BIS_AREA).includes(o.area)).map((o) => o.sourceId)))];
 }
 
@@ -1212,6 +1216,7 @@ nameProvider('econ', 'Calendar results and bank pages (Eurostat, ONS, Statistics
 export function startCalendar() {
   startReleaseCalendars();
   startMeetingSignals();
+  startDeadlines();
   // The banks' pages change a few times a year; the build reads them every 6 hours and combines them
   // with the agencies' calendars (each read by its own job), the meetings and the hand-kept lists.
   registerJob({

@@ -8,6 +8,8 @@ import { Link } from 'react-router-dom';
 import { useApi } from '../../api';
 import { Card, Loading, SourceRef, Unavailable } from '../../components/common';
 import { compact, fmtDate, ago } from '../../format';
+import { Fragment } from 'react';
+import { useEuRegimes, EuMeasureRow, EuRegimesWithoutCode } from './EuRegimeLines';
 
 const LIST_LABEL: Record<string, string> = { US: 'United States (OFAC)', EU: 'European Union', UK: 'United Kingdom', UN: 'UN Security Council' };
 const TYPE_LABEL: Record<string, string> = { individual: 'people', entity: 'companies & organisations', vessel: 'ships', aircraft: 'aircraft', other: 'other' };
@@ -25,6 +27,7 @@ export function SanctionsTariffsSection({ id, name, type }: { id: string; name: 
   return (
     <Card title="Sanctions & tariffs" id="sanctions" actions={<span className="row" style={{ gap: 6 }}><Link className="btn sm" to={mapLink('sanctions:ALL')}>Sanctions map</Link><Link className="btn sm" to={mapLink('tariffs:us-effective')}>US tariff map</Link></span>}>
       {type === 'country' && <SanctionsAgainst data={s.data} loading={s.loading} error={s.error} name={name} />}
+      {type === 'country' && s.data && <EuRegimesWithoutCode countryId={id} name={name} codes={(s.data?.target?.programmes || []).filter((p: any) => p.list === 'EU').map((p: any) => p.program)} />}
       {s.data?.imposes && <RegimesImposed imp={s.data.imposes} name={name} lists={s.data.lists} />}
       {(type === 'country' || id === 'igo:eu') && <Tariffs data={t.data} loading={t.loading} error={t.error} name={name} isUS={id === 'country:USA'} isEU={id === 'igo:eu'} />}
     </Card>
@@ -43,6 +46,7 @@ function ListStatus({ lists }: { lists: any[] }) {
 
 function SanctionsAgainst({ data, loading, error, name }: { data: any; loading: boolean; error: any; name: string }) {
   const [all, setAll] = useState(false);
+  const eu = useEuRegimes();
   if (loading && !data) return <Loading lines={4} />;
   if (error) return <Unavailable>Sanctions lists unavailable: {error.message}</Unavailable>;
   if (!data?.status) return <Unavailable>The sanctions lists are still loading — this section fills in within a minute of the terminal starting.</Unavailable>;
@@ -68,8 +72,11 @@ function SanctionsAgainst({ data, loading, error, name }: { data: any; loading: 
         <table className="data">
           <thead><tr><th>List</th><th>Programme</th><th className="num">Entries</th><th>Scope</th></tr></thead>
           <tbody>{[...programmes, ...other].slice(0, all ? 40 : 8).map((p: any) => (
+            <Fragment key={`${p.list}:${p.program}`}>
             <tr key={`${p.list}:${p.program}`}><td className="small">{LIST_LABEL[p.list]}</td><td className="small"><strong>{p.program}</strong></td><td className="num">{p.count.toLocaleString()}</td>
               <td className="tiny">{p.targeted ? <span className="badge" style={{ borderColor: 'var(--bad)', color: 'var(--bad)' }}>country programme</span> : <span className="muted">individual listings</span>}</td></tr>
+            {p.list === 'EU' && <EuMeasureRow code={p.program} eu={eu} />}
+            </Fragment>
           ))}</tbody>
         </table>
       </div>
@@ -88,6 +95,7 @@ function SanctionsAgainst({ data, loading, error, name }: { data: any; loading: 
 
 function RegimesImposed({ imp, name, lists }: { imp: any; name: string; lists: any[] }) {
   const [all, setAll] = useState(false);
+  const eu = useEuRegimes(imp.list === 'EU');
   if (!imp.regimes?.length) return <div className="small muted" style={{ marginBottom: 12 }}>{imp.name} could not be loaded yet.</div>;
   const total = imp.regimes.reduce((a: number, r: any) => a + r.count, 0);
   const st = lists?.find((l: any) => l.id === imp.list);
@@ -99,12 +107,16 @@ function RegimesImposed({ imp, name, lists }: { imp: any; name: string; lists: a
         <table className="data">
           <thead><tr><th>Programme</th><th>Aimed at</th><th className="num">Entries</th><th>Latest listing</th></tr></thead>
           <tbody>{imp.regimes.slice(0, all ? 80 : 10).map((r: any) => (
+            <Fragment key={r.program}>
             <tr key={r.program}><td className="small"><strong>{r.program}</strong></td>
               <td className="small">{r.target ? <Link to={`/entity/${encodeURIComponent(r.target.id)}`}>{r.target.flag} {r.target.name}</Link> : <span className="muted">thematic (terrorism, cyber, human rights…)</span>}</td>
               <td className="num">{r.count.toLocaleString()}</td><td className="tiny muted">{r.latest ? fmtDate(r.latest) : '—'}</td></tr>
+            {imp.list === 'EU' && <EuMeasureRow code={r.program} eu={eu} />}
+            </Fragment>
           ))}</tbody>
         </table>
       </div>
+      {imp.list === 'EU' && <EuRegimesWithoutCode codes={imp.regimes.map((x: any) => x.program)} />}
       {imp.regimes.length > 10 && <button className="linkish small" onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${imp.regimes.length}`}</button>}
       <div className="tiny" style={{ marginTop: 4 }}><SourceRef id={imp.sourceId} /> · <a href={imp.search} target="_blank" rel="noreferrer">Official search ↗</a></div>
     </div>

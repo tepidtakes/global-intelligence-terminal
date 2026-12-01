@@ -6,6 +6,7 @@ import { Card, EntityChip, EntityPicker, Loading, Modal, localToday } from '../c
 import { fmtDate } from '../format';
 import type { Catalyst, EntityStub } from '../../shared/types';
 import { EconCalendarView } from './EconCalendar';
+import { DeadlinesView } from './Deadlines';
 
 const CATS = ['election', 'central-bank', 'summit', 'policy', 'corporate', 'leadership'];
 
@@ -13,16 +14,18 @@ const CATS = ['election', 'central-bank', 'summit', 'policy', 'corporate', 'lead
 export function CalendarPage() {
   const [sp, setSp] = useSearchParams();
   const mine = sp.get('view') === 'mine' || !!sp.get('track') || !!sp.get('catalyst') || !!sp.get('entity');
+  const due = !mine && sp.get('view') === 'due';
   return (
     <div className="page wide">
       <div className="row wrap" style={{ alignItems: 'baseline', gap: 12, marginBottom: 6 }}>
         <h1>Calendar</h1>
         <div className="seg" role="tablist">
-          <button role="tab" aria-selected={!mine} className={!mine ? 'on' : ''} onClick={() => setSp({})}>Economic & political</button>
+          <button role="tab" aria-selected={!mine && !due} className={!mine && !due ? 'on' : ''} onClick={() => setSp({})}>Economic & political</button>
+          <button role="tab" aria-selected={due} className={due ? 'on' : ''} onClick={() => setSp({ view: 'due' })}>Policy deadlines</button>
           <button role="tab" aria-selected={mine} className={mine ? 'on' : ''} onClick={() => setSp({ view: 'mine' })}>Events & my catalysts</button>
         </div>
       </div>
-      {mine ? <EventsAndCatalysts /> : <EconCalendarView />}
+      {mine ? <EventsAndCatalysts /> : due ? <DeadlinesView /> : <EconCalendarView />}
     </div>
   );
 }

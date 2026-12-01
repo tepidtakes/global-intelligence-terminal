@@ -1,0 +1,40 @@
+/* Policy deadlines: the DUE view of the calendar, and the EU regimes' lines in the sanctions sections. */
+.dueView { min-width: 0; }
+.dueLead { max-width: 920px; margin: 0 0 8px; }
+.dueMonth h3 { margin: 14px 0 6px; }
+.dueList, .dueSmallList { list-style: none; margin: 0; padding: 0; }
+.dueItem { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: 4px 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); margin-bottom: 8px; }
+.dueDate { display: flex; flex-direction: column; gap: 2px; }
+.dueMain { min-width: 0; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.dueHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.dueName { font-size: 14px; }
+.dueSrc { display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: .03em; padding: 1px 5px; border-radius: 4px; border: 1px solid var(--border-strong); color: var(--text-2); background: var(--surface-2); }
+.dueSrc.eu { border-color: var(--s1); color: var(--accent-ink); }
+.dueSrc.us { border-color: var(--s2); }
+.dueSrc.un { border-color: var(--s3); }
+.dueMeasures { color: var(--text-2); }
+.dueFlag { color: var(--warn); }
+.dueOutcome { font-size: 12.5px; margin-top: 2px; }
+.dueOutcome.done { color: var(--good); }
+.dueOutcome.done a, .dueOutcome.done .muted { color: var(--text-2); }
+.dueOutcome.open { color: var(--warn); }
+.dueOutcome.open .muted { color: var(--text-2); }
+.dueAside { margin-top: 14px; }
+.dueSmallList li { font-size: 12.5px; padding: 3px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.dueSmallList li:last-child { border-bottom: 0; }
+.dueFoot { margin-top: 12px; max-width: 1000px; }
+.dueFoot p { margin: 0 0 6px; }
+/* The calendar's tabs wrap rather than push the page sideways on a phone. */
+.page .seg[role="tablist"] { flex-wrap: wrap; max-width: 100%; }
+/* The EU regimes' lines under a programme row (sanctions sections). */
+tr.euMeasures td { border-top: 0; padding-top: 0; font-size: 12px; color: var(--text-2); }
+.euLine { padding: 2px 0 2px 10px; border-left: 2px solid var(--border-strong); margin: 2px 0; overflow-wrap: anywhere; }
+/* On a phone the programme table is wider than the screen and scrolls sideways in its box: the regime lines
+   under a row wrap within the visible width and stay in view while the table scrolls, instead of being cut. */
+tr.euMeasures td > .euLine { max-width: calc(100vw - 64px); position: sticky; left: 0; }
+.euCodeless { margin: 8px 0 12px; }
+.euCodeless .euLine { font-size: 12px; color: var(--text-2); }
+@media (max-width: 760px) {
+  .dueItem { grid-template-columns: minmax(0, 1fr); padding: 8px 10px; }
+  .dueDate { flex-direction: row; gap: 8px; align-items: baseline; }
+}
