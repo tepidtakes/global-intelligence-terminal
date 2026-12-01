@@ -74,6 +74,8 @@ export interface JobSpec {
   rhythm?: string;
   /** The newest date the source carries may be at most this many days old; older is "frozen". */
   expectNewestDays?: number;
+  /** A calendar: the last date it lists (`newest`) must be at least this many days ahead (0: today or later); nearer is "frozen": nobody extended it. */
+  expectAheadDays?: number;
   /** No fresh run for this long (running time) is "overdue". Default 2 × everyMs + 1 h. */
   overdueMs?: number;
   /** Local work only (no data source): not counted against the four-at-a-time limit. */
@@ -109,6 +111,7 @@ interface StoredGap { from: number; to: number; kind: GapKind; due: string[]; ca
 export interface JobStatus {
   id: string; label: string; group: JobGroup; everyMs: number; rhythm?: string; sourceIds: string[]; priority: number; light: boolean;
   expectNewestDays?: number; overdueMs: number;
+  expectAheadDays?: number;
   state: 'waiting' | 'running' | 'ok' | 'stale copy' | 'retrying' | 'failed' | 'overdue' | 'frozen';
   running: boolean; runningSince?: string;
   lastRunAt?: string; lastReason?: RunReason; lastOutcome?: Outcome; lastDurationMs?: number;
@@ -246,6 +249,25 @@ function evaluateFrozen(j: Job, t0: number) {
     st.frozenSince = undefined;
   }
 }
+/** A calendar (`expectAheadDays`): frozen when the last date it lists is nearer than that, so later
+ *  months are not covered: the source was not extended. Judged on fresh runs only, as above. */
+function evaluateAhead(j: Job, t0: number) {
+  const st = j.st; const days = j.spec.expectAheadDays;
+  if (days === undefined || !st.newest) return;
+  const last = Date.parse(st.newest.length === 10 ? `${st.newest}T23:59:59Z` : st.newest);
+  if (!Number.isFinite(last)) return;
+  const frozen = last - t0 < days * DAY;
+  if (frozen && st.frozenSince === undefined) {
+    st.frozenSince = t0;
+    queueSource({ state: 'frozen', id: j.spec.id, label: j.spec.label, at: t0, since: t0, sourceIds: j.spec.sourceIds,
+      title: `Calendar not extended: ${j.spec.label} lists nothing after ${st.newest.slice(0, 10)}`,
+      detail: `This calendar normally lists dates at least ${days} day${days === 1 ? '' : 's'} ahead. Until it is extended, later dates are placed by the agency’s usual timing and labelled so. Importance 5: new information has stopped arriving.` });
+  } else if (!frozen && st.frozenSince !== undefined) {
+    queueSource({ state: 'frozen-ended', id: j.spec.id, label: j.spec.label, at: t0, since: st.frozenSince, sourceIds: j.spec.sourceIds,
+      title: `Calendar extended: ${j.spec.label} now lists dates to ${st.newest.slice(0, 10)}`, detail: `It listed nothing far enough ahead since ${fmtWhen(st.frozenSince)}. Importance 3: a recovery.` });
+    st.frozenSince = undefined;
+  }
+}
 const SUMMARY: Record<PendingSource['state'], (n: number) => string> = {
   overdue: (n) => `${n} data sources stopped within the same hour`, frozen: (n) => `${n} data sources froze within the same hour`,
   'overdue-ended': (n) => `${n} data sources refreshed again within the same hour`, 'frozen-ended': (n) => `${n} data sources began updating again within the same hour`,
@@ -352,6 +374,7 @@ function finish(j: Job, t0: number, r: JobResult | undefined, err: unknown) {
   // Frozen means the source answered but its newest data is old: judged on fresh runs only (an older
   // copy's dates say nothing about whether the source still updates; a run that keeps failing is overdue).
   if (fresh) evaluateFrozen(j, t0);
+  if (fresh) evaluateAhead(j, t0);
   if (fresh && st.overdueSince !== undefined) {
     queueSource({ state: 'overdue-ended', id: j.spec.id, label: j.spec.label, at: end, since: st.overdueSince, sourceIds: j.spec.sourceIds,
       title: `Data source back: ${j.spec.label} refreshed again`, detail: `Marked as stopped at ${fmtWhen(st.overdueSince)}; read afresh at ${fmtWhen(t0)}. Importance 3: a recovery.` });
@@ -479,6 +502,7 @@ function statusOf(j: Job): JobStatus {
   return {
     id: s.id, label: s.label, group: s.group, everyMs: s.everyMs, rhythm: s.rhythm, sourceIds: s.sourceIds, priority: s.priority ?? 2, light: !!s.light,
     expectNewestDays: s.expectNewestDays, overdueMs: overdueMsOf(s), state, running: !!j.running, runningSince: iso(j.runStartedAt),
+    expectAheadDays: s.expectAheadDays,
     lastRunAt: iso(st.lastRunAt), lastReason: st.lastReason, lastOutcome: st.lastOutcome, lastDurationMs: st.lastDurationMs,
     lastOkAt: iso(st.lastOkAt), lastFreshAt: iso(st.lastFreshAt), lastNewAt: iso(st.lastNewAt),
     lastError: st.lastError, lastErrorAt: iso(st.lastErrorAt), detail: st.lastDetail,

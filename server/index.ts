@@ -806,7 +806,7 @@ const PROVIDER_LABELS: Record<string, { label: string; sourceId?: string }> = {
   congress: { label: 'Congress legislators', sourceId: 'congress-legislators' }, wd: { label: 'Wikidata (leaders, organizations, companies, cities)', sourceId: 'wikidata' }, catalog: { label: 'Indicator catalogs (World Bank, IMF)', sourceId: 'world-bank-wdi' }, wp: { label: 'Wikipedia conflicts & elections', sourceId: 'wikipedia-conflicts' },
   bis: { label: 'BIS policy rates', sourceId: 'bis-policy' }, fred: { label: 'FRED (OECD yields, FOMC projections)', sourceId: 'oecd-mei' }, oecd: { label: 'OECD 10-year yields', sourceId: 'oecd-mei' },
   curve: { label: 'Government yield curves (ECB, BoE, MOF, BoC)', sourceId: 'ecb-yield-curve' }, imf: { label: 'IMF World Economic Outlook', sourceId: 'imf-weo' },
-  sanctions: { label: 'Sanctions lists (OFAC, EU, UK, UN)', sourceId: 'ofac-sdn' }, tariffs: { label: 'US tariffs (Federal Register, Census)', sourceId: 'federal-register' }, econ: { label: 'Release calendars (BLS, FRED)', sourceId: 'bls-schedule' },
+  sanctions: { label: 'Sanctions lists (OFAC, EU, UK, UN)', sourceId: 'ofac-sdn' }, tariffs: { label: 'US tariffs (Federal Register, Census)', sourceId: 'federal-register' },
   budget: { label: 'US Treasury Fiscal Data', sourceId: 'us-treasury-fiscal' }, reserves: { label: 'Reserves (JODI oil, USDA grain, EIA, AGSI+)', sourceId: 'jodi-oil' }, eurostat: { label: 'Eurostat (spending by function)', sourceId: 'eurostat-cofog' },
 };
 /** ok = last fetch worked; stale = last fetch failed and an older copy was served; failing = failed with no copy. */
