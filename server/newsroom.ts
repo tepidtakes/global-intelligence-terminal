@@ -382,8 +382,11 @@ const ACCEPT = { Accept: 'application/rss+xml, application/atom+xml, application
 const GAPS_KV = 'news:feed-gaps';
 const foundKv = (id: string) => `news:feed-url:${id}`;
 const statusOf = (e: any) => Number(/^(\d{3}) from /.exec(String(e?.message || ''))?.[1]) || undefined;
-/** The site a feed's publisher is on (for autodiscovery and site: searches). */
-const siteOf = (f: FeedDef) => f.site || (f.publisherId && publisherById.get(f.publisherId)?.domains[0]) || hostOf(f.url);
+/** The site a feed's publisher is on (for autodiscovery and site: searches). An official source is
+ *  searched on its feed's own site (news.un.org, consilium.europa.eu): its institution's whole domain
+ *  (un.org, europa.eu) also lists job vacancies, legal texts and video pages, and each of those would
+ *  become an "official story" (checked 1 December 2026: 34 of 100 un.org results were UN Careers). */
+const siteOf = (f: FeedDef) => f.site || (f.topic === 'official' && f.kind === 'publisher' ? hostOf(f.url) : '') || (f.publisherId && publisherById.get(f.publisherId)?.domains[0]) || hostOf(f.url);
 interface RunCtx { t: number; gaps: Record<string, LearntSpacing>; memo: Map<string, Promise<string>>; }
 interface Read { url: string; via: FeedVia; items: FeedItem[]; sp: Spacing; kind: FeedDef['kind']; }
 type ReadResult = { ok: true; read: Read } | { ok: false; error: string; frozen?: { url: string; newest: number } };
