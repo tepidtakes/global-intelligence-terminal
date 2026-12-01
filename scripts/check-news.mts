@@ -263,6 +263,12 @@ special.set(wsj.fallbacks[0], () => answerWith(fx('wsj-world-current.xml')));
 await tick(clock + 31 * MIN);
 const back = changesLike('source:news-feed-back%');
 ok(feedNow('wsj-world').ok && back.length === 1 && back[0].importance === 3, 'current headlines again: the feed is ok and one recovery change is recorded', back.map((c: any) => c.title));
+// The address normally read fails (503) while the old one still answers with January 2025 headlines:
+// the feed is failing with that answer, not "frozen".
+special.set(wsj.url, () => answerWith('Service Unavailable', 503, 'text/plain')); special.set(wsj.fallbacks[0], () => answerWith(fx('wsj-world-frozen.xml')));
+await tick(clock + 31 * MIN);
+ok(!feedNow('wsj-world').ok && !feedNow('wsj-world').frozen && /^503 from feeds\.content\.dowjones\.io; its older address answers, but its newest headline is from 2025-01-27/.test(feedNow('wsj-world').lastError || ''),
+  'its listed address failing while the old one answers with January 2025 headlines: the failure is shown, with the old copy beside it, not “frozen”', feedNow('wsj-world'));
 special.delete(wsj.url); special.delete(wsj.fallbacks[0]);
 
 console.log('\nA feed that moved: its address found automatically');
@@ -291,6 +297,14 @@ const imfFeed = N.FEEDS.find((f: any) => f.id === 'imf-news');
 special.set(imfFeed.url, () => answerWith('<html>Access Denied</html>', 403, 'text/html'));
 const bImf = requested.length; await tick(clock + 31 * MIN);
 ok(feedNow('imf-news').via === 'headline search' && since(bImf).map((u) => decodeURIComponent(u)).some((u) => u.includes('site:imf.org/en/News when:1d')), 'the IMF’s refused feed is searched in its news section only (site:imf.org/en/News)', since(bImf).filter((u) => u.includes('imf')));
+ok(decodeURIComponent(N.FEEDS.find((f: any) => f.id === 'nato-news').url).includes('site:www.nato.int when:1d'), 'NATO is searched on its main site only (www.nato.int), not its commands’ and agencies’ subdomains');
+const natoUrl = N.FEEDS.find((f: any) => f.id === 'nato-news').url, reutersUrl = N.FEEDS.find((f: any) => f.id === 'reuters-wire').url;
+special.set(natoUrl, () => answerWith(channel([])));
+special.set(reutersUrl, () => answerWith('<html><head><title>Sorry...</title></head><body>unusual traffic</body></html>', 200, 'text/html'));
+await tick(clock + 31 * MIN);
+ok(feedNow('nato-news').ok && feedNow('nato-news').items === 0, 'a site search with nothing in the last day (an empty channel) is read: no headline today, not a failure', feedNow('nato-news'));
+ok(!feedNow('reuters-wire').ok && /No items/.test(feedNow('reuters-wire').lastError || ''), 'a wire search answered by a page that is not a feed is a failure', feedNow('reuters-wire'));
+special.delete(natoUrl); special.delete(reutersUrl);
 special.delete(imfFeed.url);
 
 console.log('\nCatch-up after the computer slept three days');

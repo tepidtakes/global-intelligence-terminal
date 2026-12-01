@@ -117,8 +117,10 @@ export const FEEDS: FeedDef[] = [
   // More official sources
   { id: 'whitehouse', name: 'The White House — news', url: 'https://www.whitehouse.gov/news/feed/', topic: 'official', kind: 'publisher' },
   { id: 'eu-council', name: 'Council of the EU — press releases', url: 'https://www.consilium.europa.eu/en/rss/pressreleases.ashx', topic: 'official', publisherId: 'eu', kind: 'publisher' },
-  // NATO's own feed answers 404 and its homepage advertises none: its news through a Google News search.
-  search('nato.int', { id: 'nato-news', name: 'NATO — news (via Google News)', topic: 'official' }),
+  // NATO's own feed answers 404 and its homepage advertises none: its news through a Google News search
+  // of its main site only (site:nato.int also brings its commands' and agencies' subdomains: course
+  // catalogues, archive pages, procurement notices; 94 results in a week against 15, 1 December 2026).
+  search('www.nato.int', { id: 'nato-news', name: 'NATO — news (via Google News)', topic: 'official' }),
   { id: 'boj-news', name: 'Bank of Japan — what’s new', url: 'https://www.boj.or.jp/en/rss/whatsnew.xml', topic: 'official', publisherId: 'boj', kind: 'publisher' },
   { id: 'rba-media', name: 'Reserve Bank of Australia — media releases', url: 'https://www.rba.gov.au/rss/rss-cb-media-releases.xml', topic: 'official', kind: 'publisher' },
 ];
@@ -391,7 +393,13 @@ async function tryAddress(ctx: RunCtx, f: FeedDef, url: string): Promise<{ items
   let xml: string;
   try { xml = await fetchFeed(ctx, url); } catch (e: any) { return { error: String(e?.message || e).slice(0, 200), status: statusOf(e) }; }
   const items = parseFeed(xml);
-  if (!items.length) return { error: 'No items in feed' };
+  if (!items.length) {
+    // A site search that matched nothing in the last day is an empty channel: read, no headline today
+    // (NATO's or the IMF's news on a quiet weekend). A wire service with none, or any other empty
+    // answer (a page that is not a feed), is a failure.
+    if (!f.wire && url.startsWith('https://news.google.com/rss/search') && /<rss\b[^>]*>\s*<channel\b/i.test(xml)) return { items: [], sp: { n: 0 }, frozen: false };
+    return { error: 'No items in feed' };
+  }
   const sp = feedSpacing(items, ctx.t);
   // Undated headlines (a few feeds have none) say nothing about whether a feed still updates.
   return { items, sp, frozen: sp.newest !== undefined && ctx.t - sp.newest > frozenAfter(sp, ctx.gaps[f.id]) };
@@ -418,11 +426,12 @@ async function readFeed(ctx: RunCtx, f: FeedDef, h: FeedHealth): Promise<ReadRes
   const add = (url: string | undefined, via: FeedVia) => { if (url && !addrs.some((a) => a.url === url)) addrs.push({ url, via }); };
   add(kvGet<{ url?: string } | null>(foundKv(f.id), null)?.url, 'found automatically');
   add(f.url, 'listed'); for (const u of f.fallbacks || []) add(u, 'fallback');
-  let error = '', gone = false, refused = false; let frozen: { url: string; newest: number } | undefined;
+  let error = '', gone = false, refused = false; let frozen: { url: string; via: FeedVia; newest: number } | undefined;
+  let firstError: string | undefined; // the address normally read did not answer (rather than answering with old headlines)
   for (const a of addrs) {
     const r = await tryAddress(ctx, f, a.url);
-    if ('error' in r) { error = r.error; gone ||= r.status === 404 || r.status === 410; refused ||= r.status === 403; continue; }
-    if (r.frozen) { if (!frozen || r.sp.newest! > frozen.newest) frozen = { url: a.url, newest: r.sp.newest! }; continue; }
+    if ('error' in r) { error = r.error; if (a === addrs[0]) firstError = r.error; gone ||= r.status === 404 || r.status === 410; refused ||= r.status === 403; continue; }
+    if (r.frozen) { if (!frozen || r.sp.newest! > frozen.newest) frozen = { url: a.url, via: a.via, newest: r.sp.newest! }; continue; }
     return { ok: true, read: { url: a.url, via: a.via, items: r.items, sp: r.sp, kind: f.kind } };
   }
   if (f.kind === 'publisher' && (gone || (frozen && (h.staleRuns ?? 0) + 1 >= 3)) && (!h.discoveryAt || ctx.t - Date.parse(h.discoveryAt) >= DAY)) {
@@ -436,7 +445,11 @@ async function readFeed(ctx: RunCtx, f: FeedDef, h: FeedHealth): Promise<ReadRes
     if (!('error' in r) && !r.frozen) return { ok: true, read: { url, via: 'headline search', items: r.items, sp: r.sp, kind: 'search' } };
     error = `${error}; its headline search: ${'error' in r ? r.error : 'no current headline'}`;
   }
-  if (frozen) return { ok: false, frozen, error: `frozen since ${dayOf(frozen.newest)}: its newest headline is from ${fmtTime(frozen.newest)}${addrs.length > 1 ? `; ${addrs.length} addresses tried` : ''}` };
+  // Frozen: the address normally read answers, with old headlines only. When that address did not
+  // answer at all, its error is what is wrong; an older address still answering with old headlines
+  // (the Journal's feeds.a.dj.com copies) is said beside it, not instead of it.
+  if (frozen && firstError !== undefined) return { ok: false, error: `${firstError}; ${frozen.via === 'fallback' ? 'its older address' : 'another of its addresses'} answers, but its newest headline is from ${fmtTime(frozen.newest)}` };
+  if (frozen) return { ok: false, frozen: { url: frozen.url, newest: frozen.newest }, error: `frozen since ${dayOf(frozen.newest)}: its newest headline is from ${fmtTime(frozen.newest)}${addrs.length > 1 ? `; ${addrs.length} addresses tried` : ''}` };
   return { ok: false, error: error || 'Feed unavailable' };
 }
 
