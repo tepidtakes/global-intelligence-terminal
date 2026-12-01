@@ -149,6 +149,22 @@ ok(changes('congress').length === 2, 'the next run records nothing again (keys p
   const first = A.congressChanges(all), second = A.congressChanges(all.slice(1));
   ok(first.recorded === 0 && second.departures === 1 && changes('congress').some((c: any) => c.key.startsWith('left:member:F000000:sen:PA')), 'on a fresh database, a departure between the first and the second load is recorded, not taken as the baseline', { first, second });
 }
+{ // A new Congress (3 January): 15 members leave and 15 arrive in one reading (written here). Each is
+  // recorded under its state, below the alerts' default threshold (5); one summary for the country and
+  // the states concerned carries the news, so a watcher gets one alert, not thirty.
+  for (const k of ['congress:seats', 'seen:congress', 'seen:congress-exits']) CH.kvSet(k, null);
+  const st = ['PA', 'OH', 'TX', 'CA', 'NY', 'FL', 'IL', 'MI', 'GA', 'NC'];
+  const seat = (id: string, i: number) => ({ bioguide: id, name: `Member ${id}`, chamber: i % 3 ? 'rep' : 'sen', state: st[i % 10], district: i % 3 ? 1 + i : undefined, party: 'Democrat', since: '2025-01-03', role: i % 3 ? `U.S. Representative, ${st[i % 10]}-${1 + i}` : `U.S. Senator from ${st[i % 10]}` });
+  const old = Array.from({ length: 30 }, (_, i) => seat(`O0000${String(i).padStart(2, '0')}`, i));
+  const next = [...old.slice(15), ...Array.from({ length: 15 }, (_, i) => seat(`N0000${String(i).padStart(2, '0')}`, i))];
+  const before = new Set(changes('congress').map((c: any) => c.key));
+  A.congressChanges(old); const t = A.congressChanges(next);
+  const added = changes('congress').filter((c: any) => !before.has(c.key));
+  const summary = added.find((c: any) => c.key.startsWith('congress:turnover:'));
+  ok(t.recorded === 30 && added.length === 31 && added.filter((c: any) => c !== summary).every((c: any) => c.importance === 3 && /One of 30 arrivals and departures/.test(c.detail))
+    && summary?.importance === 6 && summary.entityIds.includes('country:USA') && summary.entityIds.includes('state:US-PA') && added.filter((c: any) => c.importance >= 5).length === 1,
+    'thirty arrivals and departures at once: each recorded under its state at importance 3, one summary at 6 for the country and the states (the only one an alert at the default threshold sees)', { recorded: t.recorded, added: added.length, imp: [...new Set(added.map((c: any) => c.importance))], summary: summary && { imp: summary.importance, ents: summary.entityIds.length } });
+}
 
 { // Found late: after the terminal was off (a catch-up run), or while it ran but could not read its
   // sources for longer than an interval; each says which, and matters one point less.

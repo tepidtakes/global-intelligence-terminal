@@ -135,37 +135,51 @@ export async function loadCongress(ctx?: JobContext): Promise<LoadResult> {
   return { detail: `${n} members of Congress (${bal.text})${changes.recorded ? `; ${changes.recorded} arrival${changes.recorded === 1 ? '' : 's'} or departure${changes.recorded === 1 ? '' : 's'} recorded` : ''}`, fetchedAt: r.fetchedAt, stale: r.stale };
 }
 
+/** More arrivals and departures than this in one load (a new Congress on 3 January, or a list
+ *  correction) are announced by one summary change: each is still recorded, below the alerts' default
+ *  threshold, so a watcher of the United States or of a state gets one alert rather than dozens. */
+const CONGRESS_TURNOVER = 20;
 /** Arrivals (a seat not seen before) and departures (a member listed at the last load and not now)
  *  as changes. The first load is a silent baseline; a list far shorter than the last records no
- *  departures. More than 20 at once (a new Congress on 3 January) also gets one summary change. */
+ *  departures. More than 20 at once also gets one summary change (see CONGRESS_TURNOVER). */
 export function congressChanges(seats: Seat[], personOf: Map<string, string> = new Map(), ctx?: JobContext) {
   const place = (s: Seat) => [`state:US-${s.state}`, 'country:USA', ...(personOf.get(s.bioguide) ? [personOf.get(s.bioguide)!] : [])];
   const recent = addDaysIso(today(), -60);
   const party = (p: string) => (p === 'Independent' ? 'independent' : p);
+  const prev = kvGet<Seat[] | null>(SEATS_KV, null);
+  const usable = !prev || seats.length >= 0.8 * prev.length;
+  const nowKeys = new Set(seats.map(seatKey)), prevKeys = new Set((prev || []).map(seatKey));
+  // Since the last load (nothing on the first): how many come and go, before any is recorded.
+  const come = prev ? seats.filter((s) => !prevKeys.has(seatKey(s))) : [];
+  const gone = usable && prev ? prev.filter((s) => !nowKeys.has(seatKey(s))) : [];
+  const mass = come.length + gone.length > CONGRESS_TURNOVER;
+  const importance = (s: Seat) => (mass ? 3 : s.chamber === 'sen' ? 5 : 4);
+  const inMass = mass ? ` One of ${come.length + gone.length} arrivals and departures in the same reading of the list, announced together in one summary.` : '';
   const arrivals = seats.map((s): Change => late(ctx, {
     key: seatKey(s), kind: 'congress', entityIds: place(s), title: `${s.name} (${party(s.party)}) took office as ${s.role}${s.since ? ` on ${fmtDay(s.since)}` : ''}`,
-    detail: 'From the congress-legislators list of current members (public domain), compiled from the Biographical Directory of the U.S. Congress.', url: s.url || `https://bioguide.congress.gov/search/bio/${s.bioguide}`,
-    sourceId: 'congress-legislators', quality: 'official', importance: s.chamber === 'sen' ? 5 : 4, at: s.since && s.since >= recent ? `${s.since}T00:00:00Z` : new Date().toISOString(),
+    detail: `From the congress-legislators list of current members (public domain), compiled from the Biographical Directory of the U.S. Congress.${inMass}`, url: s.url || `https://bioguide.congress.gov/search/bio/${s.bioguide}`,
+    sourceId: 'congress-legislators', quality: 'official', importance: importance(s), at: s.since && s.since >= recent ? `${s.since}T00:00:00Z` : new Date().toISOString(),
   }));
   const a = emitNew('congress', arrivals, 5000);
-  const prev = kvGet<Seat[] | null>(SEATS_KV, null);
   let d = { recorded: 0 };
-  if (!prev || seats.length >= 0.8 * prev.length) {
+  if (usable) {
     // Called on the first load too, with nobody gone: "no departure" is the baseline, so a member who
     // leaves before the second load is announced rather than taken as part of it.
-    const now = new Set(seats.map(seatKey));
-    const gone = (prev || []).filter((s) => !now.has(seatKey(s)));
     d = emitNew('congress-exits', gone.map((s): Change => late(ctx, {
       key: `left:${seatKey(s)}:${s.since}`, kind: 'congress', entityIds: place(s), title: `${s.name} (${party(s.party)}) is no longer ${s.role}`,
-      detail: 'No longer in the congress-legislators list of current members; the list does not say why (end of term, resignation or death).', url: `https://bioguide.congress.gov/search/bio/${s.bioguide}`,
-      sourceId: 'congress-legislators', quality: 'official', importance: s.chamber === 'sen' ? 5 : 4, at: new Date().toISOString(),
+      detail: `No longer in the congress-legislators list of current members; the list does not say why (end of term, resignation or death).${inMass}`, url: `https://bioguide.congress.gov/search/bio/${s.bioguide}`,
+      sourceId: 'congress-legislators', quality: 'official', importance: importance(s), at: new Date().toISOString(),
     })), 5000, { minBaseline: 0 });
     kvSet(SEATS_KV, seats.map(({ bioguide, name, chamber, state, district, party: p, since, role }) => ({ bioguide, name, chamber, state, district, party: p, since, role })));
   }
   const recorded = a.recorded + d.recorded;
-  if (recorded > 20) recordChange({ key: `congress:turnover:${today()}`, kind: 'congress', entityIds: ['country:USA'], title: `${recorded} members of Congress arrived or left at once`,
-    detail: `${a.recorded} took their seats and ${d.recorded} left, per the congress-legislators list of current members (a new Congress, or a list correction). Each is also recorded on its own.`, url: CONGRESS_URL,
-    sourceId: 'congress-legislators', quality: 'official', importance: 6, at: new Date().toISOString() });
+  if (recorded > CONGRESS_TURNOVER) {
+    const states = [...new Set([...come, ...gone].map((s) => `state:US-${s.state}`))].filter((id) => getEntity(id));
+    const sen = [...come, ...gone].filter((s) => s.chamber === 'sen').length;
+    recordChange({ key: `congress:turnover:${today()}`, kind: 'congress', entityIds: ['country:USA', ...states], title: `${recorded} members of Congress arrived or left at once`,
+      detail: `${a.recorded} took their seats and ${d.recorded} left (${sen} of them in the Senate), per the congress-legislators list of current members: a new Congress, or a list correction. Each is also recorded on its own, under the state concerned.`, url: CONGRESS_URL,
+      sourceId: 'congress-legislators', quality: 'official', importance: 6, at: new Date().toISOString() });
+  }
   return { recorded, arrivals: a.recorded, departures: d.recorded, baseline: !!a.baseline };
 }
 
