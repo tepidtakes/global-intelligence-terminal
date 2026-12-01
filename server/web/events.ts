@@ -72,7 +72,7 @@ export function emitFoundMeetings(list: OrgEvent[], now = Date.now()) {
 registerConnector({
   id: 'wikidata-events', label: 'Wikidata — meetings and summits', sourceIds: ['wikidata'], everyHours: 24, delaySec: 300,
   provides: 'Upcoming summits, conferences and meetings of the organizations in the web, for the economic calendar',
-  run: async () => {
+  run: async (ctx) => {
     const orgs = [...new Set(listByType('igo').map((e) => e.attrs?.wikidata).filter((q): q is string => typeof q === 'string' && /^Q\d+$/.test(q)))].sort();
     if (!orgs.length) throw new Error('Waiting for the organizations connector: no organization in the web has a Wikidata id yet');
     // One cached answer per set of organizations, kept 23 hours so each daily run asks again (the
@@ -84,7 +84,7 @@ registerConnector({
       const rows: any[] = [];
       for (let i = 0; i < orgs.length; i += 120) rows.push(...(await sparql(eventsQuery(orgs.slice(i, i + 120), from, to))));
       return rows;
-    });
+    }, { maxAgeSec: ctx.maxAgeSec, grace: 0 });
     events = parseOrgEvents(r.data, (q) => entityByQid(q));
     const orgCount = new Set(events.flatMap((e) => e.placeIds.filter((p) => p.startsWith('igo:')))).size;
     const found = r.stale ? { recorded: 0 } : emitFoundMeetings(events);
