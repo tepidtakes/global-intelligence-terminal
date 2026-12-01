@@ -241,6 +241,14 @@ CH.recordChange(change({ key: 'conflict:chl:1', kind: 'conflict', entityIds: ['c
 clock += 20_000; await AL.flushOutbox();
 const pB = AL.deliveriesFor('u7').find((d: any) => d.ruleId === 'pB');
 ok(pB.pending === 1 && pB.failingSince && pB.lastError === 'HTTP 502 Bad Gateway: Bad gateway', 'the rule whose alert waits behind the failing destination shows its answer too', pB);
+// The destination works again: what waited goes on the next run, not at each alert's own retry time.
+DB.run("UPDATE alert_outbox SET next_attempt_at = ? WHERE change_key = 'conflict:chl:1'", iso(clock + HOUR)); // an alert on its hourly retry
+answer = () => new Response('ok', { status: 200 });
+clock += MIN; await AL.flushOutbox();
+const chl = () => DB.get("SELECT * FROM alert_outbox WHERE change_key = 'conflict:chl:1'");
+ok(DB.get("SELECT sent_at FROM alert_outbox WHERE change_key = 'econ:arg:1'")?.sent_at && Date.parse(chl().next_attempt_at) <= clock, 'the first alert through: the destination works again, and the alert waiting for its hourly retry is due now', chl());
+clock += MIN; await AL.flushOutbox();
+ok(chl().sent_at, 'it is delivered on the next run, a minute later, not an hour later');
 DB.run("UPDATE alert_rules SET enabled = 0 WHERE user_id = 'u7'"); DB.run("DELETE FROM alert_outbox WHERE user_id = 'u7'"); AL.invalidateRules();
 
 console.log('\n24 hours of failures');

@@ -389,6 +389,9 @@ export async function flushOutbox(t = Date.now()) {
             markSent(rows, t); sent += rows.length; s.sent.push(t); avail = Math.min(avail - 1, lim.remaining ?? Infinity);
             s.heldSince = undefined; s.heldUntil = undefined; // a message went: any hold is over (a new one starts afresh)
             if (s.failingRecorded && deliveryChange('back', key, s, t, s.rules || [])) recorded++;
+            // It works again: what waited behind its failures goes on the next run (within a minute), not
+            // at each alert's own retry time, which after a few failures is an hour away.
+            if (s.failingSince !== undefined) run('UPDATE alert_outbox SET next_attempt_at = ? WHERE dest = ? AND sent_at IS NULL AND given_up_at IS NULL AND next_attempt_at > ?', iso(t), key, iso(t));
             s.lastOkAt = t; s.failingSince = undefined; s.failingRecorded = false; s.waitUntil = undefined; s.retryAt = undefined;
           } else {
             const wait = askedWaitMs(res);
