@@ -546,6 +546,8 @@ export function calendarYears(day = today()) {
   const y = Number(day.slice(0, 4));
   return [...(day <= addDaysIso(`${y}-01-01`, KEEP_DAYS) ? [y - 1] : []), y, y + 1];
 }
+/** The List of next general elections standing in for one year's missing calendar ('next-2028'). */
+const isNextPage = (id: string) => id.startsWith('next');
 const calKey = (r: Pick<ElectionRow, 'countryId' | 'date' | 'office'>) => `cal:${r.countryId!.slice(8)}:${r.date}:${slugify(r.office).slice(0, 40)}`;
 interface Snap { k: string; c: string; o: string; d: string }
 
@@ -565,15 +567,20 @@ export async function loadElections(ctx?: JobContext): Promise<LoadResult> {
     pages.push({ id: String(y), label: `${y} national electoral calendar`, rows, fetchedAt: c.value.fetchedAt, url: calendarUrl(y) });
   });
   // A year whose calendar page does not exist yet: its elections come from the List of next general
-  // elections (only those with a full date), until the page is written.
+  // elections (only those with a full date), until the page is written. One page per year: a year read
+  // from the list for the first time is a baseline of its own, so the year after, the next year's
+  // elections, long listed, are not announced as newly listed.
   let fallbackNote = '';
   if (missing.length) {
     try {
       const n = await nextElections(opts);
-      const rows = n.data.rows.filter((r) => missing.includes(Number(r.date.slice(0, 4))));
-      pages.push({ id: 'next', label: 'List of next general elections', rows, fetchedAt: n.fetchedAt, url: NEXT_URL });
+      let count = 0;
+      for (const y of missing) {
+        const rows = n.data.rows.filter((r) => Number(r.date.slice(0, 4)) === y); count += rows.length;
+        pages.push({ id: `next-${y}`, label: 'List of next general elections', rows, fetchedAt: n.fetchedAt, url: NEXT_URL });
+      }
       if (n.stale) stale.push(0);
-      fallbackNote = `; ${missing.join(', ')}: no calendar page yet, ${rows.length} elections from the List of next general elections`;
+      fallbackNote = `; ${missing.join(', ')}: no calendar page yet, ${count} elections from the List of next general elections`;
     } catch (e: any) { failed.push(0); fallbackNote = `; ${missing.join(', ')}: no calendar page yet, and the List of next general elections could not be read (${String(e?.message || e).slice(0, 60)})`; }
   }
   if (!pages.length) throw new Error(cals.map((c) => (c.status === 'rejected' ? String(c.reason?.message || c.reason) : '')).find(Boolean) || 'No election calendar');
@@ -588,14 +595,14 @@ export async function loadElections(ctx?: JobContext): Promise<LoadResult> {
     const iso = row.countryId.split(':')[1];
     const id = `event:el-${row.date}-${iso.toLowerCase()}-${slugify(row.office).slice(0, 40)}`;
     // The same election from a calendar and from the next-elections list: the calendar's row is kept.
-    if (done.has(id) || (p.id === 'next' && [...done].some((x) => x.startsWith(`event:el-${row.date}-${iso.toLowerCase()}-`)))) continue;
+    if (done.has(id) || (isNextPage(p.id) && [...done].some((x) => x.startsWith(`event:el-${row.date}-${iso.toLowerCase()}-`)))) continue;
     done.add(id);
     const country = getEntity(row.countryId)!;
     const name = row.article && /^\d{4} /.test(row.article) ? row.article : `${row.year} ${country.name} election — ${row.office}`;
     const end = row.endDate || row.date;
     const status = end < day ? 'outcome-not-recorded' : 'scheduled';
     const url = row.article ? `https://en.wikipedia.org/wiki/${encodeURIComponent(row.article.replace(/ /g, '_'))}` : p.url;
-    const sourceId = p.id === 'next' ? 'wikipedia-next-elections' : 'wikipedia-elections';
+    const sourceId = isNextPage(p.id) ? 'wikipedia-next-elections' : 'wikipedia-elections';
     upsertEntity({
       id, type: 'event', name, depth: 'baseline',
       summary: `${row.office} — ${country.name}, ${fmtDay(row.date)}${row.endDate ? ` to ${fmtDay(row.endDate)}` : ''}. From Wikipedia’s ${p.label}; dates can move. Candidates and results are read from the election’s own Wikipedia article and cross-checked with trusted news.`,
@@ -641,14 +648,14 @@ export function electionCalendarChanges(pages: { id: string; label: string; rows
       const w = economyWeight(c);
       return late(ctx, { key: k, kind: 'election', entityIds: [c], title: `${getEntity(c)?.name || r.country}: ${r.office} election ${moved ? `moved from ${fmtDay(moved.d)} to ${fmtDay(r.date)}` : `listed for ${fmtDay(r.date)}${r.endDate ? ` to ${fmtDay(r.endDate)}` : ''}`}`,
         detail: `From Wikipedia’s ${p.label}; dates can move.${w ? ` Importance from the country’s weight: ${w[1]}.` : ''}${burst ? ` One of more than ${CALENDAR_BURST} elections newly listed or moved in the same reading of the page; one summary change announces them together.` : ''}`, url: r.article ? `https://en.wikipedia.org/wiki/${encodeURIComponent(r.article.replace(/ /g, '_'))}` : p.url,
-        sourceId: p.id === 'next' ? 'wikipedia-next-elections' : 'wikipedia-elections', quality: 'community', importance: burst ? 3 : 4 + Math.round(w?.[0] ?? 0), at: new Date().toISOString() });
+        sourceId: isNextPage(p.id) ? 'wikipedia-next-elections' : 'wikipedia-elections', quality: 'community', importance: burst ? 3 : 4 + Math.round(w?.[0] ?? 0), at: new Date().toISOString() });
     });
     const got = emitNew(`election-calendar:${p.id}`, items, 5000).recorded;
     recorded += got;
     // Whenever any of a burst was recorded (the items above say a summary announces them).
     if (burst && got > 0) recordChange(late(ctx, { key: `election-calendar:${p.id}:burst:${day}`, kind: 'election', entityIds: [...new Set(fresh.map((r) => r.countryId!))],
       title: `${got} election${got === 1 ? '' : 's'} newly listed or moved on Wikipedia’s ${p.label}`, detail: `In one reading of the page (its table edited or rewritten). Each is also recorded on its own, under its country, below the alerts’ usual threshold. Dates can move.`,
-      url: p.url, sourceId: p.id === 'next' ? 'wikipedia-next-elections' : 'wikipedia-elections', quality: 'community', importance: 5, at: new Date().toISOString() }));
+      url: p.url, sourceId: isNextPage(p.id) ? 'wikipedia-next-elections' : 'wikipedia-elections', quality: 'community', importance: 5, at: new Date().toISOString() }));
     kvSet(`elections:cal:${p.id}`, rows.map((r): Snap => ({ k: calKey(r), c: r.countryId!, o: r.office, d: r.date })));
   }
   return recorded;

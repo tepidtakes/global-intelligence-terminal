@@ -420,6 +420,28 @@ console.log('Events past their date');
 setClock('2027-01-17T23:58:00Z');
 ok(Math.abs(A.untilNextDayStart(Date.parse('2027-01-17T23:58:00Z')) - 7 * 60_000) < 1000, 'the event-status job runs again at 00:05 UTC the next day');
 
+// ───────────────────────── 10. The New Year after ─────────────────────────
+console.log('Elections: a year later, the next year read from the List of next general elections is not news');
+{ // 2 January 2028: the 2028 and 2029 calendar pages do not exist yet (written here), so both years come
+  // from the list. 2028's elections were read from it a year ago; 2029's, long listed there, are read for
+  // the first time: a baseline, not seventeen elections "newly listed".
+  setClock('2028-01-02T09:00:00Z');
+  for (const k of ['wp:elections:2027', 'wp:elections:2028', 'wp:elections:2029', 'wp:next-elections']) C._test.forget(k);
+  seed('wp:elections:2027', LISTS.calendar2027);
+  stubs = [(url) => {
+    if (!url.startsWith('https://en.wikipedia.org/')) return undefined;
+    const page = new URL(url).searchParams.get('page');
+    if (page === '2028 national electoral calendar' || page === '2029 national electoral calendar') return json({ error: { code: 'missingtitle', info: 'The page you specified doesn’t exist.' } });
+    if (page === 'List of next general elections') return json({ parse: { title: page, revid: 2, wikitext: NEXT } });
+    return undefined;
+  }];
+  const before = changes('election').length;
+  const ny = await A.loadElections(ctxOf(12 * HOUR));
+  const added = changes('election').slice(0, changes('election').length - before);
+  ok(!ny.stale && /2028, 2029: no calendar page yet/.test(ny.detail) && WE.parseNextElections(NEXT, 2029).length >= 10 && G.getEntity(`event:el-${WE.parseNextElections(NEXT, 2029)[0].date}-${WE.parseNextElections(NEXT, 2029)[0].countryId.slice(8).toLowerCase()}-${WE.parseNextElections(NEXT, 2029)[0].office.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`)
+    && !added.length, 'a year later, the elections of the next year read from the list for the first time are a silent baseline (each year its own)', { detail: ny.detail, added: added.map((c: any) => c.title).slice(0, 4) });
+}
+
 A._liveTest.steps(null);
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll politics checks passed');
