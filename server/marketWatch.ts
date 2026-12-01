@@ -39,8 +39,11 @@ const short = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…
  *  summary. A check more than `lateAfterMs` after the last one marks earlier days' moves as found late.
  *  `range`: the daily history asked for each round, about 63 trading days: the ten walked back, and three
  *  months for the summary. A year of bars (what the boards show) is four times as much to download and
- *  write every ten minutes, nights and weekends included (about 0.6 MB a round for 80 symbols). */
-export const CATCH_UP = { tradingDays: 10, lateAfterMs: HOUR, range: '3mo' };
+ *  write every ten minutes, nights and weekends included (about 0.6 MB a round for 80 symbols).
+ *  `lateMoves`: of the moves found after time off, the largest this many are recorded one by one (as the
+ *  central-bank job caps its moves); the others join the summary, so two weeks off in a turbulent market
+ *  is a few dozen changes, not hundreds (40 indices, 10 days, up to six thresholds each). */
+export const CATCH_UP = { tradingDays: 10, lateAfterMs: HOUR, range: '3mo', lateMoves: 20 };
 /** Per symbol (and per 10-year curve, `y10:<ISO3>`): the newest day the last successful check saw and
  *  when. The next check looks at that day and every later one; a symbol with no entry (the first check
  *  after this version, or one new to the set) records only today's moves. */
@@ -160,7 +163,7 @@ function olderMovesChange(list: { b: Benchmark; m: DayMove }[], since: string): 
   return {
     key: `mkt:older:${hash(list.map((x) => `${x.b.symbol}:${x.m.day}`).sort().join('|'))}`, kind: 'market', magnitude: [...BUCKETS.market].reverse().find((b) => Math.abs(top.m.pct) >= b), entityIds: [...new Set(list.flatMap((x) => x.b.entityIds))],
     title: `${list.length} earlier move${list.length === 1 ? '' : 's'} of the main markets, ${dateWords(days[0])} to ${dateWords(days.at(-1))}, found after the terminal was off`,
-    detail: `The terminal had not checked the markets since ${utc(since)}; moves on the last ${CATCH_UP.tradingDays} trading days are listed one by one, older ones here: ${shown.join('; ')}${shown.length < items.length ? `; and ${items.length - shown.length} more` : ''}. Delayed quotes from Yahoo Finance. Importance 4: older moves, summarised.`,
+    detail: `The terminal had not checked the markets since ${utc(since)}; the ${CATCH_UP.lateMoves} largest moves of the last ${CATCH_UP.tradingDays} trading days are listed one by one, the others here (largest first): ${shown.join('; ')}${shown.length < items.length ? `; and ${items.length - shown.length} more` : ''}. Delayed quotes from Yahoo Finance. Importance 4: older moves, summarised.`,
     url: 'https://finance.yahoo.com/markets/', sourceId: 'yahoo-finance', quality: 'delayed', importance: 4, at: `${days.at(-1)}T23:59:00Z`,
   };
 }
@@ -177,16 +180,26 @@ function recordBenchmark(b: Benchmark, s: SparkSeries, last: LastSeen, now: numb
   const { moves, consistent } = dayMoves(s, from, now, b.kind === 'currency', b.kind === 'index');
   const keep = moves.slice(-CATCH_UP.tradingDays), older = moves.slice(0, -CATCH_UP.tradingDays);
   const late = !!seen && now - Date.parse(seen.at) > CATCH_UP.lateAfterMs;
-  let recorded = 0;
-  for (const m of keep) for (const bucket of bucketsOf(b.kind)) {
-    if (Math.abs(m.pct) < bucket) continue;
-    const c = benchmarkChange(b, s, m, bucket);
-    if (recordChange(late && m.day < today ? lateChange(c, seen!.at) : c)) recorded++;
+  let recorded = 0; const lateMoves: DayMove[] = [];
+  for (const m of keep) {
+    if (Math.abs(m.pct) < bucketsOf(b.kind)[0]) continue;
+    // A day before today found after time off: kept for the round's cap (the largest recorded one by one).
+    if (late && m.day < today) lateMoves.push(m); else recorded += recordMove(b, s, m);
   }
   // The next check starts from the later of this check's first day and the series' latest day: a first
   // check that skipped yesterday's close (older than today) must not take it up on its second round.
   next[b.symbol] = { day: latestDay > from ? latestDay : from, at: new Date(now).toISOString() };
-  return { recorded, older: older.filter((m) => Math.abs(m.pct) >= bucketsOf(b.kind)[0]), consistent };
+  return { recorded, older: older.filter((m) => Math.abs(m.pct) >= bucketsOf(b.kind)[0]), lateMoves, since: seen?.at, consistent };
+}
+/** One move recorded once per threshold it crosses; `since` (the last check before time off) marks it as found late. */
+function recordMove(b: Benchmark, s: SparkSeries, m: DayMove, since?: string) {
+  let n = 0;
+  for (const bucket of bucketsOf(b.kind)) {
+    if (Math.abs(m.pct) < bucket) continue;
+    const c = benchmarkChange(b, s, m, bucket);
+    if (recordChange(since ? lateChange(c, since) : c)) n++;
+  }
+  return n;
 }
 
 // ───────────────────────── Daily 10-year yields (official closes) ─────────────────────────
@@ -212,6 +225,7 @@ export async function checkMarkets(ctx: Partial<JobContext> = {}) {
   const read = { maxAgeSec: ctx.maxAgeSec ?? 540, grace: 0 };
   const set = await benchmarkSet();
   const older: { b: Benchmark; m: DayMove }[] = [];
+  const lateFound: { b: Benchmark; s: SparkSeries; m: DayMove; since: string }[] = [];
   let oldestSince: string | undefined;
   // Benchmarks: three groups, 20 symbols to a request, three months of daily closes (see CATCH_UP.range).
   for (const [label, list] of [['share indices', set.indices], ['commodity futures', set.futures], ['currencies', set.currencies]] as const) {
@@ -240,9 +254,14 @@ export async function checkMarkets(ctx: Partial<JobContext> = {}) {
       t.recorded += got.recorded;
       if (b.kind === 'index' && !got.consistent) t.noHistory.push(b.symbol);
       for (const m of got.older) older.push({ b, m });
+      for (const m of got.lateMoves) lateFound.push({ b, s, m, since: got.since! });
     }
     if (newest) t.newest.push({ what: `Yahoo ${label}`, day: newest.slice(0, 10) });
   }
+  // After time off: the largest missed moves one by one, marked late; the others join the older ones in one summary.
+  lateFound.sort((x, y) => Math.abs(y.m.pct) - Math.abs(x.m.pct));
+  for (const x of lateFound.slice(0, CATCH_UP.lateMoves)) t.recorded += recordMove(x.b, x.s, x.m, x.since);
+  for (const x of lateFound.slice(CATCH_UP.lateMoves)) older.push({ b: x.b, m: x.m });
   if (older.length && recordChange(olderMovesChange(older, oldestSince || new Date(now).toISOString()))) { t.recorded++; t.caughtUp = older.length; }
 
   // Daily 10-year yields: the four official closes, read within the hour.
@@ -449,7 +468,7 @@ export function startMarketWatch() {
       // The oldest of the sources' newest days is the job's newest, so one source that stopped is not hidden.
       const oldest = [...t.newest].sort((a, b) => a.day.localeCompare(b.day))[0];
       const detail = [
-        `${t.quotes} of ${t.benchmarks} benchmarks quoted${t.asked ? `; ${t.asked} watched companies and currencies checked${t.failed ? ` (${t.failed} not read)` : ''}` : ''}; ${recorded} move${recorded === 1 ? '' : 's'} recorded${t.caughtUp ? ` (${t.caughtUp} older ones in one summary)` : ''}.`,
+        `${t.quotes} of ${t.benchmarks} benchmarks quoted${t.asked ? `; ${t.asked} watched companies and currencies checked${t.failed ? ` (${t.failed} not read)` : ''}` : ''}; ${recorded} move${recorded === 1 ? '' : 's'} recorded${t.caughtUp ? ` (${t.caughtUp} more found after time off in one summary)` : ''}.`,
         oldest ? `Oldest newest day: ${oldest.what}, ${oldest.day}.` : '',
         t.noHistory.length ? `Daily closes not used to catch up for ${t.noHistory.join(', ')}: they disagree with Yahoo’s own change on the day.` : '',
         t.cut.length ? `Watch list cut: ${t.cut.join('; ')}.` : '',

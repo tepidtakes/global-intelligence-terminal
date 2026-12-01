@@ -251,6 +251,32 @@ const daxDays = [...new Set(dax.map((c: any) => c.key.split(':')[2]))];
 const summary = CH.recentChanges({ kinds: ['market'], limit: 500 }).filter((c: any) => c.key.startsWith('mkt:older:'));
 ok(daxDays.length === MW.CATCH_UP.tradingDays && summary.length === 1 && /earlier move/.test(summary[0].title) && summary[0].entityIds.includes('country:DEU'), `after fifteen trading days off: the last ${MW.CATCH_UP.tradingDays} days one by one and the older ones in one summary`, { days: daxDays.length, summary: summary.map((c: any) => c.title) });
 
+// A long absence in a turbulent market: every share index of the set fell on each of the three days missed
+// (more moves than the cap). The 20 largest are recorded one by one, marked late; the others are in one
+// summary; nothing floods.
+{
+  const many = set.indices.map((b: any) => b.symbol).filter((x: string) => !['^GSPC', '^N225', '^GDAXI', '^FTSE'].includes(x));
+  const d = weekdays(5);
+  const drop = (i: number, k: number) => 2 + i * 0.1 + k * 0.03; // % fall of index i on missed day k (1-3)
+  closesFor = (x) => { const i = many.indexOf(x); if (i < 0) return Array(25).fill(x.endsWith('=X') ? 1 : 100); const a1 = 100 * (1 - drop(i, 1) / 100), a2 = a1 * (1 - drop(i, 2) / 100), a3 = a2 * (1 - drop(i, 3) / 100); return [...Array(21).fill(100), a1, a2, a3, a3]; };
+  changeFor = () => undefined;
+  CH.kvSet(MW.LAST_KV, { ...CH.kvGet(MW.LAST_KV, {}), ...Object.fromEntries(many.map((x: string) => [x, { day: d[0], at: new Date(Date.parse(`${d[0]}T20:00:00Z`)).toISOString() }])) });
+  await new Promise((r) => setTimeout(r, 20)); const since = new Date().toISOString();
+  fresh(); await MW.checkMarkets({ now: T0 + 45 * 60_000, maxAgeSec: 540 });
+  const made = CH.recentChanges({ since, kinds: ['market'], limit: 1000 });
+  const mine = made.filter((c: any) => many.some((x: string) => c.key.startsWith(`mkt:${x}:`)));
+  const all = many.flatMap((x: string, i: number) => [1, 2, 3].map((k) => ({ g: `mkt:${x}:${d[k]}`, pct: drop(i, k) }))).sort((a: any, z: any) => z.pct - a.pct);
+  const expected = new Set(all.slice(0, MW.CATCH_UP.lateMoves).map((e: any) => e.g));
+  const sum = made.filter((c: any) => c.key.startsWith('mkt:older:'));
+  const rest = all.length - MW.CATCH_UP.lateMoves;
+  ok(all.length > MW.CATCH_UP.lateMoves && MW.CATCH_UP.lateMoves === 20 && mine.length === 20 && mine.every((c: any) => expected.has(c.grp) && /Found after the terminal was not running/.test(c.detail || '')) && sum.length === 1 && sum[0].title.startsWith(`${rest} earlier moves of the main markets`) && /the 20 largest moves of the last 10 trading days are listed one by one/.test(sum[0].detail || ''),
+    `after time off with ${all.length} moves of ${many.length} share indices: the 20 largest are recorded one by one, marked late; the other ${rest} in one summary (no flood)`, { recorded: mine.length, missing: [...expected].filter((g) => !mine.some((c: any) => c.grp === g)), summary: sum.map((c: any) => c.title) });
+  const n = CH.recentChanges({ kinds: ['market'], limit: 1000 }).length;
+  fresh(); await MW.checkMarkets({ now: T0 + 55 * 60_000, maxAgeSec: 540 });
+  ok(CH.recentChanges({ kinds: ['market'], limit: 1000 }).length === n, 'and the next round records none of them again');
+  closesFor = (x) => Array(25).fill(x.endsWith('=X') ? 1 : 100);
+}
+
 // A failing quote source: no move, the round is not fresh, retried within 5 minutes.
 yahooDown = true; fresh(); NET.resetHosts();
 await SC._test.tick(T0 + 61_000 + 50 * 60_000); await SC._test.idle();
