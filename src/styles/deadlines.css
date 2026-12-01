@@ -29,6 +29,9 @@
 /* The EU regimes' lines under a programme row (sanctions sections). */
 tr.euMeasures td { border-top: 0; padding-top: 0; font-size: 12px; color: var(--text-2); }
 .euLine { padding: 2px 0 2px 10px; border-left: 2px solid var(--border-strong); margin: 2px 0; overflow-wrap: anywhere; }
+/* On a phone the programme table is wider than the screen and scrolls sideways in its box: the regime lines
+   under a row wrap within the visible width and stay in view while the table scrolls, instead of being cut. */
+tr.euMeasures td > .euLine { max-width: calc(100vw - 64px); position: sticky; left: 0; }
 .euCodeless { margin: 8px 0 12px; }
 .euCodeless .euLine { font-size: 12px; color: var(--text-2); }
 @media (max-width: 760px) {
