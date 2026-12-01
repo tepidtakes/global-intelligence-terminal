@@ -62,7 +62,7 @@ export function ShippingPage() {
         How many ships passed each of the {list.length} sea chokepoints IMF PortWatch tracks, on average each day in the week to <strong>{fmtDate(data.latestDate)}</strong>, against the same days of {yr}.
         Ships are counted from their AIS transponder signals; PortWatch updates the counts weekly and revises earlier days. Context for a fall comes from PortWatch’s own disruption register.
       </p>
-      {data.stale && <div className="banner" role="note">PortWatch did not answer the last request: these are the counts retrieved {ago(data.fetchedAt)}.</div>}
+      {data.stale && <div className="banner" role="note">PortWatch did not answer the last request{data.trouble?.length ? ` (${data.trouble[0]})` : ''}: these are the counts retrieved {ago(data.fetchedAt)}, on {fmtDate(data.fetchedAt, true)}. The terminal asks again within minutes.</div>}
       {data.overdue && <div className="banner" role="note">The latest day is {data.dataAgeDays} days old: PortWatch has not published its usual weekly update.</div>}
 
       <Summary list={list} counts={data.counts} levels={data.levels} dark={dark} onPick={choose} />
@@ -110,7 +110,7 @@ export function ShippingPage() {
 
       <div className="shipFoot">
         <Citation text={data.citation} />
-        <div className="tiny muted">Counts retrieved {ago(data.fetchedAt)} ({fmtDate(data.fetchedAt, true)}) · latest day {fmtDate(data.latestDate)}{data.dataUpdated ? ` · PortWatch last updated this data on ${fmtDate(data.dataUpdated)}` : ''}; it updates weekly, on Tuesdays.</div>
+        <div className="tiny muted">Counts retrieved {ago(data.fetchedAt)} ({fmtDate(data.fetchedAt, true)}) · latest day {fmtDate(data.latestDate)}{data.dataUpdated ? ` · PortWatch last updated this data on ${fmtDate(data.dataUpdated)}` : ''}; it updates weekly, on Tuesdays, and the terminal checks every hour whether it has.</div>
         <ul className="tiny muted shipMethod">{(data.method || []).map((m: string) => <li key={m}>{m}</li>)}</ul>
         <div><SourceRef id="imf-portwatch" /></div>
         <div><SourceRef id="imf-portwatch-disruptions" /></div>

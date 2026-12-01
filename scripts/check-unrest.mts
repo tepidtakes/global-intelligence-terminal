@@ -354,7 +354,7 @@ const gone = P.coupChanges([{ country: 'Russia', ccode: 365, iso3: 'RUS', was: '
 ok(gone.length === 1 && gone[0].title === 'Soviet Union (USSR): failed coup attempt on 21 Aug 1991', 'an alert about a former state names that state', gone[0]?.title);
 // One round of the refresh loop on the copies already held: nothing new, both sources reported.
 const cyc = await U.unrestCycle(AUG + 5 * 86400_000);
-ok(cyc.recorded === 0 && /IMF index: 10 countries to 2026-08/.test(cyc.detail) && /coup list V2026\.08\.29: 66 attempts/.test(cyc.detail), 'a refresh round on unchanged data records nothing and says what it read', cyc);
+ok(cyc.recorded === 0 && /IMF index \(IMF\.WHD:RSUI\(1\.0\.0\)\): 10 countries to 2026-08/.test(cyc.detail) && /coup list V2026\.08\.29: 66 attempts/.test(cyc.detail), 'a refresh round on unchanged data records nothing and says what it read', cyc);
 ok(Object.keys(U.unrestStatus()).sort().join() === 'at,detail' && U.unrestStatus().detail === cyc.detail, 'the loop’s status: when it ran and what it found');
 
 // ───────────────────────── What the screens get ─────────────────────────
@@ -398,10 +398,106 @@ const srv = http.createServer(app); await new Promise<void>((r) => srv.listen(0,
 const port = (srv.address() as any).port;
 const get = (p: string) => new Promise<{ status: number; body: any }>((resolve, reject) => http.get({ host: '127.0.0.1', port, path: p }, (res) => { let s = ''; res.on('data', (x) => (s += x)); res.on('end', () => resolve({ status: res.statusCode!, body: JSON.parse(s) })); }).on('error', reject));
 const g1 = await get('/api/unrest'); const g2 = await get('/api/unrest/country/ner'); const g3 = await get('/api/unrest/country/XX1'); const g4 = await get('/api/unrest/country/QQQ');
+// A newer version that was not read: the page and the profile are told which file and why (the words they
+// show), never that spreadsheets are not read, since they are.
+const heldCoups = (await U.coupData()).data;
+resetCoups(); seed(U.COUP_KEY, { ...heldCoups, newerNotRead: { file: 'pt_20261120.xlsx', ext: 'xlsx', date: '2026-11-20', url: 'https://jonathanmpowell.com/wp-content/uploads/2026/11/pt_20261120.xlsx', reason: 'could not be downloaded this time (503 from jonathanmpowell.com)' } });
+const g5 = await get('/api/unrest/country/ner'); const g6 = await get('/api/unrest');
+resetCoups(); seed(U.COUP_KEY, heldCoups);
 srv.close();
+ok([g5.body.coups, g6.body.coups].every((c: any) => c.newerNotRead?.file === 'pt_20261120.xlsx' && /^could not be downloaded this time \(503/.test(c.newerNotRead?.reason || '') && /pt_20261120\.xlsx$/.test(c.newerNotRead?.url || '')), 'a newer version not read reaches the profile and the page with its file, its link and why it was not read', [g5.body.coups?.newerNotRead, g6.body.coups?.newerNotRead]);
 ok(g1.status === 200 && g1.body.rsui.ok && g1.body.coups.ok, 'GET /api/unrest answers with both halves');
 ok(g2.status === 200 && g2.body.iso3 === 'NER' && g2.body.name === 'Niger' && g2.body.coups.rows.length === 9, 'GET /api/unrest/country/ner (any case)', g2.status);
 ok(g3.status === 400 && /three-letter/.test(g3.body.error) && g4.status === 404 && /No country has the code QQQ/.test(g4.body.error), 'a malformed or unknown code is answered in words (400, 404)', [g3, g4]);
+
+// ───────────────────────── Kept current: the page every six hours, the list only when it changed ─────────────────────────
+console.log('Every six hours: the dataset page, and the list only when it changed (CSV or spreadsheet)');
+{
+const zlib = await import('node:zlib');
+const SC = await imp('server/schedule.ts');
+/** A workbook as a spreadsheet program writes it (built here): a zip with the shared strings and the sheet. */
+const zip = (files: [string, string][]) => {
+  const locals: Buffer[] = []; const centrals: Buffer[] = []; let offset = 0;
+  for (const [name, text] of files) {
+    const data = Buffer.from(text, 'utf8'); const comp = zlib.deflateRawSync(data); const nameB = Buffer.from(name); const crc = zlib.crc32(data);
+    const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(8, 8); lh.writeUInt32LE(crc, 14); lh.writeUInt32LE(comp.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(nameB.length, 26);
+    const ch = Buffer.alloc(46); ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(20, 4); ch.writeUInt16LE(20, 6); ch.writeUInt16LE(8, 10); ch.writeUInt32LE(crc, 16); ch.writeUInt32LE(comp.length, 20); ch.writeUInt32LE(data.length, 24); ch.writeUInt16LE(nameB.length, 28); ch.writeUInt32LE(offset, 42);
+    locals.push(lh, nameB, comp); centrals.push(ch, nameB); offset += 30 + nameB.length + comp.length;
+  }
+  const cd = Buffer.concat(centrals); const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(files.length, 8); end.writeUInt16LE(files.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, end]);
+};
+const xlsxOf = (lines: string[]) => {
+  const strings: string[] = []; const si = (x: string) => { let i = strings.indexOf(x); if (i < 0) { strings.push(x); i = strings.length - 1; } return i; };
+  const rows = lines.map((l) => l.split(','));
+  const sheet = `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${rows.map((r, ri) => `<row r="${ri + 1}">${r.map((x, ci) => (x === '' ? '' : /^\d+$/.test(x) ? `<c r="${String.fromCharCode(65 + ci)}${ri + 1}"><v>${x}</v></c>` : `<c r="${String.fromCharCode(65 + ci)}${ri + 1}" t="s"><v>${si(x)}</v></c>`)).join('')}</row>`).join('')}</sheetData></worksheet>`;
+  const shared = `<?xml version="1.0" encoding="UTF-8"?><sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${strings.length}">${strings.map((x) => `<si><t>${x.replace(/&/g, '&amp;')}</t></si>`).join('')}</sst>`;
+  return zip([['[Content_Types].xml', '<Types/>'], ['xl/workbook.xml', '<workbook/>'], ['xl/sharedStrings.xml', shared], ['xl/worksheets/sheet1.xml', sheet]]);
+};
+const lines = CSV.split(/\r?\n/).filter(Boolean);
+// Synthetic attempts, not in the real list: a version of 27 Nov 2026 adds one in Guinea-Bissau, one of 1 Dec 2026 one in Benin.
+const GNB = 'Guinea-Bissau,404,,,2026,11,26,1,V2026.11.27', BEN = 'Benin,434,,,2026,11,30,1,V2026.12.01';
+const up = (y: string, m: string, f: string) => `https://jonathanmpowell.com/wp-content/uploads/${y}/${m}/${f}`;
+const site: Record<string, { body: string | Buffer; etag?: string }> = {};
+const hits: { url: string; method: string; inm?: string; status: number }[] = [];
+globalThis.fetch = (async (u: any, init: any = {}) => {
+  const url = String(u?.url || u); const method = String(init.method || 'GET').toUpperCase(); const inm = new Headers(init.headers || {}).get('if-none-match') || undefined;
+  const f = site[url];
+  if (!f) { hits.push({ url, method, status: 0 }); throw new Error(`network call in an offline check: ${url}`); }
+  if (f.etag && inm === f.etag) { hits.push({ url, method, inm, status: 304 }); return new Response(null, { status: 304, headers: { etag: f.etag } }); }
+  hits.push({ url, method, inm, status: 200 });
+  return new Response(method === 'HEAD' ? null : f.body, { status: 200, headers: f.etag ? { etag: f.etag } : {} });
+}) as any;
+const pageWith = (links: [string, string][]) => PAGE.replace('</main>', `${links.map(([url, text]) => `<a href="${url}">${text}</a>`).join('')}</main>`);
+resetCoups(); for (const k of ['seen:powell-thyne-coups', 'coups:outcomes', 'coups:unreadable', 'unrest:sig:coups']) Ch.kvSet(k, null);
+site[U.COUP_PAGE] = { body: PAGE }; site[CSV_URL] = { body: CSV, etag: '"6a92c200-4e79"' };
+const T6 = Date.parse('2026-11-28T12:00:00Z');
+const run = async (ctx: any = { maxAgeSec: 0 }) => { hits.length = 0; Cache.retryFailedNow('coups'); return U._test.coupPart(ctx, T6); };
+const k1 = await run();
+ok(k1.recorded === 0 && hits.map((h) => `${h.status} ${h.url.split('/').pop()}`).join() === '200 ,200 pt_20260829.csv', 'the first read: the page and its newest CSV (a silent baseline)', hits);
+const k2 = await run();
+const csvHit = hits.find((h) => h.url === CSV_URL);
+ok(k2.recorded === 0 && csvHit?.status === 304 && csvHit.inm === '"6a92c200-4e79"' && !k2.changed, 'six hours later: the page lists the same file and its ETag is unchanged, so the list is not downloaded (a 304)', hits);
+// A new version is posted as a CSV with a new name.
+const NOV = up('2026', '11', 'pt_20261127.csv');
+site[U.COUP_PAGE] = { body: pageWith([[NOV, 'November 27, 2026 (current)']]) }; site[NOV] = { body: [...lines, GNB].join('\r\n'), etag: '"nov27"' };
+const k3 = await run();
+const gnb = Ch.getChange('coup:404:2026-11-26:failed');
+ok(k3.recorded === 1 && hits.filter((h) => h.url === NOV && h.status === 200).length === 1 && gnb?.entityIds.join() === 'country:GNB' && gnb.importance === 7 && k3.c.data.file.file === 'pt_20261127.csv', 'a new link: the new file is downloaded once, and the new attempt (Guinea-Bissau, 26 Nov 2026) is recorded once', { recorded: k3.recorded, hits, gnb });
+const k4 = await run();
+ok(k4.recorded === 0 && hits.find((h) => h.url === NOV)?.status === 304, 'the next check: a 304 for that file, nothing recorded again');
+// A version offered only as a spreadsheet.
+const DEC = up('2026', '12', 'pt_20261201.xlsx');
+site[U.COUP_PAGE] = { body: pageWith([[NOV, 'November 27, 2026'], [DEC, 'December 1, 2026 (current)']]) }; site[DEC] = { body: xlsxOf([...lines, GNB, BEN]), etag: '"dec1"' };
+const k5 = await run();
+ok(k5.recorded === 1 && k5.c.data.file.file === 'pt_20261201.xlsx' && !k5.c.data.newerNotRead && k5.c.data.rows.length === 68 && Ch.getChange('coup:434:2026-11-30:failed'), 'a version offered only as a spreadsheet (.xlsx) is read, and its new attempt (Benin) recorded', { recorded: k5.recorded, file: k5.c.data.file.file, rows: k5.c.data.rows.length });
+const k6 = await run();
+ok(k6.recorded === 0 && hits.some((h) => h.url === DEC && h.method === 'HEAD') && !hits.some((h) => h.url === DEC && h.method === 'GET'), 'the next check: the spreadsheet’s ETag (a HEAD) is unchanged, so it is not downloaded', hits.map((h) => `${h.method} ${h.status} ${h.url.split('/').pop()}`));
+// A newer version that cannot be read: one "data" change, and the copy held stays (never an older file).
+const BAD = up('2026', '12', 'pt_20261205.xlsx');
+site[U.COUP_PAGE] = { body: pageWith([[NOV, 'November 27, 2026'], [DEC, 'December 1, 2026'], [BAD, 'December 5, 2026 (current)']]) }; site[BAD] = { body: 'this is not a spreadsheet', etag: '"bad"' };
+const k7 = await run();
+const unread = Ch.recentChanges({ kinds: ['data'], limit: 200 }).filter((c: any) => c.key === 'data:coups:unreadable:pt_20261205.xlsx');
+ok(unread.length === 1 && /could not be read/.test(unread[0].title) && /keeps using pt_20261201\.xlsx/.test(unread[0].detail) && k7.c.data.file.file === 'pt_20261201.xlsx' && k7.c.data.newerNotRead?.file === 'pt_20261205.xlsx' && /spreadsheet could not be opened/.test(k7.c.data.newerNotRead.reason || ''), 'a newer version that cannot be read: one “data” change, and the version held (1 Dec, newer than the CSV) stays in use, saying which file was not read', { unread: unread.map((c: any) => c.detail), file: k7.c.data.file.file, notRead: k7.c.data.newerNotRead });
+const k8 = await run();
+ok(!hits.some((h) => h.url === BAD) && k8.c.data.newerNotRead?.file === 'pt_20261205.xlsx' && Ch.recentChanges({ kinds: ['data'], limit: 200 }).filter((c: any) => c.key === 'data:coups:unreadable:pt_20261205.xlsx').length === 1, 'the unreadable file is not downloaded again, and is said once', hits.map((h) => h.url.split('/').pop()));
+// After a week off, an attempt added meanwhile is marked as found late.
+const JAN = up('2027', '01', 'pt_20270104.csv');
+const ZZ = 'Gabon,481,,,2026,12,20,1,V2027.01.04';
+site[U.COUP_PAGE] = { body: pageWith([[DEC, 'December 1, 2026'], [JAN, 'January 4, 2027 (current)']]) }; site[JAN] = { body: [...lines, GNB, BEN, ZZ].join('\n'), etag: '"jan4"' };
+hits.length = 0; Cache.retryFailedNow('coups');
+const k9 = await U._test.coupPart({ maxAgeSec: 0, lastSuccessAt: Date.parse('2026-12-28T12:00:00Z'), gapMs: 7 * 86400_000 }, Date.parse('2027-01-05T12:00:00Z'));
+const gab = Ch.getChange('coup:481:2026-12-20:failed');
+ok(k9.recorded === 1 && gab && /Found after the terminal was not running, since 2026-12-28 12:00 UTC/.test(gab.detail) && gab.importance === 6, 'after a week off, the attempt added meanwhile is recorded once, marked as found late', gab);
+// The IMF index: the latest version of the dataflow, named.
+ok(/\/data\/IMF\.WHD,RSUI,latest\/all\?/.test(U.RSUI_URL) && d.meta.version === '1.0.0', 'the IMF request asks for the latest version of the dataflow, and the answer says which it is (1.0.0)', { url: U.RSUI_URL, version: d.meta.version });
+// The jobs: the index daily, the coup page every six hours.
+globalThis.fetch = (async (u: any) => { throw new Error(`network call in an offline check: ${String(u?.url || u)}`); }) as any;
+SC._test.reset(); const T0 = Date.now(); SC._test.pin(T0); SC._test.only(['unrest', 'coups']); U.startUnrest(); SC.startScheduler();
+const ju = SC.jobStatus('unrest'), jc = SC.jobStatus('coups');
+ok(ju.everyMs === 24 * 3600_000 && ju.expectNewestDays === 160 && ju.sourceIds.join() === 'imf-rsui' && jc.everyMs === 6 * 3600_000 && jc.sourceIds.join() === 'powell-thyne-coups', 'two jobs: the IMF index daily (frozen if its newest month is over 160 days old), the coup page every six hours', [ju.everyMs, jc.everyMs]);
+SC._test.reset();
+}
 
 // ───────────────────────── Sources, codes and the function ─────────────────────────
 console.log('Sources, country codes and the COUP function');

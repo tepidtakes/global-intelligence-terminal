@@ -15,6 +15,8 @@ export interface KeySpec {
   signup: string;
   /** "key" (an API key) or "terms" (a switch set once the terms are accepted). Default "key". */
   kind?: 'key' | 'terms';
+  /** For a switch the app itself can turn on (kept in its own store, not only the environment): whether it is on now. */
+  isOn?: () => boolean;
 }
 const keys = new Map<string, KeySpec>();
 /** Each module registers the keys it reads. Registering a variable again (a second module that reads
@@ -36,5 +38,5 @@ export function needsKey(env: string) {
 }
 /** Every registered key: set or not, never the value. */
 export function keysStatus() {
-  return [...keys.values()].map((k) => ({ ...k, kind: k.kind ?? 'key', set: keySet(k.env) })).sort((a, b) => Number(b.required) - Number(a.required) || a.env.localeCompare(b.env));
+  return [...keys.values()].map(({ isOn, ...k }) => ({ ...k, kind: k.kind ?? 'key', set: isOn ? isOn() : keySet(k.env) })).sort((a, b) => Number(b.required) - Number(a.required) || a.env.localeCompare(b.env));
 }

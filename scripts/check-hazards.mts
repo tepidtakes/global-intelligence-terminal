@@ -311,7 +311,8 @@ ok(P.mappingFor(at('EQ1570339', merged), acts).map((a: any) => a.code).join() ==
 // shape (synthetic: the fixture has no Guatemalan eruption) is matched to the real EMSR912.
 const fuego = { ...at('VO1000152', merged), id: 'VO1000999', eventId: 1000999, eventName: 'Fuego', countries: ['GTM'], countryNames: ['Guatemala'], from: '2026-08-03T07:00:00.000Z', to: '2026-08-03T07:00:00.000Z' };
 ok(acts.find((a: any) => a.code === 'EMSR912')?.category === 'volcan' && P.mappingFor(fuego, acts).map((a: any) => a.code).join() === 'EMSR912', 'a volcano activation (category “volcan”, as the API writes it) is matched to an eruption in the same country at the time', P.mappingFor(fuego, acts).map((a: any) => a.code));
-ok(/^Copernicus Emergency Management Service On-Demand Mapping \(© European Union, 2012–\d{4}\)$/.test(H.MAPPING_CREDIT), 'credited as the provider’s citation guidelines ask', H.MAPPING_CREDIT);
+ok(H.mappingCredit(NOW) === 'Copernicus Emergency Management Service On-Demand Mapping (© European Union, 2012–2026)', 'credited as the provider’s citation guidelines ask', H.mappingCredit(NOW));
+ok(H.mappingCredit(Date.parse('2027-01-01T00:30:00Z')).endsWith('2012–2027)') && H.mappingCredit(Date.parse('2026-12-31T23:30:00Z')).endsWith('2012–2026)'), 'the year in the credit is worked out for each answer: 2027 once the clock passes New Year, without a restart');
 
 console.log('Provenance, staleness and the fallback');
 ok(C.SOURCES.some((s: any) => s.id === 'gdacs' && /CC BY 4\.0/.test(s.license) && /automated estimates/.test(s.license)) && C.SOURCES.some((s: any) => s.id === 'cems-rapid-mapping' && s.license), 'both sources are registered with their terms');
@@ -645,6 +646,54 @@ H._test.reset(); Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.o
 const q2 = H.afterRefresh(await H._test.refresh());
 ok(q1.baseline === true && q1.recorded === 0 && q2.recorded === 1 && Ch.recentChanges({ kinds: ['hazard'] }).some((c: any) => c.key === 'hazard:EQ1590001:Orange'), 'no alert changed in three days on the first run is still a baseline, so the next new Orange alert is announced', { q1, q2 });
 H._test.setNow(NOW);
+
+// ───────────────────────── Catching up after the terminal was off ─────────────────────────
+console.log('After six days off: the alerts of those days are announced once, marked as found late');
+{
+const iso19b = (ms: number) => new Date(ms).toISOString().slice(0, 19);
+const T = NOW + 40 * 86400_000; H._test.setNow(T);
+// An Orange earthquake GDACS issued five days ago, and one it issued eight days ago (before the terminal stopped).
+const raw8 = JSON.parse(JSON.stringify(orRaw));
+const base8 = raw8.features.find((f: any) => f.properties?.eventid === 1573141);
+const q5 = JSON.parse(JSON.stringify(base8)); Object.assign(q5.properties, { eventid: 1595001, episodeid: 1765001, fromdate: iso19b(T - 5 * 86400_000), todate: iso19b(T - 5 * 86400_000), datemodified: iso19b(T - 5 * 86400_000 + 3600_000), iscurrent: 'false' });
+const q8 = JSON.parse(JSON.stringify(base8)); Object.assign(q8.properties, { eventid: 1595002, episodeid: 1765002, fromdate: iso19b(T - 8 * 86400_000), todate: iso19b(T - 8 * 86400_000), datemodified: iso19b(T - 8 * 86400_000 + 3600_000), iscurrent: 'false' });
+raw8.features.push(q5, q8);
+H._test.reset(); for (const [k, v] of [[H.GDACS_KEYS.orangeRed, raw8], [H.GDACS_KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { Cache._test.forget(k); seed(k, v); }
+const lastRun = T - 6 * 86400_000; Ch.kvSet('hazards:lastRound', lastRun);
+const s8 = await H._test.refresh();
+const k5 = 'hazard:EQ1595001:Orange', k8 = 'hazard:EQ1595002:Orange';
+const c8 = H.afterRefresh(s8, { lastSuccessAt: lastRun, gapMs: 6 * 86400_000 - 15 * 60_000 });
+const got5 = Ch.getChange(k5);
+ok(c8.recorded >= 1 && got5 && got5.importance === 5 && new RegExp(`Found after the terminal was not running, since ${new Date(lastRun).toISOString().slice(0, 16).replace('T', ' ')} UTC`).test(got5.detail), 'the Orange alert issued five days ago (the terminal stopped six days ago) is announced, with the late note and importance one lower (6 → 5)', got5);
+ok(!Ch.getChange(k8) && Ch.kvGet('hazards:quiet', []).includes(k8), 'one issued eight days ago, before the terminal stopped, is listed but not announced');
+ok(Ch.kvGet('hazards:lastRound', 0) === T, 'and the round is kept as the last one (kv hazards:lastRound)');
+const again8 = H.afterRefresh(await H._test.refresh(), { lastSuccessAt: T, gapMs: 0 });
+ok(again8.recorded === 0 && Ch.recentChanges({ kinds: ['hazard'], limit: 500 }).filter((c: any) => c.key === k5).length === 1, 'the next round announces it no more: once', again8);
+// The first run ever keeps the three-day rule: an alert of five days ago is a baseline, not news.
+Ch.kvSet('hazards:lastRound', null); Ch.kvSet('hazards:quiet', []); Ch.kvSet('seen:gdacs-alerts', null);
+const q3 = JSON.parse(JSON.stringify(base8)); Object.assign(q3.properties, { eventid: 1595003, episodeid: 1765003, fromdate: iso19b(T - 86400_000), todate: iso19b(T - 86400_000), datemodified: iso19b(T - 86400_000), iscurrent: 'true' });
+raw8.features.push(q3);
+H._test.reset(); Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, raw8);
+const first8 = H.afterRefresh(await H._test.refresh());
+ok(first8.baseline === true && Ch.kvGet('hazards:quiet', []).includes(k5) && !Ch.kvGet('hazards:quiet', []).includes('hazard:EQ1595003:Orange'), 'a first run ever: the three-day rule (five days old is history; one day old is in the baseline)', { quiet: Ch.kvGet('hazards:quiet', []).filter((k: string) => k.startsWith('hazard:EQ1595')) });
+// The fingerprint of the list is kept across restarts: the first round after one is not "new information".
+const SC = await imp('server/schedule.ts');
+H._test.reset(); Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, raw8);
+const cy1 = await H._test.cycle({});
+H._test.reset();
+const cy2 = await H._test.cycle({});
+ok(cy2.changed === false && cy2.recorded === 0 && typeof Ch.kvGet('hazards:sig', null) === 'string', 'after a restart, the same list is not new information (its fingerprint is kept in kv)', { cy1: cy1.changed, cy2: cy2.changed });
+ok(/^\d+ alerts held \(event search/.test(cy2.detail) && cy2.newest && /newest Copernicus mapping/.test(cy2.detail), 'the round says what it holds, its newest date (GDACS’s) and the newest Copernicus mapping', cy2);
+// Places that match no country are counted, never guessed.
+const cemsOdd = JSON.parse(JSON.stringify(fxJson('cems-activations.json')));
+cemsOdd.results[0].countries = [{ short_name: 'Atlantis' }];
+H._test.reset(); Cache._test.forget(H.GDACS_KEYS.cems); seed(H.GDACS_KEYS.cems, cemsOdd);
+const cy3 = await H._test.cycle({});
+ok(H._test.state().unresolved.cems.includes('Atlantis') && /not matched to a country: .*Copernicus name.*Atlantis/.test(cy3.detail), 'a Copernicus country name that matches no country is named on the Data page', cy3.detail);
+const job = SC.jobStatus('hazards');
+ok(!job || job.expectNewestDays === 3, 'the job expects GDACS data no older than three days');
+H._test.setNow(NOW);
+}
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll hazard checks passed');
 process.exit(failures ? 1 : 0);

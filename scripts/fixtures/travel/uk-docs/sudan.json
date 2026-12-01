@@ -1,0 +1,26 @@
+{
+ "base_path": "/foreign-travel-advice/sudan",
+ "title": "Sudan travel advice",
+ "public_updated_at": "2026-05-11T16:07:13+01:00",
+ "details": {
+  "alert_status": [
+   "avoid_all_travel_to_parts"
+  ],
+  "change_description": "Updated information on operations in Sudanese airports ('Safety and security' page).",
+  "country": {
+   "name": "Sudan",
+   "slug": "sudan",
+   "synonyms": [
+    "Sahel"
+   ]
+  },
+  "reviewed_at": "2026-05-11T15:07:13Z",
+  "parts": [
+   {
+    "slug": "warnings-and-insurance",
+    "title": "Warnings and insurance",
+    "body": "<h2 id=\"areas-where-fcdo-advises-against-travel\">Areas where <abbr title=\"Foreign, Commonwealth &amp; Development Office\">FCDO</abbr> advises against travel</h2>\n\n<p><abbr title=\"Foreign, Commonwealth &amp; Development Office\">FCDO</abbr> advises against all travel to Sudan because of the ongoing military conflict in Khartoum and other parts of the country. This does not include the Hala’ib Triangle and the Bir Tawil Trapezoid where <abbr title=\"Foreign, Commonwealth &amp; Development Office\">FCDO</abbr> advises against all but essential travel.</p>\n\n<p>There have been several ceasefires, but these have been regularly broken.  </p>\n\n<p>Monitor travel advice and other media reports for the latest information. </p>\n\n<p>Find out more about <a href=\"/foreign-travel-advice/sudan/safety-and-security\">safety and security</a> in Sudan. </p>\n\n<h3 id=\"get-help-in-sudan\">Get help in Sudan </h3>\n\n<p>The British Embassy in Khartoum is closed due to the conflict. There are no British consular staff in Sudan. Our ability to provide consular support is severely limited and we cannot provide in-person support inside Sudan. </p>\n\n<p>If you’re a British national in Sudan, you can call our 24/7 telephone helpline: +44 1908 516 666. Select option 2 for consular services for British nationals. </p>"
+   }
+  ]
+ }
+}

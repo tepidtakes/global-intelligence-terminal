@@ -4,7 +4,8 @@
 // and how the "highest" column groups their wording (the terminal's own grouping, labelled).
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useApi } from '../api';
+import { api, invalidate, useApi } from '../api';
+import { useAuth } from '../state';
 import { Card, Loading, SourceRef, Unavailable, useDebounced } from '../components/common';
 import { fmtDate } from '../format';
 import { StepBadge, GovFreshness, ChangeLine, useStepColor, OWN, clip, listOf, type Gov } from './profile/TravelSection';
@@ -16,7 +17,7 @@ const PAGE = 80;
 const norm = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
 
 export function TravelPage() {
-  const { data, error, loading } = useApi<any>('/travel', 600_000);
+  const { data, error, loading, reload } = useApi<any>('/travel', 600_000);
   const color = useStepColor();
   const [q, setQ] = useState(''); const dq = useDebounced(q, 150);
   const [show, setShow] = useState('any'); const [sort, setSort] = useState('level'); const [all, setAll] = useState(false);
@@ -48,7 +49,7 @@ export function TravelPage() {
         <Link className="btn primary sm" to="/?fill=travel">◎ Show on map</Link>
       </div>
       <p className="small muted" style={{ maxWidth: 920, marginTop: 0 }}>
-        What {listOf(govs.map((g) => g.plain))} currently advise their own citizens about travel to each country, in each government’s own words and levels, with the date it last updated that advice. Read again every six hours.
+        What {listOf(govs.map((g) => g.plain))} currently advise their own citizens about travel to each country, in each government’s own words and levels, with the date it last updated that advice. Canada’s and the UK’s advice are checked every hour, the US list every two hours.
       </p>
       <div className="tcaveat" role="note"><strong>Read with care.</strong> {data.caveat}</div>
 
@@ -61,8 +62,10 @@ export function TravelPage() {
               <td data-label="How it grades its advice" className="small">{g.scale}</td>
               <td data-label="Countries" className="r num">{g.enabled ? (g.count ? g.count.toLocaleString() : '—') : 'off'}</td>
               <td data-label="Last read by the terminal" className="small">{g.enabled ? <GovFreshness g={g} /> : <span className="muted">{g.why}</span>}
+                {g.id === 'DE' && <GermanySwitch g={g} onChange={() => { invalidate('/travel'); reload(); }} />}
                 {g.enabled && g.id === 'UK' && g.wanted != null && <div className="tiny muted">{g.wanted ? `Last check: ${g.read} of ${g.wanted} countries whose advice changed were read again${g.failed?.length ? `; ${g.failed.length} could not be read and keep their last copy` : ''}` : 'Last check: no country’s advice had changed, so none was read again'}</div>}
-                {g.enabled && g.unmatched?.length > 0 && <div className="tiny muted">Not matched to a country: {g.unmatched.join(', ')}</div>}</td>
+                {g.enabled && g.unmatched?.length > 0 && <div className="tiny muted">Not matched to a country: {g.unmatched.join(', ')}</div>}
+                {g.enabled && g.notRead?.length > 0 && <div className="tiny warnText">Not read ({g.notRead.length}): {g.notRead.slice(0, 4).map((x: any) => `${x.name} (${x.why.replace(/^not read: /, '')})`).join('; ')}</div>}</td>
             </tr>
           ))}</tbody>
         </table>
@@ -93,7 +96,7 @@ export function TravelPage() {
                 <td data-label="Country"><Link to={`/entity/${encodeURIComponent(c.id)}#travel`}><span aria-hidden>{c.flag}</span> <strong>{c.name}</strong></Link></td>
                 <td data-label="Highest (terminal’s step)"><StepBadge step={c.highest} color={color} />
                   {c.highestAny && c.highest && c.highestAny.tier > c.highest.tier && <div className="tparts">parts: <StepBadge step={c.highestAny} color={color} /></div>}</td>
-                {govs.map((g) => <GovCell key={g.id} g={g} c={c} />)}
+                {govs.map((g) => <GovCell key={g.id} g={g} c={c} notRead={(data.notRead?.[g.id] || []).find((x: any) => x.iso3 === c.iso3)} />)}
                 <td data-label="Latest update" className="small num">{fmtDate(c.latest)}</td>
               </tr>
             ))}</tbody>
@@ -105,8 +108,8 @@ export function TravelPage() {
 
       <Card title="Changes the terminal has seen (90 days)">
         {data.changes?.length ? <div className="stack" style={{ gap: 8 }}>{data.changes.slice(0, 60).map((c: any) => <ChangeLine key={c.key} c={c} withCountry />)}</div>
-          : <div className="small muted">{data.firstSeenAt ? `No government has raised or lowered its advice for a country since the terminal started watching on ${fmtDate(data.firstSeenAt)}. It compares each government’s advice every six hours; a change becomes an alert for anyone who follows that country.`
-            : 'No changes yet: the terminal has not read any government’s advice so far. Once it has, it compares each government’s advice every six hours, and a change becomes an alert for anyone who follows that country.'}</div>}
+          : <div className="small muted">{data.firstSeenAt ? `No government has raised or lowered its advice for a country since the terminal started watching on ${fmtDate(data.firstSeenAt)}. It compares each government’s advice every hour or two; a change becomes an alert for anyone who follows that country.`
+            : 'No changes yet: the terminal has not read any government’s advice so far. Once it has, it compares each government’s advice every hour or two, and a change becomes an alert for anyone who follows that country.'}</div>}
       </Card>
 
       <div className="tiny muted tfresh">{govs.map((g) => <GovFreshness key={g.id} g={g} />)}</div>
@@ -116,9 +119,32 @@ export function TravelPage() {
   );
 }
 
-function GovCell({ g, c }: { g: any; c: any }) {
+/** Germany is read only once a user has accepted the Office's terms: the switch, kept by the terminal
+ *  (no restart), for a signed-in user. When TRAVEL_ADVICE_GERMANY is set the environment decides. */
+function GermanySwitch({ g, onChange }: { g: any; onChange: () => void }) {
+  const { user } = useAuth();
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
+  if (!g.switchable) return g.switchedBy === 'environment' ? <div className="tiny muted">On: TRAVEL_ADVICE_GERMANY is set for this server.</div> : null;
+  const flip = async (on: boolean) => {
+    setBusy(true); setErr('');
+    try { await api('/travel/germany', { method: 'POST', body: { on } }); onChange(); } catch (e: any) { setErr(e?.message || 'Could not switch it'); } finally { setBusy(false); }
+  };
+  return (
+    <div style={{ marginTop: 6, display: 'grid', gap: 4, justifyItems: 'start' }}>
+      <div className="tiny"><a href={g.terms} target="_blank" rel="noreferrer">The Office’s open-data terms ↗</a>{g.contact && <> · <a href={g.contact} target="_blank" rel="noreferrer">Write to the Office (its contact page) ↗</a></>}</div>
+      {!user ? <div className="tiny muted">Sign in to switch it on once you have accepted them.</div>
+        : g.enabled ? <button className="btn sm" disabled={busy} onClick={() => flip(false)}>Stop reading Germany’s warnings</button>
+          : <button className="btn sm" disabled={busy} onClick={() => flip(true)}>I have accepted the terms: read Germany’s warnings</button>}
+      {g.enabled && g.switchedBy === 'app' && <div className="tiny muted">Switched on in the terminal: read within minutes of switching, then every two hours.</div>}
+      {err && <div className="tiny err" role="alert">{err}</div>}
+    </div>
+  );
+}
+
+function GovCell({ g, c, notRead }: { g: any; c: any; notRead?: { why: string; url?: string } }) {
   const a = c.advice[g.id];
   // A government whose list was not read (still loading, or not answering) has not said "nothing": say which.
+  if (!a && notRead) return <td data-label={g.name} className="tnot small">{notRead.url ? <a href={notRead.url} target="_blank" rel="noreferrer">{notRead.why}</a> : notRead.why}</td>;
   if (!a) return <td data-label={g.name} className="tnot small">{OWN[g.id as Gov] === c.iso3 ? 'own country' : !g.fetchedAt ? (g.loading ? 'still loading' : 'not read') : 'not listed'}</td>;
   // Germany's flag in German, then its short English gloss: "Reisewarnung (travel warning)".
   const de = g.id === 'DE' ? /^(\S*warnung) \(([^:)]+)/i.exec(a.words) : null;

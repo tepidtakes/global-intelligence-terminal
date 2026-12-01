@@ -1,0 +1,24 @@
+{
+ "base_path": "/foreign-travel-advice/thailand",
+ "title": "Thailand travel advice",
+ "public_updated_at": "2026-10-12T10:20:34+01:00",
+ "details": {
+  "alert_status": [
+   "avoid_all_but_essential_travel_to_parts"
+  ],
+  "change_description": "Updated information about visa requirements for travellers entering Thailand by land or air (‘Entry requirements’ page).",
+  "country": {
+   "name": "Thailand",
+   "slug": "thailand",
+   "synonyms": []
+  },
+  "reviewed_at": "2026-10-12T09:20:34Z",
+  "parts": [
+   {
+    "slug": "warnings-and-insurance",
+    "title": "Warnings and insurance",
+    "body": "<h2 id=\"areas-where-fcdo-advises-against-travel\">Areas where <abbr title=\"Foreign, Commonwealth &amp; Development Office\">FCDO</abbr> advises against travel</h2>\n\n<h2 id=\"thailand-malaysia-border\">Thailand-Malaysia border</h2>\n\n<p><abbr title=\"Foreign, Commonwealth &amp; Development Office\">FCDO</abbr> advises against all but essential travel to parts of the south, near the Thailand-Malaysia border:</p>\n\n<ul>\n  <li>Pattani Province</li>\n  <li>Yala Province</li>\n  <li>Narathiwat Province</li>\n  <li>The districts of Chana, Thepa, Na Thawi and Saba Yoi in southern Songkhla Province</li>\n</ul>\n\n<p><abbr title=\"Foreign, Commonwealth &amp; Development Office\">FCDO</abbr> also advises against all but essential travel on the Hat Yai to Padang Besar train line that runs through these provinces.</p>\n\n<p>This is due to regular attacks in the provinces by the border with Malaysia. See <a href=\"https://www.gov.uk/foreign-travel-advice/thailand/safety-and-security\">Safety and security</a> .</p>\n\n<h2 id=\"thailand-cambodia-border\">Thailand-Cambodia border</h2>\n\n<p><abbr title=\"Foreign, Commonwealth &amp; Development Office\">FCDO</abbr> advises against all but essential travel to areas within 20km of the land border with Cambodia.</p>"
+   }
+  ]
+ }
+}
