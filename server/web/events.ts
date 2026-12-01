@@ -1,10 +1,13 @@
 // Meetings, summits and conferences of the organizations in the knowledge web, from Wikidata: any
-// upcoming event that one of them organizes, that belongs to a series one of them organizes, or
-// that is part of one of them. Nothing here names an organization or a summit: the list follows the
-// web (server/web/wikidata.ts). The economic calendar merges these with its hand-checked IGO dates,
-// which win where both describe the same meeting.
+// upcoming event that one of them organizes, that belongs to a series one of them organizes, that is
+// part of one of them, or whose class is organized by one of them (upcoming summits are often linked
+// only that way: "52nd G7 summit" is an instance of "G7 summit", which the G7 organizes). Nothing here
+// names an organization or a summit: the list follows the web (server/web/wikidata.ts). The economic
+// calendar merges these with its other sources, which win where both describe the same meeting.
+// Meetings found for the first time become 'igo' changes (after a silent first run).
 import crypto from 'node:crypto';
 import { cached } from '../cache.js';
+import { emitNew, type Change } from '../changes.js';
 import { entityByQid, listByType } from '../graph.js';
 import { registerConnector, runConnector, onConnectorRun } from './connectors.js';
 import { sparql, qidOf } from './wikidata.js';
@@ -16,7 +19,7 @@ export interface OrgEvent { qid: string; title: string; start: string; end?: str
 export function eventsQuery(orgQids: string[], from: string, to: string) {
   return `SELECT ?ev ?evLabel ?start ?startPrec ?end ?endPrec ?org ?country ?locLabel WHERE {
   VALUES ?org { ${orgQids.map((q) => `wd:${q}`).join(' ')} }
-  { ?ev wdt:P664 ?org . } UNION { ?ev wdt:P179 ?series . ?series wdt:P664 ?org . } UNION { ?ev wdt:P179 ?series . ?series wdt:P361 ?org . } UNION { ?ev wdt:P361 ?org . }
+  { ?ev wdt:P664 ?org . } UNION { ?ev wdt:P179 ?series . ?series wdt:P664 ?org . } UNION { ?ev wdt:P179 ?series . ?series wdt:P361 ?org . } UNION { ?ev wdt:P361 ?org . } UNION { ?ev wdt:P31 ?cls . ?cls wdt:P664|wdt:P361 ?org . }
   { ?ev p:P580 ?st . ?st a wikibase:BestRank ; psv:P580 ?sv . } UNION { ?ev p:P585 ?st . ?st a wikibase:BestRank ; psv:P585 ?sv . }
   ?sv wikibase:timeValue ?start ; wikibase:timePrecision ?startPrec .
   FILTER(?start >= "${from}T00:00:00Z"^^xsd:dateTime && ?start <= "${to}T00:00:00Z"^^xsd:dateTime)
@@ -52,6 +55,17 @@ let events: OrgEvent[] = [];
 /** Upcoming meetings found in Wikidata (empty until the connector has run). */
 export const liveOrgEvents = () => events;
 export function setOrgEventsForTest(e: OrgEvent[]) { events = e; }
+/** Meetings found for the first time as changes: kind 'igo', low importance (community-edited data),
+ *  keyed by item and start date so a moved meeting is news too (its versions share a group). */
+export function emitFoundMeetings(list: OrgEvent[], now = Date.now()) {
+  const today = new Date(now).toISOString().slice(0, 10);
+  return emitNew('wikidata-events', list.filter((e) => (e.end || e.start) >= today).map((e): Change => ({
+    key: `wd-event:${e.qid}:${e.start}`, grp: `wd-event:${e.qid}`, kind: 'igo', entityIds: e.placeIds,
+    title: `Found in Wikidata: ${e.title}${e.location && !e.title.includes(e.location) ? ` — ${e.location}` : ''}, ${e.start}${e.end ? ` to ${e.end}` : ''}`,
+    detail: 'A meeting of an organization in the web, listed in Wikidata (community-edited) — confirm on the organizer’s site. Importance 3: not yet confirmed by an official calendar.',
+    url: e.url, sourceId: 'wikidata', quality: 'community', importance: 3, at: e.start,
+  })));
+}
 
 // The organizations get their Wikidata ids from the organizations connector, so this one runs right
 // after each of its successful runs (and daily); the delayed first run is only a fallback.
@@ -61,10 +75,11 @@ registerConnector({
   run: async () => {
     const orgs = [...new Set(listByType('igo').map((e) => e.attrs?.wikidata).filter((q): q is string => typeof q === 'string' && /^Q\d+$/.test(q)))].sort();
     if (!orgs.length) throw new Error('Waiting for the organizations connector: no organization in the web has a Wikidata id yet');
-    // One cached answer per set of organizations, re-asked daily (the dates in the query move with
-    // it), so yesterday's answer stands in when Wikidata cannot be reached. The window starts where
-    // the calendar's look-back does: a meeting stays listed while it is under way and afterwards.
-    const r = await cached(`wd:org-events:v3:${crypto.createHash('sha1').update(orgs.join(' ')).digest('hex').slice(0, 12)}`, 24 * 3600, async () => {
+    // One cached answer per set of organizations, kept 23 hours so each daily run asks again (the
+    // dates in the query move with it); yesterday's answer stands in when Wikidata cannot be reached.
+    // The window starts where the calendar's look-back does: a meeting stays listed while it is
+    // under way and afterwards.
+    const r = await cached(`wd:org-events:v4:${crypto.createHash('sha1').update(orgs.join(' ')).digest('hex').slice(0, 12)}`, 23 * 3600, async () => {
       const from = new Date(Date.now() - 45 * 86400_000).toISOString().slice(0, 10), to = new Date(Date.now() + 400 * 86400_000).toISOString().slice(0, 10);
       const rows: any[] = [];
       for (let i = 0; i < orgs.length; i += 120) rows.push(...(await sparql(eventsQuery(orgs.slice(i, i + 120), from, to))));
@@ -72,7 +87,8 @@ registerConnector({
     });
     events = parseOrgEvents(r.data, (q) => entityByQid(q));
     const orgCount = new Set(events.flatMap((e) => e.placeIds.filter((p) => p.startsWith('igo:')))).size;
-    return { detail: `${events.length} upcoming meetings of ${orgCount} organizations`, fetchedAt: r.fetchedAt, stale: r.stale };
+    const found = r.stale ? { recorded: 0 } : emitFoundMeetings(events);
+    return { detail: `${events.length} upcoming meetings of ${orgCount} organizations${found.recorded ? `, ${found.recorded} found for the first time` : ''}`, fetchedAt: r.fetchedAt, stale: r.stale, ...(found.recorded ? { changed: true } : {}) };
   },
 });
 onConnectorRun((id, ok, changed) => { if (id === 'wikidata-organizations' && ok && changed) void runConnector('wikidata-events').catch(() => undefined); });

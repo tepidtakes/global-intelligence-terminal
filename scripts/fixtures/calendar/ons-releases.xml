@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+  <channel>
+    <title>ONS Release Calendar RSS Feed.</title>
+    <link>https://www.ons.gov.uk/releasecalendar</link>
+    <description>Latest ONS releases</description>
+    <item>
+      <title>Impact of weather on consumer and business spending, UK: December 2026</title>
+      <link>https://www.ons.gov.uk/releases/impactofweatheronconsumerandbusinessspendingukdecember2026</link>
+      <description>Analysis of the impacts of weather on fluctuations in economic activity, using fixed-effects panel models with nonlinear and machine-learning methods.</description>
+      <guid>https://www.ons.gov.uk/releases/impactofweatheronconsumerandbusinessspendingukdecember2026</guid>
+      <pubDate>Fri, 04 Dec 2026 09:30:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Consumer price inflation, UK: November 2026 time series</title>
+      <link>https://www.ons.gov.uk/releases/consumerpriceinflationuknovember2026timeseries</link>
+      <description>Price indices percentage changes and weights for the different measures of consumer price inflation</description>
+      <guid>https://www.ons.gov.uk/releases/consumerpriceinflationuknovember2026timeseries</guid>
+      <pubDate>Wed, 16 Dec 2026 07:00:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Producer price inflation, UK: November 2026 time series</title>
+      <link>https://www.ons.gov.uk/releases/producerpriceinflationuknovember2026timeseries</link>
+      <description>The time series dataset connected to the Producer price inflation, UK: November 2026 bulletin .</description>
+      <guid>https://www.ons.gov.uk/releases/producerpriceinflationuknovember2026timeseries</guid>
+      <pubDate>Wed, 16 Dec 2026 07:00:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Producer price inflation, UK: November 2026</title>
+      <link>https://www.ons.gov.uk/releases/producerpriceinflationuknovember2026</link>
+      <description>Changes in the prices of goods bought and sold by UK manufacturers including price indices of materials and fuels purchased (input prices) and factory gate prices (output prices). </description>
+      <guid>https://www.ons.gov.uk/releases/producerpriceinflationuknovember2026</guid>
+      <pubDate>Wed, 16 Dec 2026 07:00:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Consumer price inflation, UK: November 2026</title>
+      <link>https://www.ons.gov.uk/releases/consumerpriceinflationuknovember2026</link>
+      <description>&lt;p&gt;Price indices percentage changes and weights for the different measures of consumer price inflation. These are accredited official statistics.&lt;/p&gt;&#xA;&#xA;&lt;p&gt;Detailed lower level indices, price quote data, and further microdata outputs supporting CPI, CPIH and RPI statistics. These supporting data are not accredited official statistics, but publication alongside our headline measures of inflation provides greater transparency and enables more detailed analysis of consumer price movements.&lt;/p&gt;</description>
+      <guid>https://www.ons.gov.uk/releases/consumerpriceinflationuknovember2026</guid>
+      <pubDate>Wed, 16 Dec 2026 07:00:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Contributions to the 12-month rate of CPI(H) by import intensity: November 2026</title>
+      <link>https://www.ons.gov.uk/releases/contributionstothe12monthrateofcpihbyimportintensitynovember2026</link>
+      <description>A longer time series of contributions to the Consumer Prices Index including owner occupiers&#39; housing costs (CPIH) and Consumer Prices Index (CPI), UK, monthly.</description>
+      <guid>https://www.ons.gov.uk/releases/contributionstothe12monthrateofcpihbyimportintensitynovember2026</guid>
+      <pubDate>Wed, 16 Dec 2026 09:30:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Private rent and house prices, UK: December 2026</title>
+      <link>https://www.ons.gov.uk/releases/privaterentandhousepricesukdecember2026</link>
+      <description>The Price Index of Private Rents (PIPR) measures private rent inflation for new and existing tenancies. The UK House Price Index measures house price inflation.</description>
+      <guid>https://www.ons.gov.uk/releases/privaterentandhousepricesukdecember2026</guid>
+      <pubDate>Wed, 16 Dec 2026 09:30:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Preliminary current price estimates of UK own-account data assets: 2011 to 2024</title>
+      <link>https://www.ons.gov.uk/releases/preliminarycurrentpriceestimatesofukownaccountdataassets2011to2024</link>
+      <description>Experimental estimates of UK investment in own-account data assets. These are not official statistics. </description>
+      <guid>https://www.ons.gov.uk/releases/preliminarycurrentpriceestimatesofukownaccountdataassets2011to2024</guid>
+      <pubDate>Thu, 17 Dec 2026 09:30:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Consumer trends, UK: July to September 2026</title>
+      <link>https://www.ons.gov.uk/releases/consumertrendsukjulytoseptember2026</link>
+      <description>Household final consumption expenditure (HHFCE) for the UK, as a measure of growth. Includes all spending on goods and services by members of UK households.</description>
+      <guid>https://www.ons.gov.uk/releases/consumertrendsukjulytoseptember2026</guid>
+      <pubDate>Tue, 22 Dec 2026 09:30:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Producer price inflation, UK: December 2026 including services, October to December 2026 time series</title>
+      <link>https://www.ons.gov.uk/releases/producerpriceinflationukdecember2026includingservicesoctobertodecember2026timeseries</link>
+      <description>The time series datasets connected to the Producer price inflation, UK: December 2026 including services, October to December 2026 bulletin. </description>
+      <guid>https://www.ons.gov.uk/releases/producerpriceinflationukdecember2026includingservicesoctobertodecember2026timeseries</guid>
+      <pubDate>Wed, 20 Jan 2027 07:00:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Producer price inflation, UK: December 2026 including services, October to December 2026</title>
+      <link>https://www.ons.gov.uk/releases/producerpriceinflationukdecember2026includingservicesoctobertodecember2026</link>
+      <description>Changes in the prices of goods bought and sold by UK manufacturers including price indices of materials and fuels purchased (input prices) and factory gate prices (output prices). Also including quarterly estimates monitoring the changes in received prices for selected services provided by UK businesses.</description>
+      <guid>https://www.ons.gov.uk/releases/producerpriceinflationukdecember2026includingservicesoctobertodecember2026</guid>
+      <pubDate>Wed, 20 Jan 2027 07:00:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Consumer price inflation, UK: December 2026</title>
+      <link>https://www.ons.gov.uk/releases/consumerpriceinflationukdecember2026</link>
+      <description>&lt;p&gt;Price indices percentage changes and weights for the different measures of consumer price inflation. These are accredited official statistics.&lt;/p&gt;&#xA;&#xA;&lt;p&gt;Detailed lower level indices, price quote data, and further microdata outputs supporting CPI, CPIH and RPI statistics. These supporting data are not accredited official statistics, but publication alongside our headline measures of inflation provides greater transparency and enables more detailed analysis of consumer price movements.&lt;/p&gt;</description>
+      <guid>https://www.ons.gov.uk/releases/consumerpriceinflationukdecember2026</guid>
+      <pubDate>Wed, 20 Jan 2027 07:00:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Contributions to the 12-month rate of CPI(H) by import intensity: December 2026</title>
+      <link>https://www.ons.gov.uk/releases/contributionstothe12monthrateofcpihbyimportintensitydecember2026</link>
+      <description>A longer time series of contributions to the Consumer Prices Index including owner occupiers&#39; housing costs (CPIH) and Consumer Prices Index (CPI), UK, monthly.</description>
+      <guid>https://www.ons.gov.uk/releases/contributionstothe12monthrateofcpihbyimportintensitydecember2026</guid>
+      <pubDate>Wed, 20 Jan 2027 09:30:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Private rent and house prices, UK: January 2027</title>
+      <link>https://www.ons.gov.uk/releases/privaterentandhousepricesukjanuary2027</link>
+      <description>The Price Index of Private Rents (PIPR) measures private rent inflation for new and existing tenancies. The UK House Price Index measures house price inflation.</description>
+      <guid>https://www.ons.gov.uk/releases/privaterentandhousepricesukjanuary2027</guid>
+      <pubDate>Wed, 20 Jan 2027 09:30:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Construction output in Great Britain: December 2026, new orders and Construction Output Price Indices, October to December 2026</title>
+      <link>https://www.ons.gov.uk/releases/constructionoutputingreatbritaindecember2026newordersandconstructionoutputpriceindicesoctobertodecember2026</link>
+      <description>Short-term measures of output by construction industry in December 2026, contracts awarded for new construction work in Great Britain and a summary of the Construction Output Price Indices (OPIs) in the UK for Quarter 4 (Oct to Dec) 2026.</description>
+      <guid>https://www.ons.gov.uk/releases/constructionoutputingreatbritaindecember2026newordersandconstructionoutputpriceindicesoctobertodecember2026</guid>
+      <pubDate>Fri, 12 Feb 2027 07:00:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Producer price inflation, UK: January 2027 time series</title>
+      <link>https://www.ons.gov.uk/releases/producerpriceinflationukjanuary2027timeseries</link>
+      <description>The time series dataset connected to the Producer price inflation, UK: January 2027 bulletin.</description>
+      <guid>https://www.ons.gov.uk/releases/producerpriceinflationukjanuary2027timeseries</guid>
+      <pubDate>Wed, 17 Feb 2027 07:00:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Consumer price inflation, UK: January 2027</title>
+      <link>https://www.ons.gov.uk/releases/consumerpriceinflationukjanuary2027</link>
+      <description>&lt;p&gt;Price indices percentage changes and weights for the different measures of consumer price inflation. These are accredited official statistics.&lt;/p&gt;&#xA;&#xA;&lt;p&gt;Detailed lower level indices, price quote data, and further microdata outputs supporting CPI, CPIH and RPI statistics. These supporting data are not accredited official statistics, but publication alongside our headline measures of inflation provides greater transparency and enables more detailed analysis of consumer price movements.&lt;/p&gt;</description>
+      <guid>https://www.ons.gov.uk/releases/consumerpriceinflationukjanuary2027</guid>
+      <pubDate>Wed, 17 Feb 2027 07:00:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Producer price inflation, UK: January 2027</title>
+      <link>https://www.ons.gov.uk/releases/producerpriceinflationukjanuary2027</link>
+      <description>Changes in the prices of goods bought and sold by UK manufacturers including price indices of materials and fuels purchased (input prices) and factory gate prices (output prices). </description>
+      <guid>https://www.ons.gov.uk/releases/producerpriceinflationukjanuary2027</guid>
+      <pubDate>Wed, 17 Feb 2027 07:00:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Private rent and house prices, UK: February 2027</title>
+      <link>https://www.ons.gov.uk/releases/privaterentandhousepricesukfebruary2027</link>
+      <description>The Price Index of Private Rents (PIPR) measures private rent inflation for new and existing tenancies. The UK House Price Index measures house price inflation.</description>
+      <guid>https://www.ons.gov.uk/releases/privaterentandhousepricesukfebruary2027</guid>
+      <pubDate>Wed, 17 Feb 2027 09:30:00 +0000</pubDate>
+    </item>
+<item>
+      <title>Consumer price inflation, updating weights: 2027</title>
+      <link>https://www.ons.gov.uk/releases/consumerpriceinflationupdatingweights2027</link>
+      <description>An overview of the latest annual update of Consumer Prices Index including owner occupiers&#39; housing costs (CPIH) weights.</description>
+      <guid>https://www.ons.gov.uk/releases/consumerpriceinflationupdatingweights2027</guid>
+      <pubDate>Fri, 12 Mar 2027 09:30:00 +0000</pubDate>
+    </item>
+  </channel>
+</rss>

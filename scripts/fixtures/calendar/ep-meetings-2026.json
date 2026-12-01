@@ -1,0 +1,437 @@
+{
+"data": [
+{
+"id": "eli/dl/event/MTG-PL-2026-01-19",
+"type": "Activity",
+"activity_date": "2026-01-19",
+"activity_id": "MTG-PL-2026-01-19",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-01-20",
+"type": "Activity",
+"activity_date": "2026-01-20",
+"activity_id": "MTG-PL-2026-01-20",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-01-21",
+"type": "Activity",
+"activity_date": "2026-01-21",
+"activity_id": "MTG-PL-2026-01-21",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-01-22",
+"type": "Activity",
+"activity_date": "2026-01-22",
+"activity_id": "MTG-PL-2026-01-22",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-01-27",
+"type": "Activity",
+"activity_date": "2026-01-27",
+"activity_id": "MTG-PL-2026-01-27",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/BEL_BRU"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-02-09",
+"type": "Activity",
+"activity_date": "2026-02-09",
+"activity_id": "MTG-PL-2026-02-09",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-02-10",
+"type": "Activity",
+"activity_date": "2026-02-10",
+"activity_id": "MTG-PL-2026-02-10",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-02-11",
+"type": "Activity",
+"activity_date": "2026-02-11",
+"activity_id": "MTG-PL-2026-02-11",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-02-12",
+"type": "Activity",
+"activity_date": "2026-02-12",
+"activity_id": "MTG-PL-2026-02-12",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-02-24",
+"type": "Activity",
+"activity_date": "2026-02-24",
+"activity_id": "MTG-PL-2026-02-24",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/BEL_BRU"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-03-09",
+"type": "Activity",
+"activity_date": "2026-03-09",
+"activity_id": "MTG-PL-2026-03-09",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-03-10",
+"type": "Activity",
+"activity_date": "2026-03-10",
+"activity_id": "MTG-PL-2026-03-10",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-03-11",
+"type": "Activity",
+"activity_date": "2026-03-11",
+"activity_id": "MTG-PL-2026-03-11",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-03-12",
+"type": "Activity",
+"activity_date": "2026-03-12",
+"activity_id": "MTG-PL-2026-03-12",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-03-25",
+"type": "Activity",
+"activity_date": "2026-03-25",
+"activity_id": "MTG-PL-2026-03-25",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/BEL_BRU"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-03-26",
+"type": "Activity",
+"activity_date": "2026-03-26",
+"activity_id": "MTG-PL-2026-03-26",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/BEL_BRU"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-04-27",
+"type": "Activity",
+"activity_date": "2026-04-27",
+"activity_id": "MTG-PL-2026-04-27",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-04-28",
+"type": "Activity",
+"activity_date": "2026-04-28",
+"activity_id": "MTG-PL-2026-04-28",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-04-29",
+"type": "Activity",
+"activity_date": "2026-04-29",
+"activity_id": "MTG-PL-2026-04-29",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-04-30",
+"type": "Activity",
+"activity_date": "2026-04-30",
+"activity_id": "MTG-PL-2026-04-30",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-05-18",
+"type": "Activity",
+"activity_date": "2026-05-18",
+"activity_id": "MTG-PL-2026-05-18",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-05-19",
+"type": "Activity",
+"activity_date": "2026-05-19",
+"activity_id": "MTG-PL-2026-05-19",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-05-20",
+"type": "Activity",
+"activity_date": "2026-05-20",
+"activity_id": "MTG-PL-2026-05-20",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-05-21",
+"type": "Activity",
+"activity_date": "2026-05-21",
+"activity_id": "MTG-PL-2026-05-21",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-06-15",
+"type": "Activity",
+"activity_date": "2026-06-15",
+"activity_id": "MTG-PL-2026-06-15",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-06-16",
+"type": "Activity",
+"activity_date": "2026-06-16",
+"activity_id": "MTG-PL-2026-06-16",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-06-17",
+"type": "Activity",
+"activity_date": "2026-06-17",
+"activity_id": "MTG-PL-2026-06-17",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-06-18",
+"type": "Activity",
+"activity_date": "2026-06-18",
+"activity_id": "MTG-PL-2026-06-18",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-07-06",
+"type": "Activity",
+"activity_date": "2026-07-06",
+"activity_id": "MTG-PL-2026-07-06",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-07-07",
+"type": "Activity",
+"activity_date": "2026-07-07",
+"activity_id": "MTG-PL-2026-07-07",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-07-08",
+"type": "Activity",
+"activity_date": "2026-07-08",
+"activity_id": "MTG-PL-2026-07-08",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-07-09",
+"type": "Activity",
+"activity_date": "2026-07-09",
+"activity_id": "MTG-PL-2026-07-09",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-09-14",
+"type": "Activity",
+"activity_date": "2026-09-14",
+"activity_id": "MTG-PL-2026-09-14",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-09-15",
+"type": "Activity",
+"activity_date": "2026-09-15",
+"activity_id": "MTG-PL-2026-09-15",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-09-16",
+"type": "Activity",
+"activity_date": "2026-09-16",
+"activity_id": "MTG-PL-2026-09-16",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-09-17",
+"type": "Activity",
+"activity_date": "2026-09-17",
+"activity_id": "MTG-PL-2026-09-17",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-10-05",
+"type": "Activity",
+"activity_date": "2026-10-05",
+"activity_id": "MTG-PL-2026-10-05",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-10-06",
+"type": "Activity",
+"activity_date": "2026-10-06",
+"activity_id": "MTG-PL-2026-10-06",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-10-07",
+"type": "Activity",
+"activity_date": "2026-10-07",
+"activity_id": "MTG-PL-2026-10-07",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-10-08",
+"type": "Activity",
+"activity_date": "2026-10-08",
+"activity_id": "MTG-PL-2026-10-08",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-10-19",
+"type": "Activity",
+"activity_date": "2026-10-19",
+"activity_id": "MTG-PL-2026-10-19",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-10-20",
+"type": "Activity",
+"activity_date": "2026-10-20",
+"activity_id": "MTG-PL-2026-10-20",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-10-21",
+"type": "Activity",
+"activity_date": "2026-10-21",
+"activity_id": "MTG-PL-2026-10-21",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-10-22",
+"type": "Activity",
+"activity_date": "2026-10-22",
+"activity_id": "MTG-PL-2026-10-22",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-11-11",
+"type": "Activity",
+"activity_date": "2026-11-11",
+"activity_id": "MTG-PL-2026-11-11",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/BEL_BRU"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-11-12",
+"type": "Activity",
+"activity_date": "2026-11-12",
+"activity_id": "MTG-PL-2026-11-12",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/BEL_BRU"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-11-23",
+"type": "Activity",
+"activity_date": "2026-11-23",
+"activity_id": "MTG-PL-2026-11-23",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-11-24",
+"type": "Activity",
+"activity_date": "2026-11-24",
+"activity_id": "MTG-PL-2026-11-24",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-11-25",
+"type": "Activity",
+"activity_date": "2026-11-25",
+"activity_id": "MTG-PL-2026-11-25",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-11-26",
+"type": "Activity",
+"activity_date": "2026-11-26",
+"activity_id": "MTG-PL-2026-11-26",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-12-14",
+"type": "Activity",
+"activity_date": "2026-12-14",
+"activity_id": "MTG-PL-2026-12-14",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-12-15",
+"type": "Activity",
+"activity_date": "2026-12-15",
+"activity_id": "MTG-PL-2026-12-15",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-12-16",
+"type": "Activity",
+"activity_date": "2026-12-16",
+"activity_id": "MTG-PL-2026-12-16",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+},
+{
+"id": "eli/dl/event/MTG-PL-2026-12-17",
+"type": "Activity",
+"activity_date": "2026-12-17",
+"activity_id": "MTG-PL-2026-12-17",
+"had_activity_type": "def/ep-activities/PLENARY_SITTING",
+"hasLocality": "http://publications.europa.eu/resource/authority/place/FRA_SXB"
+}
+],
+"note": "Trimmed from the live answer of 2026-12-01 (format=application/ld+json): each sitting cut to the fields the reader uses."
+}
