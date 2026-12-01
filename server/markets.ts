@@ -12,7 +12,7 @@
 //                              Economic Projections (via FRED); fed funds futures (CBOT, delayed)
 //   Analyst consensus ........ Yahoo Finance quoteSummary (broker estimates, delayed)
 import { netFetch } from './net.js';
-import { cached, fetchJson, fetchText, nameProvider, type Cached } from './cache.js';
+import { cached, fetchJson, fetchText, fetchConditional, nameProvider, NOT_MODIFIED, type Cached, type Conditional, type NotModified } from './cache.js';
 import { USER_AGENT } from './config.js';
 import { kvGet, kvSet } from './changes.js';
 import { entities, getEntity } from './graph.js';
@@ -47,27 +47,43 @@ export function parseCsv(text: string): string[][] {
 }
 
 // ───────────────────────── Yahoo spark (many symbols per call, delayed) ─────────────────────────
-export interface SparkSeries { symbol: string; price: number; currency?: string; name?: string; time: string; points: { t: string; c: number }[]; }
+/** One symbol's quote and daily closes. `points[].t` is the trading day where the market is (the bar's
+ *  time shifted by the exchange's offset from UTC, `gmtoffset` seconds): a Sydney session that opens at
+ *  23:00 UTC belongs to the next day. `changePct` is Yahoo's own change on the day, for the few symbols
+ *  whose history comes back as a single point. */
+export interface SparkSeries { symbol: string; price: number; currency?: string; name?: string; time: string; points: { t: string; c: number }[]; changePct?: number; gmtoffset?: number; }
+/** The exchange's own date of a moment (`gmtoffset` in seconds east of UTC). */
+export const localDay = (ms: number, gmtoffset = 0) => isoDate(new Date(ms + gmtoffset * 1000));
 
-async function sparkChunk(symbols: string[], range: string, interval: string) {
-  return cached(`spark:${range}:${interval}:${symbols.join(',')}`, 900, async () => {
-    const json = await fetchJson(`https://query1.finance.yahoo.com/v7/finance/spark?symbols=${symbols.map(encodeURIComponent).join(',')}&range=${range}&interval=${interval}`, BROWSER_UA);
-    const out: Record<string, SparkSeries> = {};
-    for (const res of json?.spark?.result || []) {
-      const resp = res.response?.[0]; const m = resp?.meta;
-      if (!m || m.regularMarketPrice == null) continue;
-      const closes: (number | null)[] = resp.indicators?.quote?.[0]?.close || [];
-      const points = ((resp.timestamp || []) as number[]).map((t, i) => ({ t: isoDate(new Date(t * 1000)), c: closes[i] as number })).filter((p) => p.c != null);
-      out[res.symbol] = { symbol: res.symbol, price: m.regularMarketPrice, currency: m.currency, name: m.longName || m.shortName, time: new Date(m.regularMarketTime * 1000).toISOString(), points };
-    }
-    return out;
-  });
+/** Yahoo's spark answer → one series per symbol that came back with a price. */
+export function parseSpark(json: any): Record<string, SparkSeries> {
+  const out: Record<string, SparkSeries> = {};
+  for (const res of json?.spark?.result || []) {
+    const resp = res.response?.[0]; const m = resp?.meta;
+    if (!m || m.regularMarketPrice == null || !Number.isFinite(m.regularMarketTime)) continue;
+    const off = Number.isFinite(m.gmtoffset) ? Number(m.gmtoffset) : 0;
+    const closes: (number | null)[] = resp.indicators?.quote?.[0]?.close || [];
+    const byDay = new Map<string, number>(); // a day given twice (a late bar) keeps its last close
+    ((resp.timestamp || []) as number[]).forEach((t, i) => { const c = closes[i]; if (c != null && Number.isFinite(c)) byDay.set(localDay(t * 1000, off), c); });
+    const points = [...byDay].map(([t, c]) => ({ t, c })).sort((a, b) => a.t.localeCompare(b.t));
+    out[res.symbol] = { symbol: res.symbol, price: m.regularMarketPrice, currency: m.currency, name: m.longName || m.shortName, time: new Date(m.regularMarketTime * 1000).toISOString(), points,
+      ...(Number.isFinite(m.regularMarketChangePercent) ? { changePct: Number(m.regularMarketChangePercent) } : {}), ...(off ? { gmtoffset: off } : {}) };
+  }
+  return out;
 }
 
-export async function spark(symbols: string[], range = '1y', interval = '1d') {
+/** `maxAgeSec`/`grace` as for cached(): the market watch asks for a copy younger than its round. */
+export type SparkOpts = { maxAgeSec?: number; grace?: number };
+async function sparkChunk(symbols: string[], range: string, interval: string, opts: SparkOpts = {}) {
+  return cached(`spark:${range}:${interval}:${symbols.join(',')}`, 900, async () => parseSpark(await fetchJson(`https://query1.finance.yahoo.com/v7/finance/spark?symbols=${symbols.map(encodeURIComponent).join(',')}&range=${range}&interval=${interval}`, BROWSER_UA)), opts);
+}
+
+/** Quotes for many symbols, 20 to a request (the most Yahoo's spark answers at once). `failedChunks`
+ *  counts requests that failed with no copy to fall back on; their symbols are simply absent. */
+export async function spark(symbols: string[], range = '1y', interval = '1d', opts: SparkOpts = {}) {
   const chunks: string[][] = [];
   for (let i = 0; i < symbols.length; i += 20) chunks.push(symbols.slice(i, i + 20));
-  const settled = await Promise.allSettled(chunks.map((c) => sparkChunk(c, range, interval)));
+  const settled = await Promise.allSettled(chunks.map((c) => sparkChunk(c, range, interval, opts)));
   const data: Record<string, SparkSeries> = {}; let fetchedAt = new Date().toISOString(); let stale = false; let failed = 0;
   for (const s of settled) {
     if (s.status !== 'fulfilled') { failed++; continue; }
@@ -76,7 +92,7 @@ export async function spark(symbols: string[], range = '1y', interval = '1d') {
     stale ||= s.value.stale;
   }
   if (failed === chunks.length && chunks.length) throw new Error((settled[0] as PromiseRejectedResult).reason?.message || 'Quote provider unavailable');
-  return { data, fetchedAt, stale, partial: failed > 0 };
+  return { data, fetchedAt, stale, partial: failed > 0, failedChunks: failed, chunks: chunks.length };
 }
 
 /** Value of a daily series on or before a date. */
@@ -91,16 +107,22 @@ export function windowChanges(s: SparkSeries, invert = false) {
   const last = p[p.length - 1];
   const chg = (base?: number) => base == null || base === 0 ? undefined : invert ? (base / s.price - 1) * 100 : (s.price / base - 1) * 100;
   const year = last.t.slice(0, 4);
+  // The day's change as Yahoo gives it (against its previous close): currencies' daily bars close at
+  // another time, and a future's history runs on through a contract roll, so two closes can disagree with it.
+  const day = s.changePct != null && Number.isFinite(s.changePct) ? (invert ? (1 / (1 + s.changePct / 100) - 1) * 100 : s.changePct) : undefined;
   return {
-    d1: chg(p[p.length - 2]?.c),
+    d1: day ?? chg(p[p.length - 2]?.c),
     w1: chg(valueOn(p, daysAgo(7, new Date(last.t)))),
     m1: chg(valueOn(p, daysAgo(30, new Date(last.t)))),
     ytd: chg(valueOn(p, `${Number(year) - 1}-12-31`)),
     y1: p[0].t <= daysAgo(360, new Date(last.t)) ? chg(valueOn(p, daysAgo(365, new Date(last.t))) ?? p[0].c) : undefined,
   };
 }
-/** No trade for 10+ days: the price is shown with its date, but changes built from it would mislead. */
-export const isStale = (s: SparkSeries) => Date.now() - Date.parse(s.time) > 10 * 86400_000;
+/** No trade for 10+ days: the last price is no current price, and changes built from it would mislead. */
+export const STALE_QUOTE_DAYS = 10;
+export const isStale = (s: SparkSeries, days = STALE_QUOTE_DAYS) => Date.now() - Date.parse(s.time) > days * 86400_000;
+/** What a board shows instead of an old price: never the old price as if it were current. */
+export const noCurrentPrice = (s: SparkSeries) => `No current price (last trade ${s.time.slice(0, 10)})`;
 export const thin = (points: { t: string; c: number }[], n = 60) => points.length <= n ? points : points.filter((_, i) => i % Math.ceil(points.length / n) === 0 || i === points.length - 1);
 
 // ───────────────────────── Currencies ─────────────────────────
@@ -144,9 +166,10 @@ export async function fxBoard() {
     const u = users.get(code)!;
     const main = currencyHome(u.countries, (iso3) => share.get(iso3));
     const region = FX_MAJORS.includes(code) ? 'Major currencies' : (getEntity(main.id)?.attrs?.region as string) || 'Other';
-    if (!s) return { code, name: u.name, region, countries: u.countries.length, country: main, unavailable: true };
-    const staleQuote = isStale(s);
-    return { code, name: u.name, region, countries: u.countries.length, country: main, perUsd: s.price, time: s.time, staleQuote, change: staleQuote ? {} : windowChanges(s, true), history: thin(s.points, 40).map((p) => ({ t: p.t, c: 1 / p.c })) };
+    if (!s) return { code, name: u.name, region, countries: u.countries.length, country: main, unavailable: true, reason: `No quote for ${code}=X` };
+    // No trade for 10+ days: no current rate is shown (the last one is no current price), only its date.
+    if (isStale(s)) return { code, name: u.name, region, countries: u.countries.length, country: main, unavailable: true, staleQuote: true, time: s.time, reason: noCurrentPrice(s) };
+    return { code, name: u.name, region, countries: u.countries.length, country: main, perUsd: s.price, time: s.time, staleQuote: false, change: windowChanges(s, true), history: thin(s.points, 40).map((p) => ({ t: p.t, c: 1 / p.c })) };
   });
   return { rows, fetchedAt: r.fetchedAt, stale: r.stale, sourceId: 'yahoo-finance', note: 'Change = the currency’s move against the US dollar (positive = strengthened). Delayed quotes.' };
 }
@@ -158,6 +181,8 @@ export async function fxFor(code: string, range = '1y') {
   const r = await spark([`${code}=X`], range, interval);
   const s = r.data[`${code}=X`];
   if (!s) return null;
+  // No trade for 10+ days: the last rate is not shown as the current one.
+  if (isStale(s)) return { code, unavailable: true as const, reason: `${noCurrentPrice(s)}: Yahoo Finance has no recent ${code} rate.`, time: s.time, fetchedAt: r.fetchedAt, stale: r.stale, sourceId: 'yahoo-finance' };
   return { code, perUsd: s.price, usdPer: 1 / s.price, time: s.time, change: windowChanges(s, true), history: s.points.map((p) => ({ t: p.t, perUsd: p.c })), fetchedAt: r.fetchedAt, stale: r.stale, sourceId: 'yahoo-finance' };
 }
 
@@ -171,10 +196,10 @@ export async function commodityBoard() {
   const rows = list.filter((e) => !dup(e)).map((e) => {
     const s = r.data[e.attrs!.quoteSymbol];
     const base = { id: e.id, name: e.name, group: e.attrs?.group || 'Other', unit: e.attrs?.unit, symbol: e.attrs!.quoteSymbol, benchmark: e.attrs?.benchmark, parentId: e.parentId };
-    if (!s) return { ...base, unavailable: true };
-    // No trade for 10+ days: show the last price with its date, but no "changes" built from stale prices.
-    const staleQuote = Date.now() - Date.parse(s.time) > 10 * 86400_000;
-    return { ...base, price: s.price, currency: s.currency, contract: s.name, time: s.time, change: staleQuote ? {} : windowChanges(s), history: thin(s.points), thinlyTraded: s.points.length < 60, staleQuote };
+    if (!s) return { ...base, unavailable: true, reason: `No quote for ${base.symbol}` };
+    // No trade for 10+ days: no current price is shown (the contract may be retired), only the last trade's date.
+    if (isStale(s)) return { ...base, unavailable: true, staleQuote: true, contract: s.name, time: s.time, reason: noCurrentPrice(s) };
+    return { ...base, price: s.price, currency: s.currency, contract: s.name, time: s.time, change: windowChanges(s), history: thin(s.points), thinlyTraded: s.points.length < 60, staleQuote: false };
   });
   return { rows, fetchedAt: r.fetchedAt, stale: r.stale, sourceId: 'yahoo-finance', note: 'Front-month futures; 1-month and 1-year changes span contract rolls. Delayed quotes.' };
 }
@@ -211,8 +236,8 @@ const failures = new Map<string, { at: string; error: string }>();
 export const lastFailure = (key: string) => failures.get(key);
 /** The cache keys of the policy-rate and inflation loaders, for lastFailure. */
 export const RATE_KEYS = { latest: 'bis:policy:latest', daily: 'bis:policy:daily', imf: 'imf-cpi:yoy', bisCpi: 'bis-cpi:yoy' } as const;
-const noting = <T>(key: string, fetcher: () => Promise<T>) => async () => {
-  try { const v = await fetcher(); failures.delete(key); kvSet(`downloaded:${key}`, new Date().toISOString()); return v; }
+const noting = <T, A extends unknown[] = []>(key: string, fetcher: (...a: A) => Promise<T>) => async (...a: A) => {
+  try { const v = await fetcher(...a); failures.delete(key); kvSet(`downloaded:${key}`, new Date().toISOString()); return v; }
   catch (e: any) { failures.set(key, { at: new Date().toISOString(), error: String(e?.message || e).slice(0, 200) }); throw e; }
 };
 /** How a loader is read: `grace` and `maxAgeSec` as for cached(); `conditional` for a background job,
@@ -332,18 +357,22 @@ export function parseBisDaily(csv: string): Record<string, DailyRates> {
     (by.get(area) || by.set(area, new Map()).get(area)!).set(t, Number(r[vi]));
   }
   const out: Record<string, DailyRates> = {};
-  for (const [area, days] of by) {
-    const pts = [...days].sort((a, b) => a[0].localeCompare(b[0]));
-    const steps: RateStep[] = []; const gaps: RateGap[] = [];
-    for (let i = 1; i < pts.length; i++) {
-      const [t, v] = pts[i], [pt, pv] = pts[i - 1];
-      const d = dayGap(pt, t);
-      if (d > RATE_GAP_DAYS) gaps.push({ from: pt, to: t, days: d });
-      if (v !== pv) steps.push({ t, v, from: pv, prevT: pt });
-    }
-    out[area] = { first: { t: pts[0][0], v: pts[0][1] }, last: { t: pts.at(-1)![0], v: pts.at(-1)![1] }, steps, gaps, days: pts.length };
-  }
+  for (const [area, days] of by) out[area] = dailyRatesOf(days);
   return out;
+}
+/** One series of daily values (day → value, any order) as its first and last values, the days its
+ *  value changed and the stretches without values. */
+export function dailyRatesOf(days: Map<string, number> | [string, number][]): DailyRates {
+  const pts = [...days].sort((a, b) => a[0].localeCompare(b[0]));
+  if (!pts.length) throw new Error('A rate series without values');
+  const steps: RateStep[] = []; const gaps: RateGap[] = [];
+  for (let i = 1; i < pts.length; i++) {
+    const [t, v] = pts[i], [pt, pv] = pts[i - 1];
+    const d = dayGap(pt, t);
+    if (d > RATE_GAP_DAYS) gaps.push({ from: pt, to: t, days: d });
+    if (v !== pv) steps.push({ t, v, from: pv, prevT: pt });
+  }
+  return { first: { t: pts[0][0], v: pts[0][1] }, last: { t: pts.at(-1)![0], v: pts.at(-1)![1] }, steps, gaps, days: pts.length };
 }
 /** A whole answer holds about 40 series (39 on 30 Nov 2026; a series the BIS stops stays in it for the
  *  three years read); fewer than this is a cut-off answer, and the last good copy stays, so a partial
@@ -360,6 +389,117 @@ export async function policyRateDaily(opts: LoadOpts = {}): Promise<Cached<{ sta
     if (n < BIS_DAILY_LIMITS.minAreas) throw new Error(`The BIS answer held ${n} policy-rate series: too few to be the whole set (about 40), so it is not used`);
     return { start, series };
   }, opts.grace);
+}
+
+// ───────────────────────── Policy rates the day they change (each bank's own series) ─────────────────────────
+// The BIS republishes policy rates about once a week, days after the decisions. The largest banks'
+// own series carry a new rate from the day it applies: the Fed's target range (FRED, the next
+// morning), the ECB's deposit facility rate (its Data API, on the decision day, dated the day it takes
+// effect), Bank Rate (Bank of England database), the Bank of Canada's target (Valet, a business day or
+// two later) and the RBA's cash rate target (table F1, daily). Each series dates a change exactly as
+// the BIS does and holds the value the BIS gives (checked 1 Dec 2026 against the BIS daily series for
+// the last six moves of each: the same days and values; for the Fed the BIS gives the mid-point of
+// the target range), so a move gets the same change key from either source and is announced once.
+export interface OfficialRateSource { area: string; code: string; bank: string; sourceId: string; url: string; basis: string; lag: string; }
+export const OFFICIAL_RATES: OfficialRateSource[] = [
+  { area: 'US', code: 'USA', bank: 'Federal Reserve', sourceId: 'fred', url: 'https://fred.stlouisfed.org/series/DFEDTARU', basis: 'mid-point of the federal funds target range', lag: 'the morning after it takes effect' },
+  { area: 'XM', code: 'XM', bank: 'European Central Bank', sourceId: 'ecb-key-rates', url: 'https://data.ecb.europa.eu/data/datasets/FM/FM.D.U2.EUR.4F.KR.DFR.LEV', basis: 'deposit facility rate', lag: 'on the decision day, dated the day it takes effect' },
+  { area: 'GB', code: 'GBR', bank: 'Bank of England', sourceId: 'boe-bank-rate', url: 'https://www.bankofengland.co.uk/boeapps/database/fromshowcolumns.asp?Travel=NIxAZxSUx&FromSeries=1&ToSeries=50&DAT=RNG&FD=1&FM=Jan&FY=2025&TD=31&TM=Dec&TY=2026&FNY=Y&CSVF=TT&html.x=66&html.y=26&SeriesCodes=IUDBEDR&UsingCodes=Y&Filter=N&title=IUDBEDR&VPD=Y', basis: 'Bank Rate', lag: 'within a business day' },
+  { area: 'CA', code: 'CAN', bank: 'Bank of Canada', sourceId: 'boc-policy-rate', url: 'https://www.bankofcanada.ca/rates/interest-rates/canadian-interest-rates/', basis: 'target for the overnight rate', lag: 'within a business day or two' },
+  { area: 'AU', code: 'AUS', bank: 'Reserve Bank of Australia', sourceId: 'rba-cash-rate', url: 'https://www.rba.gov.au/statistics/tables/#interest-rates', basis: 'cash rate target', lag: 'the day it takes effect' },
+];
+const dateOk = (t: string) => /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(t);
+/** A rate written as the BIS writes it: a plain number, without float noise (3.875, 2.5, 4). */
+export const rateKeyValue = (v: number) => Number(v.toFixed(6));
+/** FRED's fredgraph.csv (observation_date, value; "." where there is none) → [day, value]. */
+export function parseFredCsv(csv: string): [string, number][] {
+  return parseCsv(csv).slice(1).map((r) => [r[0]?.trim(), r[1]?.trim()] as const).filter(([t, v]) => dateOk(t || '') && isNumber(v)).map(([t, v]) => [t!, Number(v)]);
+}
+/** The Fed's range as one rate, the way the BIS gives it: the mid-point of the upper and lower limits. */
+export function fedMidpoint(upper: [string, number][], lower: [string, number][]): [string, number][] {
+  const lo = new Map(lower);
+  return upper.filter(([t]) => lo.has(t)).map(([t, u]) => [t, rateKeyValue((u + lo.get(t)!) / 2)]);
+}
+/** The ECB Data API's csvdata (TIME_PERIOD, OBS_VALUE). */
+export function parseEcbSeries(csv: string): [string, number][] {
+  const rows = parseCsv(csv); const h = (rows[0] || []).map((x) => x.trim());
+  const ti = h.indexOf('TIME_PERIOD'), vi = h.indexOf('OBS_VALUE');
+  if (ti < 0 || vi < 0) throw new Error('The ECB answer has no TIME_PERIOD and OBS_VALUE columns');
+  return rows.slice(1).filter((r) => dateOk(r[ti]?.trim() || '') && isNumber(r[vi])).map((r) => [r[ti].trim(), Number(r[vi])]);
+}
+/** The Bank of Canada's Valet JSON for one series (observations [{ d, <series>: { v } }]; values are strings). */
+export function parseValet(json: any, series: string): [string, number][] {
+  if (!Array.isArray(json?.observations)) throw new Error(`The Bank of Canada answer for ${series} has no observations`);
+  return (json.observations as any[]).filter((o) => dateOk(String(o?.d || '')) && isNumber(String(o?.[series]?.v ?? ''))).map((o) => [String(o.d), Number(o[series].v)]);
+}
+const MON: Record<string, string> = { Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06', Jul: '07', Aug: '08', Sep: '09', Oct: '10', Nov: '11', Dec: '12' };
+/** "04-Nov-2026" or "04 Nov 2026" → 2026-11-04. */
+const dayOfDmy = (s: string) => { const m = /^(\d{1,2})[- ]([A-Z][a-z]{2})[- ](\d{4})$/.exec(s.trim()); return m && MON[m[2]] ? `${m[3]}-${MON[m[2]]}-${m[1].padStart(2, '0')}` : undefined; };
+/** The RBA's table F1 (f1-data.csv): title rows, then a "Series ID" row naming each column; the cash
+ *  rate target is FIRMMCRTD. Today's row is blank until the day's figures are in: skipped. */
+export function parseRbaF1(csv: string, series = 'FIRMMCRTD'): [string, number][] {
+  const rows = parseCsv(csv.replace(/^﻿/, ''));
+  const ids = rows.find((r) => r[0]?.trim() === 'Series ID'); const ci = ids ? ids.findIndex((c) => c.trim() === series) : -1;
+  if (ci < 1) throw new Error(`The RBA table has no ${series} column`);
+  const out: [string, number][] = [];
+  for (const r of rows) { const t = dayOfDmy(r[0] || ''); if (t && isNumber(r[ci])) out.push([t, Number(r[ci])]); }
+  return out;
+}
+/** The Bank of England database's CSV (DATE, <series>; dates like "05 Nov 2026"). */
+export function parseBoeSeries(csv: string, series = 'IUDBEDR'): [string, number][] {
+  if (/^\s*</.test(csv)) throw new Error('The Bank of England database answered with a web page instead of its CSV (it does so at times)');
+  const rows = parseCsv(csv); const h = (rows[0] || []).map((x) => x.trim());
+  const vi = h.indexOf(series);
+  if (h[0] !== 'DATE' || vi < 0) throw new Error(`The Bank of England answer has no DATE and ${series} columns`);
+  return rows.slice(1).map((r) => [dayOfDmy(r[0] || ''), r[vi]] as const).filter(([t, v]) => !!t && isNumber(v)).map(([t, v]) => [t!, Number(v)]);
+}
+/** What one bank's own series holds: its daily values as first and last values and changes; for the
+ *  Fed also the limits of the range on the newest day. */
+export interface OfficialRates { area: string; start: string; series: DailyRates; upper?: number; lower?: number; }
+/** A whole answer from the first of last January holds well over a hundred days (about 230 business
+ *  days a year); fewer is a cut-off answer, and the last good copy stays. The checks lower it. */
+export const OFFICIAL_LIMITS = { minDays: 100 };
+const officialStart = () => `${new Date().getUTCFullYear() - 1}-01-01`;
+const ddMonYyyy = (d: string) => { const [y, m, dd] = d.split('-'); return `${dd}/${Object.keys(MON)[Number(m) - 1]}/${y}`; };
+async function readOfficial(area: string, start: string, v?: Conditional): Promise<OfficialRates | NotModified> {
+  let pts: [string, number][]; let upper: number | undefined, lower: number | undefined;
+  if (area === 'US') {
+    const [u, l] = await Promise.all(['DFEDTARU', 'DFEDTARL'].map(async (id) => parseFredCsv(await fetchText(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}&cosd=${start}`, {}, 20000))));
+    pts = fedMidpoint(u, l); upper = u.at(-1)?.[1]; lower = l.at(-1)?.[1];
+  } else if (area === 'XM') pts = parseEcbSeries(await fetchText(`https://data-api.ecb.europa.eu/service/data/FM/D.U2.EUR.4F.KR.DFR.LEV?startPeriod=${start}&format=csvdata&detail=dataonly`, {}, 30000));
+  else if (area === 'CA') pts = parseValet(await fetchJson(`https://www.bankofcanada.ca/valet/observations/V39079/json?start_date=${start}`, {}, 20000), 'V39079');
+  else if (area === 'GB') pts = parseBoeSeries(await fetchText(`https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom=${ddMonYyyy(start)}&Dateto=now&SeriesCodes=IUDBEDR&CSVF=TN&UsingCodes=Y&VPD=Y&VFD=N`, {}, 25000));
+  else if (area === 'AU') {
+    // The whole table since 2011 (about 300 KB): asked conditionally, so an unchanged table is not downloaded again.
+    const got = await fetchConditional('https://www.rba.gov.au/statistics/tables/csv/f1-data.csv', v, {}, 30000);
+    if (got === NOT_MODIFIED) return NOT_MODIFIED;
+    pts = parseRbaF1(got).filter(([t]) => t >= start);
+  } else throw new Error(`No official series is read for ${area}`);
+  if (pts.length < OFFICIAL_LIMITS.minDays) throw new Error(`The ${OFFICIAL_RATES.find((o) => o.area === area)?.bank} series held ${pts.length} days since ${start}: too few to be the whole series, so it is not used`);
+  return { area, start, series: dailyRatesOf(pts), ...(upper != null ? { upper } : {}), ...(lower != null ? { lower } : {}) };
+}
+/** The newest reading of each bank's own series as last read (kept in kv, so a restart has it). */
+const officialHeld = new Map<string, { value: number; since: string; asOf: string; fetchedAt: string; upper?: number; lower?: number }>();
+/** One bank's own policy-rate series (BIS area code: US, XM, GB, CA, AU), kept an hour (less when the
+ *  job asks for a younger copy). */
+export async function officialRates(area: string, opts: LoadOpts = {}): Promise<Cached<OfficialRates>> {
+  const src = OFFICIAL_RATES.find((o) => o.area === area); if (!src) throw new Error(`No official series is read for ${area}`);
+  const start = officialStart();
+  const r = await cached(`rate-official:${area}`, lifetime(3600, opts.maxAgeSec), noting(`rate-official:${area}`, (v?: Conditional) => readOfficial(area, start, v)), { grace: opts.grace, maxAgeSec: opts.maxAgeSec, conditional: area === 'AU' });
+  const s = r.data.series; const since = s.steps.at(-1)?.t ?? s.first.t;
+  const held = { value: s.last.v, since, asOf: s.last.t, fetchedAt: r.fetchedAt, ...(r.data.upper != null ? { upper: r.data.upper, lower: r.data.lower } : {}) };
+  officialHeld.set(area, held); if (!r.stale) kvSet(`rates:official:${area}`, held);
+  return r;
+}
+/** The policy rate a bank's own series gives now, read by the 'policy-rates' job (server/marketWatch.ts)
+ *  within the hour: its value (for the Fed the mid-point of the range, as the BIS gives it), the first
+ *  day of that value (`since`), the newest day the series has (`asOf`) and when it was read. For the
+ *  calendar's decision results, days before the BIS has the move. Undefined for any other bank, or
+ *  before the first reading. */
+export function sameDayPolicyRate(area: string) {
+  const src = OFFICIAL_RATES.find((o) => o.area === area || o.code === area); if (!src) return undefined;
+  const h = officialHeld.get(src.area) ?? kvGet<ReturnType<typeof officialHeld.get> | null>(`rates:official:${src.area}`, null) ?? undefined;
+  return h ? { area: src.area, code: src.code, bank: src.bank, basis: src.basis, sourceId: src.sourceId, url: src.url, ...h } : undefined;
 }
 
 // ───────────────────────── Consumer prices, year on year (IMF, BIS) ─────────────────────────
@@ -456,28 +596,50 @@ nameProvider('bis-cpi', 'BIS consumer prices (long series)', 'bis-cpi');
 const OECD_10Y = ['AU', 'AT', 'BE', 'CA', 'CL', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR', 'HU', 'IS', 'IE', 'IL', 'IT', 'JP', 'KR', 'LV', 'LT', 'LU', 'MX', 'NL', 'NZ', 'NO', 'PL', 'PT', 'SK', 'SI', 'ES', 'SE', 'CH', 'GB', 'US', 'ZA', 'CR', 'CO', 'TR', 'IN', 'BR', 'CN', 'ID'];
 
 /** `since` is part of the cache key: pass one that moves monthly at most, not daily. */
-export async function fredSeries(id: string, since = '2015-01-01', ttlSec = 24 * 3600, opts: { grace?: number } = {}) {
+export async function fredSeries(id: string, since = '2015-01-01', ttlSec = 24 * 3600, opts: { grace?: number; maxAgeSec?: number } = {}) {
   return cached(`fred:${id}:${since}`, ttlSec, async () => {
     const rows = parseCsv(await fetchText(`https://fred.stlouisfed.org/graph/fredgraph.csv?id=${id}&cosd=${since}`, {}, 20000));
     return rows.slice(1).map((r) => ({ t: r[0], v: parseFloat(r[1]) })).filter((p) => Number.isFinite(p.v));
   }, opts);
 }
 
+/** Which of the codes above FRED has a current 10-year series for, tested once a month (kv
+ *  oecd:10y:codes): FRED answered 404 for India, Brazil, China and Turkey and an HTML page for
+ *  Indonesia, Colombia and Costa Rica on 29 Nov 2026, and had no value from the last 14 months for
+ *  Estonia, Latvia and Lithuania on 1 Dec 2026. Between tests only the working codes are read; a code
+ *  FRED adds or drops is found by the next test. A code that failed for another reason (the network)
+ *  is kept and asked again: only "no such series" or no recent value moves a code to the missing list. */
+export const OECD_CODES = { kv: 'oecd:10y:codes', recheckDays: 30 };
+export interface OecdCodes { checkedAt: string; working: string[]; missing: string[] }
+export const oecdCodes = () => kvGet<OecdCodes | null>(OECD_CODES.kv, null);
+const noSeries = (e: unknown) => /^404 /.test(String((e as any)?.message || ''));
 /** Latest OECD monthly 10-year yield per country (no age cut-off here: staleness is flagged by the resolver). */
-async function oecdTenYear() {
-  return cached('oecd:10y:latest', 24 * 3600, async () => {
+async function oecdTenYear(opts: LoadOpts = {}) {
+  return cached('oecd:10y:latest', lifetime(24 * 3600, opts.maxAgeSec), async () => {
     const map = iso2to3();
     const out: Record<string, { value: number; period: string }> = {};
+    const kept = oecdCodes();
+    const recheck = !kept || Date.now() - Date.parse(kept.checkedAt) > OECD_CODES.recheckDays * 86400_000;
+    const codes = recheck ? OECD_10Y : kept.working;
+    const missing: string[] = []; let failed = 0;
     // Up to 8 requests at a time (was 8 sequential batches of 6).
-    await mapLimit(OECD_10Y, 8, async (c) => {
+    await mapLimit(codes, 8, async (c) => {
       try {
-        const last = (await fredSeries(`IRLTLT01${c}M156N`, monthsAgo(14))).data.at(-1);
+        const last = (await fredSeries(`IRLTLT01${c}M156N`, monthsAgo(14), 24 * 3600, { grace: 0 })).data.at(-1);
         if (last && map[c]) out[map[c]] = { value: last.v, period: last.t.slice(0, 7) };
-      } catch { /* that country has no series */ }
+        else if (!last) missing.push(c); // an empty answer (FRED's HTML page for a series it does not have)
+      } catch (e) { if (noSeries(e)) missing.push(c); else failed++; }
     });
     if (!Object.keys(out).length) throw new Error('FRED unreachable');
+    if (recheck && !failed) kvSet(OECD_CODES.kv, { checkedAt: new Date().toISOString(), working: codes.filter((c) => !missing.includes(c)), missing: missing.sort() } satisfies OecdCodes);
     return out;
-  });
+  }, { grace: opts.grace, maxAgeSec: opts.maxAgeSec });
+}
+/** The countries FRED has no OECD 10-year series for, by name, as last tested. */
+export function oecdMissing() {
+  const k = oecdCodes(); if (!k) return undefined;
+  const map = iso2to3();
+  return { checkedAt: k.checkedAt, countries: k.missing.map((c) => getEntity(`country:${map[c]}`)?.name || c) };
 }
 
 // ECB "long-term interest rate for convergence purposes": 10-year benchmark yields for every EU
@@ -488,8 +650,8 @@ export function parseEcbIrs(csv: string) {
   const ai = h.indexOf('REF_AREA'), ti = h.indexOf('TIME_PERIOD'), vi = h.indexOf('OBS_VALUE');
   return rows.slice(1).map((r) => ({ area: r[ai] === 'GR' || r[ai] === 'EL' ? 'GR' : r[ai], t: r[ti], v: parseFloat(r[vi]) })).filter((p) => p.area && /^\d{4}-\d{2}$/.test(p.t) && Number.isFinite(p.v));
 }
-async function ecbTenYear() {
-  return cached('ecb:irs:latest', 24 * 3600, async () => {
+async function ecbTenYear(opts: LoadOpts = {}) {
+  return cached('ecb:irs:latest', lifetime(24 * 3600, opts.maxAgeSec), async () => {
     const map = iso2to3();
     const out: Record<string, { value: number; period: string }> = {};
     for (const p of parseEcbIrs(await fetchText(`${ECB_IRS.replace('{AREA}', '')}?lastNObservations=1&format=csvdata`, {}, 30000))) {
@@ -497,7 +659,7 @@ async function ecbTenYear() {
     }
     if (!Object.keys(out).length) throw new Error('ECB long-term rates unavailable');
     return out;
-  });
+  }, { grace: opts.grace, maxAgeSec: opts.maxAgeSec });
 }
 
 export interface TenYear { value: number; date: string; frequency: 'daily' | 'monthly'; sourceId: string; basis: string; stale: boolean; }
@@ -508,8 +670,9 @@ const monthsBack = (n: number) => { const d = new Date(); d.setUTCDate(1); d.set
  *  map layer, the Markets page and country profiles, so they never disagree. Daily official closes
  *  beat monthly averages; a monthly value more than 4 months old, or a daily one more than 14 days
  *  old, is returned with stale = true (shown with its date, left off the map). */
-export async function tenYearBoard() {
-  const [oecd, ecb, ...curves] = await Promise.allSettled([oecdTenYear(), ecbTenYear(), ...Object.keys(DAILY_10Y).map((iso) => yieldCurve(iso))]);
+/** `opts` (a background job): the monthly sources read with its age limit; the daily curves keep their own. */
+export async function tenYearBoard(opts: LoadOpts = {}) {
+  const [oecd, ecb, ...curves] = await Promise.allSettled([oecdTenYear(opts), ecbTenYear(opts), ...Object.keys(DAILY_10Y).map((iso) => yieldCurve(iso))]);
   const data: Record<string, TenYear> = {};
   const errors: string[] = []; let fetchedAt = new Date().toISOString(); let stale = false;
   const monthlyCut = monthsBack(4), dailyCut = daysAgo(14);
@@ -529,7 +692,8 @@ export async function tenYearBoard() {
     if (ten) data[iso] = { value: ten.value, date: c.latest.date, frequency: 'daily', sourceId: c.sourceId, basis: DAILY_10Y[iso], stale: c.latest.date < dailyCut };
   });
   if (!Object.keys(data).length) throw new Error(errors.join(' · ') || 'No 10-year yield source reachable');
-  return { data, fetchedAt, stale, errors };
+  const sources = { oecd: o ? { fetchedAt: o.fetchedAt, stale: !!o.stale } : undefined, ecb: e ? { fetchedAt: e.fetchedAt, stale: !!e.stale } : undefined };
+  return { data, fetchedAt, stale, errors, noSeries: oecdMissing(), sources };
 }
 
 const EU_NON_EURO = ['CZE', 'HUN', 'POL', 'ROU', 'SWE', 'DNK'];
@@ -573,18 +737,22 @@ export async function tenYearHistory(iso3: string) {
 // ───────────────────────── Yield curves ─────────────────────────
 export interface CurvePoint { label: string; years: number; value: number; }
 export interface Curve { date: string; points: CurvePoint[]; }
-export interface CurveResult { name: string; latest: Curve; previous?: Curve; monthAgo?: Curve; yearAgo?: Curve; sourceId: string; note?: string; fetchedAt?: string; stale?: boolean; }
+/** `tenRecent`: the 10-year yield on the last days the source has (newest first), for the market
+ *  watch to catch up on days it missed. */
+export interface CurveResult { name: string; latest: Curve; previous?: Curve; monthAgo?: Curve; yearAgo?: Curve; sourceId: string; note?: string; fetchedAt?: string; stale?: boolean; tenRecent?: { date: string; value: number }[]; }
 
+/** The 10-year yield of each of the newest `n` days that have one, newest first. */
+export const tenRecentOf = (sorted: Curve[], n = 15) => sorted.slice(0, n).flatMap((r) => { const p = r.points.find((x) => x.years === 10); return p ? [{ date: r.date, value: p.value }] : []; });
 function withComparisons(rows: Curve[], name: string, sourceId: string, note?: string): CurveResult {
   const sorted = rows.filter((r) => r.points.length >= 2).sort((a, b) => b.date.localeCompare(a.date));
   if (!sorted.length) throw new Error('No curve data');
   const latest = sorted[0];
   const find = (days: number) => sorted.find((r) => r.date <= daysAgo(days, new Date(latest.date)));
-  return { name, latest, previous: sorted[1], monthAgo: find(30), yearAgo: find(365), sourceId, note };
+  return { name, latest, previous: sorted[1], monthAgo: find(30), yearAgo: find(365), sourceId, note, tenRecent: tenRecentOf(sorted) };
 }
 
-async function canadaCurve() {
-  return cached('curve:CAN', 6 * 3600, async () => {
+async function canadaCurve(opts: LoadOpts = {}) {
+  return cached('curve:CAN', lifetime(6 * 3600, opts.maxAgeSec), async () => {
     const start = daysAgo(380);
     const [bonds, bills] = await Promise.all([
       fetchJson(`https://www.bankofcanada.ca/valet/observations/group/bond_yields_benchmark/json?start_date=${start}`),
@@ -606,11 +774,11 @@ async function canadaCurve() {
     take(bills?.observations, billTenor); take(bonds.observations, tenor);
     const rows = [...byDate].map(([date, points]) => ({ date, points: points.sort((a, b) => a.years - b.years) })).filter((r) => r.points.some((p) => p.years >= 10));
     return withComparisons(rows, 'Government of Canada benchmark bond & T-bill yields', 'bank-of-canada', '“Long” is the Bank of Canada long-term benchmark (≈30 years).');
-  });
+  }, { grace: opts.grace, maxAgeSec: opts.maxAgeSec });
 }
 
-async function japanCurve() {
-  return cached('curve:JPN', 6 * 3600, async () => {
+async function japanCurve(opts: LoadOpts = {}) {
+  return cached('curve:JPN', lifetime(6 * 3600, opts.maxAgeSec), async () => {
     const parse = (csv: string) => {
       const rows = parseCsv(csv); const hi = rows.findIndex((r) => r[0] === 'Date'); if (hi < 0) return [];
       const h = rows[hi];
@@ -621,10 +789,12 @@ async function japanCurve() {
       }).filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(r.date));
     };
     const cur = parse(await fetchText('https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/jgbcme.csv', {}, 25000));
+    // The history since 1974 (about 1 MB) changes once a month: kept a day on its own, so an hourly
+    // refresh of this month's file does not download it again.
     let hist: Curve[] = [];
-    try { hist = parse(await fetchText('https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/historical/jgbcme_all.csv', {}, 40000)).filter((r) => r.date >= daysAgo(400)); } catch { /* history optional */ }
+    try { hist = (await cached('curve:JPN:hist', 24 * 3600, async () => parse(await fetchText('https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/historical/jgbcme_all.csv', {}, 40000)).filter((r) => r.date >= daysAgo(400)), { grace: 0 })).data; } catch { /* history optional */ }
     return withComparisons([...hist, ...cur], 'Japanese Government Bond yields', 'mof-japan');
-  });
+  }, { grace: opts.grace, maxAgeSec: opts.maxAgeSec });
 }
 
 // Par yields are what gilts are quoted on (comparable with US Treasury par yields); the fitted
@@ -642,8 +812,8 @@ export function parseBoeCurve(csv: string) {
   const par = build(BOE_PAR);
   return par.length ? { rows: par, kind: 'par' as const } : { rows: build(BOE_ZERO), kind: 'zero' as const };
 }
-async function ukCurve() {
-  return cached('curve:GBR:v2', 6 * 3600, async () => {
+async function ukCurve(opts: LoadOpts = {}) {
+  return cached('curve:GBR:v2', lifetime(6 * 3600, opts.maxAgeSec), async () => {
     const from = new Date(Date.now() - 380 * 86400_000);
     const fmt = (d: Date) => `${String(d.getUTCDate()).padStart(2, '0')}/${d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })}/${d.getUTCFullYear()}`;
     const codes = [...BOE_PAR, ...BOE_ZERO].map(([c]) => c).join(',');
@@ -651,7 +821,7 @@ async function ukCurve() {
     const { rows, kind } = parseBoeCurve(csv);
     return withComparisons(rows, kind === 'par' ? 'UK gilt nominal par yields' : 'UK gilt nominal zero-coupon yields', 'bank-of-england',
       kind === 'par' ? 'Nominal par yields at 5, 10 and 20 years (Bank of England yield-curve estimates) — comparable with quoted gilt yields.' : 'Fitted zero-coupon yields at 5, 10 and 20 years (par yields were unavailable).');
-  });
+  }, { grace: opts.grace, maxAgeSec: opts.maxAgeSec });
 }
 
 async function euroCurve() {
@@ -673,14 +843,15 @@ async function euroCurve() {
 
 export function curveAvailable(iso3: string) { return ['USA', 'CAN', 'JPN', 'GBR'].includes(iso3) || EURO_AREA.includes(iso3) || iso3 === 'EUR'; }
 
-export async function yieldCurve(iso3: string): Promise<(CurveResult & { fetchedAt: string; stale: boolean }) | null> {
+/** `opts` (the market watch): the daily curves read with its age limit, so a new close is found within the hour. */
+export async function yieldCurve(iso3: string, opts: LoadOpts = {}): Promise<(CurveResult & { fetchedAt: string; stale: boolean }) | null> {
   if (iso3 === 'USA') {
-    const r = await usTreasuryCurve();
-    return { name: 'US Treasury par yield curve', ...r.data, fetchedAt: r.fetchedAt, stale: r.stale, note: 'Par yields, daily close.' } as any;
+    const r = await usTreasuryCurve({ grace: opts.grace, maxAgeSec: opts.maxAgeSec });
+    return { name: 'US Treasury par yield curve', ...r.data, fetchedAt: r.fetchedAt, stale: r.stale, note: r.data.note || 'Par yields, daily close.' } as any;
   }
-  const fn = iso3 === 'CAN' ? canadaCurve : iso3 === 'JPN' ? japanCurve : iso3 === 'GBR' ? ukCurve : EURO_AREA.includes(iso3) || iso3 === 'EUR' ? euroCurve : null;
+  const fn = iso3 === 'CAN' ? canadaCurve : iso3 === 'JPN' ? japanCurve : iso3 === 'GBR' ? ukCurve : EURO_AREA.includes(iso3) || iso3 === 'EUR' ? () => euroCurve() : null;
   if (!fn) return null;
-  const r = await fn();
+  const r = await fn(opts);
   return { ...r.data, fetchedAt: r.fetchedAt, stale: r.stale };
 }
 
@@ -697,9 +868,10 @@ export const IMF_INDICATORS: Record<string, { label: string; unit: string; short
 };
 const IMF_ISO: Record<string, string> = { UVK: 'UNK', WBG: 'PSE' };
 
-export async function imfIndicator(code: string) {
+/** `opts` (a background job, the release watch): its age limit, and grace 0 to wait for a new copy. */
+export async function imfIndicator(code: string, opts: LoadOpts = {}) {
   if (!/^[A-Za-z0-9_]{2,40}$/.test(code)) throw new Error('Unknown IMF indicator');
-  return cached(`imf:${code}`, 24 * 3600, async () => {
+  return cached(`imf:${code}`, lifetime(24 * 3600, opts.maxAgeSec), async () => {
     const json = await fetchJson(`https://www.imf.org/external/datamapper/api/v1/${code}`, {}, 40000);
     const vals = json?.values?.[code] || {};
     const out: Record<string, Record<string, number>> = {};
@@ -708,16 +880,30 @@ export async function imfIndicator(code: string) {
       if (!getEntity(`country:${id}`)) continue; // skip regional aggregates
       out[id] = Object.fromEntries(Object.entries<any>(years).filter(([, v]) => typeof v === 'number'));
     }
+    // A featured series covers about 190 economies: an empty or cut-off answer is a failure (the last good copy stays).
+    if (IMF_INDICATORS[code] && Object.keys(out).length < 30) throw new Error(`The IMF’s answer for ${code} held ${Object.keys(out).length} economies: too few to be the whole series, so it is not used`);
     return out;
-  });
+  }, { grace: opts.grace, maxAgeSec: opts.maxAgeSec });
 }
 
-export async function imfEdition() {
-  return cached('imf:meta', 7 * 86400, async () => {
+/** The DataMapper's catalogue (about 48 KB): the World Economic Outlook edition its series come from
+ *  (NGDP_RPCH's source, "World Economic Outlook (October 2026)") and each indicator's last-modified
+ *  time. Kept as long as the series (a day); the release watch (server/releaseWatch.ts) reads it each
+ *  round with its age limit, and a new edition or a new last-modified time is a new release. */
+export interface ImfMeta { dataset?: string; source?: string; modified?: Record<string, string> }
+export async function imfMeta(opts: LoadOpts = {}): Promise<Cached<ImfMeta>> {
+  return cached('imf:meta', lifetime(24 * 3600, opts.maxAgeSec), async () => {
     const json = await fetchJson('https://www.imf.org/external/datamapper/api/v1/indicators', {}, 30000);
-    const ind = json?.indicators?.NGDP_RPCH || {};
-    return { dataset: ind.dataset as string | undefined, source: ind.source as string | undefined };
-  }).then((r) => r.data).catch(() => ({ dataset: undefined, source: undefined }));
+    const all = (json?.indicators || {}) as Record<string, any>;
+    if (Object.keys(all).length < 50) throw new Error(`The IMF’s list of indicators held ${Object.keys(all).length}: too few to be the whole list, so it is not used`);
+    const ind = all.NGDP_RPCH || {};
+    const modified: Record<string, string> = {};
+    for (const [k, v] of Object.entries(all)) if (typeof v?.['last-modified'] === 'string') modified[k] = v['last-modified'];
+    return { dataset: ind.dataset as string | undefined, source: ind.source as string | undefined, modified };
+  }, { grace: opts.grace, maxAgeSec: opts.maxAgeSec });
+}
+export async function imfEdition() {
+  return imfMeta().then((r) => ({ dataset: r.data.dataset, source: r.data.source })).catch(() => ({ dataset: undefined, source: undefined }));
 }
 
 export async function imfCountry(iso3: string) {

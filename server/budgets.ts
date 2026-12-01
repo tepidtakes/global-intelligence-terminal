@@ -6,6 +6,7 @@
 //   • EU and EFTA members, and the EU as a whole — spending by function (Eurostat COFOG, gov_10a_exp);
 //   • United States, live — debt to the penny, interest on the debt and its average rate (Treasury
 //     Fiscal Data), and monthly receipts, outlays and deficit (Monthly Treasury Statement, via FRED).
+import crypto from 'node:crypto';
 import { publishRun } from './live.js';
 import { cached, fetchJson } from './cache.js';
 import { getEntity, membersByName } from './graph.js';
@@ -15,7 +16,10 @@ import { wbCountrySeries, BUDGET_INDICATORS } from './providers.js';
 import { registerJob } from './schedule.js';
 
 // ───────────────────────── Fiscal years (stable, published by each government) ─────────────────────────
-// Start month (1–12) of the fiscal year; omitted = calendar year.
+// Start month (1–12) of the fiscal year; omitted = calendar year. Kept by hand from each government's
+// budget publications (no machine-readable source lists them), checked on FY_CHECKED; the card says
+// "as of" that date.
+export const FY_CHECKED = '2026-11-05';
 const FY_START: Record<string, { month: number; note?: string }> = {
   USA: { month: 10 }, GBR: { month: 4 }, JPN: { month: 4 }, IND: { month: 4 }, CAN: { month: 4 }, HKG: { month: 4 }, SGP: { month: 4 }, NZL: { month: 7 }, AUS: { month: 7 },
   EGY: { month: 7 }, PAK: { month: 7 }, BGD: { month: 7 }, KEN: { month: 7 }, UGA: { month: 7 }, TZA: { month: 7 }, ZAF: { month: 4 }, IRN: { month: 3, note: 'Iranian calendar year, from about 21 March' },
@@ -31,19 +35,19 @@ export function fiscalYear(iso3: string, today = new Date()) {
   // Naming: the US and Thailand use the year it ends in (US FY2027 = Oct 2026–Sep 2027), Japan the
   // year it starts in (FY2026 = Apr 2026–Mar 2027); most others write both years ("2026–27").
   const label = fy.month === 1 ? String(startYear) : iso3 === 'USA' || iso3 === 'THA' ? `FY${endYear}` : iso3 === 'JPN' ? `FY${startYear}` : `${startYear}–${String(endYear).slice(2)}`;
-  return { startMonth: fy.month, runs: fy.month === 1 ? 'January–December' : `${MONTHS[fy.month - 1]}–${MONTHS[(fy.month + 10) % 12]}`, current: label, start: `${startYear}-${String(fy.month).padStart(2, '0')}-01`, end: end.toISOString().slice(0, 10), note: fy.note };
+  return { startMonth: fy.month, runs: fy.month === 1 ? 'January–December' : `${MONTHS[fy.month - 1]}–${MONTHS[(fy.month + 10) % 12]}`, current: label, start: `${startYear}-${String(fy.month).padStart(2, '0')}-01`, end: end.toISOString().slice(0, 10), note: fy.note, checked: FY_CHECKED, handKept: !!FY_START[iso3] };
 }
 
 // ───────────────────────── IMF (WEO + Fiscal Monitor) ─────────────────────────
 const IMF = 'https://www.imf.org/external/datamapper/api/v1';
 const IMF_ISO: Record<string, string> = { UVK: 'UNK', WBG: 'PSE' };
-async function imfAny(code: string) {
+async function imfAny(code: string, opts: { grace?: number } = {}) {
   return cached(`imf:${code}`, 24 * 3600, async () => {
     const json = await fetchJson(`${IMF}/${encodeURIComponent(code)}`, {}, 40000);
     const out: Record<string, Record<string, number>> = {};
     for (const [iso, years] of Object.entries<any>(json?.values?.[code] || {})) { const id = IMF_ISO[iso] || iso; out[id] = Object.fromEntries(Object.entries<any>(years).filter(([, v]) => typeof v === 'number')); }
     return out;
-  });
+  }, opts);
 }
 /** Fiscal Monitor indicator codes, found by label in the DataMapper catalogue (codes have changed between editions). */
 export function pickFiscalCodes(indicators: Record<string, any>) {
@@ -55,8 +59,15 @@ export function pickFiscalCodes(indicators: Record<string, any>) {
     primary: pick(/primary (net lending|balance)/i, /cyclical/i),
   };
 }
-async function fiscalCodes() {
-  return cached('imf:fm-codes:v1', 7 * 86400, async () => pickFiscalCodes((await fetchJson(`${IMF}/indicators`, {}, 30000))?.indicators || {}));
+async function fiscalCodes(opts: { grace?: number } = {}) {
+  return cached('imf:fm-codes:v1', 7 * 86400, async () => pickFiscalCodes((await fetchJson(`${IMF}/indicators`, {}, 30000))?.indicators || {}), opts);
+}
+/** After a new IMF edition (the release watch): the Fiscal Monitor's codes and series read again now. */
+export async function warmFiscal() {
+  const fm = (await fiscalCodes({ grace: 0 })).data;
+  const codes = [fm.revenue, fm.expenditure, fm.primary, 'GGXCNL_NGDP', 'GGXWDG_NGDP'].filter((c): c is string => !!c);
+  const got = await Promise.allSettled(codes.map((c) => imfAny(c, { grace: 0 })));
+  return got.filter((g) => g.status === 'fulfilled').length;
 }
 export interface ImfBudget { years: string[]; rows: { key: string; label: string; code: string; values: Record<string, number> }[]; source: string; }
 export async function imfBudget(iso3: string): Promise<ImfBudget> {
@@ -80,34 +91,63 @@ export const COFOG: Record<string, string> = {
 };
 const EUROSTAT_GEO: Record<string, string> = { GRC: 'EL', 'igo:eu': 'EU27_2020' };
 export const COFOG_COUNTRIES = ['AUT', 'BEL', 'BGR', 'HRV', 'CYP', 'CZE', 'DNK', 'EST', 'FIN', 'FRA', 'DEU', 'GRC', 'HUN', 'IRL', 'ITA', 'LVA', 'LTU', 'LUX', 'MLT', 'NLD', 'POL', 'PRT', 'ROU', 'SVK', 'SVN', 'ESP', 'SWE', 'NOR', 'ISL', 'CHE'];
-/** JSON-stat 2.0 → one row per value with every dimension's code. */
-export function jsonStatRows(j: any): { dims: Record<string, string>; value: number }[] {
+/** JSON-stat 2.0 → one row per value with every dimension's code (and its status flag: "p" provisional). */
+export function jsonStatRows(j: any): { dims: Record<string, string>; value: number; status?: string }[] {
   const ids: string[] = j?.id || []; const sizes: number[] = j?.size || [];
   if (!ids.length || ids.length !== sizes.length) return [];
   const codes = ids.map((id) => { const idx = j.dimension?.[id]?.category?.index || {}; const arr: string[] = []; for (const [c, i] of Object.entries<number>(Array.isArray(idx) ? Object.fromEntries(idx.map((c: string, i: number) => [c, i])) : idx)) arr[i] = c; return arr; });
-  const out: { dims: Record<string, string>; value: number }[] = [];
+  const out: { dims: Record<string, string>; value: number; status?: string }[] = [];
   const entries: [number, any][] = Array.isArray(j.value) ? j.value.map((v: any, i: number) => [i, v]) : Object.entries(j.value || {}).map(([k, v]) => [Number(k), v]);
   for (const [flat, v] of entries) {
     if (typeof v !== 'number') continue;
     let rest = flat; const dims: Record<string, string> = {};
     for (let d = ids.length - 1; d >= 0; d--) { dims[ids[d]] = codes[d][rest % sizes[d]]; rest = Math.floor(rest / sizes[d]); }
-    out.push({ dims, value: v });
+    const status = j.status && typeof j.status === 'object' ? j.status[String(flat)] : undefined;
+    out.push({ dims, value: v, ...(status ? { status: String(status) } : {}) });
   }
   return out;
 }
-export async function cofogFor(placeId: string) {
+/** The newest year whose total has a value, from an answer covering the last three years: Eurostat
+ *  fills a year in stages, and on 21 Oct 2026 it opened 2025 with no values (asking for the last year
+ *  alone then gave nothing). `provisional`: Eurostat marks the figures provisional ("p"). */
+export function cofogLatest(rows: { dims: Record<string, string>; value: number; status?: string }[]) {
+  const years = [...new Set(rows.map((r) => r.dims.time))].filter(Boolean).sort().reverse();
+  const year = years.find((y) => rows.some((r) => r.dims.time === y && r.dims.cofog99 === 'TOTAL'));
+  if (!year) return undefined;
+  const items = Object.keys(COFOG).flatMap((code) => { const r = rows.find((x) => x.dims.time === year && x.dims.cofog99 === code); return r ? [{ code, label: COFOG[code], value: r.value, ...(r.status === 'p' ? { provisional: true } : {}) }] : []; });
+  return { year, items, provisional: items.some((i) => i.provisional) };
+}
+export async function cofogFor(placeId: string, opts: { maxAgeSec?: number; grace?: number } = {}) {
   const iso3 = placeId.startsWith('country:') ? placeId.slice(8) : '';
   const covered = [...membersByName('European Union', COFOG_COUNTRIES.slice(0, 27)), ...membersByName('European Free Trade Association', ['NOR', 'ISL', 'CHE'])];
   if (placeId !== 'igo:eu' && !covered.includes(iso3) && !COFOG_COUNTRIES.includes(iso3)) return null;
   const geo = EUROSTAT_GEO[placeId] || EUROSTAT_GEO[iso3] || getEntity(placeId)?.iso2;
   if (!geo) return null;
-  const r = await cached(`eurostat:cofog:${geo}:v1`, 7 * 86400, async () => {
-    const j = await fetchJson(`https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/gov_10a_exp?format=JSON&lang=EN&geo=${geo}&unit=PC_GDP&sector=S13&na_item=TE&lastTimePeriod=1`, {}, 40000);
-    const rows = jsonStatRows(j).filter((r) => COFOG[r.dims.cofog99]);
-    const year = rows[0]?.dims.time;
-    return { year, items: Object.keys(COFOG).map((code) => ({ code, label: COFOG[code], value: rows.find((r) => r.dims.cofog99 === code)?.value })).filter((x) => x.value != null) as { code: string; label: string; value: number }[] };
-  });
+  const r = await cached(`eurostat:cofog:${geo}:v2`, 7 * 86400, async () => {
+    const j = await fetchJson(`https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/gov_10a_exp?format=JSON&lang=EN&geo=${geo}&unit=PC_GDP&sector=S13&na_item=TE&lastTimePeriod=3`, {}, 40000);
+    const latest = cofogLatest(jsonStatRows(j).filter((x) => COFOG[x.dims.cofog99]));
+    // No year with total spending in three years is no answer: the last good copy stays, labelled stale.
+    if (!latest) throw new Error(`Eurostat’s answer for ${geo} held no year with total spending in its last three years, so it is not used`);
+    return { ...latest, updated: typeof j?.updated === 'string' ? j.updated.slice(0, 10) : undefined };
+  }, { maxAgeSec: opts.maxAgeSec, grace: opts.grace });
   return { ...r.data, fetchedAt: r.fetchedAt, stale: r.stale, sourceId: 'eurostat-cofog' };
+}
+
+/** The EU aggregate's spending by function, kept current by the weekly 'eu-spending' job; a year new to
+ *  the terminal (Eurostat publishes each year's figures about ten months after it ends) is one change. */
+export async function refreshEuSpending(ctx: { maxAgeSec?: number } = {}) {
+  const c = await cofogFor('igo:eu', { maxAgeSec: ctx.maxAgeSec, grace: 0 });
+  if (!c) throw new Error('The EU aggregate is not covered');
+  const prev = kvGet<string | null>('cofog:eu:year', null);
+  let recorded = 0;
+  if (!c.stale && prev && c.year > prev) {
+    const total = c.items.find((i) => i.code === 'TOTAL');
+    if (recordChange({ key: `cofog:eu:${c.year}`, kind: 'econ', entityIds: ['igo:eu'], title: `Eurostat: EU government spending by function for ${c.year} published${total ? ` (total ${total.value.toFixed(1)}% of GDP)` : ''}`,
+      detail: `General government spending of the 27 members combined, by function (COFOG), for ${c.year}${c.provisional ? ', provisional' : ''}; the terminal had ${prev} before. Updated by Eurostat on ${c.updated || 'a date it does not give'}. Importance 3: annual figures, published once a year.`,
+      url: 'https://ec.europa.eu/eurostat/databrowser/view/gov_10a_exp/default/table', sourceId: 'eurostat-cofog', quality: 'official', importance: 3, at: `${c.updated || c.fetchedAt.slice(0, 10)}T00:00:00Z` })) recorded++;
+  }
+  if (!c.stale && (!prev || c.year > prev)) kvSet('cofog:eu:year', c.year);
+  return { ...c, recorded };
 }
 
 // ───────────────────────── United States (live) ─────────────────────────
@@ -149,13 +189,16 @@ export function fiscalTotals(points: { t: string; v: number }[]) {
   const lastFull = points.filter((p) => inFy(p, fyStartYear - 1)).length === 12 ? sum(fyStartYear - 1) : undefined;
   return { latestMonth: last.t.slice(0, 7), latest: last.v, fy: `FY${fyStartYear + 1}`, fytd: sum(fyStartYear), months, prevFytd: prevSame, lastFy: `FY${fyStartYear}`, lastFyTotal: lastFull };
 }
-export async function usFiscal() {
+/** `opts` (the us-fiscal job): its age limit and grace 0, so each round reads a copy at most one round
+ *  old (the debt is posted each working day; a copy kept longer than the round made it up to 12 hours late). */
+export async function usFiscal(opts: { maxAgeSec?: number; grace?: number } = {}) {
   const since = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 27, 1)).toISOString().slice(0, 10); // moves monthly: it is part of the cache key
+  const o = { maxAgeSec: opts.maxAgeSec, grace: opts.grace };
   const [debt, interest, rates, deficit, receipts, outlays] = await Promise.allSettled([
-    cached('budget:us-debt:v1', 6 * 3600, async () => parseDebtToPenny(await fetchJson(`${FD}/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=300&fields=record_date,tot_pub_debt_out_amt,debt_held_public_amt,intragov_hold_amt`, {}, 30000))),
-    cached('budget:us-interest:v1', 24 * 3600, async () => parseInterestExpense(await fetchJson(`${FD}/v2/accounting/od/interest_expense?sort=-record_date&page[size]=1000&filter=record_date:gte:${new Date(Date.now() - 420 * 86400_000).toISOString().slice(0, 10)}`, {}, 30000))),
-    cached('budget:us-avg-rates:v1', 24 * 3600, async () => parseAvgRates(await fetchJson(`${FD}/v2/accounting/od/avg_interest_rates?sort=-record_date&page[size]=60`, {}, 30000))),
-    fredSeries('MTSDS133FMS', since), fredSeries('MTSR133FMS', since), fredSeries('MTSO133FMS', since),
+    cached('budget:us-debt:v1', 6 * 3600, async () => parseDebtToPenny(await fetchJson(`${FD}/v2/accounting/od/debt_to_penny?sort=-record_date&page[size]=300&fields=record_date,tot_pub_debt_out_amt,debt_held_public_amt,intragov_hold_amt`, {}, 30000)), o),
+    cached('budget:us-interest:v1', 24 * 3600, async () => parseInterestExpense(await fetchJson(`${FD}/v2/accounting/od/interest_expense?sort=-record_date&page[size]=1000&filter=record_date:gte:${new Date(Date.now() - 420 * 86400_000).toISOString().slice(0, 10)}`, {}, 30000)), o),
+    cached('budget:us-avg-rates:v1', 24 * 3600, async () => parseAvgRates(await fetchJson(`${FD}/v2/accounting/od/avg_interest_rates?sort=-record_date&page[size]=60`, {}, 30000)), o),
+    fredSeries('MTSDS133FMS', since, 24 * 3600, o), fredSeries('MTSR133FMS', since, 24 * 3600, o), fredSeries('MTSO133FMS', since, 24 * 3600, o),
   ]);
   const ok = <T,>(r: PromiseSettledResult<T>) => (r.status === 'fulfilled' ? r.value : null);
   const err = (r: PromiseSettledResult<unknown>) => (r.status === 'rejected' ? String((r.reason as any)?.message || r.reason) : undefined);
@@ -197,21 +240,38 @@ export async function budgetFor(placeId: string) {
   };
 }
 
+/** The figures open pages show, as one fingerprint: pages are told only when it changes (a new day's
+ *  debt, a new month's statement), not after every round. Kept in kv, so a restart is no news either. */
+export function fiscalSig(r: Awaited<ReturnType<typeof usFiscal>>) {
+  return crypto.createHash('sha1').update(JSON.stringify([r.debt?.latest, r.interest && [r.interest.date, r.interest.fytdTotal], r.rates && [r.rates.date, r.rates.marketable], r.mts?.deficit && [r.mts.deficit.latestMonth, r.mts.deficit.latest, r.mts.receipts?.latest, r.mts.outlays?.latest]])).digest('hex').slice(0, 16);
+}
 export function startBudgets() {
-  // US debt: daily figure, checked every 6 hours (also records the "passed $N trillion" change).
+  // US debt: posted each working day, checked every 6 hours (also records the "passed $N trillion" change).
   registerJob({
     id: 'us-fiscal', label: 'US federal debt, interest and monthly budget', group: 'markets', everyMs: 6 * 3600_000, firstDelayMs: 30000, sourceIds: ['us-treasury-fiscal', 'fred'],
     rhythm: 'debt every working day; interest and the Monthly Treasury Statement monthly', expectNewestDays: 10,
-    run: async () => {
-      let r: Awaited<ReturnType<typeof usFiscal>>;
-      try { r = await usFiscal(); } catch (e) { publishRun('budgets', false); throw e; }
-      publishRun('budgets', true);
+    run: async (ctx) => {
+      const r = await usFiscal({ maxAgeSec: ctx.maxAgeSec, grace: 0 });
       if (!r.debt && !r.mts && !r.interest && !r.rates) throw new Error(`nothing could be read: ${r.debtError || r.mtsError || 'Fiscal Data and FRED did not answer'}`.slice(0, 300));
+      const sig = fiscalSig(r); const changed = sig !== kvGet<string | null>('budget:us-fiscal:sig', null);
+      if (changed) kvSet('budget:us-fiscal:sig', sig);
+      publishRun('budgets', changed);
       const missing = [!r.debt && 'debt', !r.interest && 'interest', !r.rates && 'average rates', !r.mts && 'monthly statement'].filter(Boolean) as string[];
       const older = [r.interest?.stale && 'interest', r.rates?.stale && 'average rates', r.mts?.stale && 'monthly statement'].filter(Boolean) as string[];
       const fetched = [r.debt?.fetchedAt, r.interest?.fetchedAt, r.rates?.fetchedAt, r.mts?.fetchedAt].filter(Boolean).sort() as string[];
-      return { detail: `${r.debt?.latest ? `Debt $${(r.debt.latest.total / 1e12).toFixed(2)} trn on ${r.debt.latest.date}${r.debt.stale ? ' (older copy)' : ''}` : `Debt not read${r.debtError ? ` (${r.debtError.slice(0, 80)})` : ''}`}${missing.length ? `; not read: ${missing.join(', ')}` : ''}${older.length ? `; older copy: ${older.join(', ')}` : ''}`,
-        fresh: !missing.length && ![r.debt, r.interest, r.rates, r.mts].some((x) => x?.stale), fetchedAt: fetched[0], newest: r.debt?.latest?.date };
+      return { detail: `${r.debt?.latest ? `Debt $${(r.debt.latest.total / 1e12).toFixed(2)} trn on ${r.debt.latest.date}${r.debt.stale ? ' (older copy)' : ''}` : `Debt not read${r.debtError ? ` (${r.debtError.slice(0, 80)})` : ''}`}${missing.length ? `; not read: ${missing.join(', ')}` : ''}${older.length ? `; older copy: ${older.join(', ')}` : ''}${changed ? '' : '; no new figures since the last round'}`,
+        fresh: !missing.length && ![r.debt, r.interest, r.rates, r.mts].some((x) => x?.stale), fetchedAt: fetched[0], newest: r.debt?.latest?.date, changed };
+    },
+  });
+  // Spending by function, EU aggregate: annual, published by Eurostat about ten months after the year.
+  registerJob({
+    id: 'eu-spending', label: 'EU government spending by function (Eurostat COFOG)', group: 'markets', everyMs: 7 * 86400_000, firstDelayMs: 120_000, sourceIds: ['eurostat-cofog'],
+    rhythm: 'once a year (each year’s figures about ten months after it ends), with revisions', expectNewestDays: 400,
+    run: async (ctx) => {
+      const c = await refreshEuSpending({ maxAgeSec: ctx.maxAgeSec });
+      const total = c.items.find((i) => i.code === 'TOTAL');
+      return { detail: `EU aggregate ${c.year}${c.provisional ? ' (provisional)' : ''}: total spending ${total ? `${total.value.toFixed(1)}% of GDP` : 'not given'}, ${c.items.length} functions; Eurostat updated ${c.updated || '—'}${c.stale ? '; an older copy is in use' : ''}${c.recorded ? '; a new year recorded' : ''}`,
+        fresh: !c.stale, fetchedAt: c.fetchedAt, newest: c.updated, recorded: c.recorded, changed: c.recorded > 0 };
     },
   });
 }

@@ -3,13 +3,17 @@
 //   • Currency cross table: the currencies of the largest economies against each other.
 // Which economies: the largest by GDP, from the economy weights computed from IMF / World Bank data
 // (server/web/weights.ts), not a typed list of countries. Quotes: Yahoo Finance, delayed.
-import { getEntity } from './graph.js';
-import { fxBoard, isStale, spark, thin, windowChanges } from './markets.js';
+import { getEntity, listByType } from './graph.js';
+import { fxBoard, isStale, noCurrentPrice, spark, thin, windowChanges } from './markets.js';
 import { gdpRanking } from './web/weights.js';
+import { kvGet } from './changes.js';
+import { CATEGORY_LABEL, registerAuditCheck, type Issue } from './consistency.js';
 
 /** Country → its main share index, as Yahoo Finance names it. This is the one typed table here:
- *  no free machine-readable source maps a country to its benchmark index. A symbol that returns
- *  nothing is listed in the board's `missing`, so a wrong or retired one shows instead of hiding. */
+ *  no free machine-readable source maps a country to its benchmark index (checked against Yahoo on
+ *  SHARE_INDICES_CHECKED). A symbol that returns nothing is listed in the board's `missing`, and the
+ *  audit below lists any that stopped answering or trading, so a wrong or retired one shows instead of hiding. */
+export const SHARE_INDICES_CHECKED = '2026-12-01';
 export const SHARE_INDICES: Record<string, { symbol: string; name: string }> = {
   USA: { symbol: '^GSPC', name: 'S&P 500' }, CHN: { symbol: '000001.SS', name: 'SSE Composite' }, JPN: { symbol: '^N225', name: 'Nikkei 225' },
   DEU: { symbol: '^GDAXI', name: 'DAX' }, IND: { symbol: '^BSESN', name: 'BSE Sensex' }, GBR: { symbol: '^FTSE', name: 'FTSE 100' },
@@ -42,6 +46,38 @@ export function boardRegion(iso3: string): (typeof BOARD_REGIONS)[number] {
 }
 const countryStub = (iso3: string) => { const c = getEntity(`country:${iso3}`); return { id: `country:${iso3}`, name: c?.name || iso3, flag: c?.flag }; };
 
+// ───────────────────────── Symbols that stopped answering or trading (the audit) ─────────────────────────
+/** Written by the market watch each round (server/marketWatch.ts): when each benchmark symbol last
+ *  answered and its last trade, or since when it gives no answer; and each stated peg against the rate. */
+export const SYMBOLS_KV = 'markets:symbols';
+export const PEGS_KV = 'markets:pegs';
+export type SymbolSeen = Record<string, { lastTrade?: string; answeredAt?: string; missingSince?: string; checkedAt: string }>;
+export type PegCheck = Record<string, { code: string; stated: number; live: number; at: string; gapPct: number; text: string }>;
+/** No trade for this long is no current price: 10 trading days for an index (about 14 days), 60 days for a future. */
+export const SYMBOL_LIMITS = { indexDays: 14, futureDays: 60, pegPct: 2 };
+CATEGORY_LABEL['vendor-symbol'] ??= 'A hand-kept market symbol gives no current price';
+CATEGORY_LABEL['peg-drift'] ??= 'A stated currency peg differs from the market rate';
+const DAY = 86400_000;
+/** The vendor tables (share indices; the commodity futures in the curated data) against what the market
+ *  watch last saw: a symbol with no answer, or no trade for longer than its limit, needs someone to
+ *  change the table; a stated peg more than 2% from the market rate needs the profile's text checked. */
+export function vendorAudit(now = Date.now()): Issue[] {
+  const seen = kvGet<SymbolSeen>(SYMBOLS_KV, {}); const out: Issue[] = [];
+  const check = (symbol: string, what: string, entityId: string, limitDays: number) => {
+    const s = seen[symbol]; if (!s) return; // not asked yet
+    if (s.missingSince && (!s.answeredAt || s.answeredAt < s.missingSince)) out.push({ severity: 'warning', category: 'vendor-symbol', entityId, message: `${what} ${symbol}: Yahoo Finance has given no quote since ${s.missingSince.slice(0, 10)} (last asked ${s.checkedAt.slice(0, 10)}). The symbol may be retired or renamed; the board lists it as missing.` });
+    else if (s.lastTrade && now - Date.parse(s.lastTrade) > limitDays * DAY) out.push({ severity: 'warning', category: 'vendor-symbol', entityId, message: `${what} ${symbol}: no trade since ${s.lastTrade.slice(0, 10)}. The board shows “no current price” for it; the contract or index may be retired.` });
+  };
+  for (const [iso3, ix] of Object.entries(SHARE_INDICES)) check(ix.symbol, `Share index ${ix.name}`, `country:${iso3}`, SYMBOL_LIMITS.indexDays);
+  const done = new Set<string>();
+  for (const c of listByType('commodity')) { const sym = c.attrs?.quoteSymbol as string | undefined; if (!sym || done.has(sym)) continue; done.add(sym); check(sym, `Futures contract for ${c.name}`, c.id, SYMBOL_LIMITS.futureDays); }
+  for (const [iso3, p] of Object.entries(kvGet<PegCheck>(PEGS_KV, {}))) {
+    if (Math.abs(p.gapPct) > SYMBOL_LIMITS.pegPct) out.push({ severity: 'warning', category: 'peg-drift', entityId: `country:${iso3}`, message: `Exchange-rate regime: the profile says “${p.text}”; the market rate on ${p.at.slice(0, 10)} was ${p.live.toLocaleString('en-US', { maximumSignificantDigits: 5 })} ${p.code} per US dollar, ${Math.abs(p.gapPct).toFixed(1)}% away. Check the regime.` });
+  }
+  return out;
+}
+registerAuditCheck(() => vendorAudit());
+
 // ───────────────────────── World share indices ─────────────────────────
 export async function indexBoard() {
   const ranked = (await gdpRanking()).slice(0, INDEX_ECONOMIES);
@@ -54,9 +90,10 @@ export async function indexBoard() {
     const ix = SHARE_INDICES[iso3]; const s = r.data[ix.symbol];
     const rank = ranked.findIndex((x) => x.iso3 === iso3);
     const base = { iso3, country: countryStub(iso3), index: ix.name, symbol: ix.symbol, region: boardRegion(iso3), gdpRank: rank >= 0 ? rank + 1 : undefined };
-    if (!s) { missing.push(`${ix.symbol} (${ix.name}, ${base.country.name})`); return { ...base, unavailable: true as const }; }
-    const staleQuote = isStale(s);
-    return { ...base, last: s.price, currency: s.currency, time: s.time, staleQuote, change: staleQuote ? {} : windowChanges(s), history: thin(s.points, 40) };
+    if (!s) { missing.push(`${ix.symbol} (${ix.name}, ${base.country.name})`); return { ...base, unavailable: true as const, reason: `No quote for ${ix.symbol}` }; }
+    // No trade for 10+ days: the last level is no current price (the index may be retired or renamed).
+    if (isStale(s)) return { ...base, unavailable: true as const, staleQuote: true, currency: s.currency, time: s.time, reason: noCurrentPrice(s) };
+    return { ...base, last: s.price, currency: s.currency, time: s.time, staleQuote: false, change: windowChanges(s), history: thin(s.points, 40) };
   });
   return {
     rows, regions: BOARD_REGIONS.filter((g) => rows.some((x) => x.region === g)), missing,

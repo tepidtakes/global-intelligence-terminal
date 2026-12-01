@@ -1,19 +1,27 @@
 // Reserves and stocks:
 //   • crude-oil stocks by country — JODI-Oil World Database (monthly, as reported by each government):
 //     closing stocks, refinery intake and production → stocks in days of refinery runs;
-//   • US Strategic Petroleum Reserve and commercial crude stocks — EIA weekly (EIA_API_KEY, free);
+//   • US Strategic Petroleum Reserve and commercial crude stocks — the EIA's Weekly Petroleum Status
+//     Report (table 4, keyless), or the EIA API's 60-week history when EIA_API_KEY is set;
 //   • grain stocks — USDA PSD: wheat, corn and rice ending stocks and stocks-to-use, by country;
-//   • natural-gas storage in Europe — GIE AGSI+ (AGSI_API_KEY, free), % full;
+//   • natural-gas storage in Europe — GIE AGSI+ (AGSI_API_KEY, free), % full; which countries report,
+//     from AGSI+'s keyless listing of operators;
 //   • foreign-exchange and gold reserves — World Bank (IMF IFS), in providers.ts;
-//   • how each major country holds strategic oil reserves — hand-entered from official pages.
+//   • how each major country holds strategic oil reserves — hand-entered from official pages, with the
+//     date they were written ("as of").
+// It keeps itself current: the 'reserves' job asks JODI and USDA every 3 hours whether their files
+// changed (a conditional request, with the Last-Modified date the last copy came with) and downloads
+// only a new file; the 'us-oil-stocks' job does the same for the EIA's weekly table.
 import { publishRun } from './live.js';
 import { netFetch } from './net.js';
 import zlib from 'node:zlib';
 import { Readable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
-import { cached, fetchJson } from './cache.js';
+import { cached, fetchJson, fetchConditional, requireRows, NOT_MODIFIED, type Conditional, type NotModified } from './cache.js';
+import { kvGet, kvSet, recordChange } from './changes.js';
+import { needsKey, keySet } from './keys.js';
+import crypto from 'node:crypto';
 import { getEntity, membersByName } from './graph.js';
-import { fredSeries } from './markets.js';
 import { countryIso } from './sanctions.js';
 import { USER_AGENT } from './config.js';
 import { wbCountrySeries, RESERVE_INDICATORS } from './providers.js';
@@ -58,11 +66,21 @@ export function csvCells(line: string) {
   }
   out.push(cell); return out;
 }
-async function fetchBuffer(url: string, timeoutMs = 120000) {
-  const res = await netFetch(url, { headers: { 'User-Agent': USER_AGENT }, timeoutMs });
+/** A file asked for only if it changed since the copy held: with the copy's Last-Modified date (its
+ *  ETag when it has none). A 304 is NOT_MODIFIED: nothing is downloaded. The answer's own validators go
+ *  to `v.next` for the cache. JODI and USDA serve from IIS, whose ETags can differ between servers for
+ *  the same file, so the date is preferred. */
+export async function fetchBufferConditional(url: string, v: Conditional | undefined, timeoutMs = 120000): Promise<Buffer | NotModified> {
+  const headers: Record<string, string> = { 'User-Agent': USER_AGENT };
+  if (v?.lastModified) headers['If-Modified-Since'] = v.lastModified; else if (v?.etag) headers['If-None-Match'] = v.etag;
+  const res = await netFetch(url, { headers, timeoutMs });
+  if (v) v.next = { etag: res.headers.get('etag') || undefined, lastModified: res.headers.get('last-modified') || undefined };
+  if (res.status === 304) return NOT_MODIFIED;
   if (!res.ok) throw new Error(`${res.status} from ${new URL(url).host}`);
   return Buffer.from(await res.arrayBuffer());
 }
+/** How a background job reads: its age limit, and grace 0 (wait for the answer). */
+export type ReadOpts = { maxAgeSec?: number; grace?: number };
 
 // ───────────────────────── JODI-Oil: crude stocks, refinery intake, production ─────────────────────────
 export interface OilRow { iso3: string; month: string; stocks?: number; refinery?: number; production?: number; days?: number; assessment?: string; }
@@ -103,14 +121,19 @@ export function jodiCollector(sinceMonth: string) {
     },
   };
 }
-async function jodiOil() {
-  return cached('reserves:jodi:v1', 7 * 86400, async () => {
-    const buf = await fetchBuffer('https://www.jodidata.org/_resources/files/downloads/oil-data/world_primary_csv.zip', 180000);
+export const JODI_URL = 'https://www.jodidata.org/_resources/files/downloads/oil-data/world_primary_csv.zip';
+/** A whole JODI file has crude stocks for about 50 countries; fewer than this is not the file (the last
+ *  good copy stays). The checks lower it for their trimmed file. */
+export const RESERVES_LIMITS = { jodiCountries: 10 };
+async function jodiOil(opts: ReadOpts = {}) {
+  return cached('reserves:jodi:v1', 7 * 86400, async (v?: Conditional) => {
+    const buf = await fetchBufferConditional(JODI_URL, v, 180000);
+    if (buf === NOT_MODIFIED) return NOT_MODIFIED;
     const since = new Date(Date.now() - 30 * 31 * 86400_000).toISOString().slice(0, 7);
     const col = jodiCollector(since); await zipLines(buf, (l) => col.line(l));
-    const out = col.result(); if (Object.keys(out).length < 10) throw new Error('JODI file had no recent crude-oil stocks');
+    const out = col.result(); if (Object.keys(out).length < RESERVES_LIMITS.jodiCountries) throw new Error(`The JODI file had recent crude-oil stocks for ${Object.keys(out).length} countries: not the whole file, so it is not used`);
     return out;
-  });
+  }, { maxAgeSec: opts.maxAgeSec, grace: opts.grace, conditional: true });
 }
 
 // ───────────────────────── USDA PSD: grain stocks ─────────────────────────
@@ -155,13 +178,15 @@ export function psdCollector(minYear: number) {
     },
   };
 }
-async function usdaGrains() {
-  return cached('reserves:usda-psd:v1', 7 * 86400, async () => {
-    const buf = await fetchBuffer('https://apps.fas.usda.gov/psdonline/downloads/psd_grains_pulses_csv.zip', 180000);
+export const USDA_URL = 'https://apps.fas.usda.gov/psdonline/downloads/psd_grains_pulses_csv.zip';
+async function usdaGrains(opts: ReadOpts = {}) {
+  return cached('reserves:usda-psd:v1', 7 * 86400, async (v?: Conditional) => {
+    const buf = await fetchBufferConditional(USDA_URL, v, 180000);
+    if (buf === NOT_MODIFIED) return NOT_MODIFIED;
     const col = psdCollector(new Date().getUTCFullYear() - 2); await zipLines(buf, (l) => col.line(l));
     const out = col.result(); if (!out.wheat?.rows.length) throw new Error('USDA file had no recent grain stocks');
     return out;
-  });
+  }, { maxAgeSec: opts.maxAgeSec, grace: opts.grace, conditional: true });
 }
 
 // ───────────────────────── US: Strategic Petroleum Reserve (EIA weekly) ─────────────────────────
@@ -170,32 +195,73 @@ export function parseEiaStocks(json: any) {
   const series = (id: string) => rows.filter((r: any) => r.series === id).sort((a: any, b: any) => a.period.localeCompare(b.period)).map((r: any) => ({ t: r.period, v: r.value }));
   return { spr: series('WCSSTUS1'), commercial: series('WCESTUS1') };
 }
-async function usOilStocks() {
-  const key = (process.env.EIA_API_KEY || '').trim();
-  const pack = (spr: { t: string; v: number }[], commercial: { t: string; v: number }[], via: string, fetchedAt: string) => {
-    const last = spr.at(-1); if (!last) throw new Error('no SPR data');
-    const ya = spr.filter((p) => p.t <= new Date(Date.parse(last.t) - 364 * 86400_000).toISOString().slice(0, 10)).at(-1);
-    return { week: last.t, spr: last.v, sprYearAgo: ya?.v, commercial: commercial.at(-1)?.v, history: spr.slice(-60), via, fetchedAt };
-  };
-  if (key) {
-    const r = await cached('reserves:eia-spr:v1', 12 * 3600, async () => parseEiaStocks(await fetchJson(`https://api.eia.gov/v2/petroleum/stoc/wstk/data/?api_key=${encodeURIComponent(key)}&frequency=weekly&data[0]=value&facets[series][]=WCSSTUS1&facets[series][]=WCESTUS1&sort[0][column]=period&sort[0][direction]=desc&length=200`, {}, 30000)));
-    return pack(r.data.spr, r.data.commercial, 'EIA API', r.fetchedAt);
-  }
-  // Without a key: the same weekly series as republished by FRED.
-  const since = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 17, 1)).toISOString().slice(0, 10); // moves monthly: it is part of the cache key
-  const [spr, com] = await Promise.all([fredSeries('WCSSTUS1', since), fredSeries('WCESTUS1', since).catch(() => null)]);
-  return pack(spr.data, com?.data || [], 'FRED', spr.fetchedAt);
+/** The EIA's Weekly Petroleum Status Report, table 4 (stocks of crude oil and products, million
+ *  barrels): this week, last week and a year earlier, the weeks given in the heading ("11/20/26").
+ *  Levels are returned in thousand barrels, as the EIA API gives them. */
+export function parseWpsrTable4(csv: string) {
+  const lines = csv.replace(/^﻿/, '').trim().split(/\r?\n/).map(csvCells);
+  const head = lines[0] || [];
+  const day = (s?: string) => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/.exec((s || '').trim()); if (!m) return undefined; return `${m[3].length === 2 ? `20${m[3]}` : m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`; };
+  const row = (name: RegExp) => lines.find((r) => name.test((r[0] || '').trim()));
+  const num = (s?: string) => { const t = String(s ?? '').replace(/,/g, '').trim(); const v = Number(t); return t !== '' && Number.isFinite(v) ? v : undefined; };
+  const kbbl = (s?: string) => { const v = num(s); return v == null ? undefined : Math.round(v * 1000); };
+  const week = day(head[1]); const spr = row(/^SPR$/i), com = row(/^Commercial \(Excluding SPR\)$/i);
+  if (!week || !spr || kbbl(spr[1]) == null) throw new Error('The EIA’s weekly table 4 has no SPR figure for its latest week');
+  return { week, prevWeek: day(head[2]), yearAgoWeek: day(head[4]), spr: kbbl(spr[1])!, sprPrev: kbbl(spr[2]), sprYearAgo: kbbl(spr[4]), commercial: kbbl(com?.[1]), commercialPrev: kbbl(com?.[2]), commercialYearAgo: kbbl(com?.[4]) };
 }
+export const WPSR_URL = 'https://ir.eia.gov/wpsr/table4.csv';
+const SPR_WEEKS_KV = 'reserves:spr:weeks';
+/** The SPR level of each week the weekly table has given (week → thousand barrels, at most 60 weeks):
+ *  the history the keyless table does not carry, built up as the weeks come. */
+function noteSprWeeks(t: ReturnType<typeof parseWpsrTable4>) {
+  const h = kvGet<Record<string, number>>(SPR_WEEKS_KV, {});
+  h[t.week] = t.spr; if (t.prevWeek && t.sprPrev != null) h[t.prevWeek] = t.sprPrev;
+  kvSet(SPR_WEEKS_KV, Object.fromEntries(Object.entries(h).sort((a, b) => a[0].localeCompare(b[0])).slice(-60)));
+}
+const sprWeeks = () => Object.entries(kvGet<Record<string, number>>(SPR_WEEKS_KV, {})).sort((a, b) => a[0].localeCompare(b[0])).map(([t, v]) => ({ t, v }));
+/** The SPR and commercial crude stocks: from the EIA API (60 weeks of history) when EIA_API_KEY is set,
+ *  else from the keyless weekly table, asked only for a new version (its Last-Modified date; the
+ *  stable URL redirects to a signed copy, and the 304 comes back through the redirect). */
+export async function usOilStocks(opts: ReadOpts = {}) {
+  if (keySet('EIA_API_KEY')) {
+    const key = String(process.env.EIA_API_KEY).trim();
+    const r = await cached('reserves:eia-spr:v1', 12 * 3600, async () => parseEiaStocks(await fetchJson(`https://api.eia.gov/v2/petroleum/stoc/wstk/data/?api_key=${encodeURIComponent(key)}&frequency=weekly&data[0]=value&facets[series][]=WCSSTUS1&facets[series][]=WCESTUS1&sort[0][column]=period&sort[0][direction]=desc&length=200`, {}, 30000)), { maxAgeSec: opts.maxAgeSec, grace: opts.grace });
+    const spr = r.data.spr; const last = spr.at(-1); if (!last) throw new Error('The EIA API gave no SPR figures');
+    const ya = spr.filter((p: { t: string }) => p.t <= new Date(Date.parse(last.t) - 364 * 86400_000).toISOString().slice(0, 10)).at(-1);
+    return { week: last.t, spr: last.v, sprPrev: spr.at(-2)?.v, sprYearAgo: ya?.v, commercial: r.data.commercial.at(-1)?.v, history: spr.slice(-60), via: 'EIA API', fetchedAt: r.fetchedAt, stale: r.stale };
+  }
+  const r = await cached('reserves:eia-wpsr:v1', 7 * 86400, async (v?: Conditional) => {
+    const got = await fetchConditional(WPSR_URL, v, {}, 30000);
+    if (got === NOT_MODIFIED) return NOT_MODIFIED;
+    const t = parseWpsrTable4(got); noteSprWeeks(t); return t;
+  }, { maxAgeSec: opts.maxAgeSec, grace: opts.grace, conditional: true });
+  const t = r.data;
+  return { week: t.week, spr: t.spr, sprPrev: t.sprPrev, sprYearAgo: t.sprYearAgo, commercial: t.commercial, history: sprWeeks(), via: 'EIA Weekly Petroleum Status Report (table 4)', fetchedAt: r.fetchedAt, stale: r.stale };
+}
+/** A week's SPR move this large (thousand barrels) is a change: a release or a refill, not drift. */
+export const SPR_MOVE_KBBL = 5000;
 
 // ───────────────────────── Europe: gas storage (GIE AGSI+) ─────────────────────────
-const AGSI_COUNTRIES = ['AT', 'BE', 'BG', 'HR', 'CZ', 'DK', 'FR', 'DE', 'HU', 'IT', 'LV', 'NL', 'PL', 'PT', 'RO', 'SK', 'ES', 'SE', 'GB', 'UA'];
+/** AGSI+'s listing of storage operators (keyless, about 54 KB) → the countries that report storage
+ *  (ISO2), each once. Read weekly: a country that starts or stops reporting follows. */
+export function parseAgsiListing(json: any): string[] {
+  const list = Array.isArray(json) ? json : [];
+  return [...new Set(list.map((x: any) => String(x?.country || '').toUpperCase()).filter((c: string) => /^[A-Z]{2}$/.test(c)))].sort();
+}
+export async function agsiCountries(opts: ReadOpts = {}) {
+  return cached('reserves:agsi-listing:v1', 7 * 86400, async () => requireRows(parseAgsiListing(await fetchJson('https://agsi.gie.eu/api/about?show=listing', {}, 30000)), 10, 'AGSI+ listing of storage operators'), { maxAgeSec: opts.maxAgeSec, grace: opts.grace });
+}
+/** The countries in the copy of the listing held (none before it was first read). */
+async function agsiList() { try { return (await agsiCountries()).data; } catch { return [] as string[]; } }
 export function parseAgsi(json: any) {
+  // Without a valid key AGSI+ answers 200 with an error body ({"error":"access denied","message":"Invalid or missing API key"}).
+  if (json?.error) throw new Error(`AGSI+ refused the request: ${json.message || json.error}`);
   const d = (json?.data || [])[0]; if (!d) return null;
   const n = (v: any) => { const x = Number(v); return Number.isFinite(x) ? x : undefined; };
   return { day: String(d.gasDayStart), full: n(d.full), twh: n(d.gasInStorage), capacity: n(d.workingGasVolume), trend: n(d.trend) };
 }
 async function gasStorage(iso2: string) {
-  const key = (process.env.AGSI_API_KEY || '').trim(); if (!key || !AGSI_COUNTRIES.includes(iso2)) return null;
+  const key = (process.env.AGSI_API_KEY || '').trim(); if (!key || !(await agsiList()).includes(iso2)) return null;
   const r = await cached(`reserves:agsi:${iso2}:v1`, 6 * 3600, async () => parseAgsi(await fetchJson(`https://agsi.gie.eu/api?country=${iso2.toLowerCase()}&size=1`, { 'x-key': key }, 20000)));
   return r.data ? { ...r.data, fetchedAt: r.fetchedAt } : null;
 }
@@ -203,6 +269,8 @@ async function gasStorage(iso2: string) {
 // ───────────────────────── Strategic oil reserves: how each country holds them ─────────────────────────
 const IEA_MEMBERS = ['AUS', 'AUT', 'BEL', 'CAN', 'CZE', 'DNK', 'EST', 'FIN', 'FRA', 'DEU', 'GRC', 'HUN', 'IRL', 'ITA', 'JPN', 'KOR', 'LTU', 'LUX', 'MEX', 'NLD', 'NZL', 'NOR', 'POL', 'PRT', 'SVK', 'ESP', 'SWE', 'CHE', 'TUR', 'GBR', 'USA'];
 const EU = ['AUT', 'BEL', 'BGR', 'HRV', 'CYP', 'CZE', 'DNK', 'EST', 'FIN', 'FRA', 'DEU', 'GRC', 'HUN', 'IRL', 'ITA', 'LVA', 'LTU', 'LUX', 'MLT', 'NLD', 'POL', 'PRT', 'ROU', 'SVK', 'SVN', 'ESP', 'SWE'];
+/** When the texts below were written from the linked official pages (shown as "as of" on the card). */
+export const PROGRAMMES_AS_OF = '2026-11-05';
 const PROGRAMMES: Record<string, { text: string; url: string }> = {
   USA: { text: 'The Strategic Petroleum Reserve, owned by the federal government, stores crude oil in salt caverns at four sites in Texas and Louisiana (Bryan Mound, Big Hill, West Hackberry, Bayou Choctaw), with a design capacity of about 714 million barrels.', url: 'https://www.energy.gov/ceser/strategic-petroleum-reserve' },
   JPN: { text: 'Government stocks managed by JOGMEC at national stockpiling bases, plus stocks oil companies must hold under the Oil Stockpiling Act; the government publishes the combined days of supply each month.', url: 'https://www.jogmec.go.jp/english/stockpiling/' },
@@ -214,8 +282,8 @@ const PROGRAMMES: Record<string, { text: string; url: string }> = {
   GBR: { text: 'The UK holds no government-owned stocks: companies that supply oil products are obliged to hold stocks to meet the IEA obligation.', url: 'https://www.iea.org/countries/united-kingdom' },
 };
 export function oilProgramme(iso3: string) {
-  const notes: { text: string; url: string }[] = [];
-  if (PROGRAMMES[iso3]) notes.push(PROGRAMMES[iso3]);
+  const notes: { text: string; url: string; asOf?: string }[] = [];
+  if (PROGRAMMES[iso3]) notes.push({ ...PROGRAMMES[iso3], asOf: PROGRAMMES_AS_OF });
   if (membersByName('European Union', EU).includes(iso3)) notes.push({ text: 'As an EU member it must keep emergency stocks of at least 90 days of net imports or 61 days of inland consumption, whichever is larger (Directive 2009/119/EC).', url: 'https://eur-lex.europa.eu/eli/dir/2009/119/oj' });
   if (membersByName('International Energy Agency', IEA_MEMBERS).includes(iso3)) notes.push({ text: 'As an IEA member it must hold oil stocks equal to at least 90 days of net imports while it is a net importer, and join collective releases in a supply emergency.', url: 'https://www.iea.org/about/oil-security-and-emergency-response' });
   return notes;
@@ -224,8 +292,9 @@ export function oilProgramme(iso3: string) {
 // ───────────────────────── State, readers ─────────────────────────
 let oil: { data: Awaited<ReturnType<typeof jodiOil>>['data']; fetchedAt: string; stale: boolean } | null = null; let oilError: string | undefined;
 let grains: { data: Awaited<ReturnType<typeof usdaGrains>>['data']; fetchedAt: string; stale: boolean } | null = null; let grainError: string | undefined;
-export async function refreshReserves() {
-  const [o, g] = await Promise.allSettled([jodiOil(), usdaGrains()]);
+/** Both files, each asked only for a new version (a conditional request); `opts` is the job's. */
+export async function refreshReserves(opts: ReadOpts = {}) {
+  const [o, g] = await Promise.allSettled([jodiOil(opts), usdaGrains(opts)]);
   if (o.status === 'fulfilled') { oil = o.value; oilError = undefined; } else oilError = String((o.reason as any)?.message || o.reason);
   if (g.status === 'fulfilled') { grains = g.value; grainError = undefined; } else grainError = String((g.reason as any)?.message || g.reason);
   return reservesStatus();
@@ -237,17 +306,23 @@ export function reservesStatus() {
 export async function reservesFor(placeId: string) {
   const e = getEntity(placeId); if (!e) return null;
   const iso3 = e.type === 'country' ? e.iso3 : undefined;
-  const [us, gas, fx] = await Promise.allSettled([iso3 === 'USA' ? usOilStocks() : Promise.resolve(null), e.iso2 ? gasStorage(e.iso2.toUpperCase()) : Promise.resolve(null),
+  const iso2 = e.iso2?.toUpperCase();
+  const gasCountries = await agsiList();
+  const [us, gas, fx] = await Promise.allSettled([iso3 === 'USA' ? usOilStocks() : Promise.resolve(null), iso2 ? gasStorage(iso2) : Promise.resolve(null),
     iso3 || placeId === 'igo:eu' ? wbCountrySeries(iso3 || 'EUU', RESERVE_INDICATORS) : Promise.resolve(null)]);
   const grainRows = Object.fromEntries(Object.entries(grains?.data || {}).map(([k, v]) => {
     const row = v.rows.find((r) => r.place === placeId); if (!row) return [k, null];
     return [k, { ...row, label: GRAINS[k].label, prevYear: v.prevYear, prevStocks: v.prev[placeId], worldShare: v.world.stocks ? +(row.stocks / v.world.stocks * 100).toFixed(1) : undefined, rank: v.rows.indexOf(row) + 1 }];
   }).filter(([, v]) => v));
+  const reportsGas = !!iso2 && gasCountries.includes(iso2);
   return {
-    oil: iso3 && oil?.data[iso3] ? { ...oil.data[iso3], fetchedAt: oil.fetchedAt } : null, oilError: !oil ? oilError || 'JODI oil data is still loading' : undefined,
-    us: us.status === 'fulfilled' ? us.value : null, usError: us.status === 'rejected' ? `${(us.reason as any)?.message || us.reason}${process.env.EIA_API_KEY ? '' : ' — set EIA_API_KEY (free) for weekly SPR levels'}` : undefined,
-    gas: gas.status === 'fulfilled' ? gas.value : null, gasKey: !!process.env.AGSI_API_KEY,
-    grains: grainRows, grainsAt: grains?.fetchedAt, grainError: !grains ? grainError || 'USDA grain data is still loading' : undefined,
+    oil: iso3 && oil?.data[iso3] ? { ...oil.data[iso3], fetchedAt: oil.fetchedAt, stale: oil.stale } : null, oilError: !oil ? oilError || 'JODI oil data is still loading' : undefined,
+    us: us.status === 'fulfilled' ? us.value : null, usError: us.status === 'rejected' ? String((us.reason as any)?.message || us.reason) : undefined,
+    gas: gas.status === 'fulfilled' ? gas.value : null, gasKey: keySet('AGSI_API_KEY'),
+    // A country AGSI+ covers: what is missing and why, where the figures would be.
+    gasNeedsKey: reportsGas && !keySet('AGSI_API_KEY') ? needsKey('AGSI_API_KEY') : undefined,
+    gasError: reportsGas && gas.status === 'rejected' ? String((gas.reason as any)?.message || gas.reason) : undefined,
+    grains: grainRows, grainsAt: grains?.fetchedAt, grainsStale: grains?.stale, grainError: !grains ? grainError || 'USDA grain data is still loading' : undefined,
     programme: iso3 ? oilProgramme(iso3) : [],
     fx: fx.status === 'fulfilled' && fx.value ? { indicators: fx.value.data.filter((i) => i.latest), fetchedAt: fx.value.fetchedAt } : null, fxError: fx.status === 'rejected' ? String((fx.reason as any)?.message || fx.reason) : undefined,
   };
@@ -294,9 +369,9 @@ export function reservesLayer(which: string) {
 
 /** Map: European gas storage, % full (needs AGSI_API_KEY). */
 export async function gasLayer() {
-  if (!process.env.AGSI_API_KEY) return { values: {}, detail: {}, error: 'Gas storage needs a free AGSI+ API key: register at agsi.gie.eu and set AGSI_API_KEY.' };
+  if (!keySet('AGSI_API_KEY')) return { values: {}, detail: {}, error: 'Gas storage needs a free AGSI+ API key: register at agsi.gie.eu and set AGSI_API_KEY.' };
   const values: Record<string, { value: number; period: string }> = {}; const detail: Record<string, string> = {}; let fetchedAt: string | undefined;
-  for (const iso2 of AGSI_COUNTRIES) {
+  for (const iso2 of await agsiList()) {
     try {
       const g = await gasStorage(iso2); const iso3 = countryIso(iso2, true); if (!g?.full || !iso3) continue;
       values[iso3] = { value: g.full, period: g.day }; fetchedAt ||= g.fetchedAt;
@@ -306,22 +381,87 @@ export async function gasLayer() {
   return { values, detail, fetchedAt };
 }
 
+// ───────────────────────── New releases, as changes ─────────────────────────
+const monthWords = (ym: string) => new Date(`${ym}-15T12:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+/** A new month in the JODI file is one change, naming the largest reporters' moves from the month
+ *  before; the first file ever read is the starting point. */
+export function noteJodiRelease(data: NonNullable<typeof oil>['data'], fetchedAt: string) {
+  const months = Object.values(data).map((v) => v.latest.month).sort();
+  const newest = months.at(-1); if (!newest) return 0;
+  const prev = kvGet<string | null>('reserves:jodi:month', null);
+  kvSet('reserves:jodi:month', prev && prev > newest ? prev : newest);
+  if (!prev || newest <= prev) return 0;
+  const reporters = Object.entries(data).filter(([, v]) => v.latest.month === newest);
+  const big = reporters.sort((a, b) => (b[1].latest.stocks || 0) - (a[1].latest.stocks || 0)).slice(0, 8).map(([iso3, v]) => {
+    const before = v.history.at(-2); const pct = before?.stocks ? ((v.latest.stocks! / before.stocks) - 1) * 100 : undefined;
+    return `${getEntity(`country:${iso3}`)?.name || iso3} ${(v.latest.stocks! / 1000).toFixed(1)} m barrels${pct != null ? ` (${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}% on the month)` : ''}`;
+  });
+  return recordChange({ key: `jodi:${newest}`, kind: 'econ', entityIds: reporters.map(([iso3]) => `country:${iso3}`).slice(0, 40), title: `JODI: crude-oil stocks for ${monthWords(newest)} published (${reporters.length} countries so far)`,
+    detail: `Closing crude stocks as each government reported them to the Joint Organisations Data Initiative: ${big.join('; ')}. Read ${fetchedAt.slice(0, 10)}. Importance 3: monthly statistics.`,
+    url: 'https://www.jodidata.org/oil/', sourceId: 'jodi-oil', quality: 'official', importance: 3, at: fetchedAt }) ? 1 : 0;
+}
+/** A new USDA file (a new WASDE month) is one change, with the world ending stocks before and after. */
+export function noteUsdaRelease(data: NonNullable<typeof grains>['data'], fetchedAt: string) {
+  const world = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, { year: v.year, stocks: v.world.stocks }]));
+  const sig = crypto.createHash('sha1').update(JSON.stringify(world)).digest('hex').slice(0, 12);
+  const prev = kvGet<{ sig: string; world: typeof world } | null>('reserves:usda:world', null);
+  kvSet('reserves:usda:world', { sig, world });
+  if (!prev || prev.sig === sig) return 0;
+  const parts = Object.entries(world).map(([k, w]) => {
+    const b = prev.world[k]; const same = b && b.year === w.year;
+    return `${GRAINS[k]?.label || k} ${w.year}: ${(w.stocks / 1000).toFixed(1)} m t${same && b.stocks ? ` (${w.stocks >= b.stocks ? '+' : '−'}${Math.abs((w.stocks / b.stocks - 1) * 100).toFixed(1)}%)` : b ? ` (was ${b.year})` : ''}`;
+  });
+  return recordChange({ key: `usda-psd:${sig}`, kind: 'econ', entityIds: Object.values(GRAINS).map((g) => g.commodity), title: 'USDA revised its world grain stock projections',
+    detail: `World ending stocks as now projected by the USDA’s Production, Supply and Distribution database (revised with each WASDE report): ${parts.join('; ')}. Read ${fetchedAt.slice(0, 10)}. Importance 4: the monthly world supply estimate.`,
+    url: 'https://apps.fas.usda.gov/psdonline/app/index.html', sourceId: 'usda-psd', quality: 'official', importance: 4, at: fetchedAt }) ? 1 : 0;
+}
+let reservesSig: string | null = null;
+
 registerKey({ env: 'AGSI_API_KEY', label: 'GIE AGSI+ API key', required: true, unlocks: 'European gas storage: how full each country’s storage is, day by day (map layer and profiles).', signup: 'https://agsi.gie.eu/account' });
-registerKey({ env: 'EIA_API_KEY', label: 'US Energy Information Administration API key', required: false, unlocks: 'Weekly Strategic Petroleum Reserve levels straight from the EIA (without it, the same series come through FRED).', signup: 'https://www.eia.gov/opendata/register.php' });
+registerKey({ env: 'EIA_API_KEY', label: 'US Energy Information Administration API key', required: false, unlocks: 'A 60-week history of the Strategic Petroleum Reserve from the EIA API (without it the weekly levels come from the EIA’s keyless Weekly Petroleum Status Report, and the history builds up week by week).', signup: 'https://www.eia.gov/opendata/register.php' });
 export function startReserves() {
-  // JODI oil and USDA grain files change monthly (USDA with each WASDE report); read every 12 hours.
+  // JODI and USDA publish monthly (USDA with each WASDE report, JODI around the 20th): asked every 3
+  // hours whether the file changed, so a release is found within 3 hours, and only then downloaded.
   registerJob({
-    id: 'reserves', label: 'Oil and grain stocks (JODI, USDA)', group: 'markets', everyMs: 12 * 3600_000, firstDelayMs: 45000, sourceIds: ['jodi-oil', 'usda-psd'],
-    rhythm: 'monthly releases',
-    run: async () => {
-      try { await refreshReserves(); } catch (e) { publishRun('reserves', false); throw e; }
-      publishRun('reserves', true);
+    id: 'reserves', label: 'Oil and grain stocks (JODI, USDA)', group: 'markets', everyMs: 3 * 3600_000, firstDelayMs: 45000, sourceIds: ['jodi-oil', 'usda-psd', 'gie-agsi'],
+    rhythm: 'monthly releases (USDA with each WASDE report); asked every 3 hours whether the files changed', expectNewestDays: 120,
+    run: async (ctx) => {
+      const opts = { maxAgeSec: ctx.maxAgeSec, grace: 0 };
+      const [, listing] = await Promise.allSettled([refreshReserves(opts), agsiCountries({ maxAgeSec: 7 * 86400 - 600, grace: 0 })]);
       if (!oil && !grains) throw new Error(`JODI: ${oilError || 'not read'}; USDA: ${grainError || 'not read'}`.slice(0, 300));
+      let recorded = 0;
+      if (oil && !oil.stale) recorded += noteJodiRelease(oil.data, oil.fetchedAt);
+      if (grains && !grains.stale) recorded += noteUsdaRelease(grains.data, grains.fetchedAt);
+      // Open pages are told only when the figures changed, not after every check.
+      const sig = crypto.createHash('sha1').update(JSON.stringify([oil && [Object.keys(oil.data).length, Object.values(oil.data).map((v) => [v.latest.month, v.latest.stocks])], grains && Object.values(grains.data).map((v) => [v.year, v.world])])).digest('hex');
+      const changed = reservesSig !== null && sig !== reservesSig; reservesSig = sig;
+      publishRun('reserves', changed);
       const fetched = [oil?.fetchedAt, grains?.fetchedAt].filter(Boolean).sort() as string[];
       const months = oil ? Object.values(oil.data).map((v) => v.latest.month).sort() : [];
-      return { detail: `${oil ? `JODI oil: ${Object.keys(oil.data).length} countries${oil.stale ? ' (older copy)' : ''}` : `JODI oil not read (${(oilError || '').slice(0, 80)})`} · ${grains ? `USDA grains${grains.stale ? ' (older copy)' : ''}` : `USDA grains not read (${(grainError || '').slice(0, 80)})`}`,
-        fresh: !!oil && !!grains && !oil.stale && !grains.stale && !oilError && !grainError, fetchedAt: fetched[0], newest: months.at(-1) };
+      const listed = listing.status === 'fulfilled' ? listing.value : undefined;
+      return { detail: `${oil ? `JODI oil: ${Object.keys(oil.data).length} countries, newest month ${months.at(-1)}${oil.stale ? ' (older copy)' : ''}` : `JODI oil not read (${(oilError || '').slice(0, 80)})`} · ${grains ? `USDA grains: ${Object.values(grains.data).map((v) => v.year).sort().at(-1)} marketing year${grains.stale ? ' (older copy)' : ''}` : `USDA grains not read (${(grainError || '').slice(0, 80)})`} · AGSI+ listing: ${listed ? `${listed.data.length} countries report gas storage` : 'not read'}${recorded ? ` · ${recorded} release${recorded === 1 ? '' : 's'} recorded` : ''}`,
+        fresh: !!oil && !!grains && !oil.stale && !grains.stale && !oilError && !grainError && !!listed && !listed.stale, fetchedAt: fetched[0], newest: months.at(-1), recorded, changed: changed || recorded > 0 };
+    },
+  });
+  // The EIA's weekly table: Wednesdays at 10:30 Eastern (a day later in holiday weeks), asked every 3
+  // hours with its Last-Modified date and downloaded only when it changed.
+  registerJob({
+    id: 'us-oil-stocks', label: 'US Strategic Petroleum Reserve and commercial crude stocks (EIA, weekly)', group: 'markets', everyMs: 3 * 3600_000, firstDelayMs: 40000, sourceIds: ['eia-spr'],
+    rhythm: 'weekly, usually Wednesday (a day later in holiday weeks)', expectNewestDays: 14,
+    run: async (ctx) => {
+      const u = await usOilStocks({ maxAgeSec: ctx.maxAgeSec, grace: 0 });
+      let recorded = 0;
+      const lastWeek = kvGet<string | null>('reserves:spr:announced', null);
+      if (!u.stale && lastWeek !== u.week) {
+        kvSet('reserves:spr:announced', u.week);
+        const move = u.sprPrev != null ? u.spr - u.sprPrev : undefined;
+        if (lastWeek && move != null && Math.abs(move) >= SPR_MOVE_KBBL && recordChange({ key: `spr:${u.week}`, kind: 'econ', entityIds: ['country:USA', 'commodity:crude-oil'],
+          title: `US Strategic Petroleum Reserve ${move > 0 ? 'up' : 'down'} ${(Math.abs(move) / 1000).toFixed(1)} million barrels in the week to ${u.week}`,
+          detail: `${(u.spr / 1000).toFixed(1)} million barrels on ${u.week}, from ${(u.sprPrev! / 1000).toFixed(1)} the week before (${u.via}). Importance 4: a weekly move of ${SPR_MOVE_KBBL / 1000} million barrels or more is a release or a refill, not drift.`,
+          url: 'https://www.eia.gov/petroleum/supply/weekly/', sourceId: 'eia-spr', quality: 'official', importance: 4, at: `${u.week}T00:00:00Z` })) recorded++;
+      }
+      return { detail: `SPR ${(u.spr / 1000).toFixed(1)} million barrels in the week to ${u.week}${u.commercial ? `; commercial crude ${(u.commercial / 1000).toFixed(1)} million` : ''} (${u.via})${u.stale ? '; an older copy is in use' : ''}`, fresh: !u.stale, fetchedAt: u.fetchedAt, newest: u.week, recorded, changed: recorded > 0 };
     },
   });
 }
-export const _test = { setOil: (d: any) => { oil = d ? { data: d, fetchedAt: new Date().toISOString(), stale: false } : null; }, setGrains: (d: any) => { grains = d ? { data: d, fetchedAt: new Date().toISOString(), stale: false } : null; } };
+export const _test = { setOil: (d: any) => { oil = d ? { data: d, fetchedAt: new Date().toISOString(), stale: false } : null; }, setGrains: (d: any) => { grains = d ? { data: d, fetchedAt: new Date().toISOString(), stale: false } : null; }, resetSig: () => { reservesSig = null; } };

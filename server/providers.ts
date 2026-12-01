@@ -1,6 +1,7 @@
 // External data adapters. Each returns provenance (source id, period, retrieval time)
 // alongside the values so the UI can always say where a number came from.
-import { cached, fetchJson, fetchText } from './cache.js';
+import { cached, fetchJson, fetchText, requireRows, type Cached } from './cache.js';
+import { kvGet, kvSet, recordChange } from './changes.js';
 import type { Indicator, Quote, SeriesPoint } from '../shared/types.js';
 import { USER_AGENT } from './config.js';
 
@@ -130,7 +131,15 @@ export interface WbReadOpts { ttlSec?: number; grace?: number; minValues?: numbe
  *  not a cut-short one, unless the reader sets `minValues` itself. */
 export const WB_MIN_VALUES: Record<number, number> = { 3: 150 };
 /** `source`: the World Bank database (WB_SOURCES; 2, World Development Indicators, by default). */
-export async function wbIndicatorAll(code: string, year?: string, source = 2, opts: WbReadOpts = {}) {
+export async function wbIndicatorAll(code: string, year?: string, source = 2, opts: WbReadOpts = {}): Promise<Cached<WbAll>> {
+  const r = await wbIndicatorRead(code, year, source, opts);
+  // A copy of an older edition than the one the World Bank now gives (the release watch noticed it) is
+  // read again once, whoever asks: every series of the database, not only the ones the watch re-warms.
+  if (opts.ttlSec !== 0 && !r.stale && superseded(source, r.data.lastUpdated, r.fetchedAt)) return wbIndicatorRead(code, year, source, { ...opts, ttlSec: 0, grace: 0 });
+  return r;
+}
+type WbAll = { code: string; label: string; unit: string; short: string; values: Record<string, { value: number; period: string }>; lastUpdated?: string; sourceId: string };
+async function wbIndicatorRead(code: string, year: string | undefined, source: number, opts: WbReadOpts): Promise<Cached<WbAll>> {
   if (!WB_CODE.test(code)) throw new Error('Unknown indicator');
   const { sourceId, name } = wbSource(source);
   const q = year ? `date=${encodeURIComponent(year)}` : 'mrnev=1';
@@ -152,11 +161,44 @@ export async function wbIndicatorAll(code: string, year?: string, source = 2, op
       if (!values[iso] || r.date > values[iso].period) values[iso] = { value: r.value, period: r.date };
     }
     if (!rows.length && !WB_INDICATORS[code]) throw new Error(`The World Bank has no data for indicator ${code} in ${name}`);
-    const n = Object.keys(values).length; const floor = opts.minValues ?? WB_MIN_VALUES[source] ?? 0;
+    const n = Object.keys(values).length;
+    // A featured series always has values (each country's latest): an empty or nearly empty answer is a
+    // failure, not an empty layer, so the last good copy stays in use, labelled with its date.
+    if (!year && WB_INDICATORS[code] && n < WB_FEATURED_MIN) throw new Error(`The World Bank’s answer for ${code} held ${n} economies with a value: a featured series has far more, so the answer is not used`);
+    const floor = opts.minValues ?? WB_MIN_VALUES[source] ?? 0;
     if (floor && n < floor && (n > 0 || !year || opts.minValues != null)) throw new Error(`The World Bank’s answer for ${code}${year ? ` in ${year}` : ''} held ${n} economies with a value: too few to be the whole series (${floor} or more expected), so it is not used`);
     return { code, ...wbMeta(code, rows[0]?.indicator?.value), values, lastUpdated };
   }, { grace: opts.grace });
   return { ...r, data: { ...r.data, sourceId } };
+}
+/** The fewest economies with a value a featured series' latest answer may hold. */
+export const WB_FEATURED_MIN = 20;
+
+// ───────────────────────── Editions of the World Bank's databases ─────────────────────────
+// The release watch (server/releaseWatch.ts) reads each database's update date every few hours. When
+// it moves, the new date and the time it was seen are kept here (kv wb:edition): a series read before
+// that time whose own date is older is read again once, wherever it is asked for. The governance
+// indicators (source 3) are the country-risk job's (server/risk.ts), which reads its own editions.
+export interface WbEdition { date: string; seenAt: string }
+export const wbEditions = () => kvGet<Record<string, WbEdition>>('wb:edition', {});
+export function noteWbEdition(source: number, date: string, seenAt = new Date().toISOString()) { kvSet('wb:edition', { ...wbEditions(), [source]: { date, seenAt } }); }
+/** A copy (its database date `lastUpdated`, read at `fetchedAt`) older than the edition the watch saw. */
+export function superseded(source: number, lastUpdated: string | undefined, fetchedAt: string) {
+  if (source === 3) return false;
+  const e = wbEditions()[source];
+  return !!e && !!lastUpdated && lastUpdated.slice(0, 10) < e.date && fetchedAt < e.seenAt;
+}
+
+/** Every World Bank database's record (`/v2/sources`, about 70): its name, code and the date it was last
+ *  updated. About 13 KB: the release watch reads it every round. */
+export async function wbSourcesAll(opts: { maxAgeSec?: number; grace?: number } = {}) {
+  return cached('wb:sources:all', Math.max(60, Math.min(6 * 3600, opts.maxAgeSec ?? 6 * 3600)), async () => {
+    const json = await fetchJson(`${WB}/sources?format=json&per_page=100`);
+    const list = (Array.isArray(json?.[1]) ? json[1] : []).map((x: any) => ({ id: Number(x?.id), code: String(x?.code || ''), name: String(x?.name || ''), lastUpdated: /^\d{4}-\d{2}-\d{2}/.test(String(x?.lastupdated || '')) ? String(x.lastupdated).slice(0, 10) : undefined }))
+      .filter((x: { id: number }) => Number.isFinite(x.id));
+    requireRows(list, 30, 'The World Bank’s list of databases');
+    return Object.fromEntries(list.map((x: { id: number }) => [x.id, x])) as Record<string, { id: number; code: string; name: string; lastUpdated?: string }>;
+  }, { grace: opts.grace, maxAgeSec: opts.maxAgeSec });
 }
 
 /** A World Bank database's own record (`/v2/sources/{id}`): its name and the date it was last
@@ -176,16 +218,30 @@ export async function wbSourceInfo(source: number, opts: { ttlSec?: number; grac
 /** Time series for one country across many indicators (profile Macro section), from one World Bank
  *  database (`source`, see WB_SOURCES; 2, World Development Indicators, by default). */
 export async function wbCountrySeries(iso3: string, codes = PROFILE_INDICATORS, source = 2) {
+  const r = await wbCountryRead(iso3, codes, source, 86400);
+  // A copy of an older edition than the one the release watch saw is read again once (see superseded).
+  const edition = r.data.find((i) => i.lastUpdated)?.lastUpdated;
+  if (!r.stale && superseded(source, edition, r.fetchedAt)) return wbCountryRead(iso3, codes, source, 0);
+  return r;
+}
+async function wbCountryRead(iso3: string, codes: string[], source: number, ttlSec: number) {
   const { sourceId } = wbSource(source);
-  return cached(wbKey(`wb:country:${iso3}:${codes.join(',')}`, source), 86400, async () => {
-    const out: Indicator[] = [];
+  return cached(wbKey(`wb:country:${iso3}:${codes.join(',')}`, source), ttlSec, async () => {
+    const out: (Indicator & { lastUpdated?: string })[] = [];
+    // Values from 2000 to next year (the debt statistics project ahead; a range that ends in a fixed year
+    // would stop showing new years once it was reached).
+    const until = new Date().getUTCFullYear() + 1;
+    let lastUpdated: string | undefined;
     // The multi-indicator endpoint is limited to 60 characters of codes per call in practice; batch,
     // and fetch the batches in parallel (they were sequential: four round trips per profile).
     const batches: string[][] = [];
     for (let i = 0; i < codes.length; i += 6) batches.push(codes.slice(i, i + 6));
-    const rowsOf: any[][] = await Promise.all(batches.map(async (batch) => source === 6
-      ? (await idsRows(iso3, batch, 'all')).rows.filter((r) => r.date >= '2000')
-      : (await fetchJson(`${WB}/country/${iso3}/indicator/${batch.join(';')}?source=${source}&format=json&per_page=2000&date=2000:2030`))?.[1] || []));
+    const rowsOf: any[][] = await Promise.all(batches.map(async (batch) => {
+      if (source === 6) { const r = await idsRows(iso3, batch, 'all'); lastUpdated ||= r.lastUpdated; return r.rows.filter((x) => x.date >= '2000' && x.date <= String(until)); }
+      const json = await fetchJson(`${WB}/country/${iso3}/indicator/${batch.join(';')}?source=${source}&format=json&per_page=2000&date=2000:${until}`);
+      lastUpdated ||= json?.[0]?.lastupdated;
+      return json?.[1] || [];
+    }));
     // The debt statistics run on into projected debt service: as for the IMF, the current year and later
     // are marked as projections and are never the latest value.
     const ahead = String(new Date().getFullYear());
@@ -197,24 +253,47 @@ export async function wbCountrySeries(iso3: string, codes = PROFILE_INDICATORS, 
           .map((r) => ({ period: r.date, value: r.value, ...(source === 6 && r.date >= ahead ? { projection: true as const } : {}) }))
           .sort((a, b) => a.period.localeCompare(b.period));
         const meta = wbMeta(code, rows.find((r) => r.indicator?.id === code)?.indicator?.value);
-        out.push({ code, label: meta.label, unit: meta.unit, series, latest: series.filter((p) => !p.projection).at(-1), sourceId });
+        out.push({ code, label: meta.label, unit: meta.unit, series, latest: series.filter((p) => !p.projection).at(-1), sourceId, ...(lastUpdated ? { lastUpdated: String(lastUpdated).slice(0, 10) } : {}) });
       }
     }
     return out;
   });
 }
 
-/** Country metadata: income group, region, lending type. */
-export async function wbCountryMeta() {
+export type WbCountryMeta = Record<string, { incomeLevel: string; region: string; lendingType: string; capital: string; name?: string }>;
+/** Country metadata: income group, region, lending type. A background reader passes its age limit
+ *  (`maxAgeSec`) and grace 0, so its copy is never older than its round. */
+export async function wbCountryMeta(opts: { maxAgeSec?: number; grace?: number } = {}) {
   return cached('wb:countrymeta', 7 * 86400, async () => {
     const json = await fetchJson(`${WB}/country?format=json&per_page=400`);
-    const meta: Record<string, { incomeLevel: string; region: string; lendingType: string; capital: string; name?: string }> = {};
+    const meta: WbCountryMeta = {};
     for (const c of json?.[1] || []) {
       if (c.region?.value === 'Aggregates') continue;
       meta[c.id] = { incomeLevel: c.incomeLevel?.value, region: c.region?.value?.trim(), lendingType: c.lendingType?.value, capital: c.capitalCity, name: c.name };
     }
+    requireRows(meta, 150, 'The World Bank’s country list');
+    noteIncomeGroups(meta);
     return meta;
-  });
+  }, { grace: opts.grace, maxAgeSec: opts.maxAgeSec });
+}
+/** Income groups as last read (kv wb:income-groups). Each country a fresh copy puts in another group
+ *  becomes one change (the World Bank reclassifies on 1 July each year); the first copy ever read is
+ *  the starting point. A country missing from the copy has not moved. */
+export function noteIncomeGroups(meta: WbCountryMeta, at = new Date().toISOString()) {
+  const before = kvGet<Record<string, string> | null>('wb:income-groups', null);
+  const now: Record<string, string> = {};
+  for (const [iso3, m] of Object.entries(meta)) if (/income/i.test(m.incomeLevel || '')) now[iso3] = m.incomeLevel;
+  let recorded = 0;
+  if (before) for (const [iso3, level] of Object.entries(now)) {
+    const was = before[iso3]; if (!was || was === level) continue;
+    const name = meta[iso3]?.name || iso3;
+    if (recordChange({ key: `wb-income:${iso3}:${was}>${level}:${at.slice(0, 10)}`, kind: 'data', entityIds: [`country:${iso3}`, 'igo:world-bank'],
+      title: `${name}: the World Bank now classifies it as ${level.toLowerCase()} (was ${was.toLowerCase()})`,
+      detail: `The World Bank’s income groups follow gross national income per person (Atlas method) and change each 1 July. Read from its country list on ${at.slice(0, 10)}. Importance 5: a change of group changes which loans and terms a country can get.`,
+      url: 'https://datahelpdesk.worldbank.org/knowledgebase/articles/906519', sourceId: 'world-bank-class', quality: 'official', importance: 5, at })) recorded++;
+  }
+  kvSet('wb:income-groups', { ...(before || {}), ...now });
+  return { baseline: !before, recorded };
 }
 
 // ───────────────────────── UN Comtrade (public preview) ─────────────────────────
@@ -326,35 +405,47 @@ export async function comtradeProduct(hs: string, flow: 'X' | 'M') {
 // ───────────────────────── US Treasury par yield curve ─────────────────────────
 const TENORS: [string, number][] = [['1 Mo', 1 / 12], ['2 Mo', 2 / 12], ['3 Mo', 0.25], ['4 Mo', 1 / 3], ['6 Mo', 0.5], ['1 Yr', 1], ['2 Yr', 2], ['3 Yr', 3], ['5 Yr', 5], ['7 Yr', 7], ['10 Yr', 10], ['20 Yr', 20], ['30 Yr', 30]];
 
-function parseTreasuryCsv(csv: string) {
-  const lines = csv.trim().split(/\r?\n/);
+/** The Treasury's daily par-yield CSV → one curve per day, newest first. An empty file (the new year's,
+ *  until its first close is posted) gives no rows. */
+export function parseTreasuryCsv(csv: string) {
+  const lines = csv.trim().split(/\r?\n/).filter((l) => l.trim());
+  if (lines.length < 2) return [];
   const header = lines[0].split(',').map((h) => h.replace(/"/g, '').trim());
   return lines.slice(1).map((line) => {
     const cells = line.split(',');
-    const [m, d, y] = cells[0].split('/');
-    const date = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+    const [m, d, y] = cells[0].replace(/"/g, '').split('/');
+    const date = `${y}-${m?.padStart(2, '0')}-${d?.padStart(2, '0')}`;
     const points = TENORS.map(([label, years]) => {
       const idx = header.indexOf(label);
       const v = idx >= 0 ? parseFloat(cells[idx]) : NaN;
       return { label, years, value: Number.isFinite(v) ? v : null };
     }).filter((p) => p.value != null) as { label: string; years: number; value: number }[];
     return { date, points };
-  }).sort((a, b) => b.date.localeCompare(a.date));
+  }).filter((r) => /^\d{4}-\d{2}-\d{2}$/.test(r.date) && r.points.length).sort((a, b) => b.date.localeCompare(a.date));
+}
+/** The whole curve set from this year's and last year's files. Each January the new year's file is empty
+ *  until the first close is posted (2027's answered 200 with no bytes on 1 Dec 2026): last year's rows
+ *  are then the latest, and the next round tries this year's file again. */
+export function treasuryCurveFrom(cur: ReturnType<typeof parseTreasuryCsv>, prevYear: ReturnType<typeof parseTreasuryCsv>, year: number) {
+  const all = [...cur, ...prevYear].sort((a, b) => b.date.localeCompare(a.date));
+  const latest = all[0];
+  if (!latest) throw new Error(`The Treasury’s files for ${year} and ${year - 1} hold no yields`);
+  const target = new Date(Date.parse(latest.date) - 365 * 86400_000).toISOString().slice(0, 10);
+  const monthTarget = new Date(Date.parse(latest.date) - 30 * 86400_000).toISOString().slice(0, 10);
+  const recent = all.slice(0, 15).flatMap((r) => { const p = r.points.find((x) => x.years === 10); return p ? [{ date: r.date, value: p.value }] : []; });
+  return { latest, previous: all[1], monthAgo: all.find((r) => r.date <= monthTarget), yearAgo: all.find((r) => r.date <= target), sourceId: 'us-treasury', tenRecent: recent,
+    ...(cur.length ? {} : { note: `Par yields, daily close. The Treasury has posted no close for ${year} yet: the latest is from ${latest.date}.` }) };
 }
 
-export async function usTreasuryCurve() {
-  return cached('treasury:curve', 6 * 3600, async () => {
-    const year = new Date().getFullYear();
+export async function usTreasuryCurve(opts: { grace?: number; maxAgeSec?: number } = {}) {
+  return cached('treasury:curve', Math.max(60, Math.min(6 * 3600, opts.maxAgeSec ?? 6 * 3600)), async () => {
+    const year = new Date().getUTCFullYear();
     const url = (y: number) => `https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/${y}/all?type=daily_treasury_yield_curve&field_tdr_date_value=${y}&page&_format=csv`;
     const cur = parseTreasuryCsv(await fetchText(url(year)));
-    const prevYear = parseTreasuryCsv(await fetchText(url(year - 1)));
-    const latest = cur[0];
-    const target = new Date(Date.parse(latest.date) - 365 * 86400_000).toISOString().slice(0, 10);
-    const yearAgo = prevYear.concat(cur).find((r) => r.date <= target);
-    const monthTarget = new Date(Date.parse(latest.date) - 30 * 86400_000).toISOString().slice(0, 10);
-    const monthAgo = cur.concat(prevYear).find((r) => r.date <= monthTarget);
-    return { latest, previous: cur[1] || prevYear[0], monthAgo, yearAgo, sourceId: 'us-treasury' };
-  });
+    // Last year's file changes only in its first days: kept a week on its own (a day in January).
+    const prev = await cached(`treasury:curve:${year - 1}`, new Date().getUTCMonth() === 0 ? 86400 : 7 * 86400, async () => parseTreasuryCsv(await fetchText(url(year - 1))), { grace: 0 });
+    return treasuryCurveFrom(cur, prev.data, year);
+  }, { grace: opts.grace, maxAgeSec: opts.maxAgeSec });
 }
 
 // ───────────────────────── Market quotes (Yahoo chart endpoint, delayed) ─────────────────────────

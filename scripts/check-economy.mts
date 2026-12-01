@@ -1,7 +1,11 @@
 // Offline checks for budgets and reserves: fiscal years, US Treasury Fiscal Data and the Monthly
 // Treasury Statement, the IMF general-government table, Eurostat COFOG, JODI oil and USDA grain
-// files (zip streaming), EIA, AGSI+ and the strategic-reserve notes. Fixtures in
-// scripts/fixtures/{budget,reserves}; the loaders read a seeded provider cache.
+// files (zip streaming), EIA, AGSI+ and the strategic-reserve notes; and how they keep themselves
+// current with stubbed answers and no page request: COFOG's newest year with figures, the Treasury's
+// empty new-year file, the World Bank's series range and editions, the release watch (World Bank,
+// IMF Outlook, FOMC projections, income groups), JODI and USDA asked conditionally, the SPR from the
+// EIA's keyless weekly table, and the key gas storage needs. Fixtures in
+// scripts/fixtures/{budget,reserves,worldbank,markets} (real answers of 1 Dec 2026 where named).
 // Run: npm run check:economy
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
@@ -65,7 +69,7 @@ const usb = await B.budgetFor('country:USA');
 ok(usb.us.debt.latest.total > 38e12 && usb.us.mts.deficit.lastFyTotal === 200000 - 11 * 180000 && usb.us.rates.marketable === 3.402 && usb.fiscalYear.current.startsWith('FY'), 'US profile: debt, deficits, interest and fiscal year together', { fy: usb.fiscalYear?.current, mts: usb.us?.mts?.deficit });
 ok(CH.recentChanges({ kinds: ['data'] }).some((c: any) => /US federal debt passed \$38 trillion/.test(c.title)), 'crossing another trillion of federal debt becomes a change');
 ok(usb.cofog === null && (await B.cofogFor('country:JPN')) === null, 'spending by function only for EU and EFTA members (and the EU)');
-seed('eurostat:cofog:DE:v1', { year: '2024', items: Object.keys(B.COFOG).map((c) => ({ code: c, label: B.COFOG[c], value: cof.find((r: any) => r.dims.cofog99 === c)?.value })).filter((x: any) => x.value != null) });
+seed('eurostat:cofog:DE:v2', { year: '2024', items: Object.keys(B.COFOG).map((c) => ({ code: c, label: B.COFOG[c], value: cof.find((r: any) => r.dims.cofog99 === c)?.value })).filter((x: any) => x.value != null), provisional: false, updated: '2026-10-21' });
 // The US fiscal job: an older copy of any part (here the interest figures) is not fresh, and the detail says which.
 const CAe = await imp('server/cache.ts'); const SCe = await imp('server/schedule.ts');
 seed('budget:us-interest:v1', intr, new Date(Date.now() - 3 * 86400_000).toISOString()); CAe._test.forget('budget:us-interest:v1');
@@ -104,13 +108,223 @@ ok(ws.rows[0].id === 'country:CHN' && ws.rows[0].share === 69.3 && ws.year === '
 seed(`wb:country:JPN:${['FI.RES.TOTL.CD', 'FI.RES.XGLD.CD', 'FI.RES.TOTL.MO'].join(',')}`, [{ code: 'FI.RES.TOTL.CD', label: 'x', unit: 'USD', series: [], latest: { period: '2024', value: 1.23e12 }, sourceId: 'world-bank-wdi' }]);
 const jp = await R.reservesFor('country:JPN');
 ok(jp.oil.latest.stocks === 85000 && jp.programme.length === 2 && jp.fx.indicators.length === 1 && !jp.us, 'Japan profile: oil stocks, reserve programme notes, FX reserves');
-const since500 = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 17, 1)).toISOString().slice(0, 10); // as reserves.ts asks FRED
-seed(`fred:WCSSTUS1:${since500}`, eia.spr); seed(`fred:WCESTUS1:${since500}`, eia.commercial);
-const us1 = await R.reservesFor('country:USA');
-ok(us1.us?.spr === 410500 && us1.us.sprYearAgo === 405000 && us1.us.via === 'FRED', 'United States: weekly SPR without a key (FRED), with the level a year earlier', us1.us);
 seed('reserves:eia-spr:v1', eia); process.env.EIA_API_KEY = 'test-key';
 ok((await R.reservesFor('country:USA')).us?.via === 'EIA API', 'with EIA_API_KEY the EIA API is used'); delete process.env.EIA_API_KEY;
 ok((await R.reservesLayer('grain-sorghum')).error === 'Unknown layer' && (await R.gasLayer()).error?.includes('AGSI_API_KEY'), 'gas storage explains the free key it needs');
+
+
+// ───────────────────────── Keeping itself current: stubbed answers, no page request ─────────────────────────
+const NETe = await imp('server/net.ts'); const LIVE = await imp('server/live.ts'); const P = await imp('server/providers.ts');
+const RW = await imp('server/releaseWatch.ts'); const Mk = await imp('server/markets.ts'); const We = await imp('server/web/weights.ts');
+const cacheFile = (key: string) => path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update(key).digest('hex') + '.json');
+const clearKey = (key: string) => { CAe._test.forget(key); fs.rmSync(cacheFile(key), { force: true }); };
+/** Make the copy held under `key` `ms` old (as if read that long ago): the cache writes its file in the
+ *  background, so wait for a whole one first. */
+async function ageCopy(key: string, ms: number) {
+  CAe._test.forget(key);
+  for (let i = 0; i < 100; i++) { try { const f = JSON.parse(fs.readFileSync(cacheFile(key), 'utf8')); f.fetchedAt = new Date(Date.now() - ms).toISOString(); fs.writeFileSync(cacheFile(key), JSON.stringify(f)); return; } catch { await new Promise((r) => setTimeout(r, 20)); } }
+  throw new Error(`no copy of ${key}`);
+}
+type Answer = { status?: number; body: string | Buffer; headers?: Record<string, string> };
+const routes: [RegExp, (url: string, init: any) => Answer][] = [];
+const asked: string[] = [];
+const route = (re: RegExp, fn: (url: string, init: any) => Answer) => routes.unshift([re, fn]);
+globalThis.fetch = (async (u: any, init?: any) => {
+  const url = String(u?.url || u); asked.push(url);
+  const r = routes.find(([re]) => re.test(url));
+  if (!r) throw new Error(`offline check: no network (${url})`);
+  const a = r[1](url, init || {});
+  return new Response(a.status === 304 ? null : a.body, { status: a.status ?? 200, headers: a.headers || {} });
+}) as typeof fetch;
+const hdr = (init: any, name: string) => { const h = init?.headers || {}; const k = Object.keys(h).find((x) => x.toLowerCase() === name.toLowerCase()); return k ? h[k] : undefined; };
+const count = (re: RegExp) => asked.filter((u) => re.test(u)).length;
+
+console.log('\nCOFOG: the newest year with figures');
+const cofogFx = JSON.parse(fx('budget', 'cofog-de-ltp3.json'));
+let cofogAnswer = () => JSON.stringify(cofogFx);
+/** Eurostat's answer for the last year alone, as it was on 21 Oct 2026: the 2025 slots, all empty. */
+const lastYearOnly = () => JSON.stringify({ ...cofogFx, size: [...cofogFx.size.slice(0, -1), 1], dimension: { ...cofogFx.dimension, time: { ...cofogFx.dimension.time, category: { index: { 2025: 0 }, label: { 2025: '2025' } } } }, value: {}, status: {} });
+route(/ec\.europa\.eu\/eurostat\/api\/dissemination\/statistics\/1\.0\/data\/gov_10a_exp/, (url) => ({ body: /lastTimePeriod=1(&|$)/.test(url) ? lastYearOnly() : cofogAnswer(), headers: { 'content-type': 'application/json' } }));
+clearKey('eurostat:cofog:DE:v2');
+const de2 = await B.cofogFor('country:DEU', { maxAgeSec: 600, grace: 0 });
+ok(de2.year === '2024' && de2.items.find((x: any) => x.code === 'TOTAL')?.value === 49.4 && de2.provisional && de2.updated === '2026-10-21' && !de2.stale && count(/lastTimePeriod=3/) === 1,
+  'Eurostat opened 2025 with no values: the last three years are asked for and 2024, the newest year with a total, is used (marked provisional, with Eurostat’s update date)', { year: de2.year, provisional: de2.provisional, updated: de2.updated });
+// 2025 partly filled (a few functions, no total yet): 2024 is still the newest whole year.
+const partial = JSON.parse(JSON.stringify(cofogFx)); let addedPart = 0;
+for (const [k, v] of Object.entries<any>(cofogFx.value)) { const i = Number(k); const fn = Object.keys(cofogFx.dimension.cofog99.category.index).find((c) => cofogFx.dimension.cofog99.category.index[c] === Math.floor(i / 3)); if (i % 3 === 1 && fn && fn !== 'TOTAL' && addedPart < 4) { partial.value[String(i + 1)] = v; addedPart++; } }
+cofogAnswer = () => JSON.stringify(partial);
+const dePart = await B.cofogFor('country:DEU', { maxAgeSec: 0, grace: 0 });
+ok(addedPart === 4 && dePart.year === '2024' && !dePart.stale, 'a year with some functions but no total yet is not the newest year: 2024 stays', { addedPart, year: dePart.year });
+const emptied = { ...cofogFx, value: {}, status: {} };
+cofogAnswer = () => JSON.stringify(emptied);
+const de3 = await B.cofogFor('country:DEU', { maxAgeSec: 0, grace: 0 });
+ok(de3.year === '2024' && de3.stale && de3.items.length === de2.items.length, 'an answer with no year of figures is a failure: the last good copy is served, labelled stale', { year: de3.year, stale: de3.stale });
+// The EU aggregate, weekly: a new year is one change; the first reading is the starting point.
+cofogAnswer = () => JSON.stringify(cofogFx);
+clearKey('eurostat:cofog:EU27_2020:v2'); CH.kvSet('cofog:eu:year', null);
+const eu1 = await B.refreshEuSpending({ maxAgeSec: 600 });
+const with2025 = JSON.parse(JSON.stringify(cofogFx));
+// The 2025 slots filled in: the same figures one year on (index of time is the last dimension).
+for (const [k, v] of Object.entries<any>(cofogFx.value)) { const i = Number(k); if (i % 3 === 1) with2025.value[String(i + 1)] = v + 0.1; }
+cofogAnswer = () => JSON.stringify(with2025);
+clearKey('eurostat:cofog:EU27_2020:v2');
+const eu2 = await B.refreshEuSpending({ maxAgeSec: 600 });
+ok(eu1.recorded === 0 && eu1.year === '2024' && eu2.year === '2025' && eu2.recorded === 1 && !!CH.getChange('cofog:eu:2025'), 'the weekly EU job: a first reading announces nothing; the year Eurostat fills in 2025 is one change', { eu1: [eu1.year, eu1.recorded], eu2: [eu2.year, eu2.recorded] });
+
+console.log('\nUS fiscal: read within the round, pages told only when the figures change');
+LIVE.flush();
+const sig1 = B.fiscalSig(await B.usFiscal());
+ok(typeof sig1 === 'string' && sig1 === B.fiscalSig(await B.usFiscal()), 'the figures’ fingerprint is the same for the same figures');
+
+console.log('\nTreasury: the empty new-year file');
+const t26 = P.parseTreasuryCsv(fx('budget', 'treasury-2026.csv'));
+const tEmpty = P.parseTreasuryCsv('');
+const tc = P.treasuryCurveFrom(tEmpty, t26, 2027);
+ok(tEmpty.length === 0 && tc.latest.date === '2026-11-30' && tc.latest.points.find((p: any) => p.years === 10)?.value === 4.93 && /no close for 2027 yet/.test(tc.note || '') && tc.tenRecent.length >= 10,
+  'on 1 January the new year’s file is empty (0 bytes): last year’s rows are the latest, said so, and no error is thrown', { latest: tc.latest.date, note: tc.note });
+let thrown = ''; try { P.treasuryCurveFrom([], [], 2027); } catch (e: any) { thrown = e.message; }
+ok(/hold no yields/.test(thrown), 'with neither year’s rows it fails (the last good copy stays)', thrown);
+
+console.log('\nWorld Bank series: the range and the editions');
+let wbLast = '2026-11-11';
+const ISO30 = ['USA', 'CHN', 'DEU', 'JPN', 'IND', 'GBR', 'FRA', 'BRA', 'ITA', 'CAN', 'RUS', 'KOR', 'AUS', 'ESP', 'MEX', 'IDN', 'NLD', 'SAU', 'TUR', 'CHE', 'POL', 'BEL', 'SWE', 'ARG', 'NOR', 'AUT', 'THA', 'ISR', 'IRL', 'SGP'];
+/** A World Bank all-country answer: each of 30 economies with a value for 2024 (the edition date as given). */
+const wbAnswer = (code: string) => JSON.stringify([{ page: 1, pages: 1, per_page: 1000, total: 30, lastupdated: wbLast }, ISO30.map((iso, i) => ({ indicator: { id: code, value: `Indicator ${code}` }, country: { id: iso.slice(0, 2), value: iso }, countryiso3code: iso, date: '2024', value: 100 + i }))]);
+route(/api\.worldbank\.org\/v2\/country\/all\/indicator\//, (url) => ({ body: wbAnswer(decodeURIComponent(url.split('/indicator/')[1].split('?')[0])), headers: { 'content-type': 'application/json' } }));
+route(/api\.worldbank\.org\/v2\/country\/[A-Z]{3}\/indicator\//, (url) => ({ body: JSON.stringify([{ page: 1, lastupdated: wbLast }, []]), headers: { 'content-type': 'application/json' } }));
+asked.length = 0;
+await P.wbCountrySeries('KEN', ['NY.GDP.MKTP.CD']);
+const until = new Date().getUTCFullYear() + 1;
+ok(asked.some((u) => u.includes(`date=2000:${until}`)) && !asked.some((u) => u.includes('2000:2030')), `a country’s series are asked from 2000 to next year (${until}), not to a fixed 2030`, asked);
+// A featured series that answers with almost nothing is a failure, not an empty layer.
+route(/api\.worldbank\.org\/v2\/country\/all\/indicator\/SP\.POP\.TOTL/, () => ({ body: JSON.stringify([{ page: 1, lastupdated: wbLast }, []]), headers: { 'content-type': 'application/json' } }));
+let empt = ''; try { await P.wbIndicatorAll('SP.POP.TOTL', undefined, 2, { ttlSec: 0, grace: 0 }); } catch (e: any) { empt = e.message; }
+ok(/held 0 economies with a value/.test(empt), 'a featured World Bank series that answers empty is a failure (the last good copy stays), not an empty map layer', empt);
+routes.shift();
+
+console.log('\nRelease watch: new editions found without anyone looking');
+const wbSources = JSON.parse(fx('worldbank', 'sources.json'));
+let wdiDate = '2026-11-11';
+route(/api\.worldbank\.org\/v2\/sources\?format=json&per_page=100/, () => ({ body: JSON.stringify([wbSources[0], wbSources[1].map((x: any) => (x.id === '2' ? { ...x, lastupdated: wdiDate } : x))]), headers: { 'content-type': 'application/json' } }));
+const imfCat = fx('markets', 'imf-indicators-2026-10.json');
+let imfCatNow = imfCat;
+// The Outlook's growth and inflation for the economies of the test; the April 2027 edition moves some.
+const ECON = ['USA', 'CHN', 'DEU', 'JPN', 'IND', 'GBR', 'FRA', 'BRA', 'ITA', 'CAN', 'RUS', 'KOR', 'AUS', 'ESP', 'MEX', 'IDN', 'NLD', 'SAU', 'TUR', 'CHE', 'POL', 'BEL', 'SWE', 'ARG', 'NOR', 'AUT', 'THA', 'ISR', 'IRL', 'SGP', 'ZAF', 'EGY'];
+let weo = (code: string, iso: string) => ({ '2026': code === 'NGDP_RPCH' ? 2.0 : 3.0, '2027': code === 'NGDP_RPCH' ? 2.2 : 2.5 });
+route(/www\.imf\.org\/external\/datamapper\/api\/v1\/[A-Za-z0-9_]+$/, (url) => { const code = url.split('/').at(-1)!; return { body: JSON.stringify({ values: { [code]: Object.fromEntries(ECON.map((iso) => [iso, weo(code, iso)])) } }), headers: { 'content-type': 'application/json' } }; });
+let sepLm = 'Wed, 16 Sep 2026 19:09:29 GMT', sepCsv = 'observation_date,FEDTARMD\n2026-01-01,4.1\n2027-01-01,4.1\n2028-01-01,3.9\n2029-01-01,3.6\n';
+route(/fred\.stlouisfed\.org\/graph\/fredgraph\.csv\?id=FEDTARMD/, (_u, init) => ({ body: init.method === 'HEAD' ? '' : sepCsv, headers: { 'last-modified': sepLm, 'content-type': 'text/csv' } }));
+let meta = Array.from({ length: 180 }, (_, i) => ({ id: i < ECON.length ? ECON[i] : `Q${String(i).padStart(2, '0')}`, name: `Country ${i}`, region: { value: 'Europe & Central Asia' }, incomeLevel: { value: i % 2 ? 'High income' : 'Upper middle income' }, lendingType: { value: 'IBRD' }, capitalCity: 'x' }));
+route(/api\.worldbank\.org\/v2\/country\?format=json&per_page=400/, () => ({ body: JSON.stringify([{ page: 1 }, meta]), headers: { 'content-type': 'application/json' } }));
+route(/datamapper\/api\/v1\/indicators/, () => ({ body: imfCatNow, headers: { 'content-type': 'application/json' } }));
+We.setSharesForTest({ year: '2026', source: 'test', at: new Date().toISOString(), byIso3: Object.fromEntries(ECON.map((iso, i) => [iso, 30 - i * 0.5])) });
+CH.kvSet(RW.STATE_KV, {}); CH.kvSet('wb:income-groups', null);
+const rw1 = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
+ok(rw1.fresh && rw1.recorded === 0 && /World Development Indicators 11 Nov 2026/.test(rw1.detail) && /World Economic Outlook \(October 2026\) \(first reading\)/.test(rw1.detail) && rw1.newest === '2026-09-16',
+  'the first round reads every edition date and keeps it as the starting point: nothing announced; the oldest edition is the job’s newest date', { detail: rw1.detail, newest: rw1.newest });
+const rw2 = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
+ok(rw2.recorded === 0 && !rw2.editions.length, 'an unchanged date records nothing');
+// The World Bank publishes a new edition of the WDI.
+wdiDate = '2027-02-20'; wbLast = '2027-02-20';
+for (const k of ['wb:sources:all']) clearKey(k);
+seed('wb:all:NY.GDP.MKTP.CD:latest', { code: 'NY.GDP.MKTP.CD', label: 'GDP', unit: 'USD', short: 'GDP', values: { USA: { value: 1, period: '2024' } }, lastUpdated: '2026-11-11' }, new Date(Date.now() - 3600_000).toISOString());
+seed(P.wbKey('wb:all:CC.EST:latest', 3), { code: 'CC.EST', label: 'Control of corruption', unit: '', short: 'CC', values: { USA: { value: 1, period: '2024' } }, lastUpdated: '2026-09-25' }, new Date(Date.now() - 3600_000).toISOString());
+CAe._test.forget('wb:all:NY.GDP.MKTP.CD:latest'); CAe._test.forget(P.wbKey('wb:all:CC.EST:latest', 3));
+asked.length = 0; LIVE.flush();
+const rw3 = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
+const wdiCh = CH.getChange('release:wb:2:2027-02-20');
+const featured = Object.keys(P.WB_INDICATORS).length;
+ok(rw3.recorded === 1 && wdiCh?.kind === 'data' && wdiCh.sourceId === 'world-bank-wdi' && /new edition of the World Development Indicators, dated 20 Feb 2027/.test(wdiCh.title) && count(/api\.worldbank\.org\/v2\/country\/all\/indicator\//) === featured,
+  `a new WDI date: one change, and the ${featured} featured series read again at once`, { recorded: rw3.recorded, title: wdiCh?.title, reread: count(/api\.worldbank\.org\/v2\/country\/all\/indicator\//) });
+ok((await P.wbIndicatorAll('NY.GDP.MKTP.CD')).data.lastUpdated === '2027-02-20', 'a copy of the older edition is read again wherever it is asked for (here a page’s read, inside its day-long lifetime)');
+asked.length = 0;
+const wgi = await P.wbIndicatorAll('CC.EST', undefined, 3, { ttlSec: 7 * 86400 });
+ok(wgi.data.lastUpdated === '2026-09-25' && !count(/CC\.EST/), 'the governance indicators (another database, watched by the country-risk job) are not touched');
+ok((LIVE.flush()?.sources || []).includes('wb') && P.wbEditions()['2']?.date === '2027-02-20', 'open pages are told; the edition is kept (kv) for every later read');
+// The IMF publishes the April 2027 Outlook: growth for 2027 cut for the US (2.2 → 1.4) and raised for Germany (2.2 → 2.8); a small economy's (rank 30) moved too.
+imfCatNow = imfCat.replaceAll('World Economic Outlook (October 2026)', 'World Economic Outlook (April 2027)').replace(/"last-modified":"2026-10-08 14:43:3\d"/g, '"last-modified":"2027-04-14 15:00:00"');
+weo = (code, iso) => ({ '2027': code === 'NGDP_RPCH' ? (iso === 'USA' ? 1.4 : iso === 'DEU' ? 2.8 : iso === 'SGP' ? 3.5 : 2.3) : 2.5, '2028': code === 'NGDP_RPCH' ? 2.1 : 2.2 });
+clearKey('imf:meta');
+const rw4 = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
+const weoEd = CH.recentChanges({ kinds: ['data'], limit: 500 }).find((c: any) => c.title === 'IMF: World Economic Outlook (April 2027) published');
+const econ = CH.recentChanges({ kinds: ['econ'], limit: 500 }).filter((c: any) => c.key.startsWith('release:imf:'));
+ok(weoEd?.sourceId === 'imf-weo' && econ.length === 2 && econ.some((c: any) => c.entityIds.includes('country:USA') && /cut its 2027 growth projection for United States to 1\.4% from 2\.2%/.test(c.title) && c.importance === 6) && econ.some((c: any) => c.entityIds.includes('country:DEU') && /raised/.test(c.title)),
+  'a new Outlook: one change for the edition, and one per large economy whose projection for the year moved by half a point or more (not the small one: it is counted in the edition’s change)', { edition: weoEd?.title, econ: econ.map((c: any) => c.title), recorded: rw4.recorded });
+ok(/3 projections of growth or inflation for 2027 moved by half a point or more/.test(weoEd?.detail || ''), 'the edition’s change counts every economy that moved', weoEd?.detail);
+ok((await Mk.imfIndicator('NGDP_RPCH')).data.USA['2027'] === 1.4, 'IMF copies of the older edition count as expired: the new figures are what pages read');
+// A new Summary of Economic Projections.
+sepLm = 'Wed, 16 Dec 2026 19:05:00 GMT'; sepCsv = 'observation_date,FEDTARMD\n2026-01-01,3.6\n2027-01-01,3.4\n2028-01-01,3.1\n2029-01-01,3.1\n';
+const rw5 = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
+const sep = CH.getChange('release:sep:2026-12-16');
+ok(rw5.recorded === 1 && /FOMC projections updated: median federal funds rate 3\.6% for 2026, 3\.4% for 2027, 3\.1% for 2028/.test(sep?.title || '') && /the edition before: 2026 4\.1%/.test(sep?.detail || ''), 'FRED’s Last-Modified on the FOMC’s projections moves: one change with the new medians and the old', sep);
+// The World Bank moves a country to another income group (1 July).
+meta = meta.map((c) => (c.id === 'IND' ? { ...c, incomeLevel: { value: 'High income' } } : c));
+clearKey('wb:countrymeta');
+await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
+const moved = CH.recentChanges({ kinds: ['data'], limit: 500 }).filter((c: any) => c.key.startsWith('wb-income:'));
+ok(moved.length === 1 && moved[0].entityIds.includes('country:IND') && /now classifies it as high income \(was upper middle income\)/.test(moved[0].title), 'a country moved to another income group: one change; the others, unchanged, none', moved.map((c: any) => c.title));
+// A family that fails: named, the round not fresh.
+routes.unshift([/www\.imf\.org\/external\/datamapper\/api\/v1\/indicators$/, () => ({ status: 503, body: 'down' })]); clearKey('imf:meta'); NETe.resetHosts();
+const rw6 = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
+ok(!rw6.fresh && /IMF catalogue/.test(rw6.detail), 'the IMF not answering: the round says so and is not fresh (tried again soon)', rw6.detail);
+routes.shift(); NETe.resetHosts();
+
+console.log('\nJODI and USDA: asked whether the files changed, downloaded only when they did');
+const jodiZip = zbuf('jodi-primary.zip'), usdaZip = zbuf('usda-psd.zip');
+let jodiLm = 'Sun, 22 Nov 2026 06:02:39 GMT', usdaLm = 'Tue, 10 Nov 2026 16:41:44 GMT'; const bodies = { jodi: 0, usda: 0 };
+const zipRoute = (which: 'jodi' | 'usda') => (_u: string, init: any): Answer => {
+  const lm = which === 'jodi' ? jodiLm : usdaLm;
+  if (hdr(init, 'if-modified-since') === lm) return { status: 304, body: '', headers: { 'last-modified': lm } };
+  bodies[which]++; return { body: which === 'jodi' ? jodiZip : usdaZip, headers: { 'last-modified': lm, etag: `"${which}-${lm.length}"`, 'content-type': 'application/zip' } };
+};
+route(/jodidata\.org\/_resources\/files\/downloads\/oil-data\/world_primary_csv\.zip/, zipRoute('jodi'));
+route(/apps\.fas\.usda\.gov\/psdonline\/downloads\/psd_grains_pulses_csv\.zip/, zipRoute('usda'));
+route(/agsi\.gie\.eu\/api\/about\?show=listing/, () => ({ body: fx('reserves', 'agsi-listing.json'), headers: { 'content-type': 'application/json' } }));
+clearKey('reserves:jodi:v1'); clearKey('reserves:usda-psd:v1'); clearKey('reserves:agsi-listing:v1'); R._test.resetSig();
+R.RESERVES_LIMITS.jodiCountries = 1; // the fixture is a trimmed file: a handful of countries
+const SCr = SCe; SCr._test.reset(); R.startReserves(); SCr._test.only(['reserves', 'us-oil-stocks']);
+CH.kvSet('reserves:jodi:month', null); CH.kvSet('reserves:usda:world', null);
+let rs = await SCr.runJobNow('reserves');
+ok(rs.lastOutcome === 'fresh' && bodies.jodi === 1 && bodies.usda === 1 && /21 countries report gas storage|countries report gas storage/.test(rs.detail || ''), 'the first round downloads both files (and reads the AGSI+ listing)', { bodies, detail: rs.detail });
+// Every 3 hours: the job's age limit forces a check; an unchanged file answers 304 and nothing is downloaded.
+const runReserves = async () => { const st = SCr._test.state('reserves'); return SCr.runJobNow('reserves').then(() => st); };
+await ageCopy('reserves:jodi:v1', 4 * 3600_000); await ageCopy('reserves:usda-psd:v1', 4 * 3600_000);
+LIVE.flush(); asked.length = 0;
+await runReserves();
+ok(bodies.jodi === 1 && bodies.usda === 1 && count(/world_primary_csv\.zip/) === 1 && count(/psd_grains_pulses_csv\.zip/) === 1 && !(LIVE.flush()?.sources || []).includes('reserves'), 'unchanged files (same Last-Modified): one small request each, a 304, nothing downloaded and nothing published', { bodies, asked: asked.length });
+jodiLm = 'Mon, 21 Dec 2026 06:02:39 GMT';
+await ageCopy('reserves:jodi:v1', 4 * 3600_000);
+await runReserves();
+ok(bodies.jodi === 2 && bodies.usda === 1, 'a new JODI file (a new Last-Modified): downloaded once', bodies);
+
+console.log('\nUS crude stocks without a key: the EIA’s weekly table');
+const wpsr = R.parseWpsrTable4(fx('reserves', 'wpsr-table4.csv'));
+ok(wpsr.week === '2026-11-20' && wpsr.spr === 273465 && wpsr.sprPrev === 276361 && wpsr.sprYearAgo === 411424 && wpsr.commercial === 418906 && wpsr.yearAgoWeek === '2025-11-21', 'table 4: SPR 273.465 million barrels in the week to 20 Nov 2026, the week before and a year earlier; commercial crude', wpsr);
+let wpsrLm = 'Wed, 25 Nov 2026 14:46:06 GMT'; let wpsrBodies = 0; let wpsrDown = false;
+route(/ir\.eia\.gov\/wpsr\/table4\.csv/, (_u, init) => {
+  if (wpsrDown) return { status: 503, body: 'down' };
+  if (hdr(init, 'if-modified-since') === wpsrLm) return { status: 304, body: '', headers: { 'last-modified': wpsrLm } };
+  wpsrBodies++; return { body: fx('reserves', 'wpsr-table4.csv'), headers: { 'last-modified': wpsrLm, 'content-type': 'text/plain' } };
+});
+delete process.env.EIA_API_KEY; clearKey('reserves:eia-wpsr:v1'); asked.length = 0;
+let us = await SCr.runJobNow('us-oil-stocks');
+ok(us.lastOutcome === 'fresh' && /SPR 273\.5 million barrels in the week to 2026-11-20/.test(us.detail || '') && !asked.some((u) => /fred\.stlouisfed\.org/.test(u)) && us.newest === '2026-11-20', 'with no EIA key the SPR figure comes from the weekly table, and FRED is not asked (the series the old fallback asked for do not exist)', { detail: us.detail, asked });
+const usA = (await R.reservesFor('country:USA')).us;
+ok(usA?.spr === 273465 && usA.sprPrev === 276361 && /Weekly Petroleum Status Report/.test(usA.via) && !usA.stale, 'the profile shows it, with the week before and the source');
+wpsrDown = true; NETe.resetHosts();
+await ageCopy('reserves:eia-wpsr:v1', 4 * 3600_000);
+us = await SCr.runJobNow('us-oil-stocks');
+ok(us.lastOutcome === 'stale' && /older copy/.test(us.detail || '') && us.retryAt, 'the EIA not answering: the last copy is served, labelled as older, and the job is tried again soon', { outcome: us.lastOutcome, detail: us.detail, retryAt: us.retryAt });
+wpsrDown = false; NETe.resetHosts();
+
+console.log('\nGas storage: the key it needs, said where the figures would be');
+const deRes = await R.reservesFor('country:DEU');
+ok(/^Needs AGSI_API_KEY \(free: agsi\.gie\.eu\/account\)$/.test(deRes.gasNeedsKey || '') && !deRes.gas, 'a country AGSI+ covers, with no key: the profile says the free key is needed, instead of hiding the block', deRes.gasNeedsKey);
+ok(!(await R.reservesFor('country:JPN')).gasNeedsKey, 'a country AGSI+ does not cover: nothing is said');
+let refused = ''; try { R.parseAgsi(JSON.parse(fx('reserves', 'agsi-no-key.json'))); } catch (e: any) { refused = e.message; }
+ok(/AGSI\+ refused the request: Invalid or missing API key/.test(refused), 'AGSI+’s “Invalid or missing API key” answer (HTTP 200) is an error, not an empty storage level', refused);
+ok(R.oilProgramme('USA')[0]?.asOf === R.PROGRAMMES_AS_OF && /^\d{4}-\d{2}-\d{2}$/.test(B.fiscalYear('USA').checked), 'hand-written notes carry the date they were written (shown as “as of”)');
+SCr._test.reset();
 
 
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });

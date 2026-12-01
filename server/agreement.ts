@@ -58,13 +58,14 @@ interface PairStat { key: string; label: string; unit: string; tolerance: string
 interface State { at: string; byIso3: Map<string, { checks: Check[]; skipped: Skip[] }>; pairs: PairStat[]; }
 let state: State | null = null;
 
-export async function refreshAgreement(): Promise<State> {
+/** `opts` (the connector): its age limit, so each daily round compares copies at most a round old. */
+export async function refreshAgreement(opts: { maxAgeSec?: number } = {}): Promise<State> {
   const thisYear = new Date().getUTCFullYear();
   const byIso = new Map<string, { checks: Check[]; skipped: Skip[] }>();
   const slot = (iso: string) => byIso.get(iso) || byIso.set(iso, { checks: [], skipped: [] }).get(iso)!;
   const pairs = await Promise.all(PAIRS.map(async (p): Promise<PairStat> => {
     const st: PairStat = { key: p.key, label: p.label, unit: p.unit, tolerance: pairTol(p), note: p.note, compared: 0, agree: 0, differ: 0, conflict: 0, skipped: 0 };
-    const [wb, imf] = await Promise.allSettled([wbIndicatorAll(p.wb), imfIndicator(p.imf)]);
+    const [wb, imf] = await Promise.allSettled([wbIndicatorAll(p.wb, undefined, 2, opts.maxAgeSec ? { ttlSec: opts.maxAgeSec, grace: 0 } : {}), imfIndicator(p.imf, opts.maxAgeSec ? { maxAgeSec: opts.maxAgeSec, grace: 0 } : {})]);
     if (wb.status === 'rejected' || imf.status === 'rejected') {
       st.error = [wb.status === 'rejected' ? `World Bank: ${wb.reason?.message || wb.reason}` : '', imf.status === 'rejected' ? `IMF: ${imf.reason?.message || imf.reason}` : ''].filter(Boolean).join('; ');
       return st;
@@ -138,8 +139,8 @@ registerAuditCheck((): Issue[] => (state ? conflictsOf(state).map((c) => ({
 registerConnector({
   id: 'cross-source-checks', label: 'Cross-source checks (World Bank vs IMF)', sourceIds: ['world-bank-wdi', 'imf-weo'], everyHours: 24, delaySec: 200,
   provides: 'Compares GDP, growth, inflation, unemployment, the current account and population as the World Bank and the IMF report them, country by country — conflicts go to the audit',
-  run: async () => {
-    const s = await refreshAgreement(); const t = totals(s); const missing = s.pairs.filter((p) => p.error).map((p) => p.label);
+  run: async (ctx) => {
+    const s = await refreshAgreement({ maxAgeSec: ctx.maxAgeSec }); const t = totals(s); const missing = s.pairs.filter((p) => p.error).map((p) => p.label);
     return { detail: `${t.compared.toLocaleString()} figures in ${t.countries} countries: ${t.agree.toLocaleString()} agree, ${t.differ} differ, ${t.conflict} conflict${missing.length ? ` · not loaded: ${missing.join(', ')}` : ''}`, fetchedAt: s.pairs.map((p) => p.wbAt).filter((x): x is string => !!x).sort()[0] ?? s.at, stale: missing.length > 0 || undefined }; // incomplete: the runner tries again shortly
   },
 });
