@@ -340,7 +340,7 @@ function EventsCard({ events, catalysts, entityId }: { events: any[]; catalysts:
   );
 }
 function EventRow({ x }: { x: any }) {
-  return <div className="small" style={{ marginBottom: 4 }}><span className="badge">{fmtDate(x.date)}</span> <span className="badge">{x.category}</span> <Link to={`/entity/${encodeURIComponent(x.id)}`}>{x.name}</Link> <span className="muted">· {String(x.status).replace(/-/g, ' ')}</span></div>;
+  return <div className="small" style={{ marginBottom: 4 }}><span className="badge">{fmtDate(x.date)}</span> <span className="badge">{x.category}</span> <Link to={x.href || `/entity/${encodeURIComponent(x.id)}`}>{x.name}</Link> <span className="muted">· {String(x.status).replace(/-/g, ' ')}</span></div>;
 }
 
 function NewsCard({ id }: { id: string }) {

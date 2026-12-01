@@ -8,9 +8,9 @@ import crypto from 'node:crypto';
 import { setLiveRels, byIso3, getEntity, addCountryNames, byCcn3 } from '../graph.js';
 import type { Relationship } from '../../shared/types.js';
 import { registerConnector, runConnector } from './connectors.js';
-import { tradePartners } from '../tradeExplorer.js';
+import { tradePartners, NotReported } from '../tradeExplorer.js';
 import { sanctionsFor, sanctionsStatus, LISTS, LIST_IDS } from '../sanctions.js';
-import { latestStories } from '../newsroom.js';
+import { latestStories, newsStatus } from '../newsroom.js';
 import { wbCountryMeta } from '../providers.js';
 import { gdpRanking } from './weights.js';
 
@@ -30,16 +30,22 @@ export function tradeLinks(reporterIso3: string, data: { year?: string; partners
 registerConnector({
   id: 'trade-web', label: 'Trade web (UN Comtrade)', sourceIds: ['un-comtrade'], everyHours: 7 * 24, delaySec: 150,
   provides: `Goods trade between each of the ${TRADE_REPORTERS} largest economies (by IMF GDP) and its ${TRADE_PARTNERS} biggest partners, as each reports it`,
-  run: async () => {
+  run: async (ctx) => {
     const ranked = (await gdpRanking()).slice(0, TRADE_REPORTERS);
     if (!ranked.length) throw new Error('GDP ranking not available yet (IMF and World Bank both unreachable)');
-    const rels: NewRel[] = []; const failed: string[] = []; let fetchedAt: string | undefined;
+    const rels: NewRel[] = []; const failed: string[] = []; const older: string[] = []; const fetched: string[] = []; const unreported: string[] = [];
     for (const { iso3 } of ranked) {
-      try { const r = await tradePartners(iso3); rels.push(...tradeLinks(iso3, r.data)); fetchedAt ||= r.fetchedAt; } catch { failed.push(iso3); }
+      // Each reporter's partners at most one interval old (a weekly run reads every one afresh).
+      try { const r = await tradePartners(iso3, { maxAgeSec: ctx.maxAgeSec, grace: 0 }); rels.push(...tradeLinks(iso3, r.data)); fetched.push(r.fetchedAt); if (r.stale) older.push(iso3); }
+      catch (e) { (e instanceof NotReported ? unreported : failed).push(iso3); }
     }
     if (!rels.length) throw new Error(`UN Comtrade unavailable for all ${ranked.length} reporters`);
     const n = setLiveRels('trade-web', rels);
-    return { detail: `${ranked.length - failed.length} reporters, ${n} trade links${failed.length ? ` (${failed.length} not loaded: ${failed.slice(0, 6).join(', ')})` : ''}`, fetchedAt, counts: { links: n, reporters: ranked.length - failed.length } };
+    // A reporter that failed, or only had an older copy, makes the run stale: it is tried again in 5
+    // minutes. One that reports nothing to UN Comtrade is said, not retried: asking again changes nothing.
+    const loaded = ranked.length - failed.length - unreported.length;
+    return { detail: `${loaded} reporters, ${n} trade links${unreported.length ? ` (${unreported.length} report no recent trade to UN Comtrade: ${unreported.slice(0, 6).join(', ')})` : ''}${failed.length ? ` (${failed.length} not loaded: ${failed.slice(0, 6).join(', ')})` : ''}${older.length ? ` (${older.length} on an older copy: ${older.slice(0, 6).join(', ')})` : ''}`,
+      fetchedAt: fetched.sort()[0], stale: failed.length > 0 || older.length > 0, counts: { links: n, reporters: loaded } };
   },
 });
 
@@ -63,7 +69,10 @@ registerConnector({
   run: async () => {
     const st = sanctionsStatus(); if (!st) throw new Error('Sanctions lists not loaded yet');
     const n = setLiveRels('sanctions-web', sanctionLinks());
-    return { detail: `${n} sanctions links`, fetchedAt: st.at, counts: { links: n } };
+    // The links are as current as the lists: one that failed or is an older copy makes this run stale too.
+    const lists = Object.entries(st.lists); const behind = lists.filter(([, l]) => !l || l.error || l.stale).map(([id]) => id);
+    const fetched = lists.map(([, l]) => l?.fetchedAt).filter((x): x is string => !!x).sort();
+    return { detail: `${n} sanctions links${behind.length ? ` (${behind.join(', ')} on an older copy or not loaded)` : ''}`, fetchedAt: fetched[0] || st.at, stale: behind.length > 0, counts: { links: n } };
   },
 });
 /** Rebuild the sanctions links as soon as new lists are loaded. */
@@ -102,7 +111,10 @@ registerConnector({
     const sig = crypto.createHash('sha1').update(JSON.stringify(links)).digest('hex');
     const changed = sig !== newsSig; newsSig = sig;
     const n = setLiveRels('news-web', links);
-    return { detail: `${n} links from ${stories.length} stories`, fetchedAt: new Date().toISOString(), counts: { links: n, stories: stories.length }, changed };
+    // The links are only as recent as the last read of the feeds: when that is over an hour old, this
+    // run is on an older copy (stale), and is tried again soon.
+    const last = newsStatus().lastRun?.at; const behind = !last || Date.now() - Date.parse(last) > 3600_000;
+    return { detail: `${n} links from ${stories.length} stories${behind ? ` (the news feeds were last read ${last ? `at ${last.slice(0, 16).replace('T', ' ')} UTC` : 'never'})` : ''}`, fetchedAt: last, stale: behind, counts: { links: n, stories: stories.length }, changed };
   },
 });
 
@@ -110,8 +122,11 @@ registerConnector({
 registerConnector({
   id: 'worldbank-names', label: 'World Bank country names', sourceIds: ['world-bank-class'], everyHours: 7 * 24, delaySec: 6,
   provides: 'The World Bank’s spelling of every country name (e.g. “Korea, Rep.”), so data from other sources is matched to the right country',
-  run: async () => {
-    const r = await wbCountryMeta(); let n = 0;
+  run: async (ctx) => {
+    // wbCountryMeta (server/providers.ts) takes read options from the economy package's change; until
+    // then the extra argument is ignored and its own lifetime applies.
+    const read = wbCountryMeta as unknown as (o?: { maxAgeSec?: number; grace?: number }) => ReturnType<typeof wbCountryMeta>;
+    const r = await read({ maxAgeSec: ctx.maxAgeSec, grace: 0 }); let n = 0;
     for (const [iso3, m] of Object.entries(r.data)) { const id = byIso3.get(iso3); if (id && m.name) n += addCountryNames(id, [m.name]); }
     return { detail: `${Object.keys(r.data).length} countries, ${n} new names`, fetchedAt: r.fetchedAt, stale: r.stale };
   },

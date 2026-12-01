@@ -1,0 +1,3086 @@
+{
+"_about": "Rows parsed by server/worldEvents.ts from Wikipedia (CC BY-SA 4.0) on 2026-11-29: the 2026 and 2027 national electoral calendars (parseElectionCalendar) and the List of ongoing armed conflicts (parseConflicts), as the terminal caches them.",
+"calendar2026": {
+"rows": [
+{
+"date": "2026-01-11",
+"country": "Benin",
+"countryId": "country:BEN",
+"office": "Parliament",
+"article": "2026 Beninese parliamentary election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-01-11",
+"country": "Myanmar",
+"countryId": "country:MMR",
+"office": "Parliament (2nd phase)",
+"article": "2025–26 Myanmar general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-01-15",
+"country": "Uganda",
+"countryId": "country:UGA",
+"office": "President and Parliament",
+"article": "2026 Ugandan general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-01-18",
+"country": "Portugal",
+"countryId": "country:PRT",
+"office": "President (1st round)",
+"article": "2026 Portuguese presidential election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-01-25",
+"country": "Myanmar",
+"countryId": "country:MMR",
+"office": "Parliament (3rd phase)",
+"article": "2025–26 Myanmar general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-02-01",
+"country": "Costa Rica",
+"countryId": "country:CRI",
+"office": "President and Parliament",
+"article": "2026 Costa Rican general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-02-06",
+"country": "Tokelau",
+"countryId": "country:TKL",
+"office": "Parliament",
+"article": "2026 Tokelauan general election",
+"nonSovereign": true,
+"year": "2026"
+},
+{
+"date": "2026-02-08",
+"country": "Japan",
+"countryId": "country:JPN",
+"office": "House of Representatives",
+"article": "2026 Japanese general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-02-08",
+"country": "Portugal",
+"countryId": "country:PRT",
+"office": "President (2nd round)",
+"article": "2026 Portuguese presidential election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-02-08",
+"country": "Thailand",
+"countryId": "country:THA",
+"office": "House of Representatives and Constitutional referendum",
+"article": "2026 Thai general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-02-11",
+"country": "Barbados",
+"countryId": "country:BRB",
+"office": "House of Assembly",
+"article": "2026 Barbadian general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-02-12",
+"country": "Bangladesh",
+"countryId": "country:BGD",
+"office": "Parliament and Constitutional referendum",
+"article": "2026 Bangladeshi general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-02-22",
+"country": "Laos",
+"countryId": "country:LAO",
+"office": "Parliament",
+"article": "2026 Laotian parliamentary election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-03-05",
+"country": "Nepal",
+"countryId": "country:NPL",
+"office": "House of Representatives",
+"article": "2026 Nepalese general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-03-08",
+"country": "Colombia",
+"countryId": "country:COL",
+"office": "House of Representatives and Senate",
+"article": "2026 Colombian parliamentary election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-03-08",
+"country": "Switzerland",
+"countryId": "country:CHE",
+"office": "Referendums",
+"article": "2026 Swiss referendums",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-03-15",
+"country": "Kazakhstan",
+"countryId": "country:KAZ",
+"office": "Constitutional referendum",
+"article": "2026 Kazakh constitutional referendum",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-03-15",
+"country": "North Korea",
+"countryId": "country:PRK",
+"office": "Parliament",
+"article": "2026 North Korean parliamentary election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-03-15",
+"country": "Republic of the Congo",
+"countryId": "country:COG",
+"office": "President",
+"article": "2026 Republic of the Congo presidential election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-03-15",
+"country": "Vietnam",
+"countryId": "country:VNM",
+"office": "Parliament",
+"article": "2026 Vietnamese legislative election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-03-22",
+"country": "Slovenia",
+"countryId": "country:SVN",
+"office": "National Assembly",
+"article": "2026 Slovenian parliamentary election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-03-22",
+"endDate": "2026-03-23",
+"country": "Italy",
+"countryId": "country:ITA",
+"office": "Constitutional referendum",
+"article": "2026 Italian constitutional referendum",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-03-24",
+"country": "Denmark",
+"countryId": "country:DNK",
+"office": "Parliament",
+"article": "2026 Danish general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-03-26",
+"country": "Faroe Islands",
+"countryId": "country:FRO",
+"office": "Parliament",
+"article": "2026 Faroese general election",
+"nonSovereign": true,
+"year": "2026"
+},
+{
+"date": "2026-04-04",
+"country": "Maldives",
+"countryId": "country:MDV",
+"office": "Constitutional referendum",
+"article": "2026 Maldivian constitutional referendum",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-04-10",
+"country": "Djibouti",
+"countryId": "country:DJI",
+"office": "President",
+"article": "2026 Djiboutian presidential election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-04-12",
+"country": "Benin",
+"countryId": "country:BEN",
+"office": "President",
+"article": "2026 Beninese presidential election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-04-12",
+"country": "Hungary",
+"countryId": "country:HUN",
+"office": "Parliament",
+"article": "2026 Hungarian parliamentary election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-04-12",
+"endDate": "2026-04-13",
+"country": "Peru",
+"countryId": "country:PER",
+"office": "President (1st round), Chamber of Deputies and Senate",
+"article": "2026 Peruvian general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-04-19",
+"country": "Bulgaria",
+"countryId": "country:BGR",
+"office": "Parliament",
+"article": "2026 Bulgarian parliamentary election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-04-26",
+"country": "Central African Republic",
+"countryId": "country:CAF",
+"office": "National Assembly (second round)",
+"article": "2025–26 Central African general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-04-30",
+"country": "Antigua and Barbuda",
+"countryId": "country:ATG",
+"office": "House of Representatives",
+"article": "2026 Antiguan general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-05-02",
+"country": "Niue",
+"countryId": "country:NIU",
+"office": "Parliament",
+"article": "2026 Niuean general election",
+"nonSovereign": true,
+"year": "2026"
+},
+{
+"date": "2026-05-12",
+"country": "Bahamas",
+"countryId": "country:BHS",
+"office": "House of Assembly",
+"article": "2026 Bahamian general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-05-17",
+"country": "Cape Verde",
+"countryId": "country:CPV",
+"office": "Parliament",
+"article": "2026 Cape Verdean parliamentary election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-05-24",
+"country": "Cyprus",
+"countryId": "country:CYP",
+"office": "Parliament",
+"article": "2026 Cypriot legislative election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-05-30",
+"country": "Malta",
+"countryId": "country:MLT",
+"office": "Parliament",
+"article": "2026 Maltese general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-05-31",
+"country": "Colombia",
+"countryId": "country:COL",
+"office": "President (1st round)",
+"article": "2026 Colombian presidential election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-05-31",
+"country": "Guinea",
+"countryId": "country:GIN",
+"office": "National Assembly",
+"article": "2026 Guinean parliamentary election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-06-01",
+"country": "Ethiopia",
+"countryId": "country:ETH",
+"office": "House of Peoples' Representatives",
+"article": "2026 Ethiopian general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-06-07",
+"country": "Armenia",
+"countryId": "country:ARM",
+"office": "Parliament",
+"article": "2026 Armenian parliamentary election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-06-07",
+"country": "Jersey",
+"countryId": "country:JEY",
+"office": "Parliament",
+"article": "2026 Jersey general election",
+"nonSovereign": true,
+"year": "2026"
+},
+{
+"date": "2026-06-07",
+"country": "Kosovo",
+"countryId": "country:UNK",
+"office": "Parliament",
+"article": "2026 Kosovan parliamentary election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-06-07",
+"country": "Peru",
+"countryId": "country:PER",
+"office": "President (2nd round)",
+"article": "2026 Peruvian general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-06-14",
+"country": "Switzerland",
+"countryId": "country:CHE",
+"office": "Referendums",
+"article": "2026 Swiss referendums",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-06-21",
+"country": "Colombia",
+"countryId": "country:COL",
+"office": "President (2nd round)",
+"article": "2026 Colombian presidential election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-06-28",
+"country": "New Caledonia",
+"countryId": "country:NCL",
+"office": "Parliament",
+"article": "2026 New Caledonian legislative election",
+"nonSovereign": true,
+"year": "2026"
+},
+{
+"date": "2026-07-02",
+"country": "Algeria",
+"countryId": "country:DZA",
+"office": "People's National Assembly",
+"article": "2026 Algerian parliamentary election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-07-04",
+"country": "Slovakia",
+"countryId": "country:SVK",
+"office": "Referendum",
+"article": "2026 Slovak referendum",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-07-19",
+"country": "São Tomé and Príncipe",
+"countryId": "country:STP",
+"office": "President",
+"article": "2026 São Toméan presidential election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-08-12",
+"country": "Cook Islands",
+"countryId": "country:COK",
+"office": "Parliament",
+"article": "2026 Cook Islands general election",
+"nonSovereign": true,
+"year": "2026"
+},
+{
+"date": "2026-08-13",
+"country": "Zambia",
+"countryId": "country:ZMB",
+"office": "President and Parliament",
+"article": "2026 Zambian general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-08-23",
+"country": "Kazakhstan",
+"countryId": "country:KAZ",
+"office": "Kurultai",
+"article": "2026 Kazakh legislative election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-08-29",
+"country": "Iceland",
+"countryId": "country:ISL",
+"office": "Referendum",
+"article": "2026 Icelandic European Union membership negotiations referendum",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-08-30",
+"country": "Guinea-Bissau",
+"countryId": "country:GNB",
+"office": "Constitutional referendum",
+"article": "2026 Guinea-Bissau constitutional referendum",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-09-13",
+"country": "Sweden",
+"countryId": "country:SWE",
+"office": "Parliament",
+"article": "2026 Swedish general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-09-18",
+"country": "South Ossetia",
+"office": "President",
+"article": "2026 South Ossetian presidential election",
+"nonSovereign": true,
+"year": "2026"
+},
+{
+"date": "2026-09-18",
+"endDate": "2026-09-20",
+"country": "Russia",
+"countryId": "country:RUS",
+"office": "State Duma",
+"article": "2026 Russian legislative election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-09-23",
+"country": "Morocco",
+"countryId": "country:MAR",
+"office": "House of Representatives",
+"article": "2026 Moroccan general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-09-24",
+"country": "Isle of Man",
+"countryId": "country:IMN",
+"office": "House of Keys",
+"article": "2026 Manx general election",
+"nonSovereign": true,
+"year": "2026"
+},
+{
+"date": "2026-09-27",
+"country": "São Tomé and Príncipe",
+"countryId": "country:STP",
+"office": "Parliament",
+"article": "2026 São Toméan parliamentary election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-09-27",
+"country": "Switzerland",
+"countryId": "country:CHE",
+"office": "Referendums",
+"article": "2026 Swiss referendums",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-10-03",
+"country": "Latvia",
+"countryId": "country:LVA",
+"office": "Parliament",
+"article": "2026 Latvian parliamentary election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-10-04",
+"country": "Bosnia and Herzegovina",
+"countryId": "country:BIH",
+"office": "Presidency and House of Representatives",
+"article": "2026 Bosnian general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-10-04",
+"country": "Brazil",
+"countryId": "country:BRA",
+"office": "President (1st round), Chamber of Deputies and Senate",
+"article": "2026 Brazilian general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-10-09",
+"endDate": "2026-10-10",
+"country": "Czech Republic",
+"countryId": "country:CZE",
+"office": "Senate (1st round)",
+"article": "2026 Czech Senate election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-10-11",
+"country": "Slovenia",
+"countryId": "country:SVN",
+"office": "Referendums",
+"article": "2026 Slovenian referendum",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-10-16",
+"endDate": "2026-10-17",
+"country": "Czech Republic",
+"countryId": "country:CZE",
+"office": "Senate (2nd round)",
+"article": "2026 Czech Senate election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-10-25",
+"country": "Bulgaria",
+"countryId": "country:BGR",
+"office": "President (1st round)",
+"article": "2026 Bulgarian presidential election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-10-25",
+"country": "Serbia",
+"countryId": "country:SRB",
+"office": "Parliament",
+"article": "2026 Serbian parliamentary election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-10-25",
+"country": "Brazil",
+"countryId": "country:BRA",
+"office": "President (2nd round)",
+"article": "2026 Brazilian general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-10-27",
+"country": "Israel",
+"countryId": "country:ISR",
+"office": "Knesset",
+"article": "2026 Israeli legislative election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-11-01",
+"country": "Bulgaria",
+"countryId": "country:BGR",
+"office": "President (2nd round)",
+"article": "2026 Bulgarian presidential election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-11-03",
+"country": "United States",
+"countryId": "country:USA",
+"office": "Senate and House of Representatives",
+"article": "2026 United States Senate elections",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-11-05",
+"country": "Grenada",
+"countryId": "country:GRD",
+"office": "Parliament",
+"article": "2026 Grenadian general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-11-07",
+"country": "New Zealand",
+"countryId": "country:NZL",
+"office": "Parliament",
+"article": "2026 New Zealand general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-11-15",
+"country": "Cape Verde",
+"countryId": "country:CPV",
+"office": "President",
+"article": "2026 Cape Verdean presidential election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-11-21",
+"country": "Alderney",
+"office": "States",
+"article": "2026 Alderney general election",
+"nonSovereign": true,
+"year": "2026"
+},
+{
+"date": "2026-11-25",
+"country": "Sark",
+"office": "Chief Pleas",
+"article": "2026 Sark general election",
+"nonSovereign": true,
+"year": "2026"
+},
+{
+"date": "2026-11-28",
+"country": "Taiwan",
+"countryId": "country:TWN",
+"office": "Referendum",
+"article": "2026 Taiwanese referendum",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-11-29",
+"country": "Spain",
+"countryId": "country:ESP",
+"office": "Senate and Congress of Deputies",
+"article": "2026 Spanish general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-11-29",
+"country": "Switzerland",
+"countryId": "country:CHE",
+"office": "Referendums",
+"article": "2026 Swiss referendums",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-12-05",
+"country": "Gambia",
+"countryId": "country:GMB",
+"office": "President",
+"article": "2026 Gambian presidential election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-12-06",
+"country": "Northern Cyprus",
+"office": "Assembly of the Republic",
+"article": "2026 Northern Cypriot parliamentary election",
+"nonSovereign": true,
+"year": "2026"
+},
+{
+"date": "2026-12-09",
+"country": "Fiji",
+"countryId": "country:FJI",
+"office": "Constitutional referendum",
+"article": "2026 Fijian constitutional referendum",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-12-13",
+"country": "Transnistria",
+"office": "President",
+"article": "2026 Transnistrian presidential election",
+"nonSovereign": true,
+"year": "2026"
+},
+{
+"date": "2026-12-16",
+"country": "Dominica",
+"countryId": "country:DMA",
+"office": "Parliament",
+"article": "2026 Dominican general election",
+"nonSovereign": false,
+"year": "2026"
+},
+{
+"date": "2026-12-27",
+"country": "Serbia",
+"countryId": "country:SRB",
+"office": "President",
+"article": "2026 Serbian presidential election",
+"nonSovereign": false,
+"year": "2026"
+}
+],
+"revid": 1388733788,
+"url": "https://en.wikipedia.org/wiki/2026_national_electoral_calendar",
+"sourceId": "wikipedia-elections"
+},
+"calendar2027": {
+"rows": [
+{
+"date": "2027-01-16",
+"country": "Nigeria",
+"countryId": "country:NGA",
+"office": "President, Senate and House of Representatives",
+"article": "2027 Nigerian general election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-01-27",
+"country": "Kyrgyzstan",
+"countryId": "country:KGZ",
+"office": "President",
+"article": "2027 Kyrgyz presidential election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-02-06",
+"country": "Fiji",
+"countryId": "country:FJI",
+"office": "Parliament",
+"article": "Next Fijian general election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-02-07",
+"country": "Cameroon",
+"countryId": "country:CMR",
+"office": "Parliament",
+"article": "2026 Cameroonian parliamentary election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-02-11",
+"country": "South Sudan",
+"countryId": "country:SSD",
+"office": "President, Assembly and Council of States",
+"article": "2027 South Sudanese general election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-02-17",
+"country": "Libya",
+"countryId": "country:LBY",
+"office": "President and Parliament",
+"article": "Next Libyan presidential election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-02-28",
+"country": "El Salvador",
+"countryId": "country:SLV",
+"office": "President and Legislative Assembly",
+"article": "2027 Salvadoran presidential election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-03-02",
+"country": "Micronesia",
+"countryId": "country:FSM",
+"office": "Parliament",
+"article": "2027 Micronesian general election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-03-07",
+"country": "Estonia",
+"countryId": "country:EST",
+"office": "Parliament",
+"article": "Next Estonian parliamentary election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-04-10",
+"country": "Gambia",
+"countryId": "country:GMB",
+"office": "Parliament",
+"article": "2027 Gambian parliamentary election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-04-18",
+"country": "France",
+"countryId": "country:FRA",
+"office": "President",
+"article": "2027 French presidential election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-04-18",
+"country": "Finland",
+"countryId": "country:FIN",
+"office": "Parliament",
+"article": "2027 Finnish parliamentary election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-05-03",
+"country": "Burundi",
+"countryId": "country:BDI",
+"office": "President",
+"article": "2027 Burundian presidential election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-06-06",
+"country": "Mexico",
+"countryId": "country:MEX",
+"office": "Chamber of Deputies",
+"article": "2027 Mexican legislative election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-06-27",
+"country": "Guatemala",
+"countryId": "country:GTM",
+"office": "President and Congress",
+"article": "2027 Guatemalan general election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-06-30",
+"country": "Montenegro",
+"countryId": "country:MNE",
+"office": "Parliament",
+"article": "2027 Montenegrin parliamentary election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-07-18",
+"country": "Haiti",
+"countryId": "country:HTI",
+"office": "President, Senate and Chamber of Deputies",
+"article": "2027 Haitian general election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-07-25",
+"country": "Greece",
+"countryId": "country:GRC",
+"office": "Parliament",
+"article": "Next Greek parliamentary election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-08-10",
+"country": "Kenya",
+"countryId": "country:KEN",
+"office": "President, National Assembly and Senate",
+"article": "2027 Kenyan general election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-08-24",
+"country": "Angola",
+"countryId": "country:AGO",
+"office": "Parliament",
+"article": "2027 Angolan general election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-09-11",
+"country": "Palestine",
+"countryId": "country:PSE",
+"office": "President and Parliament",
+"article": "2027 Palestinian presidential election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-09-25",
+"country": "Slovakia",
+"countryId": "country:SVK",
+"office": "Parliament",
+"article": "2027 Slovak parliamentary election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-10-24",
+"country": "Argentina",
+"countryId": "country:ARG",
+"office": "President, Senate and Chamber of Deputies",
+"article": "2027 Argentine general election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-10-24",
+"country": "Switzerland",
+"countryId": "country:CHE",
+"office": "Council of States and National Council",
+"article": "2027 Swiss federal election",
+"nonSovereign": false,
+"year": "2027"
+},
+{
+"date": "2027-11-11",
+"country": "Poland",
+"countryId": "country:POL",
+"office": "Sejm and Senate",
+"article": "Next Polish parliamentary election",
+"nonSovereign": false,
+"year": "2027"
+}
+],
+"revid": 1388260214,
+"url": "https://en.wikipedia.org/wiki/2027_national_electoral_calendar",
+"sourceId": "wikipedia-elections"
+},
+"conflicts": {
+"rows": [
+{
+"slug": "arab-israeli-conflict",
+"name": "Arab–Israeli/Iran–Israel proxy wars (since 2023)",
+"article": "Arab–Israeli conflict",
+"intensity": "major-war",
+"start": "1948",
+"continent": "Asia",
+"locations": [
+{
+"name": "Israel",
+"id": "country:ISR",
+"disputed": true
+},
+{
+"name": "Palestine",
+"id": "country:PSE",
+"disputed": true
+},
+{
+"name": "Lebanon",
+"id": "country:LBN",
+"disputed": false
+},
+{
+"name": "Syria",
+"id": "country:SYR",
+"disputed": false
+},
+{
+"name": "Iran",
+"id": "country:IRN",
+"disputed": false
+},
+{
+"name": "Iraq",
+"id": "country:IRQ",
+"disputed": false
+},
+{
+"name": "Jordan",
+"id": "country:JOR",
+"disputed": false
+},
+{
+"name": "Saudi Arabia",
+"id": "country:SAU",
+"disputed": false
+},
+{
+"name": "Kuwait",
+"id": "country:KWT",
+"disputed": false
+},
+{
+"name": "Bahrain",
+"id": "country:BHR",
+"disputed": false
+},
+{
+"name": "Qatar",
+"id": "country:QAT",
+"disputed": false
+},
+{
+"name": "United Arab Emirates",
+"id": "country:ARE",
+"disputed": false
+},
+{
+"name": "Oman",
+"id": "country:OMN",
+"disputed": false
+},
+{
+"name": "Yemen",
+"id": "country:YEM",
+"disputed": false
+},
+{
+"name": "Egypt",
+"id": "country:EGY",
+"disputed": false
+}
+],
+"subConflicts": [
+"Israeli–Palestinian conflict",
+"Gaza conflict (since 2023)",
+"Palestinian factional conflicts",
+"Israeli–Lebanese conflict",
+"Hezbollah–Israel conflict (since 2023)",
+"Israeli–Syrian conflict (since 2012)",
+"2024 Israeli invasion of Syria",
+"Shia insurgency in Bahrain",
+"Red Sea crisis",
+"2026 Houthi strikes on Israel",
+"Houthi blockade of Saudi Arabia",
+"2026 Iran war"
+],
+"cumulative": "254,000–263,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 28111
+},
+{
+"year": "2026",
+"deaths": 12051
+}
+]
+},
+{
+"slug": "myanmar-conflict",
+"name": "Myanmar civil war (since 2021)",
+"article": "Myanmar conflict",
+"intensity": "major-war",
+"start": "1948",
+"continent": "Asia",
+"locations": [
+{
+"name": "Myanmar",
+"id": "country:MMR",
+"disputed": false
+},
+{
+"name": "India",
+"id": "country:IND",
+"disputed": false
+},
+{
+"name": "Bangladesh",
+"id": "country:BGD",
+"disputed": false
+},
+{
+"name": "Thailand",
+"id": "country:THA",
+"disputed": false
+},
+{
+"name": "China",
+"id": "country:CHN",
+"disputed": true
+}
+],
+"subConflicts": [
+"Rohingya conflict",
+"Rakhine State conflict",
+"Karen conflict",
+"Karen–Mon conflict",
+"Kachin conflict",
+"Spillover in Northeast India"
+],
+"cumulative": "214,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 15917
+},
+{
+"year": "2026",
+"deaths": 9946
+}
+]
+},
+{
+"slug": "sudanese-civil-war",
+"name": "Sudanese civil wars (tribal conflicts)",
+"article": "Sudanese Civil War",
+"intensity": "major-war",
+"start": "1955",
+"continent": "Africa",
+"locations": [
+{
+"name": "Sudan",
+"id": "country:SDN",
+"disputed": false
+},
+{
+"name": "South Sudan",
+"id": "country:SSD",
+"disputed": false
+},
+{
+"name": "Egypt",
+"id": "country:EGY",
+"disputed": false
+},
+{
+"name": "Libya",
+"id": "country:LBY",
+"disputed": false
+},
+{
+"name": "Chad",
+"id": "country:TCD",
+"disputed": false
+},
+{
+"name": "Ethiopia",
+"id": "country:ETH",
+"disputed": false
+},
+{
+"name": "Central African Republic",
+"id": "country:CAF",
+"disputed": false
+}
+],
+"subConflicts": [
+"South Sudanese civil war",
+"Abyei border conflict",
+"Jonglei clashes",
+"North Sudanese civil war",
+"Kordofan campaign",
+"Blue Nile campaign",
+"SPLM–N–Otoro conflict"
+],
+"cumulative": "1,521,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 21994
+},
+{
+"year": "2026",
+"deaths": 13302
+}
+]
+},
+{
+"slug": "congolese-civil-war-disambiguation",
+"name": "Congolese conflicts",
+"article": "Congolese Civil War (disambiguation)",
+"intensity": "major-war",
+"start": "1960",
+"continent": "Africa",
+"locations": [
+{
+"name": "Democratic Republic of the Congo",
+"id": "country:COD",
+"disputed": false
+},
+{
+"name": "Central African Republic",
+"id": "country:CAF",
+"disputed": false
+},
+{
+"name": "South Sudan",
+"id": "country:SSD",
+"disputed": false
+},
+{
+"name": "Rwanda",
+"id": "country:RWA",
+"disputed": false
+},
+{
+"name": "Burundi",
+"id": "country:BDI",
+"disputed": false
+},
+{
+"name": "Uganda",
+"id": "country:UGA",
+"disputed": false
+}
+],
+"subConflicts": [
+"Katanga insurgency",
+"LRA insurgency",
+"ADF insurgency",
+"Kivu conflict",
+"Ituri conflict (since 2017)",
+"M23 offensive",
+"Congolese–Rwandan conflict",
+"Western DR Congo clashes"
+],
+"cumulative": "219,700+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 7737
+},
+{
+"year": "2026",
+"deaths": 4263
+}
+]
+},
+{
+"slug": "somali-civil-war",
+"name": "Somali Civil War (since 2009)",
+"article": "Somali Civil War",
+"intensity": "major-war",
+"start": "1978",
+"continent": "Africa",
+"locations": [
+{
+"name": "Somalia",
+"id": "country:SOM",
+"disputed": true
+},
+{
+"name": "Somaliland",
+"id": "country:SOM",
+"disputed": true
+},
+{
+"name": "Kenya",
+"id": "country:KEN",
+"disputed": false
+},
+{
+"name": "Ethiopia",
+"id": "country:ETH",
+"disputed": false
+}
+],
+"subConflicts": [
+"Ethiopian–Somali conflict",
+"Naval operations against Somali piracy",
+"Operation Atalanta",
+"American intervention",
+"Puntland–Somaliland conflict",
+"ISIS insurgency in Puntland",
+"Puntland counter-terrorism operations",
+"Somalian constitutional crisis",
+"Jubaland crisis",
+"Spillover in Kenya"
+],
+"cumulative": "376,200–1,000,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 10788
+},
+{
+"year": "2026",
+"deaths": 6805
+}
+]
+},
+{
+"slug": "insurgency-in-the-maghreb-2002-present",
+"name": "Islamist insurgencies in the Maghreb/Sahel",
+"article": "Insurgency in the Maghreb (2002–present)",
+"intensity": "major-war",
+"start": "2002",
+"continent": "Africa",
+"locations": [
+{
+"name": "Algeria",
+"id": "country:DZA",
+"disputed": false
+},
+{
+"name": "Benin",
+"id": "country:BEN",
+"disputed": false
+},
+{
+"name": "Burkina Faso",
+"id": "country:BFA",
+"disputed": false
+},
+{
+"name": "Cameroon",
+"id": "country:CMR",
+"disputed": false
+},
+{
+"name": "Chad",
+"id": "country:TCD",
+"disputed": false
+},
+{
+"name": "Ivory Coast",
+"id": "country:CIV",
+"disputed": false
+},
+{
+"name": "Libya",
+"id": "country:LBY",
+"disputed": false
+},
+{
+"name": "Mali",
+"id": "country:MLI",
+"disputed": false
+},
+{
+"name": "Mauritania",
+"id": "country:MRT",
+"disputed": false
+},
+{
+"name": "Morocco",
+"id": "country:MAR",
+"disputed": false
+},
+{
+"name": "Niger",
+"id": "country:NER",
+"disputed": false
+},
+{
+"name": "Nigeria",
+"id": "country:NGA",
+"disputed": false
+},
+{
+"name": "Togo",
+"id": "country:TGO",
+"disputed": false
+},
+{
+"name": "Tunisia",
+"id": "country:TUN",
+"disputed": false
+}
+],
+"subConflicts": [
+"Boko Haram insurgency",
+"Boko Haram–ISWAP conflict",
+"Insurgency in Mali",
+"2026 Mali offensives",
+"Insurgency in Niger",
+"Insurgency in Burkina Faso",
+"Fulani-Mossi conflict",
+"Insurgency in Chad",
+"Al-Qaeda–ISIS conflict",
+"JNIM–ISSP war",
+"Insurgency in Benin"
+],
+"cumulative": "488,500+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 24046
+},
+{
+"year": "2026",
+"deaths": 21937
+}
+]
+},
+{
+"slug": "mexican-drug-war",
+"name": "Mexican drug war",
+"article": "Mexican drug war",
+"intensity": "major-war",
+"start": "2006",
+"continent": "North America",
+"locations": [
+{
+"name": "Mexico",
+"id": "country:MEX",
+"disputed": false
+},
+{
+"name": "Belize",
+"id": "country:BLZ",
+"disputed": false
+},
+{
+"name": "El Salvador",
+"id": "country:SLV",
+"disputed": false
+},
+{
+"name": "Honduras",
+"id": "country:HND",
+"disputed": false
+},
+{
+"name": "Guatemala",
+"id": "country:GTM",
+"disputed": false
+},
+{
+"name": "Nicaragua",
+"id": "country:NIC",
+"disputed": true
+},
+{
+"name": "United States",
+"id": "country:USA",
+"disputed": false
+}
+],
+"subConflicts": [
+"Gulf Cartel infighting",
+"Los Zetas infighting",
+"Sinaloa Cartel infighting",
+"Spillover in Texas"
+],
+"cumulative": "358,000–417,000",
+"yearly": [
+{
+"year": "2025",
+"deaths": 8973
+},
+{
+"year": "2026",
+"deaths": 6734
+}
+]
+},
+{
+"slug": "yemeni-civil-war-2014-present",
+"name": "Yemeni civil war (crisis)",
+"article": "Yemeni civil war (2014–present)",
+"intensity": "major-war",
+"start": "2011",
+"continent": "Asia",
+"locations": [
+{
+"name": "Yemen",
+"id": "country:YEM",
+"disputed": false
+},
+{
+"name": "Saudi Arabia",
+"id": "country:SAU",
+"disputed": true
+},
+{
+"name": "United Arab Emirates",
+"id": "country:ARE",
+"disputed": false
+},
+{
+"name": "Israel",
+"id": "country:ISR",
+"disputed": true
+}
+],
+"subConflicts": [
+"Al-Qaeda insurgency in Yemen",
+"Al-Qaeda–ISIS conflict",
+"Saudi Arabian intervention",
+"Houthi–Saudi conflict",
+"Houthi–Israeli conflict in the Red Sea",
+"2026 Houthi strikes on Israel"
+],
+"cumulative": "385,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 2940
+},
+{
+"year": "2026",
+"deaths": 12343
+}
+]
+},
+{
+"slug": "russo-ukrainian-war",
+"name": "Russo-Ukrainian war (since 2022)",
+"article": "Russo-Ukrainian war",
+"intensity": "major-war",
+"start": "2014",
+"continent": "Europe",
+"locations": [
+{
+"name": "Ukraine",
+"id": "country:UKR",
+"disputed": false
+},
+{
+"name": "Russia",
+"id": "country:RUS",
+"disputed": false
+},
+{
+"name": "Belarus",
+"id": "country:BLR",
+"disputed": false
+}
+],
+"subConflicts": [
+"Ukrainian resistance in Russian-occupied Ukraine",
+"Attacks in Russia (partisan insurgency and rail war)",
+"Belarusian involvement (partisan insurgency)",
+"North Korean involvement"
+],
+"cumulative": "369,028–827,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 80245
+},
+{
+"year": "2026",
+"deaths": 51757
+}
+]
+},
+{
+"slug": "terrorism-in-iran",
+"name": "Insurgencies in Iran (2026 Iran war)",
+"article": "Terrorism in Iran",
+"intensity": "minor-war",
+"start": "1918",
+"continent": "Asia",
+"locations": [
+{
+"name": "Iran",
+"id": "country:IRN",
+"disputed": false
+},
+{
+"name": "Iraq",
+"id": "country:IRQ",
+"disputed": false
+},
+{
+"name": "Turkey",
+"id": "country:TUR",
+"disputed": false
+}
+],
+"subConflicts": [
+"Separatist conflicts in Iran",
+"Kurdish insurgency in Iran",
+"Arab insurgency in Khuzestan",
+"Insurgency in Sistan and Balochistan (Sistan and Balochistan clashes)",
+"ISIS insurgency in Iran"
+],
+"cumulative": "47,900+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 63
+},
+{
+"year": "2026",
+"deaths": 7060
+}
+]
+},
+{
+"slug": "terrorism-in-pakistan",
+"name": "Insurgencies in Pakistan",
+"article": "Terrorism in Pakistan",
+"intensity": "minor-war",
+"start": "1948",
+"continent": "Asia",
+"locations": [
+{
+"name": "Pakistan",
+"id": "country:PAK",
+"disputed": false
+},
+{
+"name": "Afghanistan",
+"id": "country:AFG",
+"disputed": true
+},
+{
+"name": "Iran",
+"id": "country:IRN",
+"disputed": false
+}
+],
+"subConflicts": [
+"Afghan–Pakistani border conflict (Islamist insurgency)",
+"Insurgency in Balochistan",
+"Insurgency in Khyber Pakhtunkhwa",
+"2026 Afghan–Pakistani war",
+"Insurgency in Sindh"
+],
+"cumulative": "23,100+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 985
+},
+{
+"year": "2026",
+"deaths": 1765
+}
+]
+},
+{
+"slug": "ethiopian-civil-war-disambiguation",
+"name": "Ethiopian civil wars (since 2018)",
+"article": "Ethiopian civil war (disambiguation)",
+"intensity": "minor-war",
+"start": "1961",
+"continent": "Africa",
+"locations": [
+{
+"name": "Ethiopia",
+"id": "country:ETH",
+"disputed": false
+},
+{
+"name": "Eritrea",
+"id": "country:ERI",
+"disputed": false
+},
+{
+"name": "Somalia",
+"id": "country:SOM",
+"disputed": true
+},
+{
+"name": "Sudan",
+"id": "country:SDN",
+"disputed": false
+}
+],
+"subConflicts": [
+"2026 Ethiopian offensive",
+"Eritrean invasion of Ethiopia",
+"Oromo conflict",
+"OLA insurgency",
+"Gambela conflict",
+"Fano insurgency",
+"Drone strikes during the Fano insurgency",
+"Spillover of the Fano insurgency",
+"Ethiopian–Somali conflict"
+],
+"cumulative": "500,000–616,300+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 6332
+},
+{
+"year": "2026",
+"deaths": 7015
+}
+]
+},
+{
+"slug": "colombian-conflict",
+"name": "Colombian conflict",
+"article": "Colombian conflict",
+"intensity": "minor-war",
+"start": "1964",
+"continent": "South America",
+"locations": [
+{
+"name": "Colombia",
+"id": "country:COL",
+"disputed": false
+},
+{
+"name": "Venezuela",
+"id": "country:VEN",
+"disputed": false
+},
+{
+"name": "Ecuador",
+"id": "country:ECU",
+"disputed": false
+}
+],
+"subConflicts": [
+"Catatumbo campaign",
+"Operation Southern Spear"
+],
+"cumulative": "460,300+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 2293
+},
+{
+"year": "2026",
+"deaths": 1888
+}
+]
+},
+{
+"slug": "afghan-conflict",
+"name": "Afghanistan conflicts",
+"article": "Afghan conflict",
+"intensity": "minor-war",
+"start": "1978",
+"continent": "Asia",
+"locations": [
+{
+"name": "Afghanistan",
+"id": "country:AFG",
+"disputed": true
+},
+{
+"name": "Pakistan",
+"id": "country:PAK",
+"disputed": false
+},
+{
+"name": "Tajikistan",
+"id": "country:TJK",
+"disputed": false
+}
+],
+"subConflicts": [
+"Afghan–Pakistani border conflict",
+"2026 Afghan–Pakistani war",
+"ISIS–Taliban conflict",
+"Al-Qaeda–ISIS conflict",
+"Republican insurgency in Afghanistan",
+"Afghan–Tajik border conflict"
+],
+"cumulative": "380,000–2,805,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 4409
+},
+{
+"year": "2026",
+"deaths": 6325
+}
+]
+},
+{
+"slug": "terrorism-in-ecuador",
+"name": "Ecuadorian conflict",
+"article": "Terrorism in Ecuador",
+"intensity": "minor-war",
+"start": "1993",
+"continent": "South America",
+"locations": [
+{
+"name": "Ecuador",
+"id": "country:ECU",
+"disputed": false
+},
+{
+"name": "Colombia",
+"id": "country:COL",
+"disputed": false
+}
+],
+"subConflicts": [
+"Communist insurgency in Ecuador",
+"Ecuadorian drug war (since 2024)",
+"Operation Southern Spear"
+],
+"cumulative": "13,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 4073
+},
+{
+"year": "2026",
+"deaths": 3399
+}
+]
+},
+{
+"slug": "communal-conflicts-in-nigeria",
+"name": "Civil conflicts in Nigeria",
+"article": "Communal conflicts in Nigeria",
+"intensity": "minor-war",
+"start": "1998",
+"continent": "Africa",
+"locations": [
+{
+"name": "Nigeria",
+"id": "country:NGA",
+"disputed": false
+},
+{
+"name": "Niger",
+"id": "country:NER",
+"disputed": false
+},
+{
+"name": "Cameroon",
+"id": "country:CMR",
+"disputed": false
+},
+{
+"name": "Chad",
+"id": "country:TCD",
+"disputed": false
+}
+],
+"subConflicts": [
+"Religious violence",
+"Boko Haram insurgency",
+"Herder–farmer conflicts",
+"Nigerian bandit conflict",
+"Separatist conflicts of Nigeria",
+"Niger Delta conflict (since 2016)",
+"Spillover in Bakassi, Cameroon"
+],
+"cumulative": "107,300+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 3200
+},
+{
+"year": "2026",
+"deaths": 3650
+}
+]
+},
+{
+"slug": "crisis-in-venezuela",
+"name": "Venezuelan conflict",
+"article": "Crisis in Venezuela",
+"intensity": "minor-war",
+"start": "2010",
+"continent": "South America",
+"locations": [
+{
+"name": "Venezuela",
+"id": "country:VEN",
+"disputed": false
+},
+{
+"name": "Colombia",
+"id": "country:COL",
+"disputed": false
+}
+],
+"subConflicts": [
+"Pemon conflict",
+"Catatumbo campaign",
+"Operation Southern Spear"
+],
+"cumulative": "540+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 2602
+},
+{
+"year": "2026",
+"deaths": 415
+}
+]
+},
+{
+"slug": "aftermath-of-the-syrian-civil-war",
+"name": "Aftermath/Spillover of the Syrian civil war",
+"article": "Aftermath of the Syrian civil war",
+"intensity": "minor-war",
+"start": "2011",
+"continent": "Asia",
+"locations": [
+{
+"name": "Syria",
+"id": "country:SYR",
+"disputed": false
+},
+{
+"name": "Israel",
+"id": "country:ISR",
+"disputed": true
+},
+{
+"name": "Lebanon",
+"id": "country:LBN",
+"disputed": false
+},
+{
+"name": "Iraq",
+"id": "country:IRQ",
+"disputed": false
+},
+{
+"name": "Turkey",
+"id": "country:TUR",
+"disputed": false
+}
+],
+"subConflicts": [
+"Turkey–ISIS conflict",
+"Israeli intervention",
+"2024 Israeli invasion of Syria",
+"Western Syria clashes",
+"Hezbollah–Syria clashes"
+],
+"cumulative": "664,800+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 8837
+},
+{
+"year": "2026",
+"deaths": 1817
+}
+]
+},
+{
+"slug": "cameroonian-civil-war-disambiguation",
+"name": "Cameroonian conflicts",
+"article": "Cameroonian Civil War (disambiguation)",
+"intensity": "minor-war",
+"start": "2012",
+"continent": "Africa",
+"locations": [
+{
+"name": "Cameroon",
+"id": "country:CMR",
+"disputed": false
+},
+{
+"name": "Nigeria",
+"id": "country:NGA",
+"disputed": false
+},
+{
+"name": "Niger",
+"id": "country:NER",
+"disputed": false
+},
+{
+"name": "Chad",
+"id": "country:TCD",
+"disputed": false
+}
+],
+"subConflicts": [
+"Boko Haram insurgency",
+"Boko Haram–ISWAP conflict",
+"Anglophone Crisis",
+"Pro-Biafran insurgency in Bakassi"
+],
+"cumulative": "11,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 1966
+},
+{
+"year": "2026",
+"deaths": 1751
+}
+]
+},
+{
+"slug": "central-african-republic-civil-war",
+"name": "Central African Republic Civil War",
+"article": "Central African Republic Civil War",
+"intensity": "minor-war",
+"start": "2012",
+"continent": "Africa",
+"locations": [
+{
+"name": "Central African Republic",
+"id": "country:CAF",
+"disputed": false
+},
+{
+"name": "Cameroon",
+"id": "country:CMR",
+"disputed": false
+},
+{
+"name": "Democratic Republic of the Congo",
+"id": "country:COD",
+"disputed": false
+},
+{
+"name": "South Sudan",
+"id": "country:SSD",
+"disputed": false
+}
+],
+"subConflicts": [
+"LRA insurgency"
+],
+"cumulative": "16,300+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 1276
+},
+{
+"year": "2026",
+"deaths": 548
+}
+]
+},
+{
+"slug": "haitian-crisis-2018-present",
+"name": "Haitian conflict (since 2020)",
+"article": "Haitian crisis (2018–present)",
+"intensity": "minor-war",
+"start": "2018",
+"continent": "North America",
+"locations": [
+{
+"name": "Haiti",
+"id": "country:HTI",
+"disputed": false
+}
+],
+"subConflicts": [
+"Salvadoran military intervention in Haiti"
+],
+"cumulative": "26,300+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 4828
+},
+{
+"year": "2026",
+"deaths": 3093
+}
+]
+},
+{
+"slug": "timeline-of-kurdish-uprisings",
+"name": "Kurdish nationalist conflicts",
+"article": "Timeline of Kurdish uprisings",
+"intensity": "conflict",
+"start": "1918",
+"continent": "Asia",
+"locations": [
+{
+"name": "Iran",
+"id": "country:IRN",
+"disputed": false
+},
+{
+"name": "Iraq",
+"id": "country:IRQ",
+"disputed": false
+},
+{
+"name": "Syria",
+"id": "country:SYR",
+"disputed": false
+},
+{
+"name": "Turkey",
+"id": "country:TUR",
+"disputed": false
+}
+],
+"subConflicts": [
+"Iranian–Kurdish conflict",
+"Iran–PJAK conflict",
+"2026 Kurdish–Iranian crisis (Western Iran clashes)",
+"Iraqi–Kurdish conflict",
+"Turkish-Kurdish conflict"
+],
+"cumulative": "135,950–178,450+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 300
+},
+{
+"year": "2026",
+"deaths": 40
+}
+]
+},
+{
+"slug": "terrorism-in-turkey",
+"name": "Insurgencies in Turkey",
+"article": "Terrorism in Turkey",
+"intensity": "conflict",
+"start": "1921",
+"continent": "Asia",
+"locations": [
+{
+"name": "Turkey",
+"id": "country:TUR",
+"disputed": false
+},
+{
+"name": "Syria",
+"id": "country:SYR",
+"disputed": false
+},
+{
+"name": "Iraq",
+"id": "country:IRQ",
+"disputed": false
+}
+],
+"subConflicts": [
+"Kurdish insurgency in Turkey",
+"Maoist insurgency in Turkey",
+"DHKP/C insurgency",
+"ISIS insurgency in Turkey",
+"AK Party–Gülen movement conflict"
+],
+"cumulative": "138,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 300
+},
+{
+"year": "2026",
+"deaths": 5
+}
+]
+},
+{
+"slug": "jamaican-political-conflict",
+"name": "Jamaican political conflict",
+"article": "Jamaican political conflict",
+"intensity": "conflict",
+"start": "1943",
+"continent": "North America",
+"locations": [
+{
+"name": "Jamaica",
+"id": "country:JAM",
+"disputed": false
+}
+],
+"subConflicts": [],
+"cumulative": "1,900+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 297
+},
+{
+"year": "2026",
+"deaths": 245
+}
+]
+},
+{
+"slug": "kashmir-conflict",
+"name": "Kashmir conflict",
+"article": "Kashmir conflict",
+"intensity": "conflict",
+"start": "1947",
+"continent": "Asia",
+"locations": [
+{
+"name": "India",
+"id": "country:IND",
+"disputed": false
+},
+{
+"name": "Pakistan",
+"id": "country:PAK",
+"disputed": false
+},
+{
+"name": "China",
+"id": "country:CHN",
+"disputed": true
+}
+],
+"subConflicts": [
+"Indo-Pakistani border conflict",
+"Indian-Kashmiri insurgency",
+"Sino-Indian border conflict"
+],
+"cumulative": "202,200–2,000,000",
+"yearly": [
+{
+"year": "2025",
+"deaths": 975
+},
+{
+"year": "2026",
+"deaths": 295
+}
+]
+},
+{
+"slug": "terrorism-in-india",
+"name": "Insurgencies in India",
+"article": "Terrorism in India",
+"intensity": "conflict",
+"start": "1954",
+"continent": "Asia",
+"locations": [
+{
+"name": "India",
+"id": "country:IND",
+"disputed": false
+},
+{
+"name": "Myanmar",
+"id": "country:MMR",
+"disputed": false
+},
+{
+"name": "Bhutan",
+"id": "country:BTN",
+"disputed": false
+}
+],
+"subConflicts": [
+"Insurgency in Northeast India",
+"Insurgency in Manipur (since 2023)",
+"Insurgency in Assam",
+"Insurgency in Nagaland",
+"Insurgency in Arunachal Pradesh",
+"Spillover in Myanmar",
+"Naxalite–Maoist insurgency",
+"Insurgency in Jammu and Kashmir"
+],
+"cumulative": "81,400",
+"yearly": [
+{
+"year": "2025",
+"deaths": 980
+},
+{
+"year": "2026",
+"deaths": 588
+}
+]
+},
+{
+"slug": "papua-conflict",
+"name": "Papua conflict",
+"article": "Papua conflict",
+"intensity": "conflict",
+"start": "1962",
+"continent": "Oceania",
+"locations": [
+{
+"name": "Indonesia",
+"id": "country:IDN",
+"disputed": false
+}
+],
+"subConflicts": [],
+"cumulative": "100,400–500,000",
+"yearly": [
+{
+"year": "2025",
+"deaths": 259
+},
+{
+"year": "2026",
+"deaths": 307
+}
+]
+},
+{
+"slug": "civil-conflict-in-the-philippines",
+"name": "Civil conflict in the Philippines",
+"article": "Civil conflict in the Philippines",
+"intensity": "conflict",
+"start": "1969",
+"continent": "Asia",
+"locations": [
+{
+"name": "Philippines",
+"id": "country:PHL",
+"disputed": false
+}
+],
+"subConflicts": [
+"New People's Army rebellion",
+"ISIS insurgency in the Philippines (since 2023)",
+"Philippine drug war"
+],
+"cumulative": "166,600–245,200",
+"yearly": [
+{
+"year": "2025",
+"deaths": 537
+},
+{
+"year": "2026",
+"deaths": 396
+}
+]
+},
+{
+"slug": "terrorism-in-bangladesh",
+"name": "Insurgencies in Bangladesh",
+"article": "Terrorism in Bangladesh",
+"intensity": "conflict",
+"start": "1972",
+"continent": "Asia",
+"locations": [
+{
+"name": "Bangladesh",
+"id": "country:BGD",
+"disputed": false
+},
+{
+"name": "Myanmar",
+"id": "country:MMR",
+"disputed": false
+},
+{
+"name": "India",
+"id": "country:IND",
+"disputed": false
+}
+],
+"subConflicts": [
+"Chittagong Hill Tracts conflict",
+"Maoist insurgency in Bangladesh",
+"Spillover of Rohingya conflict from Myanmar"
+],
+"cumulative": "80,100+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 369
+},
+{
+"year": "2026",
+"deaths": 333
+}
+]
+},
+{
+"slug": "cabinda-war",
+"name": "Cabinda War",
+"article": "Cabinda War",
+"intensity": "conflict",
+"start": "1975",
+"continent": "Africa",
+"locations": [
+{
+"name": "Angola",
+"id": "country:AGO",
+"disputed": false
+}
+],
+"subConflicts": [],
+"cumulative": "30,200",
+"yearly": [
+{
+"year": "2025",
+"deaths": 200
+},
+{
+"year": "2026",
+"deaths": 25
+}
+]
+},
+{
+"slug": "ethnic-violence-in-papua-new-guinea",
+"name": "Ethnic violence in Papua New Guinea",
+"article": "Ethnic violence in Papua New Guinea",
+"intensity": "conflict",
+"start": "1988",
+"continent": "Oceania",
+"locations": [
+{
+"name": "Papua New Guinea",
+"id": "country:PNG",
+"disputed": false
+}
+],
+"subConflicts": [],
+"cumulative": "15,400–20,000",
+"yearly": [
+{
+"year": "2025",
+"deaths": 142
+},
+{
+"year": "2026",
+"deaths": 208
+}
+]
+},
+{
+"slug": "brazilian-drug-war",
+"name": "Brazilian drug war",
+"article": "Brazilian drug war",
+"intensity": "conflict",
+"start": "1992",
+"continent": "South America",
+"locations": [
+{
+"name": "Brazil",
+"id": "country:BRA",
+"disputed": false
+},
+{
+"name": "Argentina",
+"id": "country:ARG",
+"disputed": false
+},
+{
+"name": "Bolivia",
+"id": "country:BOL",
+"disputed": false
+},
+{
+"name": "Colombia",
+"id": "country:COL",
+"disputed": false
+},
+{
+"name": "Peru",
+"id": "country:PER",
+"disputed": false
+},
+{
+"name": "Paraguay",
+"id": "country:PRY",
+"disputed": false
+},
+{
+"name": "Venezuela",
+"id": "country:VEN",
+"disputed": false
+},
+{
+"name": "France",
+"id": "country:FRA",
+"disputed": false
+}
+],
+"subConflicts": [],
+"cumulative": "50,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 130
+},
+{
+"year": "2026",
+"deaths": 12
+}
+]
+},
+{
+"slug": "iraqi-conflict",
+"name": "Iraqi conflict",
+"article": "Iraqi conflict",
+"intensity": "conflict",
+"start": "2003",
+"continent": "Asia",
+"locations": [
+{
+"name": "Iraq",
+"id": "country:IRQ",
+"disputed": false
+}
+],
+"subConflicts": [
+"Iraqi–Kurdish conflict",
+"ISIS insurgency in Iraq"
+],
+"cumulative": "334,700–1,215,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 576
+},
+{
+"year": "2026",
+"deaths": 474
+}
+]
+},
+{
+"slug": "libyan-crisis",
+"name": "Libyan crisis",
+"article": "Libyan crisis",
+"intensity": "conflict",
+"start": "2011",
+"continent": "Africa",
+"locations": [
+{
+"name": "Libya",
+"id": "country:LBY",
+"disputed": false
+}
+],
+"subConflicts": [
+"Turkish intervention in Libya"
+],
+"cumulative": "30,300–43,000",
+"yearly": [
+{
+"year": "2025",
+"deaths": 282
+},
+{
+"year": "2026",
+"deaths": 205
+}
+]
+},
+{
+"slug": "insurgency-in-cabo-delgado",
+"name": "Insurgency in Cabo Delgado",
+"article": "Insurgency in Cabo Delgado",
+"intensity": "conflict",
+"start": "2017",
+"continent": "Africa",
+"locations": [
+{
+"name": "Mozambique",
+"id": "country:MOZ",
+"disputed": false
+},
+{
+"name": "Tanzania",
+"id": "country:TZA",
+"disputed": false
+}
+],
+"subConflicts": [],
+"cumulative": "7,800+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 824
+},
+{
+"year": "2026",
+"deaths": 554
+}
+]
+},
+{
+"slug": "honduran-gang-crackdown",
+"name": "Honduran gang crackdown",
+"article": "Honduran gang crackdown",
+"intensity": "conflict",
+"start": "2022",
+"continent": "North America",
+"locations": [
+{
+"name": "Honduras",
+"id": "country:HND",
+"disputed": false
+}
+],
+"subConflicts": [],
+"cumulative": "100+–1,700",
+"yearly": [
+{
+"year": "2025",
+"deaths": 562
+},
+{
+"year": "2026",
+"deaths": 644
+}
+]
+},
+{
+"slug": "bawku-conflict",
+"name": "Bawku conflict",
+"article": "Bawku conflict",
+"intensity": "skirmish",
+"start": "1957",
+"continent": "Africa",
+"locations": [
+{
+"name": "Ghana",
+"id": "country:GHA",
+"disputed": false
+}
+],
+"subConflicts": [
+"Bawku conflict",
+"Western Togoland Rebellion"
+],
+"cumulative": "300+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 0
+},
+{
+"year": "2026",
+"deaths": 20
+}
+]
+},
+{
+"slug": "cross-border-attacks-in-sabah",
+"name": "Cross border attacks in Sabah/Drug trafficking in Malaysia",
+"article": "Cross border attacks in Sabah",
+"intensity": "skirmish",
+"start": "1962",
+"continent": "Asia",
+"locations": [
+{
+"name": "Malaysia",
+"id": "country:MYS",
+"disputed": false
+},
+{
+"name": "Philippines",
+"id": "country:PHL",
+"disputed": false
+}
+],
+"subConflicts": [],
+"cumulative": "134+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 3
+},
+{
+"year": "2026",
+"deaths": 3
+}
+]
+},
+{
+"slug": "western-sahara-conflict",
+"name": "Western Sahara conflict (since 2020)",
+"article": "Western Sahara conflict",
+"intensity": "skirmish",
+"start": "1970",
+"continent": "Africa",
+"locations": [
+{
+"name": "Morocco",
+"id": "country:MAR",
+"disputed": false
+},
+{
+"name": "Sahrawi Republic",
+"id": "country:ESH",
+"disputed": true
+}
+],
+"subConflicts": [],
+"cumulative": "14,000–21,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 54
+},
+{
+"year": "2026",
+"deaths": 7
+}
+]
+},
+{
+"slug": "insurgency-in-laos",
+"name": "Insurgency in Laos",
+"article": "Insurgency in Laos",
+"intensity": "skirmish",
+"start": "1975",
+"continent": "Asia",
+"locations": [
+{
+"name": "Laos",
+"id": "country:LAO",
+"disputed": true
+}
+],
+"subConflicts": [],
+"cumulative": "100,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 5
+},
+{
+"year": "2026",
+"deaths": 1
+}
+]
+},
+{
+"slug": "internal-conflict-in-peru",
+"name": "Peruvian conflict (since 2021)",
+"article": "Internal conflict in Peru",
+"intensity": "skirmish",
+"start": "1980",
+"continent": "South America",
+"locations": [
+{
+"name": "Peru",
+"id": "country:PER",
+"disputed": false
+}
+],
+"subConflicts": [],
+"cumulative": "70,000",
+"yearly": [
+{
+"year": "2025",
+"deaths": 47
+},
+{
+"year": "2026",
+"deaths": 40
+}
+]
+},
+{
+"slug": "casamance-conflict",
+"name": "Casamance conflict",
+"article": "Casamance conflict",
+"intensity": "skirmish",
+"start": "1982",
+"continent": "Africa",
+"locations": [
+{
+"name": "Senegal",
+"id": "country:SEN",
+"disputed": false
+},
+{
+"name": "Gambia",
+"id": "country:GMB",
+"disputed": false
+}
+],
+"subConflicts": [
+"ECOWAS military intervention in the Gambia"
+],
+"cumulative": "5,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 6
+},
+{
+"year": "2026",
+"deaths": 5
+}
+]
+},
+{
+"slug": "nagorno-karabakh-conflict",
+"name": "Nagorno-Karabakh conflict",
+"article": "Nagorno-Karabakh conflict",
+"intensity": "skirmish",
+"start": "1988",
+"continent": "Asia",
+"locations": [
+{
+"name": "Armenia",
+"id": "country:ARM",
+"disputed": false
+},
+{
+"name": "Azerbaijan",
+"id": "country:AZE",
+"disputed": false
+}
+],
+"subConflicts": [
+"Armenia–Azerbaijan border crisis"
+],
+"cumulative": "39,800–49,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 8
+},
+{
+"year": "2026",
+"deaths": 3
+}
+]
+},
+{
+"slug": "wars-in-the-caucasus",
+"name": "North Caucasus conflict",
+"article": "Wars in the Caucasus",
+"intensity": "skirmish",
+"start": "1991",
+"continent": "Europe",
+"locations": [
+{
+"name": "Russia",
+"id": "country:RUS",
+"disputed": false
+},
+{
+"name": "Azerbaijan",
+"id": "country:AZE",
+"disputed": false
+},
+{
+"name": "Georgia",
+"id": "country:GEO",
+"disputed": false
+}
+],
+"subConflicts": [
+"Spillover in Azerbaijan"
+],
+"cumulative": "300,000+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 9
+},
+{
+"year": "2026",
+"deaths": 3
+}
+]
+},
+{
+"slug": "south-thailand-insurgency",
+"name": "South Thailand insurgency",
+"article": "South Thailand insurgency",
+"intensity": "skirmish",
+"start": "2004",
+"continent": "Asia",
+"locations": [
+{
+"name": "Thailand",
+"id": "country:THA",
+"disputed": false
+}
+],
+"subConflicts": [],
+"cumulative": "7,683+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 51
+},
+{
+"year": "2026",
+"deaths": 50
+}
+]
+},
+{
+"slug": "insurgency-in-paraguay",
+"name": "Insurgency in Paraguay",
+"article": "Insurgency in Paraguay",
+"intensity": "skirmish",
+"start": "2005",
+"continent": "South America",
+"locations": [
+{
+"name": "Paraguay",
+"id": "country:PRY",
+"disputed": false
+}
+],
+"subConflicts": [],
+"cumulative": "166+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 2
+},
+{
+"year": "2026",
+"deaths": 1
+}
+]
+},
+{
+"slug": "timeline-of-terrorism-in-egypt-2013-present",
+"name": "Islamic insurgency in Egypt",
+"article": "Timeline of terrorism in Egypt (2013–present)",
+"intensity": "skirmish",
+"start": "2013",
+"continent": "Africa",
+"locations": [
+{
+"name": "Egypt",
+"id": "country:EGY",
+"disputed": false
+}
+],
+"subConflicts": [],
+"cumulative": "6,000–7,353+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 53
+},
+{
+"year": "2026",
+"deaths": 17
+}
+]
+},
+{
+"slug": "salvadoran-gang-crackdown",
+"name": "Salvadoran gang crackdown",
+"article": "Salvadoran gang crackdown",
+"intensity": "skirmish",
+"start": "2022",
+"continent": "North America",
+"locations": [
+{
+"name": "El Salvador",
+"id": "country:SLV",
+"disputed": false
+}
+],
+"subConflicts": [],
+"cumulative": "615+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 11
+},
+{
+"year": "2026",
+"deaths": 9
+}
+]
+},
+{
+"slug": "operation-yukthiya",
+"name": "Sri Lankan drug war",
+"article": "Operation Yukthiya",
+"intensity": "skirmish",
+"start": "2023",
+"continent": "Asia",
+"locations": [
+{
+"name": "Sri Lanka",
+"id": "country:LKA",
+"disputed": false
+}
+],
+"subConflicts": [],
+"cumulative": "100+",
+"yearly": [
+{
+"year": "2025",
+"deaths": 40
+},
+{
+"year": "2026",
+"deaths": 38
+}
+]
+}
+],
+"revid": 1388694595,
+"url": "https://en.wikipedia.org/wiki/List_of_ongoing_armed_conflicts",
+"sourceId": "wikipedia-conflicts"
+}
+}

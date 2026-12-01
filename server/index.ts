@@ -53,6 +53,8 @@ import { resolveCommandEntities } from './command.js';
 import { indexBoard, fxMatrix } from './marketBoards.js';
 import { overlaysData, overlayIds, registeredLayer } from './mapRegistry.js';
 import './hazards.js';
+import './web/curatedPolitics.js';
+import { startPredictionMarkets } from './predictionMarkets.js';
 import { registerRiskRoutes, RISK_ON_VIEW } from './risk.js';
 import { registerCentralBankRoutes, CBANK_ON_VIEW } from './centralBanks.js';
 import { registerShippingRoutes } from './shipping.js';
@@ -91,10 +93,29 @@ function sourcesUsed(e: Entity, rels: ReturnType<typeof relationshipsFor>) {
   return [...ids].map((id) => sources.get(id)).filter(Boolean);
 }
 
+/** A profile's events: those linked to it, and, for a place, organisation or central bank, the
+ *  calendar's meetings, decisions and releases (read from their own sources, graded 5 or more): the
+ *  hand-entered one-offs run out, the calendar does not. A hand-entered event the calendar also lists
+ *  (the same kind of meeting within a day) gives way to the calendar's, which carries the live status
+ *  and result. A date that has passed with no result is said, never shown as still scheduled. */
+const eventClass = (k?: string) => (k === 'igo' || k === 'summit' ? 'summit' : String(k || ''));
+const dayShift = (d: string, n: number) => new Date(Date.parse(`${d.slice(0, 10)}T00:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
 function upcomingEventsFor(id: string) {
-  return relsOfType(id, 'affects', 'in').map((r) => getEntity(r.from)!).filter((e) => e?.type === 'event' && e.attrs?.category !== 'conflict')
-    .map((e) => ({ ...stub(e.id)!, date: e.attrs?.date, endDate: e.attrs?.endDate, category: e.attrs?.category, status: e.attrs?.status, scope: e.attrs?.scope, winner: e.attrs?.election?.winner?.name }))
-    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const linked = relsOfType(id, 'affects', 'in').map((r) => getEntity(r.from)!).filter((e) => e?.type === 'event' && e.attrs?.category !== 'conflict')
+    .map((e) => ({ ...stub(e.id)!, date: e.attrs?.date, endDate: e.attrs?.endDate, category: e.attrs?.category, status: e.attrs?.status, scope: e.attrs?.scope, winner: e.attrs?.election?.winner?.name, curated: e.depth === 'curated' }));
+  const e = getEntity(id); const t = today();
+  let cal: any[] = [];
+  if (e && ['country', 'state', 'city', 'igo', 'institution'].includes(e.type)) {
+    const ids = new Set(linked.map((x) => x.id));
+    const items = calendarFor({ place: id, from: new Date(Date.now() - 45 * 86400_000).toISOString().slice(0, 10), to: new Date(Date.now() + 120 * 86400_000).toISOString().slice(0, 10), minImportance: 5 })
+      .filter((c) => !c.entityId || !ids.has(c.entityId));
+    const view = (c: (typeof items)[number]) => ({ id: c.id, name: c.title, date: c.start.slice(0, 10), endDate: c.end?.slice(0, 10), category: c.kind, sourceId: c.sourceId, importance: c.importance, calendar: true,
+      status: c.status === 'released' ? 'released' : c.status === 'result-pending' ? 'result pending' : c.status === 'held' ? 'held' : (c.end || c.start).slice(0, 10) < t ? 'date passed, no result recorded' : 'scheduled',
+      href: c.entityId ? `/entity/${encodeURIComponent(c.entityId)}` : `/calendar?entity=${encodeURIComponent(id)}` });
+    cal = [...items.filter((c) => (c.end || c.start).slice(0, 10) >= t).slice(0, 10), ...items.filter((c) => (c.end || c.start).slice(0, 10) < t).slice(-4)].map(view);
+  }
+  const listed = (x: (typeof linked)[number]) => !x.curated || !x.date || !cal.some((c) => eventClass(c.category) === eventClass(x.category) && c.date >= dayShift(String(x.date), -1) && c.date <= dayShift(String(x.endDate || x.date), 1));
+  return [...linked.filter(listed).map(({ curated: _c, ...x }) => x), ...cal].sort((a, b) => String(a.date).localeCompare(String(b.date)));
 }
 
 api.get('/entity/:id', (req: AuthedRequest, res) => {
@@ -348,7 +369,7 @@ api.get('/map/layer/:layer', wrap(async (req, res) => {
     }
     if (!Object.keys(values).length) return res.status(503).json({ error: liveStatus.conflicts?.ok === false ? `Conflict list unavailable: ${liveStatus.conflicts.detail}` : 'Conflict list is still loading — try again in a moment.' });
     return res.json({ kind: 'ordinal', label: 'Armed conflicts — most intense conflict on each country’s territory', categories: (Object.keys(INTENSITY) as (keyof typeof INTENSITY)[]).map((k) => ({ key: k, label: `${INTENSITY[k].label} (${INTENSITY[k].deaths.replace(' in the current or previous year', '').replace(' in the current and previous year', '')})` })),
-      values, detail, sourceIds: ['wikipedia-conflicts'], note: 'Deaths per year, as tabulated in Wikipedia’s List of ongoing armed conflicts (citing ACLED, UCDP and others). Shading marks where fighting takes place, not which states are parties.', fetchedAt: liveStatus.conflicts?.at });
+      values, detail, sourceIds: ['wikipedia-conflicts'], note: 'Deaths per year, as tabulated in Wikipedia’s List of ongoing armed conflicts (citing ACLED, UCDP and others). Shading marks where fighting takes place, not which states are parties.', fetchedAt: liveStatus.conflicts?.fetchedAt, stale: !!liveStatus.conflicts?.stale || liveStatus.conflicts?.ok === false });
   }
   if (layer.startsWith('fx:')) {
     const win = layer.slice(3) as 'm1' | 'ytd' | 'y1' | 'y5';
@@ -806,7 +827,6 @@ registerOnView({ id: 'consensus', label: 'Analyst consensus (Yahoo Finance)', so
 registerOnView({ id: 'sec', label: 'Company financials (SEC EDGAR)', sourceIds: ['sec-edgar'], why: 'Quarterly filings for one company: read when its profile opens, kept a day.' });
 registerOnView({ id: 'gnews', label: 'Headlines for one profile (Google News, GDELT)', sourceIds: ['google-news', 'gdelt'], why: 'A search for the entity on screen. The trusted news feeds job is what records news in the change feed.' });
 registerOnView({ id: 'wp:positions', label: 'Candidates’ policy positions (Wikipedia)', sourceIds: ['wikipedia-election-results'], why: 'Reference text for one election: read when it opens, kept a week.' });
-registerOnView({ id: 'pm', label: 'Election odds (Polymarket, Kalshi)', sourceIds: ['polymarket', 'kalshi'], why: 'Market prices for the election on screen, kept 15 minutes; prices are bets, not results.' });
 registerOnView({ id: 'portwatch:country', label: 'A country’s ports (IMF PortWatch)', sourceIds: ['imf-portwatch'], why: 'The ports card of one country, read when its profile opens. The chokepoints are read by the shipping job.' });
 registerOnView({ id: 'curve', label: 'Yield curves and 10-year yields (Treasury, ECB, BoE, MOF, BoC, OECD)', sourceIds: ['us-treasury', 'ecb-yield-curve', 'bank-of-england', 'mof-japan', 'bank-of-canada', 'oecd-mei'], why: 'Read when a rates view opens. Daily 10-year moves of watched countries are checked by the market-watch job.' });
 registerOnView({ id: 'eurostat', label: 'Spending by function (Eurostat COFOG)', sourceIds: ['eurostat-cofog'], why: 'Annual figures for one country’s budget card, read when it opens, kept a week.' });
@@ -966,6 +986,7 @@ app.listen(PORT, HOST, () => console.log(`Global Intelligence Terminal → http:
 startLiveData();
 startNews();
 startElectionDetails();
+startPredictionMarkets();
 startMarketWatch();
 startCalendar();
 startSanctions();
