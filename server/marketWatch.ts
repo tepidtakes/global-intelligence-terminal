@@ -110,7 +110,9 @@ export const yahooDayChange = (s: SparkSeries, invert = false) => (s.changePct =
  *    indices, no rolls) only when the history gives the latest day's move as Yahoo does (within a quarter
  *    point, or a tenth of the move); for 'bars' (currencies) from each complete day's bar, close to close,
  *    without that test (their bars close at another time than Yahoo's previous close, so the two differ
- *    by design); for false (futures, whose history runs through contract rolls) never.
+ *    by design), and only the days after `fromDay`: that day was watched through Yahoo's own change, and
+ *    its bar would measure it a second, different way at every day's rollover; for false (futures, whose
+ *    history runs through contract rolls) never.
  *  `invert` for quotes per US dollar: the currency gained when fewer of its units buy a dollar. */
 export function dayMoves(s: SparkSeries, fromDay: string, nowMs: number, invert = false, history: boolean | 'bars' = true): { moves: DayMove[]; consistent: boolean } {
   // The trading day of the latest quote and of now (a future's evening session is the next day's).
@@ -127,7 +129,7 @@ export function dayMoves(s: SparkSeries, fromDay: string, nowMs: number, invert 
   const yahoo = yahooDayChange(s, invert);
   const newestHist = hist.find((m) => m.day === latestDay);
   const consistent = yahoo == null || !newestHist || Math.abs(newestHist.pct - yahoo) <= Math.max(0.25, Math.abs(yahoo) / 10);
-  const moves: DayMove[] = history === 'bars' ? hist.filter((m) => m.day >= fromDay && m.day < latestDay && m.final) : history && consistent ? hist.filter((m) => m.day >= fromDay && m.day < latestDay) : [];
+  const moves: DayMove[] = history === 'bars' ? hist.filter((m) => m.day > fromDay && m.day < latestDay && m.final) : history && consistent ? hist.filter((m) => m.day >= fromDay && m.day < latestDay) : [];
   if (latestDay >= fromDay) {
     if (yahoo != null) moves.push({ day: latestDay, pct: yahoo, close: s.price, final: latestDay < today, yahooChange: true });
     else if (newestHist) moves.push(newestHist);

@@ -276,6 +276,16 @@ const yen = [last3[1], last3[2]].map((d) => CH.getChange(`fx:JPY:${d}:down:1`));
 ok(yen.every((c, i) => c && /Found late: its source could not be read since/.test(c.detail || '') && c.at.startsWith([last3[1], last3[2]][i]) && /The change is between the two daily closes/.test(c.detail || '') && /weakened 1\.2%/.test(c.title)),
   'a currency’s missed days (the yen down 1.2% on each of two days) are recorded late, each by its own day, from the daily bars close to close (said so)', yen.map((c: any) => c && [c.key, c.title, c.at]));
 ok(!CH.recentChanges({ kinds: ['market'], limit: 500 }).some((c: any) => c.key.startsWith(`mkt:BZ=F:${last3[1]}`) || c.key.startsWith(`mkt:BZ=F:${last3[2]}`)), 'a future’s missed days are not walked back: a contract roll in its history is no move');
+// A normal night: the last check was ten minutes before midnight in London, when Yahoo's own change for the
+// day was −0.89%; the bars give that day −1.09% close to close (another close time). The first check after
+// midnight does not measure the watched day again from its bar: only days the checks never saw are walked back.
+{
+  const fx = { symbol: 'JPY=X', currency: 'JPY', tz: 'Europe/London', gmtoffset: 0, type: 'CURRENCY' };
+  const night = MW.dayMoves({ ...fx, time: '2026-12-01T00:04:00Z', price: 151.70, changePct: 0.03, points: [{ t: '2026-11-27', c: 150 }, { t: '2026-11-30', c: 151.65 }, { t: '2026-12-01', c: 151.70 }] }, '2026-11-30', Date.parse('2026-12-01T00:05:00Z'), true, 'bars');
+  const away = MW.dayMoves({ ...fx, time: '2026-12-03T00:04:00Z', price: 151.70, changePct: 0.03, points: [{ t: '2026-11-27', c: 150 }, { t: '2026-11-30', c: 151.65 }, { t: '2026-12-01', c: 151.65 }, { t: '2026-12-02', c: 153.50 }, { t: '2026-12-03', c: 151.70 }] }, '2026-11-30', Date.parse('2026-12-03T00:05:00Z'), true, 'bars');
+  ok(night.moves.map((m: any) => m.day).join() === '2026-12-01' && away.moves.map((m: any) => m.day).join() === '2026-12-01,2026-12-02,2026-12-03' && away.moves.find((m: any) => m.day === '2026-12-02')?.pct < -1,
+    'a currency’s day already watched (the last check’s) is not measured again from its bar after midnight; the days the checks never saw are', { night: night.moves.map((m: any) => [m.day, m.pct.toFixed(2)]), away: away.moves.map((m: any) => [m.day, m.pct.toFixed(2)]) });
+}
 changeFor = () => undefined;
 
 // Fifteen trading days off: the last ten one by one, the rest in one summary.
