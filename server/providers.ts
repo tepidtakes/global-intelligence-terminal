@@ -1,7 +1,7 @@
 // External data adapters. Each returns provenance (source id, period, retrieval time)
 // alongside the values so the UI can always say where a number came from.
 import { cached, fetchJson, fetchText, requireRows, type Cached } from './cache.js';
-import { kvGet, kvSet, recordChange } from './changes.js';
+import { kvGet, kvSet, recordChange, lateChange } from './changes.js';
 import type { Indicator, Quote, SeriesPoint } from '../shared/types.js';
 import { USER_AGENT } from './config.js';
 
@@ -272,25 +272,29 @@ export async function wbCountryMeta(opts: { maxAgeSec?: number; grace?: number }
       meta[c.id] = { incomeLevel: c.incomeLevel?.value, region: c.region?.value?.trim(), lendingType: c.lendingType?.value, capital: c.capitalCity, name: c.name };
     }
     requireRows(meta, 150, 'The World Bank’s country list');
-    noteIncomeGroups(meta);
     return meta;
   }, { grace: opts.grace, maxAgeSec: opts.maxAgeSec });
 }
-/** Income groups as last read (kv wb:income-groups). Each country a fresh copy puts in another group
- *  becomes one change (the World Bank reclassifies on 1 July each year); the first copy ever read is
- *  the starting point. A country missing from the copy has not moved. */
-export function noteIncomeGroups(meta: WbCountryMeta, at = new Date().toISOString()) {
+/** 1 July of the World Bank's fiscal year that `at` falls in: the day its yearly income groups take effect. */
+export const wbFiscalStart = (at: string) => { const y = Number(at.slice(0, 4)); return `${at.slice(5, 10) >= '07-01' ? y : y - 1}-07-01`; };
+/** Income groups as last read (kv wb:income-groups): every group, "Not classified" included, so a
+ *  country leaving it is announced too. Each country a copy puts in another group becomes one change,
+ *  dated 1 July of the fiscal year (the World Bank's yearly update; its list carries no date); the
+ *  first copy ever read is the starting point. A country missing from the copy has not moved. The
+ *  release-watch job calls it after each read, with `lateSince` when it is behind. */
+export function noteIncomeGroups(meta: WbCountryMeta, at = new Date().toISOString(), o: { lateSince?: number } = {}) {
   const before = kvGet<Record<string, string> | null>('wb:income-groups', null);
   const now: Record<string, string> = {};
-  for (const [iso3, m] of Object.entries(meta)) if (/income/i.test(m.incomeLevel || '')) now[iso3] = m.incomeLevel;
-  let recorded = 0;
+  for (const [iso3, m] of Object.entries(meta)) if (m.incomeLevel?.trim()) now[iso3] = m.incomeLevel.trim();
+  let recorded = 0; const fy = wbFiscalStart(at);
   if (before) for (const [iso3, level] of Object.entries(now)) {
     const was = before[iso3]; if (!was || was === level) continue;
     const name = meta[iso3]?.name || iso3;
-    if (recordChange({ key: `wb-income:${iso3}:${was}>${level}:${at.slice(0, 10)}`, kind: 'data', entityIds: [`country:${iso3}`, 'igo:world-bank'],
+    const c = { key: `wb-income:${iso3}:${was}>${level}:${fy}`, kind: 'data', entityIds: [`country:${iso3}`, 'igo:world-bank'],
       title: `${name}: the World Bank now classifies it as ${level.toLowerCase()} (was ${was.toLowerCase()})`,
-      detail: `The World Bank’s income groups follow gross national income per person (Atlas method) and change each 1 July. Read from its country list on ${at.slice(0, 10)}. Importance 5: a change of group changes which loans and terms a country can get.`,
-      url: 'https://datahelpdesk.worldbank.org/knowledgebase/articles/906519', sourceId: 'world-bank-class', quality: 'official', importance: 5, at })) recorded++;
+      detail: `The World Bank’s income groups follow gross national income per person (Atlas method) and change each 1 July. Its country list carries no date: the change is dated 1 July ${fy.slice(0, 4)}, when its yearly update for the fiscal year takes effect; read from the list on ${at.slice(0, 10)}. Importance 5: a change of group changes which loans and terms a country can get.`,
+      url: 'https://datahelpdesk.worldbank.org/knowledgebase/articles/906519', sourceId: 'world-bank-class', quality: 'official' as const, importance: 5, at: `${fy}T00:00:00Z` };
+    if (recordChange(o.lateSince != null ? lateChange(c, o.lateSince) : c)) recorded++;
   }
   kvSet('wb:income-groups', { ...(before || {}), ...now });
   return { baseline: !before, recorded };

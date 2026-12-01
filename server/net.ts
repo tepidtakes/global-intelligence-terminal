@@ -13,6 +13,9 @@
 //     the host was skipped do not change that decision when they finish. Answers such as 400 or 404
 //     are not outages and never trip it.
 // Failures carry a readable reason ("api.worldbank.org: host name not found") instead of "fetch failed".
+// A background job's requests are counted for its run (server/runScope.ts): queued for a slot, or in
+// flight. A run whose every request waits in a queue is waiting, not working, for the scheduler.
+import { noteQueued, noteInFlight } from './runScope.js';
 
 export interface HostPolicy { concurrency: number; minGapMs: number; retries: number; failThreshold: number; coolDownMs: number; maxCoolDownMs: number; maxRetryAfterMs: number; }
 const DEFAULT: HostPolicy = { concurrency: 6, minGapMs: 0, retries: 2, failThreshold: 5, coolDownMs: 60_000, maxCoolDownMs: 15 * 60_000, maxRetryAfterMs: 60_000 };
@@ -69,7 +72,7 @@ async function acquire(g: Gate, check: () => void, urgent = false): Promise<Slot
   let slot: Slot;
   if (g.active < g.policy.concurrency) { g.active++; slot = 'shared'; }
   else if (urgent && g.reserved < 1) { g.reserved++; slot = 'reserved'; }
-  else slot = await new Promise<Slot>((r) => (urgent ? g.urgent : g.queue).push(r));
+  else { noteQueued(1, g.host); try { slot = await new Promise<Slot>((r) => (urgent ? g.urgent : g.queue).push(r)); } finally { noteQueued(-1, g.host); } }
   try {
     check();
     const now = Date.now(); const startAt = Math.max(now, g.lastStart + g.policy.minGapMs);
@@ -146,9 +149,11 @@ const NO_BODY = new Set([101, 103, 204, 205, 304]); // statuses a Response may n
  *  and `timeoutMs` cover the whole answer, and a body that stalls or breaks off is a failure of the
  *  host like any other. The response handed back reads like the original: text(), json(),
  *  arrayBuffer(), ok, status, headers, url. */
-export async function netFetch(url: string, init: RequestInit & { timeoutMs?: number; urgent?: boolean } = {}): Promise<Response> {
+/*  `headersOnly`: only the status and headers are wanted ("did it change?" checks): the body is cancelled
+ *  as soon as the headers arrive, so a server that answers a check with the whole file sends no more. */
+export async function netFetch(url: string, init: RequestInit & { timeoutMs?: number; urgent?: boolean; headersOnly?: boolean } = {}): Promise<Response> {
   const host = new URL(url).host; const g = gate(host);
-  const { timeoutMs = 20000, urgent = false, ...rest } = init;
+  const { timeoutMs = 20000, urgent = false, headersOnly = false, ...rest } = init;
   let trial = false; // the trial request keeps its standing across its own retries…
   let gen = g.gen;
   // Fails at once while the host is skipped; otherwise notes the state this request is sent under.
@@ -162,12 +167,14 @@ export async function netFetch(url: string, init: RequestInit & { timeoutMs?: nu
     // The breaker may open while this request waits for a slot or for the gap: acquire checks again.
     const slot = await acquire(g, check, urgent);
     const t0 = Date.now(); let res: Response | undefined; let err: any;
+    noteInFlight(1);
     try {
       const r = await fetch(url, { ...rest, signal: AbortSignal.timeout(timeoutMs) });
-      const body = NO_BODY.has(r.status) ? null : await r.arrayBuffer(); // the same signal stops a stalled body
+      if (headersOnly) await r.body?.cancel().catch(() => undefined);
+      const body = NO_BODY.has(r.status) || headersOnly ? null : await r.arrayBuffer(); // the same signal stops a stalled body
       res = new Response(body, { status: r.status, statusText: r.statusText, headers: r.headers });
       Object.defineProperty(res, 'url', { value: r.url }); // a copy has no address of its own
-    } catch (e) { err = e; res = undefined; } finally { release(g, slot); }
+    } catch (e) { err = e; res = undefined; } finally { noteInFlight(-1); release(g, slot); }
     g.stats.requests++; g.stats.totalMs += Date.now() - t0;
     const current = gen === g.gen;
     if (res && !RETRY_STATUS.has(res.status)) {

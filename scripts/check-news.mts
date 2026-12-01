@@ -22,12 +22,17 @@ process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-news-
 // fixtures; anything else is an unexpected request and fails loudly.
 const requested: string[] = []; const unexpected: string[] = [];
 let route: (url: string) => Response | undefined = () => undefined;
-globalThis.fetch = (async (u: any) => { const url = String(u); requested.push(url); const r = route(url); if (!r) { unexpected.push(url); throw new Error(`offline check: unexpected request ${url}`); } return r; }) as typeof fetch;
+// Another job's request (the organisations connector's run rebuilds the calendar, which reads the banks'
+// pages, some on hosts that also serve official feeds) gets a silent 503: this file names none of them.
+let otherJob: () => boolean = () => false;
+globalThis.fetch = (async (u: any) => { const url = String(u); requested.push(url); if (otherJob()) return new Response('offline check: another job', { status: 503 }); const r = route(url); if (!r) { unexpected.push(url); throw new Error(`offline check: unexpected request ${url}`); } return r; }) as typeof fetch;
 const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
 const P = await imp('server/newsParse.ts');
 const G = await imp('server/graph.ts');
 const N = await imp('server/newsroom.ts');
 const S = await imp('shared/newsSources.ts');
+const RS = await imp('server/runScope.ts');
+otherJob = () => { const run = RS.currentRun(); return !!run && !['news', 'news-retag', 'news-web'].includes(run.id); };
 
 let failures = 0;
 const ok = (cond: unknown, label: string, detail?: unknown) => {
@@ -173,20 +178,26 @@ const channel = (items: string[]) => `<?xml version="1.0" encoding="UTF-8"?><rss
 const WIRE_NAMES: Record<string, string> = { 'reuters.com': 'Reuters', 'apnews.com': 'Associated Press', 'bloomberg.com': 'Bloomberg', 'ft.com': 'Financial Times', 'wsj.com': 'The Wall Street Journal' };
 // On each day the terminal was off, Reuters and AP both carried one story (a different one each day).
 const DAY_STORIES = ['Norway and Chile sign fisheries pact in Oslo', 'Peru elects new parliament speaker after vote', 'Kenya opens rail line to Uganda border'];
-let failWindow = ''; let manyPerDay = 0; let offline = false;
+let failWindow = ''; let manyPerDay = 0; let offline = false; let failSites = false; let sorryWindow = '';
 const feedUrls = new Set<string>(N.FEEDS.flatMap((f: any) => [f.url, ...(f.fallbacks || [])]));
 const special = new Map<string, () => Response>();
 /** Every feed answers with two current headlines of its own unless a check says otherwise; Google News
  *  answers a site's searches (a day window when asked after:/before:). */
-// Other modules follow the organisations connector too (server/web/events.ts asks Wikidata for events,
-// the calendar reads the banks' and the BLS's pages, BIS policy rates and FRED results): refused here.
-// The banks' pages: the Fed, ECB, Bank of England, Bank of Japan and Bank of Canada schedules (server/econCalendar.ts).
-const ELSEWHERE = /^https:\/\/(query\.wikidata\.org\/sparql|www\.bls\.gov\/schedule\/|www\.federalreserve\.gov\/monetarypolicy\/fomccalendars|www\.ecb\.europa\.eu\/press\/calendars\/|www\.bankofengland\.co\.uk\/monetary-policy\/upcoming-mpc-dates|www\.boj\.or\.jp\/en\/mopo\/mpmsche_minu\/|www\.bankofcanada\.ca\/core-functions\/monetary-policy\/key-interest-rate\/|stats\.bis\.org\/api\/|fred\.stlouisfed\.org\/graph\/)/;
+// The hosts the news reads: its feeds', its publishers' (homepages, site searches) and Google News.
+// Other modules follow the organisations connector too (Wikidata, the calendar's bank and agency pages,
+// BIS, FRED…): any other host is refused with a silent 503, so this file names none of them; an address
+// on a news host that nothing here answers is an unexpected request, and fails the check.
+const NEWS_HOSTS = new Set<string>(['news.google.com', ...N.FEEDS.flatMap((f: any) => [f.url, ...(f.fallbacks || [])].map((u: string) => new URL(u).hostname)),
+  ...N.FEEDS.flatMap((f: any) => [f.site?.split('/')[0], ...(S.publisherById.get(f.publisherId)?.domains || [])]).filter(Boolean).flatMap((h: string) => [h, h.replace(/^www\./, ''), `www.${h.replace(/^www\./, '')}`])]);
+/** NATO's news list as its news pages load it (JSON; pageDate is a day). */
+const natoJson = (entries: { title: string; link: string; at: number; description?: string }[]) => JSON.stringify({ pages: entries.map((e) => ({ title: e.title, description: e.description || '', link: e.link, image: 'https://s7g10.scene7.com/is/image/ncia/x', pageDate: new RealDate(e.at).toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric', timeZone: 'UTC' }), pageType: 'News' })), pageSize: 10, currentPage: 1 });
 route = (url: string) => {
   if (offline) return answerWith('Service Unavailable', 503, 'text/plain'); // the network is not up yet
   const sp = special.get(url); if (sp) return sp();
-  if (ELSEWHERE.test(url)) return answerWith('offline check', 503);
   const u = new URL(url);
+  if (!NEWS_HOSTS.has(u.hostname)) return answerWith('offline check', 503);
+  // NATO's own list answers with two current entries of its own, unless a check says otherwise.
+  if (url === N.NATO_NEWS_LIST) return answerWith(natoJson([{ title: unique(url), link: `/en/news-and-events/articles/news/x/${word(url, 3)}`, at: clock - HOUR }, { title: unique(`${url}2`), link: `/en/news-and-events/articles/news/x/${word(url, 4)}`, at: clock - 3 * HOUR }]), 200, 'application/json');
   if (u.hostname === 'news.google.com') {
     const q = u.searchParams.get('q') || '';
     const site = /site:(\S+)/.exec(q)?.[1] || 'example.org';
@@ -194,6 +205,8 @@ route = (url: string) => {
     const after = /after:(\d{4}-\d{2}-\d{2})/.exec(q)?.[1];
     if (after) {
       if (failWindow === `${site}|${after}`) return answerWith('Service Unavailable', 503);
+      if (sorryWindow === `${site}|${after}`) return answerWith('<html><head><title>Sorry...</title></head><body>unusual traffic</body></html>', 200, 'text/html');
+      if (failSites && !WIRE_NAMES[site]) return answerWith('Bad Request', 400);
       const at = RealDate.parse(`${after}T12:00:00Z`); const k = Math.round(at / DAY) % DAY_STORIES.length;
       const wire2 = site === 'reuters.com' || site === 'apnews.com';
       const shared = !wire2 ? [] : manyPerDay ? Array.from({ length: manyPerDay }, (_, i) => item(`${['Norway', 'Chile', 'Kenya', 'Peru', 'Japan', 'Ghana', 'Spain'][i % 7]} Qx${word(after + i, 0)} Vy${word(after + i, 1)} accord`, `https://www.${site}/world/${after}-${i}`, at + i * MIN, src))
@@ -299,15 +312,71 @@ const imfFeed = N.FEEDS.find((f: any) => f.id === 'imf-news');
 special.set(imfFeed.url, () => answerWith('<html>Access Denied</html>', 403, 'text/html'));
 const bImf = requested.length; await tick(clock + 31 * MIN);
 ok(feedNow('imf-news').via === 'headline search' && since(bImf).map((u) => decodeURIComponent(u)).some((u) => u.includes('site:imf.org/en/News when:1d')), 'the IMF’s refused feed is searched in its news section only (site:imf.org/en/News)', since(bImf).filter((u) => u.includes('imf')));
-ok(decodeURIComponent(N.FEEDS.find((f: any) => f.id === 'nato-news').url).includes('site:www.nato.int when:1d'), 'NATO is searched on its main site only (www.nato.int), not its commands’ and agencies’ subdomains');
-const natoUrl = N.FEEDS.find((f: any) => f.id === 'nato-news').url, reutersUrl = N.FEEDS.find((f: any) => f.id === 'reuters-wire').url;
-special.set(natoUrl, () => answerWith(channel([])));
+// NATO's own list not answering: its main site is searched instead (a headline search), on www.nato.int only.
+const natoSearch = `https://news.google.com/rss/search?q=${encodeURIComponent('site:www.nato.int when:1d')}&hl=en-US&gl=US&ceid=US:en`, reutersUrl = N.FEEDS.find((f: any) => f.id === 'reuters-wire').url;
+special.set(N.NATO_NEWS_LIST, () => answerWith('Service Unavailable', 503, 'text/plain'));
+special.set(natoSearch, () => answerWith(channel([])));
 special.set(reutersUrl, () => answerWith('<html><head><title>Sorry...</title></head><body>unusual traffic</body></html>', 200, 'text/html'));
+const bNato = requested.length;
 await tick(clock + 31 * MIN);
-ok(feedNow('nato-news').ok && feedNow('nato-news').items === 0, 'a site search with nothing in the last day (an empty channel) is read: no headline today, not a failure', feedNow('nato-news'));
+ok(since(bNato).includes(natoSearch) && !since(bNato).some((u) => /site%3Anato\.int/.test(u)), 'NATO’s list not answering: its main site only (www.nato.int) is searched instead, not its commands’ and agencies’ subdomains', since(bNato).filter((u) => /nato/.test(u)));
+ok(feedNow('nato-news').ok && feedNow('nato-news').items === 0 && feedNow('nato-news').via === 'headline search', 'that site search with nothing in the last day (an empty channel) is read: no headline today, not a failure', feedNow('nato-news'));
 ok(!feedNow('reuters-wire').ok && /No items/.test(feedNow('reuters-wire').lastError || ''), 'a wire search answered by a page that is not a feed is a failure', feedNow('reuters-wire'));
-special.delete(natoUrl); special.delete(reutersUrl);
+special.delete(N.NATO_NEWS_LIST); special.delete(natoSearch); special.delete(reutersUrl);
 special.delete(imfFeed.url);
+
+console.log('\nNATO’s news from its own list, dated by NATO');
+// NATO's ten newest as its list gave them on 1 December 2026 (the fixture), moved to today: the newest
+// today, the others as many days before it as then. Its RSS feed answers 404 and no page advertises one.
+const NATO10 = JSON.parse(fs.readFileSync('scripts/fixtures/news/nato-list10.json', 'utf8'));
+const natoToday = () => { const shift = Math.round((Date.parse(iso(clock).slice(0, 10)) - Date.parse('2026-12-01')) / DAY); return JSON.stringify({ ...NATO10, pages: NATO10.pages.map((p: any) => ({ ...p, pageDate: new RealDate(Date.parse(`${p.pageDate} UTC`) + shift * DAY).toLocaleDateString('en-GB', { day: '2-digit', month: 'long', year: 'numeric', timeZone: 'UTC' }) })) }); };
+const parsed = N.parseNatoList(fs.readFileSync('scripts/fixtures/news/nato-list10.json', 'utf8'));
+ok(parsed.length === 10 && parsed[0].title === 'NATO Secretary General previews meeting of Allied Foreign Ministers' && parsed[0].published === '2026-12-01T12:00:00.000Z' && parsed[0].url.startsWith('https://www.nato.int/en/news-and-events/articles/news/2026/12/01/') && parsed.every((x: any) => !/selectedLocale/.test(x.url) && !('image' in x)) && /^On Tuesday \(1 December 2026\)/.test(parsed[0].summary),
+  'NATO’s list (the live answer of 1 December 2026) gives each entry’s title, address and day (its pageDate, at noon UTC, as the terminal dates days), and its summary; no image', parsed[0]);
+{ // That day reads as that day wherever the reader is: 1 December, not the evening of 30 November in New York.
+  const dayIn = (tz: string) => new RealDate(parsed[0].published).toLocaleDateString('en-GB', { timeZone: tz, day: 'numeric', month: 'short' });
+  ok(['America/Los_Angeles', 'America/New_York', 'Europe/Brussels', 'Asia/Tokyo', 'Australia/Sydney'].every((tz) => dayIn(tz) === '1 Dec'), 'NATO’s day is shown as its day from Los Angeles to Sydney', ['America/Los_Angeles', 'America/New_York', 'Asia/Tokyo', 'Australia/Sydney'].map(dayIn));
+}
+// Google dated an old NATO page today (the review's search: “…exercise Nordic Response 2024” on 30 November 2026).
+special.set(N.NATO_NEWS_LIST, () => answerWith(natoToday(), 200, 'application/json;charset=utf-8'));
+special.set(natoSearch, () => answerWith(channel([item('Allies wrap up exercise Nordic Response 2024', 'https://www.nato.int/cps/en/natohq/news_223456.htm', clock - HOUR, { name: 'NATO', url: 'https://www.nato.int' })])));
+const bList = requested.length;
+await tick(clock + 31 * MIN);
+const todayDay = iso(clock).slice(0, 10);
+const natoStory = changesLike('news:%').find((c: any) => c.title === 'NATO Secretary General previews meeting of Allied Foreign Ministers');
+ok(feedNow('nato-news').ok && feedNow('nato-news').via === 'listed' && since(bList).includes(N.NATO_NEWS_LIST) && !since(bList).includes(natoSearch) && ![...N._test.articles.values()].some((a: any) => /Nordic Response 2024/.test(a.title)),
+  'with its list answering, NATO is read from it and not searched: an old page Google dates today makes no story', { feed: feedNow('nato-news'), nordic: [...N._test.articles.values()].filter((a: any) => /Nordic/.test(a.title)).length });
+ok(natoStory && natoStory.key.endsWith(':official') && natoStory.importance === 6 && natoStory.at.startsWith(todayDay) && /^Reported by NATO/.test(natoStory.detail),
+  'an entry of NATO’s list alone makes a story (news:<story>:official, importance 6), dated by NATO on its day', natoStory && [natoStory.key, natoStory.importance, natoStory.at, natoStory.detail]);
+// The list down: a lone NATO headline known only from the site search makes no story; a second outlet makes official-2.
+const plan = 'NATO Allies agree new air defence plan for the eastern flank';
+special.set(N.NATO_NEWS_LIST, () => answerWith('Service Unavailable', 503, 'text/plain'));
+special.set(natoSearch, () => answerWith(channel([item(plan, 'https://www.nato.int/en/news-and-events/articles/news/air-defence-plan', clock - HOUR, { name: 'NATO', url: 'https://www.nato.int' })])));
+await tick(clock + 31 * MIN);
+const planStored = [...N._test.articles.values()].find((a: any) => a.title === plan);
+ok(planStored?.tier === 'official' && planStored.viaSearch && !changesLike('news:%').some((c: any) => c.title.startsWith(plan)), 'its list not answering, a lone official headline dated only by the search makes no story', planStored && { tier: planStored.tier, viaSearch: planStored.viaSearch });
+N._test.ingest(N.FEEDS.find((f: any) => f.id === 'bbc-world'), channel([item(`${plan} as Russia warns`, 'https://www.bbc.com/news/articles/nato-air-defence-plan', clock - 30 * MIN)]));
+N._test.emitNewsChanges(clock);
+const plan2 = changesLike('news:%').find((c: any) => c.title.startsWith(plan));
+ok(plan2 && plan2.key.endsWith(':official-2') && plan2.importance === 7, 'a second outlet carrying it makes the story: news:<story>:official-2', plan2 && [plan2.key, plan2.importance]);
+special.delete(N.NATO_NEWS_LIST); special.delete(natoSearch);
+// One outlet under two names: NATO's list says "NATO", Google's search of www.nato.int "North Atlantic Treaty
+// Organization | NATO", with an address of its own on news.google.com (as live on 1 December 2026, when the
+// terminal switched from the search to the list). The same headline from both is still one outlet: the story
+// stays official, never "official-2", and names NATO once.
+{
+  const twice = 'NATO and Japan agree to deepen cooperation on cyber defence';
+  special.set(N.NATO_NEWS_LIST, () => answerWith(natoJson([{ title: twice, link: '/en/news-and-events/articles/news/2026/x/nato-japan-cyber', at: clock - 2 * HOUR, description: 'Allies and Japan agreed on Monday to work more closely on cyber defence.' }]), 200, 'application/json'));
+  await tick(clock + 31 * MIN);
+  special.delete(N.NATO_NEWS_LIST);
+  N._test.ingest({ ...N.FEEDS.find((f: any) => f.id === 'nato-news'), kind: 'search' }, channel([item(twice, 'https://news.google.com/rss/articles/CBMiNATOJAPANCYBER', clock - HOUR, { name: 'North Atlantic Treaty Organization | NATO', url: 'https://www.nato.int' })]));
+  N._test.emitNewsChanges(clock);
+  const both = [...N._test.articles.values()].filter((a: any) => a.title === twice);
+  const twiceCh = changesLike('news:%').filter((c: any) => c.title === twice);
+  const shown = N.latestStories({ q: 'cyber defence' }).find((x: any) => x.title === twice);
+  ok(both.length === 2 && new Set(both.map((a: any) => a.cluster)).size === 1 && twiceCh.length === 1 && twiceCh[0].key.endsWith(':official') && /^Reported by NATO;/.test(twiceCh[0].detail) && shown?.corroboration === 1 && !shown.alsoReportedBy.length,
+    'NATO under two names (its list’s and Google’s) is one outlet: the story stays official (not official-2), names NATO once, and lists no second outlet', { stored: both.map((a: any) => [a.publisher, a.cluster]), changes: twiceCh.map((c: any) => [c.key, c.detail]), shown: shown && [shown.corroboration, shown.alsoReportedBy] });
+}
 
 console.log('\nCatch-up after the computer slept three days');
 const lastFresh = Date.parse(SC.jobStatus('news').lastFreshAt);
@@ -322,8 +391,8 @@ const siteSearches = since(b3).map((u) => decodeURIComponent(u)).filter((u) => /
 ok(siteSearches.length > 0 && siteSearches.length <= 20, 'publisher feeds that no longer reach back to the gap’s start are searched by site, at most 20', siteSearches.length);
 ok(siteSearches.some((u) => /site:news\.un\.org after:/.test(u)) && siteSearches.some((u) => /site:consilium\.europa\.eu after:/.test(u)) && !siteSearches.some((u) => /site:(un\.org|europa\.eu) after:/.test(u)),
   'an official feed is searched on its own site (news.un.org, consilium.europa.eu), not its whole domain (job vacancies, legal texts, video pages)', siteSearches.filter((u) => /un\.org|europa\.eu/.test(u)));
-const lateNews = changesLike('news:%').filter((c: any) => /Found after the terminal was not running/.test(c.detail || ''));
-ok(lateNews.length === 3 && lateNews.every((c: any) => c.importance === 4 && /Reported by (Reuters and Associated Press|Associated Press and Reuters)/.test(c.detail)), 'each day’s story carried by Reuters and AP is recorded as found late, importance one lower (4)', lateNews.map((c: any) => [c.title, c.importance, c.detail]));
+const lateNews = changesLike('news:%').filter((c: any) => /Found after the computer was asleep/.test(c.detail || ''));
+ok(lateNews.length === 3 && lateNews.every((c: any) => c.importance === 4 && /Reported by (Reuters and Associated Press|Associated Press and Reuters)/.test(c.detail)), 'each day’s story carried by Reuters and AP is recorded as found late (after the computer was asleep), importance one lower (4)', lateNews.map((c: any) => [c.title, c.importance, c.detail]));
 ok([...N._test.articles.values()].filter((a: any) => a.late).length >= 6 && N.newsStatus().backfill?.days.length === 3, 'the headlines found are marked late, and the newsroom’s status says what was searched', N.newsStatus().backfill?.days);
 ok(/after time off since .*: 3 days and \d+ sites searched again/.test(SC.jobStatus('news').detail), 'the job’s line says it', SC.jobStatus('news').detail);
 const b4 = requested.length; await tick(clock + 31 * MIN);
@@ -333,12 +402,48 @@ console.log('\nA catch-up that partly failed is finished on the retry');
 const fresh2 = Date.parse(SC.jobStatus('news').lastFreshAt);
 failWindow = `bloomberg.com|${iso(fresh2 + DAY).slice(0, 10)}`;
 const b5 = requested.length; await tick(fresh2 + 3 * DAY, SC._test.mono() + MIN);
-ok(SC.jobStatus('news').lastOutcome === 'stale' && /some searches failed/.test(SC.jobStatus('news').detail) && SC.jobStatus('news').retryAt, 'one window failing (Bloomberg, one day): the run is not fresh and is tried again soon', { outcome: SC.jobStatus('news').lastOutcome, detail: SC.jobStatus('news').detail });
+const st5 = SC.jobStatus('news');
+ok(st5.lastOutcome === 'fresh' && /some searches failed/.test(st5.detail) && /catch-up pending: 1 day of wire searches to try again at/.test(st5.detail) && Date.parse(st5.nextAt) - Date.parse(st5.lastRunAt) === 5 * MIN,
+  'one window failing (Bloomberg, one day): the run is fresh (every feed was read), with the catch-up pending, tried again 5 minutes on', { outcome: st5.lastOutcome, detail: st5.detail, next: st5.nextAt });
 failWindow = '';
-const b6 = requested.length; await tick(Date.parse(SC.jobStatus('news').retryAt) + 1000);
+const b6 = requested.length; await tick(Date.parse(SC.jobStatus('news').nextAt));
 const retried = since(b6).map((u) => decodeURIComponent(u)).filter((u) => /site:(reuters|apnews|bloomberg|ft|wsj)\.com after:/.test(u));
-ok(retried.length === 5 && retried.every((u) => u.includes(`after:${iso(fresh2 + DAY).slice(0, 10)}`)) && SC.jobStatus('news').lastOutcome === 'fresh', 'the retry searches only the day that was not complete, and is fresh', retried);
+ok(retried.length === 5 && retried.every((u) => u.includes(`after:${iso(fresh2 + DAY).slice(0, 10)}`)) && SC.jobStatus('news').lastOutcome === 'fresh' && CH.kvGet(N._test.PENDING_KV, null) === null && !/catch-up pending/.test(SC.jobStatus('news').detail),
+  'the retry searches only the day that was not complete, and the catch-up is done', retried);
 void b5;
+
+console.log('\nA catch-up whose site searches keep failing: the news stays fresh, the searches are tried on a ladder, then given up once');
+// Every publisher site search of the catch-up answers 400; the feeds and the wire windows answer.
+const freshC = Date.parse(SC.jobStatus('news').lastFreshAt);
+const siteAsked = (from: number) => since(from).map((u) => decodeURIComponent(u)).some((u) => /site:\S+ after:/.test(u) && !/site:(reuters|apnews|bloomberg|ft|wsj)\.com/.test(u));
+// One feed with a new headline every hour, so the news keeps a current newest date over these days (the
+// other feeds' answers here list the same addresses every time).
+const bbcUrl = N.FEEDS.find((f: any) => f.id === 'bbc-world').url;
+special.set(bbcUrl, () => answerWith(channel([item(unique(`rolling-${Math.floor(clock / HOUR)}`), `https://www.bbc.com/news/articles/rolling-${Math.floor(clock / HOUR)}`, clock - 5 * MIN)])));
+failSites = true;
+let nC = requested.length;
+await tick(freshC + 3 * DAY, SC._test.mono() + MIN);
+const firstTry = clock; const tries: number[] = siteAsked(nC) ? [clock] : [];
+const stC = SC.jobStatus('news');
+ok(stC.lastReason === 'catch-up' && stC.lastOutcome === 'fresh' && stC.state === 'ok' && /catch-up pending: \d+ site searches to try again/.test(stC.detail), 'after three days asleep every feed is read: the run is fresh, with the failed site searches pending', stC.detail);
+while (clock < firstTry + 26 * HOUR) { nC = requested.length; await tick(Math.max(clock + 1000, Date.parse(SC.jobStatus('news').nextAt))); if (siteAsked(nC)) tries.push(clock); }
+const gapsMin = tries.slice(1).map((t, i) => Math.round((t - tries[i]) / MIN));
+ok(tries.length === 15 && gapsMin[0] === 5 && gapsMin[1] === 15 && gapsMin.slice(2).every((m) => m === 120) && tries.at(-1)! - firstTry >= 24 * HOUR, 'the failed site searches are tried again 5 and 15 minutes after the first try, then every 2 hours, for 24 hours of the terminal running', gapsMin);
+const gave = changesLike('source:news-backfill:failed:%');
+ok(gave.length === 1 && gave[0].importance === 4 && gave[0].kind === 'source' && /kept failing/.test(gave[0].title) && /^Not searched: .*news\.un\.org/.test(gave[0].detail) && /400/.test(gave[0].detail), 'then the catch-up is given up: one change (importance 4) names what was not searched, and why', gave.map((c: any) => [c.title, c.detail.slice(0, 200)]));
+ok(!changesLike('source:overdue:news%').length && SC.jobStatus('news').state === 'ok' && SC.jobStatus('news').lastOutcome === 'fresh' && CH.kvGet(N._test.PENDING_KV, null) === null, 'the news is never reported as stopped (“Data source stopped”) while its feeds are read; nothing is pending any more', { overdue: changesLike('source:overdue:news%').map((c: any) => c.title), state: SC.jobStatus('news').state });
+failSites = false;
+
+console.log('\nGoogle’s “unusual traffic” page is not a search done');
+const freshS = Date.parse(SC.jobStatus('news').lastFreshAt); const sorryDay = iso(freshS + DAY).slice(0, 10);
+sorryWindow = `bloomberg.com|${sorryDay}`;
+await tick(freshS + 3 * DAY, SC._test.mono() + MIN);
+const sorryW = N.newsStatus().backfill?.windows.find((w: any) => w.day === sorryDay && w.feed === 'bloomberg-wire');
+ok(SC.jobStatus('news').lastOutcome === 'fresh' && /^not a feed: a web page instead of data \(Sorry\.\.\.\)$/.test(sorryW?.error || '') && !CH.kvGet('news:backfill-days', []).includes(sorryDay), 'a day window answered by Google’s “unusual traffic” page (200, a web page) fails: its day is not taken as searched', sorryW);
+sorryWindow = '';
+const nS = requested.length; await tick(Date.parse(SC.jobStatus('news').nextAt));
+ok(since(nS).map((u) => decodeURIComponent(u)).some((u) => u.includes(`site:bloomberg.com after:${sorryDay}`)) && CH.kvGet('news:backfill-days', []).includes(sorryDay) && CH.kvGet(N._test.PENDING_KV, null) === null, 'that day is asked again 5 minutes later, and done', since(nS).filter((u) => /after/.test(u)).length);
+special.delete(bbcUrl);
 
 console.log('\nTen days asleep: five days searched, the rest said');
 const b10 = requested.length; const fresh10 = Date.parse(SC.jobStatus('news').lastFreshAt);
@@ -347,7 +452,7 @@ await tick(fresh10 + 10 * DAY, SC._test.mono() + MIN);
 manyPerDay = 0;
 const lateNow = changesLike('news:%').filter((c: any) => /Found after/.test(c.detail || '')).length - lateBefore;
 const lateSummary = changesLike('news:late-summary:%');
-ok(lateNow === 60 && lateSummary.length === 1 && /^10 more corroborated stories from while the terminal was not running/.test(lateSummary[0].title) && lateSummary[0].importance === 4, '70 stories found late: the 60 carried most widely one by one, the other 10 in one change', { lateNow, summary: lateSummary.map((c: any) => c.title) });
+ok(lateNow === 60 && lateSummary.length === 1 && /^10 more corroborated stories from while the computer was asleep/.test(lateSummary[0].title) && lateSummary[0].importance === 4, '70 stories found late: the 60 carried most widely one by one, the other 10 in one change', { lateNow, summary: lateSummary.map((c: any) => c.title) });
 const w10 = [...new Set(since(b10).map((u) => decodeURIComponent(u)).filter((u) => /site:reuters\.com after:/.test(u)).map((u) => /after:(\S+)/.exec(u)![1]))].sort();
 ok(w10.length === 5 && w10.at(-1) === iso(clock - DAY).slice(0, 10), 'only the five most recent days are searched (newest first)', w10);
 const notSearched = changesLike('source:news-backfill:not-searched%');
@@ -508,6 +613,32 @@ N._test.ingest(pubFeed('guardian-world'), one('Jane Roe named Norway central ban
 N._test.reconcileSignals();
 const gov = [...N._test.signals.values()].find((x: any) => x.person === 'Jane Roe');
 ok(gov?.status === 'differs-from-record' && gov.recordHolders?.includes('Test Governor'), 'a corroborated report of a new governor is checked against the record and flagged', gov && { status: gov.status, holders: gov.recordHolders });
+
+console.log('\nHeadlines kept as long as the pages say');
+// 16 days of 1,800 headlines a day, two in three naming an entity (as the live store did): those naming
+// one are kept 14 days, the rest 72 hours, within 20,000.
+N._test.clear(); N._test.setMaxArticles(20000);
+for (let d = 0; d < 16; d++) for (let i = 0; i < 1800; i++) {
+  const id = `keep-${d}-${i}`, tagged = i % 3 !== 0;
+  N._test.articles.set(id, { id, url: `https://www.bbc.com/news/articles/${id}`, title: `Headline ${id}`, publisher: 'BBC News', publisherId: 'bbc', domain: 'bbc.com', tier: 'major', published: iso(clock - d * DAY - i * 40_000), firstSeen: iso(clock), feeds: ['bbc-world'], topics: ['world'],
+    tags: tagged ? [{ id: 'country:FRA', in: 'title', via: 'name' }] : [], key: [id], cluster: id });
+}
+N._test.prune();
+const kept = [...N._test.articles.values()];
+const oldestTagged = Math.min(...kept.filter((a: any) => a.tags.length).map((a: any) => Date.parse(a.published)));
+ok(kept.some((a: any) => a.tags.length && clock - Date.parse(a.published) > 13 * DAY) && !kept.some((a: any) => !a.tags.length && clock - Date.parse(a.published) > 72 * HOUR) && !kept.some((a: any) => clock - Date.parse(a.published) > 14 * DAY) && kept.length <= 20000,
+  'headlines naming an entity 13 days old are kept; those naming none go after 72 hours; nothing older than 14 days stays', { kept: kept.length, oldestTaggedDays: (clock - oldestTagged) / DAY });
+ok(N.newsStatus().keepDays === 14 && N._test.maxArticles() === 20000, 'the pages’ “kept 14 days” is the span the store holds', N.newsStatus().keepDays);
+N._test.setMaxArticles(10000); N._test.prune();
+ok(N.newsStatus().keepDays < 14 && N.newsStatus().keepDays >= 1 && N._test.articles.size === 10000, 'a store held to a shorter span by its cap says so: the pages give the days it holds', N.newsStatus().keepDays);
+N._test.clear(); N._test.setMaxArticles(20000);
+
+console.log('\nOther jobs’ requests are refused without naming them');
+const nU = unexpected.length;
+const other = await fetch('https://data.example-agency.org/calendar.json').then((r) => r.status, () => 0);
+const strayFeed = await fetch('https://feeds.bbci.co.uk/news/not-a-feed.xml').then(() => 'answered', () => 'failed');
+ok(other === 503 && unexpected.length === nU + 1 && unexpected.at(-1) === 'https://feeds.bbci.co.uk/news/not-a-feed.xml' && strayFeed === 'failed', 'a host the news does not read gets a silent 503 (a new job elsewhere stays green); an unknown address on a feed’s host is an unexpected request', { other, strayFeed, unexpected: unexpected.slice(nU) });
+unexpected.splice(nU); // that one was asked on purpose
 
 ok(!unexpected.length, 'no request went anywhere but the feeds, searches and fixtures named here', unexpected);
 

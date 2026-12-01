@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { latestStories, type NewsItem } from './newsroom.js';
 import { isTrusted, type PublisherTier } from '../shared/newsSources.js';
 import { registerJob, onJobRun, runJobSoon, type JobContext } from './schedule.js';
-import { kvGet, kvSet, emitNew, type Change } from './changes.js';
+import { kvGet, kvSet, emitNew, lateChange, type Change } from './changes.js';
 import { getEntity, findOrg } from './graph.js';
 
 /** The organisers whose next meetings are taken from the news, what names them in a headline, and the
@@ -45,6 +45,9 @@ export interface ReportedMeeting {
   outlets: Outlet[];
   /** A headline that gives the date, as published. */ headline: string; url: string;
   firstSeen: string; lastSeen: string;
+  /** The earliest headline that dates it (the change is dated by it), and, when every such headline was
+   *  found late (first seen after time off), since when: the change then says so. */
+  earliest?: string; late?: string;
 }
 
 const MON = '(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?';
@@ -94,14 +97,16 @@ const outletKey = (o: Outlet) => o.name.toLowerCase();
  *  carry it (the dated headline's outlet and the outlets the newsroom grouped with it, across
  *  stories) or one official source. Untrusted outlets never count. */
 export function reportedMeetings(stories: NewsItem[], now = Date.now()): Omit<ReportedMeeting, 'firstSeen' | 'lastSeen'>[] {
-  const found = new Map<string, { org: OrganiserId; date: string; end?: string; outlets: Map<string, Outlet>; headline: string; url: string }>();
+  const found = new Map<string, { org: OrganiserId; date: string; end?: string; outlets: Map<string, Outlet>; headline: string; url: string; earliest: string; allLate: boolean; late?: string }>();
   const today = new Date(now).toISOString().slice(0, 10);
   for (const s of stories) {
     for (const d of datesIn(`${s.title}. ${s.summary || ''}`, s.date)) {
       if (d.date < today) continue;
       const k = `${d.org}:${d.date}`;
-      const f = found.get(k) || found.set(k, { ...d, outlets: new Map(), headline: s.title, url: s.url }).get(k)!;
+      const f = found.get(k) || found.set(k, { ...d, outlets: new Map(), headline: s.title, url: s.url, earliest: s.date, allLate: true }).get(k)!;
       if (d.end && (!f.end || d.end > f.end)) f.end = d.end;
+      if (s.date < f.earliest) f.earliest = s.date;
+      f.allLate &&= !!s.late; if (s.late && (!f.late || s.late < f.late)) f.late = s.late;
       for (const o of [{ name: s.publisher, tier: s.tier, url: s.url }, ...(s.alsoReportedBy || [])]) if (isTrusted(o.tier)) f.outlets.set(outletKey(o), o);
     }
   }
@@ -110,7 +115,7 @@ export function reportedMeetings(stories: NewsItem[], now = Date.now()): Omit<Re
     const outlets = [...f.outlets.values()];
     if (outlets.length < 2 && !outlets.some((o) => o.tier === 'official')) continue;
     const o = ORGANISERS.find((x) => x.id === f.org)!;
-    out.push({ org: f.org, key: `rep-${f.org}-${f.date}`, title: o.title, placeIds: organiserPlaces(f.org), date: f.date, ...(f.end ? { end: f.end } : {}), outlets, headline: f.headline, url: f.url });
+    out.push({ org: f.org, key: `rep-${f.org}-${f.date}`, title: o.title, placeIds: organiserPlaces(f.org), date: f.date, ...(f.end ? { end: f.end } : {}), outlets, headline: f.headline, url: f.url, earliest: f.earliest, late: f.allLate ? f.late : undefined });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date) || a.org.localeCompare(b.org));
 }
@@ -137,11 +142,12 @@ export async function runMeetingSignals(ctx: Pick<JobContext, 'now'>) {
   const sig = (l: ReportedMeeting[]) => crypto.createHash('sha1').update(JSON.stringify(l.map((m) => [m.key, m.end, m.outlets.length]))).digest('hex');
   const changed = sig(list) !== sig(before);
   if (changed) { kvSet(KV, list); runJobSoon('calendar', 30_000); }
-  const items = list.filter((m) => m.date >= new Date(now).toISOString().slice(0, 10)).map((m): Change => ({
+  // Dated by its earliest headline; one dated only by headlines found after time off is marked late.
+  const items = list.filter((m) => m.date >= new Date(now).toISOString().slice(0, 10)).map((m): Change => { const c: Change = {
     key: `reported:${m.key}`, kind: 'igo', entityIds: m.placeIds, title: `Reported: ${m.title} on ${m.date}${m.end ? ` to ${m.end}` : ''}`,
     detail: `Date reported by ${reportedBy(m)} (“${m.headline}”). Not on an official calendar the terminal reads yet. Importance 5: a meeting date announced in the news.`,
-    url: m.url, sourceId: 'trusted-news', quality: 'reported', importance: 5, at: m.firstSeen,
-  }));
+    url: m.url, sourceId: 'trusted-news', quality: 'reported', importance: 5, at: m.earliest ?? m.firstSeen,
+  }; return m.late ? lateChange(c, m.late) : c; });
   // Nothing reported is a real first state (a date reported later is new), but only once the newsroom
   // holds stories: with none (the news not read since the start), what is found later would all be "new".
   const r = stories.length ? emitNew('meeting-signals', items, undefined, { minBaseline: 0 }) : { recorded: 0 };

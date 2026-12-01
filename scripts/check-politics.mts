@@ -407,17 +407,128 @@ ok(pmReads === 7 && pl.events === 337 + 37 + 137 && !pl.truncated && pmUrls.ever
 pmPages.politics = 25; pmReads = 0;
 const plCap = await PM.readPolymarket(pmFetch);
 ok(plCap.truncated && pmReads === 4 + 1 + 20, 'a tag with more pages than the cap stops at 20 pages and says the list was cut', { pmReads, truncated: plCap.truncated });
-const KAL = JSON.parse(fx('markets', 'kalshi.json'));
-let kReads = 0;
-const kFetch = async (url: string) => { const u = new URL(url); const c = Number(u.searchParams.get('cursor') || 0); kReads++; return { cursor: c < 11 ? String(c + 1) : '', events: c === 11 ? KAL.events : [{ ...KAL.events[0], event_ticker: `E-${c}` }] }; };
-const kl = await PM.readKalshi(kFetch);
-ok(kReads === 12 && !kl.truncated && kl.events === 13, 'Kalshi: 12 cursor pages are read until the cursor is empty', { kReads, events: kl.events });
-const kCap = await PM.readKalshi(async (url: string) => { const c = Number(new URL(url).searchParams.get('cursor') || 0); return { cursor: String(c + 1), events: KAL.events }; });
-ok(kCap.truncated && kCap.pages === 40, 'a cursor that never ends stops at 40 pages, marked as cut');
-let empty: any; try { await PM.readKalshi(async () => ({ cursor: '', events: [] })); } catch (e) { empty = e; }
-ok(/empty answer/.test(String(empty?.message)), 'an empty answer is a failure, so the last good list stays in use');
 const fr = G.upsertEntity({ id: 'event:test-fr-odds', type: 'event', name: '2027 French presidential election', depth: 'baseline', facts: [], attrs: { category: 'election', date: '2027-04-11', office: 'President', status: 'scheduled' }, sources: [] });
 G.setLiveRels('test-fr-odds', [{ from: fr.id, to: 'country:FRA', type: 'affects' }]);
+{ // Kalshi: the whole catalogue (no markets), then markets only for the events matched to a followed election.
+  const KAL = JSON.parse(fx('markets', 'kalshi.json'));
+  const bare = (e: any) => { const { markets: _m, ...rest } = e; return rest; };
+  // Three pages as the catalogue answers (written here): sports, then politics that names no election,
+  // then the election events (the fixture's French presidential race, a Georgia Senate race of 2026).
+  const PAGES: Record<string, { events: any[]; cursor: string }> = {
+    '': { events: Array.from({ length: 200 }, (_, i) => ({ event_ticker: `KXGAME-${i}`, series_ticker: 'KXGAME', title: `Who wins game ${i}?`, category: 'Sports' })), cursor: 'p2' },
+    p2: { events: Array.from({ length: 150 }, (_, i) => ({ event_ticker: `KXBILL-${i}`, title: `Will bill ${i} pass the Senate?`, category: 'Politics' })), cursor: 'p3' },
+    p3: { events: [...KAL.events.map(bare), { event_ticker: 'KXGASEN-26', title: 'Who will win the 2026 Georgia Senate race?', sub_title: 'Nov 3, 2026', category: 'Elections' }], cursor: '' },
+  };
+  const kUrls: string[] = []; let refuse: ((u: URL) => string | undefined) | undefined;
+  const kalshiFake = async (url: string) => {
+    kUrls.push(url); const u = new URL(url);
+    const why = refuse?.(u); if (why) throw new Error(why);
+    if (u.pathname.endsWith('/events')) { const page = PAGES[u.searchParams.get('cursor') || '']; if (!page) throw new Error('400 from api.elections.kalshi.com: invalid cursor'); return page; }
+    const ev = KAL.events.find((e: any) => e.event_ticker === decodeURIComponent(u.pathname.split('/').at(-1)!));
+    if (!ev) throw new Error('404 from api.elections.kalshi.com: not found');
+    return { event: ev, markets: [] };
+  };
+  const cacheFile = (key: string) => path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update(key).digest('hex') + '.json');
+  const kalReset = () => {
+    for (const k of ['pm:kalshi:catalogue:v1', PM.KALSHI_LIST_KEY, PM.KALSHI_OLD_KEY]) { C._test.forget(k); fs.rmSync(cacheFile(k), { force: true }); }
+    for (const k of ['pm:kalshi:catalogue-part', 'pm:kalshi:reads', 'pm:kalshi:followed']) CH.kvSet(k, null);
+    kUrls.length = 0; refuse = undefined;
+  };
+  const catalogueUrls = () => kUrls.filter((u) => /\/events\?/.test(u)), nestedUrls = () => kUrls.filter((u) => /\/events\/[^?]+\?with_nested_markets=true$/.test(u));
+  // A read that throws is reported by the checks below (as a failed read), not as a crash of this file.
+  const readK = (f: any, o?: any): Promise<any> => PM.readKalshi(f, o).catch((e: any) => ({ markets: [], truncated: false, pages: 0, events: 0, kalshi: { step: 'failed', error: e.message, catalogue: {}, matched: 0, marketsRead: 0, neverRead: 0 } }));
+  const detailOf = (k: any) => { try { return PM.kalshiDetail(k.kalshi); } catch (e: any) { return `no detail: ${k.kalshi?.error || e.message}`; } };
+  kalReset();
+  const k1 = await readK(kalshiFake);
+  ok(k1.kalshi.step === 'complete' && k1.kalshi.catalogue.pages === 3 && k1.kalshi.catalogue.read === 353 && k1.kalshi.catalogue.kept === 152 && !k1.truncated
+    && catalogueUrls().length === 3 && catalogueUrls().every((u) => /status=open&limit=200/.test(u) && !/with_nested_markets/.test(u)),
+  'Kalshi: the catalogue is read without markets, 200 events a page, cursor after cursor to the last (three pages); the election and politics events are kept', k1.kalshi);
+  ok(k1.kalshi.matched === 1 && nestedUrls().length === 1 && /\/events\/PRESFRANCE-27\?/.test(nestedUrls()[0]) && k1.markets.length === 1 && k1.markets[0].id === 'PRESFRANCE-27' && k1.markets[0].outcomes.length === 3 && !!k1.markets[0].updatedAt,
+    'markets are read only for the event matched to a followed election (the French race on the last page), by event, with the time they were read', { matched: k1.kalshi.matched, nested: nestedUrls() });
+  ok(/^Kalshi: catalogue read to its end \(152 election and politics events of 353 open, 3 pages\); markets read for 1 of 1 matched$/.test(detailOf(k1)), 'the job says what it read', detailOf(k1));
+  kalReset();
+  const k2 = await readK(kalshiFake, { cap: 2 });
+  ok(k2.truncated && k2.kalshi.catalogue.pages === 2 && k2.kalshi.catalogue.read === 350 && /catalogue cut at its cap of 2 pages after 350 events/.test(detailOf(k2)), 'a catalogue longer than its cap stops there: marked as cut, with the count read', detailOf(k2));
+  // A part-read: Kalshi refuses the second page (as it does after 30–40 requests in a row).
+  kalReset();
+  await readK(kalshiFake); // a complete catalogue is held
+  refuse = (u) => (u.searchParams.get('cursor') === 'p2' ? '429 from api.elections.kalshi.com: too many requests' : undefined); kUrls.length = 0;
+  const k3 = await readK(kalshiFake, { maxAgeSec: 0 });
+  ok(k3.kalshi.step === 'part' && k3.kalshi.part?.pages === 1 && /^429 /.test(k3.kalshi.part?.error || '') && CH.kvGet('pm:kalshi:catalogue-part', null)?.cursor === 'p2' && k3.kalshi.catalogue.kept === 152,
+    'Kalshi refusing part-way: the read stops, its cursor is kept for the retry, and the last complete catalogue stays the one matched against', k3.kalshi);
+  ok(k3.kalshi.matched === 1 && k3.markets.some((m: any) => m.id === 'PRESFRANCE-27') && /catalogue read part-way \(1 page, 200 events since .*; stopped: 429 .*\), continued from there on the retry; matched meanwhile against the catalogue of/.test(detailOf(k3)),
+    'an event on a page the part-read did not reach is still matched and its markets kept (nothing is dropped because a part-read did not list it)', detailOf(k3));
+  refuse = undefined; kUrls.length = 0;
+  const k4 = await readK(kalshiFake, { maxAgeSec: 0 });
+  ok(k4.kalshi.step === 'complete' && /cursor=p2/.test(catalogueUrls()[0] || '') && catalogueUrls().length === 2 && k4.kalshi.catalogue.pages === 3 && k4.kalshi.catalogue.read === 353 && CH.kvGet('pm:kalshi:catalogue-part', null) === null,
+    'the retry continues from the kept cursor (two requests, not three) and completes the catalogue', { urls: catalogueUrls(), k: k4.kalshi.catalogue });
+  // A cursor Kalshi no longer takes: the next read starts again from the first page.
+  CH.kvSet('pm:kalshi:catalogue-part', { cursor: 'gone', pages: 1, read: 200, events: [], since: new Date().toISOString(), error: 'x' }); kUrls.length = 0;
+  const k5 = await readK(kalshiFake, { maxAgeSec: 0 }); kUrls.length = 0;
+  const k6 = await readK(kalshiFake, { maxAgeSec: 0 });
+  ok(k5.kalshi.step === 'part' && /cursor was refused/.test(k5.kalshi.part?.error || '') && k6.kalshi.step === 'complete' && !/cursor=/.test(catalogueUrls()[0] || 'x') && k6.kalshi.catalogue.pages === 3, 'a refused cursor: the retry reads the catalogue again from its first page', [k5.kalshi.part, catalogueUrls()[0]]);
+  // Nothing but empty pages is no catalogue: the last complete one stays in use; with none, the read fails.
+  const k7 = await readK(async (url: string) => (/\/events\?/.test(url) ? { cursor: '', events: [] } : kalshiFake(url)), { maxAgeSec: 0 });
+  ok(k7.kalshi.step === 'part' && /empty answer/.test(k7.kalshi.part?.error || '') && k7.kalshi.catalogue.kept === 152 && k7.kalshi.matched === 1, 'an empty answer is a failure: the last complete catalogue stays in use', k7.kalshi);
+  kalReset();
+  let empty: any; try { await PM.readKalshi(async () => ({ cursor: '', events: [] })); } catch (e) { empty = e; }
+  ok(/could not be read \(1 page with no election or politics event \(an empty answer\)\)/.test(String(empty?.message)), 'with no catalogue held, an empty answer fails the read (the list held stays in use)', String(empty?.message));
+
+  // The job, on the scheduler's run: a part-read is not fresh (tried again soon); markets for new matches only.
+  kalReset();
+  const kalshiStub = async (url: string) => { if (!url.startsWith('https://api.elections.kalshi.com/')) return undefined; try { return json(await kalshiFake(url)); } catch (e: any) { const st = Number(String(e.message).slice(0, 3)); return json({ error: e.message }, st >= 400 ? st : 500); } };
+  stubs = [kalshiStub];
+  seed('pm:polymarket:lists:v2', { markets: [], truncated: false, pages: 3, events: 0 }); C._test.forget('pm:polymarket:lists:v2');
+  PM.startPredictionMarkets();
+  const j1 = await SC.runJobNow('market-lists');
+  ok(j1.lastOutcome === 'fresh' && /Kalshi: catalogue read to its end \(152 election and politics events of 353 open, 3 pages\); markets read for 1 of 1 matched/.test(j1.detail) && j1.counts.kalshi === 1 && j1.counts.kalshiCatalogue === 152,
+    'the market-lists job reads the catalogue and the matched markets with nobody asking, and keeps the list pages read', [j1.lastOutcome, j1.detail]);
+  CH.kvSet('pm:kalshi:catalogue-part', { cursor: 'p2', pages: 1, read: 200, events: [], since: new Date().toISOString(), error: '429 from api.elections.kalshi.com' });
+  refuse = (u) => (u.searchParams.get('cursor') === 'p2' ? '429 from api.elections.kalshi.com: too many requests' : undefined);
+  const j2 = await SC.runJobNow('market-lists');
+  ok(j2.lastOutcome === 'stale' && j2.nextKind === 'retry' && /catalogue read part-way/.test(j2.detail) && (await PM.allMarkets()).status.kalshi.count === 1, 'a part-read makes the run not fresh (the scheduler tries again within minutes); the list keeps the matched markets', [j2.lastOutcome, j2.nextKind, j2.detail]);
+  refuse = undefined;
+  // A live-data run that changes the elections followed asks for a run soon; one that changes nothing does not.
+  SC.registerJob({ id: 'live-data', label: 'Leaders, Congress, mayors, conflicts and elections', group: 'politics', everyMs: 12 * HOUR, sourceIds: [], run: async () => ({}) });
+  await SC.runJobNow('market-lists'); // completes the catalogue: no run is pending
+  await SC.runJobNow('live-data');
+  const quiet = SC.jobStatus('market-lists').nextKind;
+  const de = G.upsertEntity({ id: 'event:test-de-odds', type: 'event', name: '2029 German federal election', depth: 'baseline', facts: [], attrs: { category: 'election', date: '2029-09-23', office: 'Parliament', status: 'scheduled' }, sources: [] });
+  G.setLiveRels('test-de-odds', [{ from: de.id, to: 'country:DEU', type: 'affects' }]);
+  await SC.runJobNow('live-data');
+  ok(quiet !== 'soon' && SC.jobStatus('market-lists').nextKind === 'soon', 'a live-data run that adds an election followed asks the market-lists job to run soon (and one that changes nothing does not)', [quiet, SC.jobStatus('market-lists').nextKind]);
+  G.setLiveRels('test-de-odds', []);
+
+  // The upgrade: the previous version's list stands in until the first build, and the odds do not move.
+  kalReset(); stubs = [kalshiStub];
+  seed(PM.KALSHI_OLD_KEY, { markets: PM.normalizeKalshi(KAL.events), truncated: false, pages: 40, events: 7400 }, new Date(Date.now() - 2 * HOUR).toISOString());
+  CH.kvSet('odds:state', {});
+  const oddsBefore = await PM.refreshOdds(undefined, kalshiFake); // the odds as the previous version last saw them (first sight)
+  const held0 = await PM.allMarkets();
+  const up1 = await PM.refreshOdds(undefined, kalshiFake);
+  ok(oddsBefore.recorded === 0 && !!CH.kvGet('odds:state', {})[fr.id] && held0.status.kalshi.ok && held0.status.kalshi.stale === true && held0.status.kalshi.count === 1 && up1.recorded === 0,
+    'after the upgrade, until the first build, the list the previous version kept stands in (labelled older): no odds change', [held0.status.kalshi, up1.recorded]);
+  await SC.runJobNow('market-lists');
+  const held1 = await PM.allMarkets();
+  const up2 = await PM.refreshOdds(undefined, kalshiFake);
+  ok(held1.status.kalshi.ok && !held1.status.kalshi.stale && held1.status.kalshi.count === 1 && up2.recorded === 0 && CH.recentChanges({ kinds: ['odds'], limit: 50 }).length === 0,
+    'the first build after the upgrade replaces it with the same markets: the first runs after the upgrade record no odds change', [held1.status.kalshi, up2.recorded]);
+  // The same upgrade, but Kalshi refuses part-way through the first catalogue (as it did live, after 37 pages):
+  // with no complete catalogue yet, a market of the list held whose event the part-read did not reach (the
+  // French race, on the last page) stays in the list; the odds do not move while the catalogue is finished.
+  kalReset(); stubs = [kalshiStub];
+  seed(PM.KALSHI_OLD_KEY, { markets: PM.normalizeKalshi(KAL.events), truncated: false, pages: 40, events: 7400 }, new Date(Date.now() - 2 * HOUR).toISOString());
+  CH.kvSet('odds:state', {});
+  await PM.refreshOdds(undefined, kalshiFake); // the odds as the previous version last saw them
+  refuse = (u) => (u.searchParams.get('cursor') === 'p3' ? '429 from api.elections.kalshi.com: too many requests' : undefined);
+  const partUp = await SC.runJobNow('market-lists');
+  const heldP = await PM.allMarkets();
+  const upP = await PM.refreshOdds(undefined, kalshiFake);
+  refuse = undefined;
+  ok(partUp.lastOutcome === 'stale' && /catalogue read part-way \(2 pages/.test(partUp.detail) && heldP.status.kalshi.ok && !heldP.status.kalshi.stale && heldP.markets.some((m: any) => m.platform === 'kalshi' && m.id === 'PRESFRANCE-27') && upP.recorded === 0,
+    'a first catalogue after the upgrade that Kalshi stops part-way keeps the held list’s markets it has not reached: the French race stays, and no odds change', [partUp.lastOutcome, heldP.status.kalshi, upP.recorded]);
+  stubs = []; SC._test.reset({ keepKv: true });
+}
 const cand = (name: string, p: number) => ({ name, combined: p, prices: [{ platform: 'polymarket', url: 'https://polymarket.com/event/x', market: 'm' }] });
 const o1 = PM.oddsChange(fr, [cand('Jordan Bardella', 0.36), cand('Édouard Philippe', 0.30)], undefined, '2027-01-16T20:00:00Z');
 const o2 = PM.oddsChange(fr, [cand('Jordan Bardella', 0.37), cand('Édouard Philippe', 0.31)], o1.next, '2027-01-16T20:15:00Z');

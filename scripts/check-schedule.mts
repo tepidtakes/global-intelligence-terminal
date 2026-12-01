@@ -365,6 +365,23 @@ const rowsRead = await CA.cached('tst:rows', 86400, async () => CA.requireRows([
 ok(rowsRead.stale && rowsRead.fetchedAt === goodAt && rowsRead.data.length === 2, 'requireRows([]) fails: the last good copy is served, marked stale with its date', rowsRead);
 let thrown = ''; try { CA.requireRows({ a: 1 }, 5, 'Check map'); } catch (e: any) { thrown = e.message; }
 ok(/Check map: only 1 row, fewer than the 5 expected/.test(thrown) && CA.requireRows([1, 2], 2, 'x').length === 2, 'requireRows counts rows (or keys) and says what it expected', thrown);
+// Errors in words: an answer that is not JSON is described, never quoted (the Data page once showed
+// `{ "head" …` when Wikidata cut an answer off). Readers split run details on semicolons: none in it.
+const notJson: [string, string, string, RegExp][] = [
+  ['cut off', '{"head": {"vars": ["item"]}, "results": {"bindings": [' + '{"item": {"type": "uri", "value": "http://www.wikidata.org/entity/Q1"}}, '.repeat(600), 'application/sparql-results+json', /^Non-JSON response from query\.wikidata\.org: the answer was cut off before the end \(4\d KB received\)$/],
+  ['a web page', '<!DOCTYPE html><html><head><title>Just a moment...</title></head><body>Checking your browser; please wait {x}</body></html>', 'text/html; charset=UTF-8', /^Non-JSON response from query\.wikidata\.org: a web page instead of data \(Just a moment\.\.\.\)$/],
+  ['empty', '', 'application/json', /^Non-JSON response from query\.wikidata\.org: an empty answer$/],
+  ['plain text', 'Service temporarily unavailable; try again later', 'text/plain; charset=utf-8', /^Non-JSON response from query\.wikidata\.org: an answer of type text\/plain instead of data \(48 bytes\)$/],
+  ['broken data', '{"a": 1}x', 'application/json', /^Non-JSON response from query\.wikidata\.org: the answer is not valid data \(9 bytes received\)$/],
+];
+for (const [what, body, type, re] of notJson) {
+  globalThis.fetch = (async () => new Response(body, { status: 200, headers: { 'content-type': type } })) as typeof fetch;
+  let msg = ''; try { await CA.fetchJson('https://query.wikidata.org/sparql?query=x'); } catch (e: any) { msg = e.message; }
+  ok(re.test(msg) && !/[{}<>;]/.test(msg), `an answer that is not JSON (${what}) is described in words: no braces, angle brackets or semicolons`, msg);
+}
+globalThis.fetch = offline;
+const quoting = ['server/cache.ts', 'server/releaseCalendars.ts', 'server/tariffs.ts'].filter((f) => /Non-JSON response from[^\n]*text\.slice/.test(fs.readFileSync(f, 'utf8')));
+ok(!quoting.length, 'no module that reads JSON itself quotes the answer in its error (the release calendars and the Census read use the same words)', quoting);
 // The hourly upkeep removes cache files neither written nor read for 90 days; a copy still read stays.
 const longAgo = new Date(Date.now() - 200 * D).toISOString(), written = new Date(Date.now() - 120 * D);
 seed('tst:kept-read', { v: 1 }, longAgo); seed('tst:never-read', { v: 1 }, longAgo);
@@ -409,6 +426,103 @@ ok(af.recorded >= 1 && audits.length === 1 && audits[0].importance === 5 && audi
 CO.auditToFeed();
 ok(CH.recentChanges({ kinds: ['data'], limit: 500 }).filter((c: any) => /check meetings/.test(c.title)).length === 1, 'and only once');
 ok(SC.jobIds().includes('audit-to-feed') && !CO.audit(true).some((i: any) => i.category.startsWith('source-') && i.category !== 'source-disagreement' && i.category !== 'source-figures-conflict'), 'the audit-to-feed job is registered; no job here has been tried long enough to be overdue', SC.jobIds());
+
+// ───────────────────────── 12b. Why a change is late ─────────────────────────
+console.log('A late change says why it is late');
+// Real runs of a job that records a change through lateChange(change, ctx.lastSuccessAt) whenever it
+// is behind: after the terminal was not running, after the computer slept, after hours of failed reads
+// with the terminal running, and after both. The scheduler's run judges which.
+SC._test.reset();
+const TW = at('2026-12-05T00:00:00Z');
+let whyMode: 'ok' | 'throw' = 'ok'; const said: { behind?: any; detail: string }[] = [];
+const whyJob = () => SC.registerJob({ id: 'why', label: 'Check why', group: 'maintenance', everyMs: H, firstDelayMs: 0, sourceIds: [], run: async (ctx: any) => {
+  if (whyMode === 'throw') throw new Error('source down');
+  if (ctx.gapMs > 0) said.push({ behind: ctx.behind, detail: CH.lateChange({ ...item('why'), importance: 5 }, ctx.lastSuccessAt).detail });
+  return { fresh: true };
+} });
+const restartAt = async (t: number) => { SC._test.reset({ keepKv: true }); SC._test.pin(t); whyJob(); SC.startScheduler(); await tick(t); };
+SC._test.pin(TW); whyJob(); SC.startScheduler(); await tick(TW);
+await restartAt(TW + 5 * H); // the terminal was stopped for 5 hours
+ok(said.length === 1 && said[0].behind?.why === 'not running' && said[0].detail === 'Found after the terminal was not running, since 2026-12-05 00:00 UTC.', 'after 5 hours not running: “Found after the terminal was not running, since …”, and ctx.behind says so', said[0]);
+await tick(TW + 10 * H, SC._test.mono() + M); // asleep: the wall clock moved 5 hours, the process’s own clock a minute
+ok(said.length === 2 && said[1].behind?.why === 'asleep' && said[1].detail === 'Found after the computer was asleep, since 2026-12-05 05:00 UTC.', 'after 5 hours asleep: “Found after the computer was asleep, since …”', said[1]);
+whyMode = 'throw';
+for (let t = TW + 10 * H + 5 * M; t <= TW + 15 * H; t += 5 * M) await tick(t); // five hours of failed runs, the terminal running
+whyMode = 'ok';
+for (let i = 0; i < 6 && said.length === 2; i++) await tick(Math.max(SC._test.now() + 5 * M, Date.parse(status('why').nextAt!)));
+ok(said.length === 3 && said[2].behind?.why === 'unread' && said[2].behind.offMs === 0 && said[2].detail === 'Found late: its source could not be read since 2026-12-05 10:00 UTC.', 'after 5 hours of failed reads with the terminal running: “Found late: its source could not be read since …”', said[2]);
+const fresh3 = Date.parse(status('why').lastFreshAt!);
+whyMode = 'throw';
+for (let t = fresh3 + 5 * M; t <= fresh3 + 3 * H; t += 5 * M) await tick(t); // three hours failing…
+whyMode = 'ok';
+await restartAt(fresh3 + 7 * H); // …then four hours not running
+ok(said.length === 4 && said[3].behind?.why === 'unread' && said[3].detail === `Found late: its source could not be read since ${new Date(fresh3).toISOString().slice(0, 16).replace('T', ' ')} UTC (the terminal was also not running for 4 hours of that time).`, 'three hours failing, then four hours not running: “could not be read since … (the terminal was also not running for 4 hours of that time)”', said[3]);
+ok(SC.whyLate(fresh3, fresh3 + 7 * H, 6 * H).why === 'not running', 'for a job due every 6 hours, the same time reads as “not running” (its running time is within one interval and 10 minutes)', SC.whyLate(fresh3, fresh3 + 7 * H, 6 * H));
+const direct = CH.lateChange({ ...item('direct'), importance: 5 }, '2026-12-05T00:00:00Z');
+const given = CH.lateChange({ ...item('given'), importance: 5 }, '2026-12-05T00:00:00Z', { why: 'asleep', offMs: 3 * H });
+ok(direct.detail === 'Found after the terminal was not running, since 2026-12-05 00:00 UTC.' && direct.importance === 4 && /^Found after the computer was asleep/.test(given.detail!), 'a direct call outside any run keeps today’s sentence; a reason passed in is used', [direct.detail, given.detail]);
+
+// ───────────────────────── 12c. Slots: frequent jobs start on time ─────────────────────────
+console.log('Frequent jobs start on time while slow jobs wait for Wikidata');
+// Four 6-hour priority-1 jobs, three requests each to query.wikidata.org (one request at a time; the
+// stand-in answers one a minute), a 15-minute job due 20 s later and a daily job on another host 25 s
+// later. A run whose every request waits in the host's queue is waiting, not working.
+const NET = await imp('server/net.ts');
+const wdWaiting: ((r: Response) => void)[] = [];
+globalThis.fetch = (async (u: any) => (new URL(String(u)).host === 'query.wikidata.org' ? new Promise<Response>((r) => wdWaiting.push(r)) : new Response('{}', { status: 200 }))) as typeof fetch;
+NET.resetHosts(); NET.setHostPolicy('query.wikidata.org', { minGapMs: 0 });
+SC._test.reset();
+const TS = at('2026-12-06T06:00:00Z');
+SC._test.pin(TS);
+const slowEnds: string[] = []; let peakWorking = 0, sawWaitingFor = '';
+for (let i = 1; i <= 4; i++) SC.registerJob({ id: `wd-slow-${i}`, label: `Slow Wikidata job ${i}`, group: 'web', everyMs: 6 * H, firstDelayMs: 0, priority: 1, sourceIds: [],
+  run: async () => { for (let k = 0; k < 3; k++) await NET.netFetch(`https://query.wikidata.org/sparql?job=${i}&q=${k}`); slowEnds.push(`wd-slow-${i}`); return { fresh: true }; } });
+let freqStart: number | undefined, dailyStart: number | undefined, firstSlowEnd: number | undefined;
+SC.registerJob({ id: 'odds-15', label: 'A 15-minute job', group: 'politics', everyMs: 15 * M, firstDelayMs: 20_000, sourceIds: [], run: async () => { freqStart ??= SC._test.now(); return { fresh: true }; } });
+SC.registerJob({ id: 'daily-other', label: 'A daily job on another host', group: 'web', everyMs: D, firstDelayMs: 25_000, sourceIds: [], run: async () => { dailyStart ??= SC._test.now(); await NET.netFetch('https://api.example.org/x'); return { fresh: true }; } });
+const slotIds = ['wd-slow-1', 'wd-slow-2', 'wd-slow-3', 'wd-slow-4', 'odds-15', 'daily-other'];
+const timersBefore = schedTimers;
+SC.startScheduler();
+for (let t = TS; t <= TS + 20 * M; t += 1000) {
+  await SC._test.tick(t);
+  for (let k = 0; k < 5; k++) await new Promise((r) => setImmediate(r));
+  const working = slotIds.filter((id) => status(id)?.running && !status(id)?.waitingFor).length;
+  peakWorking = Math.max(peakWorking, working);
+  if (!sawWaitingFor) sawWaitingFor = slotIds.map((id) => status(id)?.waitingFor).find(Boolean) || '';
+  if (firstSlowEnd === undefined && slowEnds.length) firstSlowEnd = t;
+  if ((t - TS) % M === 0 && t > TS && wdWaiting.length) wdWaiting.shift()!(new Response('{}', { status: 200 })); // Wikidata answers one request a minute
+}
+SC._test.only(slotIds.filter((id) => status(id)?.running)); // nothing new starts while the runs under way end
+for (let i = 0; i < 50 && (wdWaiting.length || slotIds.some((id) => status(id)?.running)); i++) { wdWaiting.shift()?.(new Response('{}', { status: 200 })); await SC._test.tick(SC._test.now() + 1000); await new Promise((r) => setImmediate(r)); }
+await SC._test.idle();
+ok(freqStart !== undefined && freqStart - (TS + 20_000) <= 30_000, 'the 15-minute job starts within 30 s of due, while the four slow runs wait for Wikidata', freqStart === undefined ? 'never' : (freqStart - (TS + 20_000)) / 1000);
+ok(dailyStart !== undefined && firstSlowEnd !== undefined && dailyStart >= firstSlowEnd - 1000, 'a daily job on another host still waits for one of the four to end (the cap stays for slow jobs)', { dailyStart: dailyStart && (dailyStart - TS) / 1000, firstSlowEnd: firstSlowEnd && (firstSlowEnd - TS) / 1000 });
+ok(peakWorking <= 4, 'never more than four working at once', peakWorking);
+ok(slowEnds.join() === 'wd-slow-1,wd-slow-2,wd-slow-3,wd-slow-4', 'the slow jobs end in the order they asked (the host’s queue is first come, first served)', slowEnds);
+ok(sawWaitingFor === 'query.wikidata.org', 'the Data page’s status says what a waiting run waits for', sawWaitingFor);
+ok(schedTimers === timersBefore, 'a run that starts waiting lets the scheduler start the next job without a timer', schedTimers - timersBefore);
+globalThis.fetch = offline; NET.resetHosts(); NET.setHostPolicy('query.wikidata.org', { minGapMs: 400 });
+// Aging: one slot, two 15-minute priority-1 jobs that keep it busy (each run 7 min 40 s), and a daily
+// priority-3 job due 30 s in: once more than 10 minutes past due it goes first, so it starts within
+// 10 minutes plus one run instead of waiting for ever behind the frequent ones.
+SC._test.reset(); SC._test.setParallel(1);
+const TA = at('2026-12-07T06:00:00Z');
+SC._test.pin(TA);
+const holds: { until: number; r: () => void }[] = [];
+const busy = (ms: number) => new Promise<void>((r) => holds.push({ until: SC._test.now() + ms, r }));
+for (const id of ['freq-a', 'freq-b']) SC.registerJob({ id, label: `Frequent ${id}`, group: 'politics', everyMs: 15 * M, firstDelayMs: 0, priority: 1, sourceIds: [], run: async () => { await busy(7 * M + 40_000); return { fresh: true }; } });
+let agedStart: number | undefined;
+SC.registerJob({ id: 'daily-aged', label: 'A daily job', group: 'web', everyMs: D, firstDelayMs: 30_000, priority: 3, sourceIds: [], run: async () => { agedStart ??= SC._test.now(); await busy(M); return { fresh: true }; } });
+SC.startScheduler();
+for (let t = TA; t <= TA + 60 * M; t += 10_000) {
+  for (const h of holds.filter((x) => x.until <= t)) { holds.splice(holds.indexOf(h), 1); h.r(); }
+  for (let k = 0; k < 3; k++) await new Promise((r) => setImmediate(r));
+  await SC._test.tick(t);
+}
+SC._test.only([]); // nothing more starts: the runs under way end
+for (const h of holds.splice(0)) h.r();
+await SC._test.idle(); SC._test.setParallel(4);
+ok(agedStart !== undefined && agedStart - (TA + 30_000) <= 10 * M + 7 * M + 40_000, 'a daily job due while 15-minute jobs keep coming starts within 10 minutes plus one run', agedStart === undefined ? 'not within an hour' : (agedStart - (TA + 30_000)) / M);
 
 // ───────────────────────── 13. No timers outside the scheduler ─────────────────────────
 console.log('No refresh timers outside the scheduler');

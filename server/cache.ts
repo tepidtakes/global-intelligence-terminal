@@ -191,6 +191,13 @@ export async function cached<T>(key: string, ttlSec: number, fetcher: (v?: Condi
     throw err;
   }
 }
+/** The copy held for `key` (memory, else disk) without fetching anything; undefined when none is held.
+ *  For a list a job builds (writing it with cached() and maxAgeSec 0) that pages only read. */
+export async function heldCopy<T>(key: string): Promise<{ data: T; fetchedAt: string } | undefined> {
+  let e = mem.get(key) as Entry<T> | undefined;
+  if (!e) { try { e = JSON.parse(await fs.promises.readFile(file(key), 'utf8')); if (e) mem.set(key, e); } catch { return undefined; } }
+  return e ? { data: e.payload, fetchedAt: e.fetchedAt } : undefined;
+}
 /** For tests: drop the in-memory copy of a key, so the next call reads the disk copy again. */
 export const _test = { forget: (key: string) => { mem.delete(key); sigs.delete(key); failed.delete(key); }, resetEpochs: () => { epochs = null; } };
 /** Forget remembered failures (tests, and "run now" on the Data page: a person asked to try again). */
@@ -226,11 +233,32 @@ export async function cacheUpkeep() {
 }
 registerJob({ id: 'cache-maintenance', label: 'Cache upkeep', group: 'maintenance', everyMs: 3600_000, firstDelayMs: 60_000, light: true, sourceIds: [], rhythm: 'local housekeeping', run: cacheUpkeep });
 
+const sizeOf = (text: string) => { const n = Buffer.byteLength(text); return n < 1024 ? `${n} byte${n === 1 ? '' : 's'}` : `${Math.round(n / 1024).toLocaleString('en-US')} KB`; };
+const inWords = (s: string) => s.replace(/<[^>]*>/g, ' ').replace(/&(amp|quot|#39|apos|nbsp);/g, (_m, e: string) => ({ amp: '&', quot: '"', '#39': '\'', apos: '\'', nbsp: ' ' } as Record<string, string>)[e]).replace(/&[a-z#0-9]+;|[{}[\]<>;]/gi, ' ').replace(/\s+/g, ' ').trim();
+/** What came instead of data, in words: "an empty answer", "a web page instead of data (<its title>)",
+ *  "the answer was cut off before the end (12 KB received)", or the content type. Never the answer
+ *  itself, and no semicolon, brace or angle bracket (run details are split on semicolons). */
+export function whatCameInstead(text: string, contentType?: string | null, parseError?: unknown) {
+  const t = text.trim(); const ct = (contentType || '').split(';')[0].trim().toLowerCase().replace(/[^\w.+/-]/g, '');
+  if (!t) return 'an empty answer';
+  if (/html/.test(ct) || /^<!doctype html|^<html[\s>]|<\/(head|body)>/i.test(t)) {
+    const title = inWords(t.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '').slice(0, 80).trim();
+    return `a web page instead of data${title ? ` (${title})` : ''}`;
+  }
+  if (/^[[{]/.test(t)) {
+    const m = String((parseError as any)?.message || ''); const pos = Number(m.match(/at position (\d+)/)?.[1]);
+    const cutOff = !m || /end of JSON input|Unterminated/i.test(m) || (Number.isFinite(pos) && pos >= text.trimEnd().length && !/after JSON/i.test(m));
+    return cutOff ? `the answer was cut off before the end (${sizeOf(text)} received)` : `the answer is not valid data (${sizeOf(text)} received)`;
+  }
+  return `an answer of type ${ct || 'unknown'} instead of data (${sizeOf(text)})`;
+}
+/** The error for an answer that is not JSON: "Non-JSON response from <host>: " and what came instead, in words. */
+export const notJsonError = (url: string, text: string, contentType?: string | null, parseError?: unknown) => new Error(`Non-JSON response from ${new URL(url).host}: ${whatCameInstead(text, contentType, parseError)}`);
 export async function fetchJson(url: string, headers: Record<string, string> = {}, timeoutMs = 20000, o: { urgent?: boolean } = {}) {
   const res = await netFetch(url, { headers: { 'User-Agent': USER_AGENT, ...headers }, timeoutMs, urgent: o.urgent });
   const text = await res.text();
   if (!res.ok) throw new Error(`${res.status} from ${new URL(url).host}: ${text.slice(0, 160)}`);
-  try { return JSON.parse(text); } catch { throw new Error(`Non-JSON response from ${new URL(url).host}: ${text.slice(0, 160)}`); }
+  try { return JSON.parse(text); } catch (e) { throw notJsonError(url, text, res.headers.get('content-type'), e); }
 }
 
 export async function fetchText(url: string, headers: Record<string, string> = {}, timeoutMs = 20000) {
@@ -253,9 +281,10 @@ export async function fetchConditional(url: string, prev: Conditional | undefine
 }
 
 /** A HEAD request (or a GET with `method`), optionally without following redirects: status, validators,
- *  size, type and where a redirect points. For "did it change?" and "does it need a key?" checks. */
+ *  size, type and where a redirect points. For "did it change?" and "does it need a key?" checks. Only
+ *  the headers are read: a GET answered with the whole file stops after them. */
 export async function headInfo(url: string, o: { redirect?: 'follow' | 'manual'; method?: 'HEAD' | 'GET'; headers?: Record<string, string>; timeoutMs?: number } = {}) {
-  const res = await netFetch(url, { method: o.method ?? 'HEAD', redirect: o.redirect ?? 'follow', headers: { 'User-Agent': USER_AGENT, ...(o.headers || {}) }, timeoutMs: o.timeoutMs ?? 20000 });
+  const res = await netFetch(url, { method: o.method ?? 'HEAD', redirect: o.redirect ?? 'follow', headers: { 'User-Agent': USER_AGENT, ...(o.headers || {}) }, timeoutMs: o.timeoutMs ?? 20000, headersOnly: true });
   const hd = (n: string) => res.headers.get(n) || undefined;
   return { status: res.status, ok: res.ok, url: res.url || url, etag: hd('etag'), lastModified: hd('last-modified'), location: hd('location'), length: Number(hd('content-length')) || undefined, contentType: hd('content-type') };
 }

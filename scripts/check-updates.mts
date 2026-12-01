@@ -381,7 +381,33 @@ const apecBefore = MS.organiserPlaces('apec');
 GR.upsertEntity({ id: 'igo:check-apec', type: 'igo', name: 'Asia-Pacific Economic Cooperation', depth: 'live', aliases: ['APEC'] });
 const apecAfter = MS.organiserPlaces('apec'); GR.entities.delete('igo:check-apec');
 ok(apecBefore.length === 0 && apecAfter.join() === 'igo:check-apec' && MS.organiserPlaces('opec-plus').join() === 'igo:opec-plus,igo:opec', 'an organiser’s places are its records in the web: APEC’s once the organizations connector has loaded it, never an id nothing answers to', [apecBefore, apecAfter, MS.organiserPlaces('opec-plus')]);
+{ // A meeting date only headlines found late give: the first news run after three days off found two
+// trusted headlines of two days before (both marked late). One change, one importance lower, saying it was
+// found late, dated by the earlier headline; with one current headline as well, it is news as it happens.
+const rssAt = (title: string, link: string, at: number) => `<?xml version="1.0"?><rss version="2.0"><channel><title>x</title><item><title>${title}</title><link>${link}</link><pubDate>${new Date(at).toUTCString()}</pubDate><description>${title}.</description></item></channel></rss>`;
+const reutersF = { id: 'check-reuters', name: 'Reuters', url: 'https://www.reuters.com/x', topic: 'world', publisherId: 'reuters', kind: 'publisher' }, apF = { id: 'check-ap', name: 'Associated Press', url: 'https://apnews.com/x', topic: 'world', publisherId: 'ap', kind: 'publisher' };
+const offSince = new Date(Date.now() - 3 * 86400_000).toISOString(), twoDays = Math.floor((Date.now() - 2 * 86400_000) / 1000) * 1000;
+const lateMark = { since: offSince, before: Date.now() - 30 * 60_000 };
+NR._test.ingest(reutersF, rssAt('G20 leaders to hold their summit on December 14 in Miami', 'https://www.reuters.com/world/g20-summit-december-14/', twoDays), lateMark);
+NR._test.ingest(apF, rssAt('G20 summit set for Dec. 14 as leaders head to Miami', 'https://apnews.com/article/g20-summit-miami-december', twoDays + 3600_000), lateMark);
+const lateRun = await MS.runMeetingSignals({ now: Date.now() });
+const g20 = changesOf("key LIKE 'reported:rep-g20-%'");
+ok(lateRun.recorded === 1 && g20.length === 1 && g20[0].importance === 4 && /Found after the terminal was not running, since /.test(g20[0].detail || '') && Date.parse(g20[0].at) === twoDays,
+  'a meeting dated only by headlines found late: one change, importance 4, saying it was found late, dated by its earliest headline', g20.map((c: any) => [c.key, c.importance, c.at, c.detail]));
+NR._test.ingest(reutersF, rssAt('BRICS leaders to meet for summit on January 20 in New Delhi', 'https://www.reuters.com/world/brics-summit-january-20/', twoDays), lateMark);
+NR._test.ingest(apF, rssAt('BRICS summit on Jan. 20 confirmed by India', 'https://apnews.com/article/brics-summit-january', Date.now() - 3600_000));
+const curRun = await MS.runMeetingSignals({ now: Date.now() });
+const brics = changesOf("key LIKE 'reported:rep-brics-%'");
+ok(curRun.recorded === 1 && brics.length === 1 && brics[0].importance === 5 && !/Found after|Found late/.test(brics[0].detail || '') && Date.parse(brics[0].at) === twoDays,
+  'with one current headline as well, it is news as it happens: importance 5, no late note (still dated by its earliest headline)', brics.map((c: any) => [c.key, c.importance, c.at, c.detail]));
+}
 
+{ // The calendar on phones: the result column's width is a class's, and at 760 px and below the result goes under the event.
+  const calTsx = fs.readFileSync('src/pages/EconCalendar.tsx', 'utf8'), css = fs.readFileSync('src/styles.css', 'utf8');
+  ok(!/style=\{\{ (minWidth|width): \d+ \}\}/.test(calTsx.slice(calTsx.indexOf('calTable'))) && /className="small calResult"/.test(calTsx) && /\.calTable td\.calResult \{ min-width: 200px; \}/.test(css)
+    && /@media \(max-width: 760px\) \{\n  \.calTable, \.calTable tbody \{ display: block; \}\n  \.calTable tr \{ display: grid;[^\n]*\n[\s\S]*?\.calTable td\.calResult \{ grid-column: 3; min-width: 0;/.test(css),
+  'the calendar’s columns take their widths from classes, and on phones the result goes under the event (no sideways scroll)');
+}
 // ───────────────────────── Wikidata meetings ─────────────────────────
 console.log('Meetings of the web’s organizations, from Wikidata');
 const EV = await imp('server/web/events.ts');

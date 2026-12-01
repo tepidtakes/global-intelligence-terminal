@@ -405,6 +405,13 @@ export function recordRateMoves(series: Record<string, DailyRates>, info: BankIn
 export interface RefreshContext { lastSuccessAt?: number; maxAgeSec?: number; reason?: string }
 export interface RefreshResult { detail: string; fresh: boolean; fetchedAt?: string; newest?: string; changed: boolean; recorded: number; nextInMs?: number }
 let lastSig: string | undefined, lastDataSig: string | undefined;
+/** The figures' fingerprint at the last round, kept across restarts: a restart's first round with the
+ *  same figures is not new information. Without one (a first round, or the first after this was added)
+ *  the round sets it and counts as a starting point, not as news. */
+const SIG_KV = 'cbank:sig';
+/** A daily copy (IMF and BIS inflation) is due once a day: it counts as the round's oldest copy only
+ *  once older than a day and 10 minutes (then it should have been read again and was not). */
+const DAILY_DUE_MS = (24 * 3600 + 600) * 1000;
 /** One round, with nobody looking: every source read when its copy is due (each round for the BIS and
  *  Kalshi, once a day for inflation), each new policy-rate move recorded, open pages told when what they
  *  show changed. `fresh` is false when any part failed or only an older copy was served (that copy stays
@@ -421,14 +428,15 @@ export async function cbankRefresh(ctx: RefreshContext = {}): Promise<RefreshRes
   const markets = await decisionMarkets({ grace: 0, maxAgeSec: round });
   const problems: string[] = []; const copies: string[] = [];
   const olderCopy = (why: string | undefined, fetchedAt: string) => `${why || 'no answer'}; the copy read ${whenUtc(fetchedAt)} is in use`;
-  const took = (what: string, r: PromiseSettledResult<{ fetchedAt: string; stale: boolean }>, key: string) => {
+  // The copies each round reads (the BIS's, Kalshi's) date the round; a daily one only once overdue.
+  const took = (what: string, r: PromiseSettledResult<{ fetchedAt: string; stale: boolean }>, key: string, daily = false) => {
     if (r.status === 'rejected') { problems.push(`${what}: ${reason(r)}`); return false; }
-    copies.push(r.value.fetchedAt);
+    if (!daily || now - Date.parse(r.value.fetchedAt) > DAILY_DUE_MS) copies.push(r.value.fetchedAt);
     const f = failedSince(lastFailure(key), r.value.fetchedAt);
     if (r.value.stale || f) problems.push(`${what}: ${olderCopy(f?.error, r.value.fetchedAt)}`);
     return true;
   };
-  took('BIS latest policy rates', latestR, RATE_KEYS.latest); took('BIS daily policy rates', dailyR, RATE_KEYS.daily); took('IMF inflation', imfR, RATE_KEYS.imf); took('BIS inflation', bisR, RATE_KEYS.bisCpi);
+  took('BIS latest policy rates', latestR, RATE_KEYS.latest); took('BIS daily policy rates', dailyR, RATE_KEYS.daily); took('IMF inflation', imfR, RATE_KEYS.imf, true); took('BIS inflation', bisR, RATE_KEYS.bisCpi, true);
   for (const s of DECISION_SERIES) {
     const r = markets[s.area];
     if (!r?.ok) problems.push(`Kalshi ${s.series}: ${r && !r.ok ? r.error : 'no answer'}`);
@@ -445,7 +453,10 @@ export async function cbankRefresh(ctx: RefreshContext = {}): Promise<RefreshRes
   const dataSig = m ? JSON.stringify([m.counts, m.banks.map((b) => [b.area, b.rate, b.state?.lastMove?.date, b.real.ok ? [b.real.value, b.real.inflation.period] : b.real.why, b.next?.id,
     b.market?.shown ? b.market.market.outcomes.map((o) => [o.name, o.probability]) : b.market?.reason]), [m.sources.daily, m.sources.imf, m.sources.bis].map((x: any) => x.newest)]) : '';
   const sig = m ? JSON.stringify([dataSig, [m.sources.latest, m.sources.daily, m.sources.imf, m.sources.bis].map((x: any) => [x.stale, x.error]), (m.markets as { series?: { stale?: boolean; error?: string }[] }).series?.map((s) => [s.stale, s.error]) ?? 'loading']) : '';
-  const changed = !!m && dataSig !== lastDataSig; if (m) lastDataSig = dataSig;
+  const dataHash = m ? crypto.createHash('sha1').update(dataSig).digest('hex') : '';
+  const heldSig = lastDataSig ?? kvGet<string | null>(SIG_KV, null) ?? undefined;
+  const changed = !!m && heldSig !== undefined && dataHash !== heldSig;
+  if (m) { lastDataSig = dataHash; if (dataHash !== heldSig) kvSet(SIG_KV, dataHash); }
   const shown = !!m && sig !== lastSig; if (m) lastSig = sig;
   publishRun('cbank', shown || !!moves?.recorded);
   // The next market to settle: read again about 15 minutes after, so the next meeting's market takes its place.
@@ -519,4 +530,4 @@ export function registerCentralBankRoutes(api: express.Router, opts: { start?: b
   });
   if (opts.start !== false) startCentralBanks();
 }
-export const _test = { upTo, meetingPrefixes, seenFromWatch, refreshView, RATES_KV, JOB_KV, forgetSig: () => { lastSig = undefined; lastDataSig = undefined; } };
+export const _test = { upTo, meetingPrefixes, seenFromWatch, refreshView, RATES_KV, JOB_KV, SIG_KV, forgetSig: () => { lastSig = undefined; lastDataSig = undefined; } };

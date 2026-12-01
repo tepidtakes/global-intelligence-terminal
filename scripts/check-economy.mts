@@ -193,8 +193,8 @@ ok(eu3.year === '2026' && eu3.recorded === 1 && /Found after the terminal was no
   const c27 = CH.getChange('cofog:eu:2027');
   const j28 = await runEu(['2026', '2027', '2028'], 15 * 86400_000);
   const c28 = CH.getChange('cofog:eu:2028');
-  ok(j27.lastOutcome === 'fresh' && !!c27 && !/Found after/.test(c27.detail || '') && c27.importance === 3 && !!c28 && /Found after the terminal was not running/.test(c28.detail || '') && c28.importance === 2,
-    'the weekly job: a new year found by a round five minutes after it was due is on time; one found after a fortnight without a fresh round is marked late', { onTime: c27?.detail?.slice(-80), late: c28?.detail?.slice(-80) });
+  ok(j27.lastOutcome === 'fresh' && !!c27 && !/Found (after|late)/.test(c27.detail || '') && c27.importance === 3 && !!c28 && /Found late: its source could not be read since/.test(c28.detail || '') && c28.importance === 2,
+    'the weekly job: a new year found by a round five minutes after it was due is on time; one found after a fortnight without a fresh round (the terminal running) is marked late: its source could not be read', { onTime: c27?.detail?.slice(-80), late: c28?.detail?.slice(-80) });
   cofogAnswer = () => JSON.stringify(cofogFx);
 }
 
@@ -255,7 +255,7 @@ let weo = (code: string, iso: string) => ({ '2026': code === 'NGDP_RPCH' ? 2.0 :
 route(/www\.imf\.org\/external\/datamapper\/api\/v1\/[A-Za-z0-9_]+$/, (url) => { const code = url.split('/').at(-1)!; return { body: JSON.stringify({ values: { [code]: Object.fromEntries(ECON.map((iso) => [iso, weo(code, iso)])) } }), headers: { 'content-type': 'application/json' } }; });
 let sepLm = 'Wed, 16 Sep 2026 19:09:29 GMT', sepCsv = 'observation_date,FEDTARMD\n2026-01-01,4.1\n2027-01-01,4.1\n2028-01-01,3.9\n2029-01-01,3.6\n';
 route(/fred\.stlouisfed\.org\/graph\/fredgraph\.csv\?id=FEDTARMD/, (_u, init) => ({ body: init.method === 'HEAD' ? '' : sepCsv, headers: { 'last-modified': sepLm, 'content-type': 'text/csv' } }));
-let meta = Array.from({ length: 180 }, (_, i) => ({ id: i < ECON.length ? ECON[i] : `Q${String(i).padStart(2, '0')}`, name: `Country ${i}`, region: { value: 'Europe & Central Asia' }, incomeLevel: { value: i % 2 ? 'High income' : 'Upper middle income' }, lendingType: { value: 'IBRD' }, capitalCity: 'x' }));
+let meta = Array.from({ length: 180 }, (_, i) => ({ id: i < ECON.length ? ECON[i] : `Q${String(i).padStart(2, '0')}`, name: `Country ${i}`, region: { value: 'Europe & Central Asia' }, incomeLevel: { value: i === 150 ? 'Not classified' : i % 2 ? 'High income' : 'Upper middle income' }, lendingType: { value: 'IBRD' }, capitalCity: 'x' }));
 route(/api\.worldbank\.org\/v2\/country\?format=json&per_page=400/, () => ({ body: JSON.stringify([{ page: 1 }, meta]), headers: { 'content-type': 'application/json' } }));
 route(/datamapper\/api\/v1\/indicators/, () => ({ body: imfCatNow, headers: { 'content-type': 'application/json' } }));
 We.setSharesForTest({ year: '2026', source: 'test', at: new Date().toISOString(), byIso3: Object.fromEntries(ECON.map((iso, i) => [iso, 30 - i * 0.5])) });
@@ -303,12 +303,21 @@ sepLm = 'Wed, 16 Dec 2026 19:05:00 GMT'; sepCsv = 'observation_date,FEDTARMD\n20
 const rw5 = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
 const sep = CH.getChange('release:sep:2026-12-16');
 ok(rw5.recorded === 1 && /FOMC projections updated: median federal funds rate 3\.6% for 2026, 3\.4% for 2027, 3\.1% for 2028/.test(sep?.title || '') && /the edition before: 2026 4\.1%/.test(sep?.detail || ''), 'FRED’s Last-Modified on the FOMC’s projections moves: one change with the new medians and the old', sep);
-// The World Bank moves a country to another income group (1 July).
-meta = meta.map((c) => (c.id === 'IND' ? { ...c, incomeLevel: { value: 'High income' } } : c));
+// The World Bank moves a country to another income group (1 July), and classifies one that was not.
+meta = meta.map((c) => (c.id === 'IND' ? { ...c, incomeLevel: { value: 'High income' } } : c.id === 'Q150' ? { ...c, incomeLevel: { value: 'Lower middle income' } } : c));
 clearKey('wb:countrymeta');
-await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
+const rwMoved = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
 const moved = CH.recentChanges({ kinds: ['data'], limit: 500 }).filter((c: any) => c.key.startsWith('wb-income:'));
-ok(moved.length === 1 && moved[0].entityIds.includes('country:IND') && /now classifies it as high income \(was upper middle income\)/.test(moved[0].title), 'a country moved to another income group: one change; the others, unchanged, none', moved.map((c: any) => c.title));
+const fyStart = P.wbFiscalStart(new Date().toISOString());
+ok(moved.length === 2 && moved.some((c: any) => c.entityIds.includes('country:IND') && /now classifies it as high income \(was upper middle income\)/.test(c.title)) && moved.some((c: any) => /Country 150: the World Bank now classifies it as lower middle income \(was not classified\)/.test(c.title)),
+  'a country moved to another income group, and one leaving “Not classified”: one change each; the others, unchanged, none', moved.map((c: any) => c.title));
+ok(moved.every((c: any) => c.at === `${fyStart}T00:00:00Z` && /carries no date: the change is dated 1 July/.test(c.detail)) && rwMoved.recorded === 2 && !moved.some((c: any) => /Found (after|late)/.test(c.detail)),
+  'each is dated 1 July of the fiscal year (the list carries no date, and says so), and release-watch counts them', { at: moved.map((c: any) => c.at), fyStart, recorded: rwMoved.recorded });
+meta = meta.map((c) => (c.id === 'Q151' ? { ...c, incomeLevel: { value: 'Upper middle income' } } : c));
+clearKey('wb:countrymeta');
+const rwLate = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600, lastSuccessAt: Date.now() - 30 * 3600_000 });
+const lateMove = CH.recentChanges({ kinds: ['data'], limit: 500 }).find((c: any) => c.key.startsWith('wb-income:Q151:'));
+ok(rwLate.recorded === 1 && lateMove?.importance === 4 && /Found after the terminal was not running/.test(lateMove?.detail || ''), 'a move found by a round that is behind (30 hours since the last good one) is marked found late, one point less', lateMove);
 // The IMF's projections could not be read at the first reading: the round is not fresh, and the next
 // round takes them (the starting point for naming the next edition's revisions).
 {
@@ -384,7 +393,16 @@ ok(bodies.jodi === 2 && bodies.usda === 1, 'a new JODI file (a new Last-Modified
   await ageCopy('reserves:jodi:v1', 4 * 3600_000);
   await SCr.runJobNow('reserves');
   const jc = CH.getChange(`jodi:${month}`);
-  ok(!!jc && /Found after the terminal was not running/.test(jc.detail || '') && jc.importance === 2, 'a JODI month found after the terminal was off for more than the 3-hour interval: one change, marked as found late', { key: `jodi:${month}`, detail: jc?.detail, importance: jc?.importance });
+  ok(!!jc && /Found late: its source could not be read since/.test(jc.detail || '') && jc.importance === 2, 'a JODI month found by a round 30 hours after the last fresh one (no time off recorded): one change, marked as found late, its source not read since then', { key: `jodi:${month}`, detail: jc?.detail, importance: jc?.importance });
+  ok(jc?.at === '2026-12-21T06:02:39.000Z' && /Published 2026-12-21 06:02 UTC \(the file’s own date\)/.test(jc?.detail || ''), 'it is dated by the file’s own date (its Last-Modified, 21 Dec 06:02 UTC), not by when it was read', { at: jc?.at, detail: jc?.detail });
+}
+// A new USDA file (with each WASDE report): its release is dated by the file too.
+{
+  usdaLm = 'Thu, 10 Dec 2026 17:00:00 GMT'; CH.kvSet('reserves:usda:world', { sig: 'an-earlier-file', world: {} });
+  await ageCopy('reserves:usda-psd:v1', 4 * 3600_000);
+  await runReserves();
+  const uc = CH.recentChanges({ kinds: ['econ'], limit: 500 }).find((c: any) => c.key.startsWith('usda-psd:'));
+  ok(bodies.usda === 2 && uc?.at === '2026-12-10T17:00:00.000Z' && /Published 2026-12-10 17:00 UTC \(the file’s own date\)/.test(uc?.detail || ''), 'a new USDA file: its revision is dated by the file’s own date', { usda: bodies.usda, at: uc?.at });
 }
 
 console.log('\nUS crude stocks without a key: the EIA’s weekly table');
@@ -413,7 +431,7 @@ wpsrLm = 'Wed, 02 Dec 2026 15:30:00 GMT';
 await ageCopy('reserves:eia-wpsr:v1', 4 * 3600_000);
 us = await SCr.runJobNow('us-oil-stocks');
 const sprCh = CH.getChange('spr:2026-11-27');
-ok(us.lastOutcome === 'fresh' && /down 6\.1 million barrels in the week to 2026-11-27/.test(sprCh?.title || '') && /Found after the terminal was not running/.test(sprCh?.detail || '') && sprCh?.importance === 3, 'a 6-million-barrel weekly SPR release found after a missed interval: one change, marked as found late', { title: sprCh?.title, detail: sprCh?.detail });
+ok(us.lastOutcome === 'fresh' && /down 6\.1 million barrels in the week to 2026-11-27/.test(sprCh?.title || '') && /Found late: its source could not be read since/.test(sprCh?.detail || '') && sprCh?.importance === 3, 'a 6-million-barrel weekly SPR release found after a missed interval (the terminal running): one change, marked as found late, its source not read since then', { title: sprCh?.title, detail: sprCh?.detail });
 // The week after, found by a round on time (a minute after its 3-hour interval, as the scheduler runs them): not late.
 wpsrBody = () => fx('reserves', 'wpsr-table4.csv').replace('"STUB_1","11/20/26","11/13/26"', '"STUB_1","12/04/26","11/27/26"').replace('"SPR","273.465","276.361"', '"SPR","261.000","267.400"');
 wpsrLm = 'Wed, 09 Dec 2026 15:30:00 GMT';

@@ -123,10 +123,7 @@ registerConnector({
   id: 'worldbank-names', label: 'World Bank country names', sourceIds: ['world-bank-class'], everyHours: 7 * 24, delaySec: 6,
   provides: 'The World Bank’s spelling of every country name (e.g. “Korea, Rep.”), so data from other sources is matched to the right country',
   run: async (ctx) => {
-    // wbCountryMeta (server/providers.ts) takes read options from the economy package's change; until
-    // then the extra argument is ignored and its own lifetime applies.
-    const read = wbCountryMeta as unknown as (o?: { maxAgeSec?: number; grace?: number }) => ReturnType<typeof wbCountryMeta>;
-    const r = await read({ maxAgeSec: ctx.maxAgeSec, grace: 0 }); let n = 0;
+    const r = await wbCountryMeta({ maxAgeSec: ctx.maxAgeSec, grace: 0 }); let n = 0;
     for (const [iso3, m] of Object.entries(r.data)) { const id = byIso3.get(iso3); if (id && m.name) n += addCountryNames(id, [m.name]); }
     return { detail: `${Object.keys(r.data).length} countries, ${n} new names`, fetchedAt: r.fetchedAt, stale: r.stale };
   },

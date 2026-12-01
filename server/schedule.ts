@@ -24,6 +24,7 @@
 //   "source"; more than three of one kind in one clock hour become one summary change.
 import { kvGet, kvSet, recordChange, type Change } from './changes.js';
 import { run as dbRun } from './db.js';
+import { inRun, outsideRun, isWaiting, waitingFor, setWaitListener, type RunScope, type LateWhy } from './runScope.js';
 
 export type JobGroup = 'news' | 'markets' | 'calendar' | 'politics' | 'world' | 'web' | 'lists' | 'delivery' | 'maintenance';
 export type RunReason = 'start' | 'regular' | 'retry' | 'catch-up' | 'manual' | 'soon';
@@ -42,6 +43,9 @@ export interface JobContext {
   maxAgeSec: number;
   /** The scheduler's clock when the run started (ms). */
   now: number;
+  /** When the job is behind (gapMs > 0), why: the terminal was not running or asleep for most of the
+   *  time since its last fresh run, or it ran and the source could not be read (see whyLate). */
+  behind?: LateWhy;
 }
 export interface JobResult {
   /** One line for the Data page: what the run found. */
@@ -104,6 +108,8 @@ interface Job {
   spec: JobSpec; st: JobState;
   dueAt?: number; dueReason?: RunReason; soonAt?: number;
   running?: Promise<JobStatus>; runStartedAt?: number;
+  /** The run under way: its requests waiting in a host's queue or in flight (server/runScope.ts). */
+  scope?: RunScope;
 }
 export interface Gap { from: string; to: string; kind: GapKind; minutes: number; due: string[]; caughtUpAt?: string; }
 interface StoredGap { from: number; to: number; kind: GapKind; due: string[]; caughtUpAt?: number; }
@@ -120,6 +126,8 @@ export interface JobStatus {
   nextAt?: string; nextKind?: RunReason; retryAt?: string; retries: number;
   newest?: string; fetchedAt?: string; notRefreshed: boolean; counts?: Record<string, number>;
   overdueSince?: string; frozenSince?: string; runs: number; failures: number;
+  /** A run under way whose every request waits in a host's queue: the host(s). */
+  waitingFor?: string;
 }
 
 const MIN = 60_000, HOUR = 3600_000, DAY = 86400_000;
@@ -203,6 +211,21 @@ function caughtUp(id: string, at: number) {
 export function gaps(): Gap[] {
   load();
   return [...gapList].reverse().map((g) => ({ from: iso(g.from)!, to: iso(g.to)!, kind: g.kind, minutes: Math.round((g.to - g.from) / MIN), due: g.due, caughtUpAt: iso(g.caughtUpAt) }));
+}
+/** Why a source was not read from `since` to `now`, for a job due every `everyMs`: the recorded gaps
+ *  overlapping that time are time off ("stalled" counts as not running). With none, or with more
+ *  running time than one interval and 10 minutes, the terminal ran and the source could not be read
+ *  ("unread"); otherwise "asleep" or "not running", whichever covers more of it. */
+export function whyLate(since: number, now: number, everyMs: number): LateWhy {
+  load();
+  let asleep = 0, off = 0;
+  for (const g of gapList) {
+    const o = Math.max(0, Math.min(g.to, now) - Math.max(g.from, since));
+    if (g.kind === 'asleep') asleep += o; else off += o;
+  }
+  const offMs = asleep + off;
+  if (!offMs || now - since - offMs > everyMs + 10 * MIN) return { why: 'unread', offMs };
+  return { why: asleep > off ? 'asleep' : 'not running', offMs };
 }
 /** True while jobs that fell due during the last gap are due or running and have not run since (a job
  *  whose first run comes later by design, such as one with a long first delay, does not count). */
@@ -307,7 +330,14 @@ export const onJobRun = (fn: RunListener) => { listeners.push(fn); };
 let lastStartAt = -Infinity;
 /** Offline checks: only these jobs may start from a tick (others registered by imported modules wait). */
 let onlyIds: Set<string> | null = null;
-const heavyRunning = () => { let n = 0; for (const j of jobs.values()) if (j.running && !j.spec.light) n++; return n; };
+/** Runs that count against the four for job `j`: every heavy run; for a job due every hour or more
+ *  often, only working ones (a run whose every request waits in a host's queue is waiting, not
+ *  working), so slow runs queued on one host (Wikidata answers one request at a time) do not hold
+ *  frequent jobs back. Working runs may then briefly be more than four, when a waiting one gets its slot. */
+const heavyRunning = (j?: Job) => { const frequent = !!j && j.spec.everyMs <= HOUR; let n = 0; for (const x of jobs.values()) if (x.running && !x.spec.light && !(frequent && isWaiting(x.scope))) n++; return n; };
+// A run that starts waiting lets a frequent job start now (pumped once the current step is done).
+let pumpAsked = false;
+setWaitListener(() => { if (!started || pumpAsked) return; pumpAsked = true; queueMicrotask(() => { pumpAsked = false; outsideRun(pump); }); });
 const dueTime = (j: Job) => Math.min(j.dueAt ?? Infinity, j.soonAt ?? Infinity);
 
 function launch(j: Job, reason: RunReason): Promise<JobStatus> {
@@ -319,19 +349,24 @@ function launch(j: Job, reason: RunReason): Promise<JobStatus> {
   st.lastRunAt = t0; st.lastReason = reason; j.runStartedAt = t0;
   save(j);
   const ctx: JobContext = { reason, lastSuccessAt: st.lastFreshAt ?? st.lastOkAt, gapMs: st.lastFreshAt ? Math.max(0, t0 - st.lastFreshAt - every) : 0, maxAgeSec: maxAgeSecOf(every), now: t0 };
+  if (ctx.gapMs > 0 && st.lastFreshAt !== undefined) ctx.behind = whyLate(st.lastFreshAt, t0, every);
+  const scope: RunScope = { id: j.spec.id, everyMs: every, startedAt: t0, why: (since) => whyLate(since, t0, every), queued: new Map(), inFlight: 0 };
   let done!: (s: JobStatus) => void;
   j.running = new Promise<JobStatus>((r) => { done = r; });
   const p = j.running;
-  void (async () => {
+  // Outside whatever run asked for this one: only the job's own run is in its scope.
+  outsideRun(() => void (async () => {
     let r: JobResult | undefined, err: unknown;
-    try { r = (await j.spec.run(ctx)) || {}; } catch (e) { err = e ?? new Error('failed'); }
+    j.scope = scope;
+    try { r = (await inRun(scope, () => j.spec.run(ctx))) || {}; } catch (e) { err = e ?? new Error('failed'); }
+    j.scope = undefined;
     try { finish(j, t0, r, err); } catch (e: any) { console.warn(`[schedule] ${j.spec.id}: could not record the run:`, e?.message || e); }
     j.running = undefined; j.runStartedAt = undefined;
     const s = statusOf(j);
     done(s);
     for (const fn of listeners) { try { fn(s, r, err); } catch (e: any) { console.warn('[schedule] listener failed:', e?.message || e); } }
     pump();
-  })();
+  })());
   return p;
 }
 
@@ -384,17 +419,18 @@ function finish(j: Job, t0: number, r: JobResult | undefined, err: unknown) {
   caughtUp(j.spec.id, end);
 }
 
-/** Start whatever is due: by priority, then by how far behind (as a share of the interval). */
+/** Start whatever is due: jobs more than 10 minutes past due first (so none starves behind frequent
+ *  ones), then by priority, then by how far behind (as a share of the interval). */
 function pump() {
   const now = wall();
   const ready = [...jobs.values()].filter((j) => !j.running && dueTime(j) <= now && (!onlyIds || onlyIds.has(j.spec.id)))
-    .sort((a, b) => (a.spec.priority ?? 2) - (b.spec.priority ?? 2) || (now - dueTime(b)) / b.spec.everyMs - (now - dueTime(a)) / a.spec.everyMs);
+    .sort((a, b) => Number(now - dueTime(b) > 10 * MIN) - Number(now - dueTime(a) > 10 * MIN) || (a.spec.priority ?? 2) - (b.spec.priority ?? 2) || (now - dueTime(b)) / b.spec.everyMs - (now - dueTime(a)) / a.spec.everyMs);
   let blockedUntil = Infinity;
   if (lastStartAt > now) lastStartAt = -Infinity; // the clock went back: spacing counts from now
   for (const j of ready) {
     const reason: RunReason = j.dueAt !== undefined && j.dueAt <= now ? j.dueReason ?? 'regular' : 'soon';
     if (j.spec.light) { launch(j, reason); continue; }
-    if (heavyRunning() >= parallel) continue; // the next run to end starts the next one
+    if (heavyRunning(j) >= parallel) continue; // the next run to end (or to start waiting) starts the next one
     if (now - lastStartAt < spacingMs) { blockedUntil = Math.min(blockedUntil, lastStartAt + spacingMs); continue; }
     lastStartAt = now; launch(j, reason);
   }
@@ -509,6 +545,7 @@ function statusOf(j: Job): JobStatus {
     nextAt: nextAt === Infinity ? undefined : iso(nextAt), nextKind: nextAt === Infinity ? undefined : nextKind, retryAt: nextKind === 'retry' && nextAt !== Infinity ? iso(nextAt) : undefined, retries: st.retries,
     newest: st.newest, fetchedAt: st.fetchedAt, notRefreshed: !!st.notRefreshed, counts: st.counts,
     overdueSince: iso(st.overdueSince), frozenSince: iso(st.frozenSince), runs: st.runs, failures: st.failures,
+    ...(j.running && waitingFor(j.scope) ? { waitingFor: waitingFor(j.scope) } : {}),
   };
 }
 /** Every job, as the Data page's Sources table shows it. */
@@ -555,4 +592,6 @@ export const _test = {
   now: () => wall(),
   mono: () => mono(),
   state: (id: string) => jobs.get(id)?.st,
+  /** The run under way of a job (its requests queued and in flight). */
+  scope: (id: string) => jobs.get(id)?.scope,
 };
