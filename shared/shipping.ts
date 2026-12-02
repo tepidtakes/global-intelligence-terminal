@@ -1,15 +1,33 @@
 // Shipping figures written the same way on the server (map labels, alert titles) and in the browser
-// (the LANE page and the profile's ports card), and the bands of change against a year earlier.
+// (the LANE page and the profile's ports card), and the bands of change against a year earlier or
+// against the fixed reference period (2022–23).
 
 export type Level = 'down50' | 'down15' | 'flat' | 'up15' | 'nocmp';
-/** Change against a year earlier, most severe first (the map draws and lists them in this order). */
-export const LEVELS: { key: Level; label: string }[] = [
-  { key: 'down50', label: 'Down by half or more on a year earlier' },
+
+/** The fixed reference period: the same calendar days of 2022 and 2023, the last two full years before
+ *  the Red Sea attacks (from November 2023) and the closure of the Strait of Hormuz (from March 2026)
+ *  cut traffic. A named historical period chosen for that reason, not a date that moves: its counts come
+ *  from PortWatch at run time, and are read again whenever PortWatch revises them. Every label is built
+ *  from here, so changing the years here changes every word that names them. */
+export const REFERENCE = { years: [2022, 2023] as const, why: 'before the Red Sea and Hormuz disruptions' };
+/** "2022–23". */
+export const REFERENCE_LABEL = `${REFERENCE.years[0]}–${String(REFERENCE.years[REFERENCE.years.length - 1]).slice(2)}`;
+/** "2022–23, before the Red Sea and Hormuz disruptions": the period named where a comparison is explained. */
+export const REFERENCE_NAME = `${REFERENCE_LABEL}, ${REFERENCE.why}`;
+
+/** The bands of change against `against` ("a year earlier", "2022–23"), most severe first (the map
+ *  draws and lists them in this order). */
+export const levelsFor = (against: string): { key: Level; label: string }[] => [
+  { key: 'down50', label: `Down by half or more on ${against}` },
   { key: 'down15', label: 'Down 15% to 50%' },
-  { key: 'flat', label: 'Within 15% of a year earlier' },
+  { key: 'flat', label: `Within 15% of ${against}` },
   { key: 'up15', label: 'Up 15% or more' },
   { key: 'nocmp', label: 'No comparison (counts missing)' },
 ];
+/** Change against a year earlier. */
+export const LEVELS = levelsFor('a year earlier');
+/** Change against the same days of the reference period. */
+export const REFERENCE_LEVELS = levelsFor(REFERENCE_LABEL);
 /** The level of a change, judged on the change as fmtPct writes it, so the colour always agrees with
  *  the number beside it: −14.8% is written "−15%" and coloured as a fall of 15% or more. */
 export function levelFor(pct: number | null | undefined): Level {

@@ -8,6 +8,9 @@
 .shipTable tr.on td, .shipTable tr.on:hover td { background: var(--accent-wash); }
 .shipTable td:first-child { min-width: 170px; }
 .shipTable td:first-child .dotSw { vertical-align: -1px; }
+/* Column headings that sort the table: a button that reads as the heading (underlined on hover and focus). */
+.shipTable th .thSort { font: inherit; color: inherit; text-align: inherit; padding: 0; margin: 0; background: none; border: 0; cursor: pointer; }
+.shipTable th .thSort:hover, .shipTable th .thSort:focus-visible { text-decoration: underline; }
 .shipTable .badge { margin-top: 2px; white-space: normal; }
 /* Holds its screen-reader words: without a positioned box they would sit at the table's far edge and widen the page. */
 .shipChg { white-space: nowrap; position: relative; }

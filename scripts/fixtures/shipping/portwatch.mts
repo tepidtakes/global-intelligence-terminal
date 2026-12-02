@@ -10,7 +10,7 @@
 
 export const LATEST = '2026-11-22'; // a Sunday, in ISO week 2026-W47
 export const PORTS_LATEST = '2026-11-20';
-export const FETCH_DAYS = 485; // must match server/shipping.ts (the check compares)
+export const FETCH_DAYS = 562; // must match server/shipping.ts (the check compares)
 
 const DAY = 86400_000;
 const t0 = (d: string) => Date.parse(`${d}T00:00:00Z`);
@@ -54,10 +54,12 @@ const split = (total: number, shares: [number, number, number, number]): Split =
 export interface CpDef { portid: string; portname: string; lat: number | null; lon: number | null; day?: (d: string) => Split | null; }
 /** What each synthetic chokepoint is there to show. */
 export const CHOKEPOINTS: CpDef[] = [
-  // Steady: within 15% (0%), and named by an open register event.
-  { portid: 'chokepoint1', portname: 'Suez Canal', lat: 30.6, lon: 32.4, day: () => [15, 10, 9, 4, 2] },
-  // The same days a year earlier are missing: no comparison.
-  { portid: 'chokepoint2', portname: 'Panama Canal', lat: 9.1, lon: -79.8, day: (d) => (between(d, '2025-11-16', '2025-11-22') ? null : [12, 8, 6, 3, 1]) },
+  // Steady on a year earlier (0%), and named by an open register event; but 67 ships a day in 2022–23
+  // against 40 since 2024, so 40% below its 2022–23 level since 3 January 2024, before the counts held.
+  { portid: 'chokepoint1', portname: 'Suez Canal', lat: 30.6, lon: 32.4, day: (d) => (d < '2024-01-01' ? [25, 17, 15, 7, 3] : [15, 10, 9, 4, 2]) },
+  // The same days a year earlier are missing: no comparison; and 18 November 2022 is missing, so the
+  // latest week has no 2022–23 level either.
+  { portid: 'chokepoint2', portname: 'Panama Canal', lat: 9.1, lon: -79.8, day: (d) => (between(d, '2025-11-16', '2025-11-22') || d === '2022-11-18' ? null : [12, 8, 6, 3, 1]) },
   // Up 20% since July 2026; one day carries a negative count (treated as missing).
   { portid: 'chokepoint3', portname: 'Bosporus Strait', lat: 41.2, lon: 29.1, day: (d) => (d >= '2026-07-01' ? [36, 24, 30, 24, 6] : [30, 20, 25, 20, 5]) },
   // A fresh fall in the latest week only, after quiet weeks: −40%, an alert keyed to 2026-W47.
@@ -119,6 +121,46 @@ export function baselineStats(year = 2025) {
   }
   return envelope(statFields([['avg_total', 'Double'], ['avg_tanker', 'Double'], ['avg_container', 'Double'], ['avg_dry_bulk', 'Double'], ['avg_general_cargo', 'Double'], ['avg_roro', 'Double'], ['days', 'Integer'], ['portid', 'String']]), rows);
 }
+/** The reference years (2022 and 2023) as PortWatch's statistics queries sum them: by chokepoint (the
+ *  fingerprint, `half` undefined) or by chokepoint and calendar day in one half of the year ('h1':
+ *  January to June, 'h2': July to December). `change` can alter one day's row, as a revision would. */
+export const REF_YEARS = [2022, 2023];
+type RefRow = Record<string, number | string>;
+export function referenceStats(half?: 'h1' | 'h2', change?: (portid: string, date: string, s: Split) => Split | null) {
+  const groups = new Map<string, RefRow>();
+  for (const c of [...CHOKEPOINTS].sort((a, b) => a.portid.localeCompare(b.portid))) {
+    if (!c.day) continue;
+    for (let d = `${REF_YEARS[0]}-01-01`; d <= `${REF_YEARS.at(-1)}-12-31`; d = addDays(d, 1)) {
+      const m = +d.slice(5, 7);
+      if (half && (half === 'h1' ? m > 6 : m < 7)) continue;
+      let s = c.day(d); if (s && change) s = change(c.portid, d, s); if (!s) continue;
+      const k = half ? `${c.portid}|${m}|${+d.slice(8, 10)}` : c.portid;
+      const g = groups.get(k) || { s_total: 0, s_tanker: 0, s_container: 0, s_dry_bulk: 0, s_general_cargo: 0, s_roro: 0, days: 0, portid: c.portid, ...(half ? { month: m, day: +d.slice(8, 10) } : {}) };
+      (g.s_total as number) += s.reduce((a, b) => a + b, 0); (g.s_tanker as number) += s[0]; (g.s_container as number) += s[1]; (g.s_dry_bulk as number) += s[2]; (g.s_general_cargo as number) += s[3]; (g.s_roro as number) += s[4]; (g.days as number)++;
+      groups.set(k, g);
+    }
+  }
+  const fields = statFields([['s_total', 'Double'], ['s_tanker', 'Double'], ['s_container', 'Double'], ['s_dry_bulk', 'Double'], ['s_general_cargo', 'Double'], ['s_roro', 'Double'], ['days', 'Integer'], ['portid', 'String'], ...(half ? [['month', 'Integer'], ['day', 'Integer']] as [string, string][] : [])]);
+  return envelope(fields, [...groups.values()]);
+}
+/** The reference copy the shipping job keeps, worked out here independently of the module: per chokepoint,
+ *  [days, ships, tankers, containers, dry bulk, general cargo, ro-ro] over both years, and the same by
+ *  calendar day ("MM-DD"). */
+export function referenceCopy() {
+  const totals: Record<string, number[]> = {}; const byDay: Record<string, Record<string, number[]>> = {};
+  for (const c of CHOKEPOINTS) {
+    if (!c.day) continue;
+    for (let d = `${REF_YEARS[0]}-01-01`; d <= `${REF_YEARS.at(-1)}-12-31`; d = addDays(d, 1)) {
+      const s = c.day(d); if (!s) continue;
+      const add = (a: number[]) => { a[0]++; a[1] += s.reduce((x, y) => x + y, 0); s.forEach((v, i) => { a[i + 2] += v; }); };
+      add(totals[c.portid] ||= [0, 0, 0, 0, 0, 0, 0]);
+      add((byDay[c.portid] ||= {})[d.slice(5)] ||= [0, 0, 0, 0, 0, 0, 0]);
+    }
+  }
+  return { years: [...REF_YEARS], totals, byDay };
+}
+/** Older daily totals (date, chokepoint, ships), as the query for a fall that began before the counts held asks for them. */
+export const historyRows = (ids: string[], from: string, to: string) => chokepointDayRows(from, to).filter((r) => typeof r.portid === 'string' && ids.includes(r.portid) && typeof r.date === 'string' && r.date >= from && r.date <= to).map(({ date, portid, n_total }) => ({ date, portid, n_total }));
 export const CP_EDITED = Date.UTC(2026, 10, 24, 11, 18, 11);
 export const chokepointInfo = () => ({ currentVersion: 12, id: 0, name: 'Daily_Chokepoints_Data', type: 'Table', maxRecordCount: 10000, editingInfo: { lastEditDate: CP_EDITED, dataLastEditDate: CP_EDITED, schemaLastEditDate: Date.UTC(2024, 0, 1) }, fields: DAY_FIELDS });
 /** The copy of the chokepoint answers as the module keeps it in its cache (two pages of days). */

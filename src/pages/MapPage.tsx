@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { api, useApi } from '../api';
 import { useApp, useAuth, useIsDark } from '../state';
 import { WorldMap, type HoverInfo, type CityPoint, type PointFeature, type PointHit } from '../map/WorldMap';
-import { overlayDef, overlayColor, radiusFor, overlayByWords, type OverlayData, type OverlayPoint } from '../map/overlays';
+import { overlayDef, overlayColor, radiusFor, overlayByWords, overlayVariants, type OverlayData, type OverlayPoint } from '../map/overlays';
 import { colorize, palette, layerDefFor, defaultFill, tooltipValue, LAYERS, type LayerData, type LayerDef } from '../map/layers';
 import { LayerPanel } from '../map/LayerPanel';
 import { PreviewPane } from './PreviewPane';
@@ -53,7 +53,7 @@ export function MapPage() {
     if (!f && !show && !words && !pts) return;
     if (f && layerDefFor(f)) setMap({ fill: f });
     // /?points=quakes,… turns point overlays on, keeping the layer underneath.
-    const addPoints = (ids: string[]) => { const known = ids.filter((id) => overlayDef(id)); if (known.length) setMap({ points: [...new Set([...onPoints, ...known])] }); };
+    const addPoints = (ids: string[]) => { const known = ids.filter((id) => overlayDef(id)); const sib = (a: string, b: string) => overlayVariants(a).some((o) => o.id === b); if (known.length) setMap({ points: [...new Set([...onPoints.filter((x) => !known.some((k) => sib(k, x))), ...known])] }); };
     if (pts) addPoints(pts.split(','));
     if (words) {
       const def = layerByWords(words); const ov = def ? undefined : overlayByWords(words);
@@ -204,6 +204,7 @@ export function MapPage() {
             )}
             {onPoints.map((oid) => <OverlayLegend key={oid} id={oid} data={ov.data?.overlays[oid]} error={ov.data?.errors[oid] || (ov.error && !ov.data ? ov.error.message : undefined)} loading={ov.loading} dark={dark}
               onOff={() => setMap({ points: onPoints.filter((x) => x !== oid) })}
+              onSwitch={(to) => { setMap({ points: onPoints.map((x) => (x === oid ? to : x)) }); setPinned((p) => (p && p.oid === oid ? { oid: to, pid: p.pid } : p)); }}
               onPick={(pt) => { setPinned({ oid, pid: pt.id }); setFly((f) => ({ id: `point:${oid}:${pt.id}`, coords: [pt.lon, pt.lat], n: (f?.n || 0) + 1 })); }} />)}
           </div>
         )}
@@ -214,8 +215,10 @@ export function MapPage() {
 }
 
 /** The legend of one point overlay: what the colours and sizes mean, how many points, the source. */
-function OverlayLegend({ id, data, error, loading, dark, onOff, onPick }: { id: string; data?: OverlayData; error?: string; loading: boolean; dark: boolean; onOff: () => void; onPick: (p: OverlayPoint) => void }) {
+function OverlayLegend({ id, data, error, loading, dark, onOff, onSwitch, onPick }: { id: string; data?: OverlayData; error?: string; loading: boolean; dark: boolean; onOff: () => void; onSwitch: (to: string) => void; onPick: (p: OverlayPoint) => void }) {
   const def = overlayDef(id);
+  // The same points compared another way (the chokepoints: 2022–23 or a year earlier): one switch, one at a time.
+  const variants = overlayVariants(id);
   const counts = new Map<string, number>();
   for (const p of data?.points || []) counts.set(p.level, (counts.get(p.level) || 0) + 1);
   return (
@@ -224,6 +227,14 @@ function OverlayLegend({ id, data, error, loading, dark, onOff, onPick }: { id: 
         <span>{data?.label || def?.label}{loading && data && <span className="muted"> · updating…</span>}</span>
         <button className="btn ghost sm" onClick={onOff} aria-label={`Hide ${def?.label || id}`} title="Hide these points">✕</button>
       </div>
+      {variants.length > 1 && (
+        <div className="row wrap tiny" style={{ gap: 6, alignItems: 'center', margin: '0 0 6px' }}>
+          <span className="muted">Colours compare with</span>
+          <div className="seg" role="group" aria-label="Colours compare with">
+            {variants.map((o) => <button key={o.id} className={o.id === id ? 'on' : ''} aria-pressed={o.id === id} onClick={() => { if (o.id !== id) onSwitch(o.id); }}>{o.switchLabel || o.label}</button>)}
+          </div>
+        </div>
+      )}
       {error && !data ? <div className="err small">Points unavailable: {error}</div> : !data ? <div className="muted small">Loading…</div> : (
         <>
           {data.categories.map((c, i) => (

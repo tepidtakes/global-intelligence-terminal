@@ -7,13 +7,14 @@ import '../styles/shipping.css';
 
 export { DASH, fmtShips, fmtPct, fmtTonnes, portsText } from '../../shared/shipping';
 
-/** A change on a year earlier: ▲ or ▼, a sign, and the rise/fall colours of the appearance settings. */
-export function ChangeText({ pct, against = 'a year earlier', none = 'no comparison' }: { pct: number | null | undefined; against?: string; none?: string }) {
+/** A change on a year earlier: ▲ or ▼, a sign, and the rise/fall colours of the appearance settings.
+ *  Screen readers also hear what it is against, unless the words beside it already say so (`sr={false}`). */
+export function ChangeText({ pct, against = 'a year earlier', none = 'no comparison', sr = true }: { pct: number | null | undefined; against?: string; none?: string; sr?: boolean }) {
   if (pct == null || !Number.isFinite(pct)) return <span className="muted">{none}</span>;
   const text = fmtPct(pct); const flat = text === '0%';
   return (
     <span className={`num shipChg ${flat ? '' : pct > 0 ? 'chgUp' : 'chgDown'}`} title={`${text} on ${against}`}>
-      <span aria-hidden>{flat ? '▬' : pct > 0 ? '▲' : '▼'}</span> {text}<span className="srOnly"> on {against}</span>
+      <span aria-hidden>{flat ? '▬' : pct > 0 ? '▲' : '▼'}</span> {text}{sr && <span className="srOnly"> on {against}</span>}
     </span>
   );
 }
