@@ -270,7 +270,18 @@ its premise, and the order in which they are being closed, is in
   Copernicus satellite damage mapping is linked where it was activated, and the strongest USGS
   earthquakes of the week are listed beside the alerts. GDACS alerts are automated estimates,
   not official warnings, and every place that shows them says so. Tested offline by
-  `npm run check:hazards`.
+  `npm run check:hazards`. Beside them, every **disease outbreak notice** the World Health
+  Organization publishes (Disease Outbreak News): WHO's date, the disease, the countries its title
+  names as links to their profiles (a notice about a region or the whole world is listed under no
+  country, and says so), and a link to the notice on WHO's site, never its text; a filter by the
+  terminal's own grouping of diseases (Ebola and other haemorrhagic fevers, polio, mpox, cholera,
+  coronaviruses, influenza, dengue and other insect-borne, other); and the public health
+  emergencies of international concern in force, each with WHO's statement and its date. On the map
+  as the layer **Outbreak notices (WHO, 90 days)**, on every country profile (the notices naming it
+  in the last year, or plainly that WHO published none), and in alerts when WHO publishes a notice
+  naming a country you follow (importance 9 when its disease's emergency is in force, else 7). WHO
+  publishes after verifying an event, often days or weeks after the first reports, so these are
+  never live. Tested offline by `npm run check:outbreaks`.
 - **Travel advice** (`WARN`, the page `/travel`, the map layer **Travel advice** under Conflict &
   security, and a *Travel advice* card on every country profile): what the US State Department,
   Global Affairs Canada and the UK Foreign, Commonwealth & Development Office currently advise
