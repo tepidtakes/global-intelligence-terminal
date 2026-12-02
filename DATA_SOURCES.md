@@ -303,7 +303,7 @@ public ArcGIS layers by name (daily chokepoint transits, the chokepoint list, da
 activity, the port list, the disruption register). Every hour it asks each layer when it was last
 edited (about 10 KB) and fetches the counts again only when PortWatch has edited them (weekly, on
 Tuesdays); it stores nothing from PortWatch in its code. A layer that disappears or refuses a query
-is a failure on the Data page: the last good copy stays in use, labelled with its date, the job asks
+is a failure on the Data page, and so is an answer with no rows or far fewer than asked for: the last good copy stays in use, labelled with its date, the job asks
 again within minutes, and it never switches to another layer by itself (as when Daily_Chokepoints_Data
 refused every query for some days in late November 2026).
 
