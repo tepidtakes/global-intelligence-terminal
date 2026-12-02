@@ -266,7 +266,8 @@ export async function outbreakState(): Promise<OutbreakState> {
   if (state) return state.stale || Date.now() - Date.parse(state.fetchedAt) <= STALE_MS ? state : (state = { ...state, stale: true });
   const held = await heldCopy<ListPayload>(LIST_KEY);
   if (!held) {
-    if (lastError) throw new Error(`WHO’s outbreak notices did not load: ${lastError}`);
+    // The page says "WHO’s outbreak notices unavailable: " before this.
+    if (lastError) throw new Error(`the first read of WHO’s list failed (${lastError}); it is tried again within minutes.`);
     throw new StillLoading('WHO’s outbreak notices are still loading: the first read runs half a minute after the terminal starts. Try again in a moment.');
   }
   state = build(held.data, held.fetchedAt, Date.now() - Date.parse(held.fetchedAt) > STALE_MS);

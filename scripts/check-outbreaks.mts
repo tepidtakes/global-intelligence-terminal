@@ -408,6 +408,12 @@ const getJson = (p: string) => new Promise<{ status: number; body: any; headers:
   try { fs.unlinkSync(path.join(process.env.TERMINAL_DATA_DIR!, 'cache', (await import('node:crypto')).createHash('sha1').update(O.LIST_KEY).digest('hex') + '.json')); } catch { /* none */ }
   const cold = await getJson('/api/outbreaks');
   ok(cold.status === 503 && cold.headers['retry-after'] === '20' && /still loading/.test(cold.body.error), 'with no copy held yet: 503, “still loading”, try again in 20 s', cold.body);
+  // The first read failed with nothing held: 502, the reason said once (the page puts “WHO’s outbreak notices unavailable:” before it).
+  who.fail = '500';
+  await O._test.cycle({ now: NOW, maxAgeSec: 0, lastSuccessAt: undefined, gapMs: 0 }).catch(() => undefined);
+  const failedCold = await getJson('/api/outbreaks');
+  ok(failedCold.status === 502 && /^the first read of WHO’s list failed \(500 from www\.who\.int: Internal Server Error\); it is tried again within minutes\.$/.test(failedCold.body.error), 'nothing held and the first read failed: 502, with WHO’s answer in words and that it is tried again', failedCold.body);
+  who.fail = null; O._test.reset(); Cache.retryFailedNow('who-don');
 }
 
 // ───────────────────────── The scheduler: no page request, failures, frozen ─────────────────────────
