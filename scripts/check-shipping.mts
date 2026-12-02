@@ -179,6 +179,19 @@ const suezH = withHist.chokepoints.find((c: any) => c.id === 'chokepoint1');
 ok(hFrom === '2022-12-25' && suezH.belowSince?.from === '2024-01-03' && suezH.belowSince.known === true && withHist.computed.find((c: any) => c.id === 'chokepoint1').needsHistory === true, 'with its older totals (still needed, so the job keeps them current) (from a week before 2023, since a fall still going on cannot cover the same days of both 2022 and 2023): Suez since 3 January 2024. On 2 January its 7-day average was 59 a day against 67 (−11.5%), on 3 January 55 (−17%)', suezH.belowSince);
 const gapHist = S.buildChokepoints(X.chokepointBundle(), events, { reference: RC, history: histOf(hFrom, S.addDays(view.start, -10)) });
 ok(gapHist.chokepoints.find((c: any) => c.id === 'chokepoint1').belowSince?.known === false, 'older totals that stop short of the counts held are not used (no gap is bridged by a guess)');
+// A copy of the counts made for fewer days (485, as before this version) starts later than the span the
+// module asks for now: the days before it are not held, which is not a gap in PortWatch's counts.
+const shortFrom = S.addDays(X.LATEST, -485);
+const shortBundle = { ...X.chokepointBundle(), days: [X.dayPage(X.chokepointDayRows(shortFrom, X.LATEST), false)] };
+const shortView = S.buildChokepoints(shortBundle, events, { reference: RC });
+const shortSuez = shortView.chokepoints.find((c: any) => c.id === 'chokepoint1');
+ok(shortView.heldFrom === shortFrom && view.heldFrom === view.start && shortSuez.belowSince?.known === false && shortSuez.belowSince.from === S.addDays(shortFrom, 6) && shortView.computed.find((c: any) => c.id === 'chokepoint1').needsHistory === true,
+  'a copy of the counts that starts later than asked (made for 485 days): Suez is “since before” its first full week, never “since” the day after the days not held, and the job is told to read its older totals', { heldFrom: shortView.heldFrom, since: shortSuez.belowSince });
+ok(shortView.chokepoints.find((c: any) => c.id === 'chokepoint6').belowSince?.from === '2026-03-02' && shortView.chokepoints.find((c: any) => c.id === 'chokepoint6').belowSince.known === true, 'a run that began inside the shorter copy keeps its date (Hormuz, 2 March 2026)');
+const shortHist = S.buildChokepoints(shortBundle, events, { reference: RC, history: histOf(hFrom, S.addDays(shortFrom, 35)) });
+ok(shortHist.chokepoints.find((c: any) => c.id === 'chokepoint1').belowSince?.from === '2024-01-03' && shortHist.chokepoints.find((c: any) => c.id === 'chokepoint1').belowSince.known === true
+  && S.buildChokepoints(shortBundle, events, { reference: RC, history: histOf(hFrom, hTo) }).chokepoints.find((c: any) => c.id === 'chokepoint1').belowSince?.known === false,
+  'older totals that reach the first day held join it (Suez since 3 January 2024); ones that stop at the span asked for leave a gap before that day, and are not used', shortHist.chokepoints.find((c: any) => c.id === 'chokepoint1').belowSince);
 // The rule on short series: the first day of the current run, judged on the change as written.
 const d20 = Array.from({ length: 20 }, (_, i) => S.addDays('2026-01-01', i));
 const t20: (number | null)[] = d20.map((_, i) => (i < 10 ? 10 : 8));
@@ -295,6 +308,10 @@ ok([...keys27].join() === 'shipping:drop50:chokepoint6:2027-W15', 'one key whate
 const late27 = hz('2027-05-09', { lookback: 5, lateSince: Date.parse('2027-04-10T00:00:00Z') });
 ok(late27.length === 1 && late27[0].key === 'shipping:drop50:chokepoint6:2027-W15' && late27[0].importance === 6 && /Found after the terminal was not running, since 2027-04-10 00:00 UTC\./.test(late27[0].detail), 'after three weeks off, the next run finds the drop under the same key, marked as found late, one point lower', late27[0]);
 ok(!hz('2027-05-09').length, 'with the usual two-week lookback (the terminal was running), a drop reached three weeks ago is not offered again');
+// A fall in the week across a New Year: its same days a year earlier span two years, so they are named by their dates.
+const newYear = S.fallChanges(S.buildChokepoints(reshapeCp('chokepoint4', (d) => (d >= '2026-12-28' ? 20 : null))('2027-01-03'), [], withRef)).filter((c: any) => c.key.includes(':chokepoint4:'));
+ok(newYear.length === 1 && newYear[0].key === `shipping:fall50:chokepoint4:${S.isoWeek('2027-01-03')}` && /^20 ships a day in the week to 3 Jan 2027 \(7-day average\), against 40 in the same days a year earlier \(28 Dec 2025 to 3 Jan 2026\)\./.test(newYear[0].detail),
+  'a week across a New Year is compared with the same days a year earlier, named by their dates (28 Dec 2025 to 3 Jan 2026), not as “the same days of 2026”', newYear[0]?.detail);
 // The second rule only where a year earlier is no guide: the Cape of Good Hope drops 30% in a week (67
 // a day against 96), but it was at its 2022–23 level then and a year earlier.
 const capeW = view.computed.find((c: any) => c.id === 'chokepoint7').weeks;
@@ -590,6 +607,15 @@ ok(JSON.stringify(S.buildChokepoints(viaRow, events).chokepoints) === JSON.strin
 globalThis.fetch = (async (input: unknown) => (isCpQuery(new URL(String(input))) ? answer(X.ARCGIS_ERRORS.badUrl) : fakeArcgis(input))) as any;
 ok(await rejects(S.fetchChokepoints(), /Daily_Chokepoints_Data refused the query \(ArcGIS 400: Invalid URL\)/), 'every query refused (the outage itself): a failure that says the layer refused the query, not that it is gone');
 ok(throws(() => S.checkArcgis('Daily_Chokepoints_Data', X.ARCGIS_ERRORS.badUrl), /refused the query/) && S.checkArcgis.length === 2, '“Invalid URL” from a layer whose description still answers is a refusal, not a missing layer');
+// The daily counts answered without an error but far short of what was asked for: a failure, never a copy.
+const isDaysQuery = (u: URL) => isCpQuery(u) && !u.searchParams.get('outStatistics') && /^date >= DATE/.test(whereOf(u));
+const daysAnswer = (rows: Record<string, unknown>[]) => (async (input: unknown) => (isDaysQuery(new URL(String(input))) ? answer(X.dayPage(rows, false)) : fakeArcgis(input))) as any;
+globalThis.fetch = daysAnswer([]);
+ok(await rejects(S.fetchChokepoints(), /daily chokepoint counts from .*: days with a count: an empty answer, fewer than the 506 expected/), 'no daily rows at all (an outage can answer that way, with no error): a failure, so the last good copy stays in use');
+globalThis.fetch = daysAnswer(X.chokepointDayRows(S.addDays(X.LATEST, -300), X.LATEST));
+ok(await rejects(S.fetchChokepoints(), /days with a count: only 301 rows, fewer than the 506 expected/), 'the last 301 days of 563 asked for (a cut-off answer): a failure');
+globalThis.fetch = daysAnswer(X.chokepointDayRows().filter((r: any) => !['chokepoint5', 'chokepoint6'].includes(r.portid)));
+ok(await rejects(S.fetchChokepoints(), /chokepoints with a count, of the 10 it lists: only 7 rows, fewer than the 9 expected/), 'two chokepoints left out of the daily counts (Dover never has any): a failure');
 globalThis.fetch = offline;
 
 // ───────────────────────── The hourly check of PortWatch's edit dates ─────────────────────────
@@ -661,6 +687,33 @@ ok(kinds3['2022–23 totals'] === 1 && kinds3['older totals'] === 1 && kinds3['l
 sent = [];
 const h4 = await S.refreshShipping(hourly);
 ok(h4.recorded === 0 && sent.length === 2, 'the next hour: the same edit date, nothing fetched but the descriptions, nothing recorded again', { recorded: h4.recorded, sent: sent.length });
+// The upgrade: the copy the previous version kept (485 days, its validator the bare edit date) is fetched
+// again at the next check, although PortWatch has not edited the layer since; once, not every hour.
+{
+  const prev = JSON.parse(fs.readFileSync(cacheFile(S.KEYS.chokepoints), 'utf8'));
+  ok(prev.lastModified === `${new Date(cpEdited).toISOString()}${S.CHOKEPOINT_SHAPE}` && S.CHOKEPOINT_SHAPE === ` (${S.FETCH_DAYS} days)`, 'the counts copy is kept with the edit date it was read at and the days it was made for', prev.lastModified);
+  const shortRows = cpRows().filter((r: any) => typeof r.date === 'string' && r.date >= S.addDays(NEXT, -485));
+  fs.writeFileSync(cacheFile(S.KEYS.chokepoints), JSON.stringify({ fetchedAt: new Date(Date.now() - 60_000).toISOString(), lastModified: new Date(cpEdited).toISOString(), payload: { ...prev.payload, days: [X.dayPage(shortRows, false)] } }));
+  Ca._test.forget(S.KEYS.chokepoints); sent = [];
+  // First PortWatch refuses the daily counts: the short copy stays in use, labelled stale, and the older
+  // totals are read up to five weeks past its first day, so Suez's date stays right meanwhile.
+  globalThis.fetch = (async (input: unknown) => (isDaysQuery(new URL(String(input))) ? answer(X.ARCGIS_ERRORS.badUrl) : pw(input))) as any;
+  const upFail = await S.refreshShipping(hourly);
+  const histUp = sent.filter(isHistQuery);
+  const suezStale = (await S.shippingOverview()).chokepoints.find((c: any) => c.id === 'chokepoint1');
+  ok(upFail.stale && upFail.recorded === 0 && histUp.length === 1 && whereOf(histUp[0]).endsWith(`date <= DATE '${S.addDays(NEXT, -485 + 35)}'`) && suezStale.belowSince?.from === '2024-01-03' && suezStale.belowSince.known === true,
+    'while that copy cannot be replaced, it is used as an older copy (nothing recorded from it), and the older totals are read to reach its first day: Suez still says 3 January 2024', { stale: upFail.stale, hist: histUp.map(whereOf), since: suezStale.belowSince });
+  globalThis.fetch = pw; Ca.retryFailedNow('portwatch'); sent = [];
+  const up = await S.refreshShipping(hourly);
+  const held = (await Ca.heldCopy(S.KEYS.chokepoints)) as any;
+  const firstDay = S.alignDays(held.data.days, S.addDays(NEXT, -S.FETCH_DAYS), NEXT).byPort.get('chokepoint1')?.findIndex((x: any) => x !== undefined);
+  const suezUp = (await S.shippingOverview()).chokepoints.find((c: any) => c.id === 'chokepoint1');
+  ok(!up.stale && up.recorded === 0 && sent.filter(isDaysQuery).length > 0 && !sent.some(isRefQuery) && !sent.some(isHistQuery) && firstDay === 0 && suezUp.belowSince?.from === '2024-01-03' && suezUp.belowSince.known === true,
+    'after the upgrade, a copy made for fewer days is fetched again at once (the edit date unchanged), nothing is recorded twice, and Suez keeps its date (3 January 2024)', { days: sent.filter(isDaysQuery).length, firstDay, since: suezUp.belowSince });
+  sent = [];
+  const after = await S.refreshShipping(hourly);
+  ok(after.recorded === 0 && sent.length === 2, 'and the hour after, two requests again (the descriptions)', sent.length);
+}
 // PortWatch revises a day of 2023 at Hormuz (1,000 more tankers on 1 June) with its next update: the
 // fingerprint changes, so the days are read again, and the audit says so (on the Data page, not the feed).
 refChange = (id, d, sp) => (id === 'chokepoint6' && d === '2023-06-01' ? [sp[0] + 1000, sp[1], sp[2], sp[3], sp[4]] : sp);
@@ -709,9 +762,16 @@ console.log('The upgrade: the second rule’s first run records what is under wa
   const lastWeekBefore = Ch.kvGet('shipping:lastWeek', null);
   Ch.kvSet('seen:shipping-drop', null); Ca.retryFailedNow('portwatch');
   seed(S.KEYS.chokepoints, relapse('2027-04-18'), new Date(Date.now() - 30_000).toISOString()); Ca._test.forget(S.KEYS.chokepoints);
+  // The first run after the upgrade cannot read the 2022–23 counts, and none is held: the second rule
+  // cannot be judged, so its producer takes no baseline (an empty list there is not a state of the world).
+  fs.rmSync(cacheFile(S.KEYS.reference)); Ca._test.forget(S.KEYS.reference); refRefused = true;
+  const up0 = await S.refreshShipping();
+  ok(!up0.reference.ok && up0.latestDate === '2027-04-18' && up0.drops === 0 && Ch.kvGet('seen:shipping-drop', null) === null && !(await S.shippingOverview()).reference.held,
+    'the 2022–23 counts refused on the first run after the upgrade, none held: the second rule takes no baseline from nothing (its list of drops seen stays unset)', { ok: up0.reference.ok, seen: Ch.kvGet('seen:shipping-drop', null) });
+  refRefused = false; Ca.retryFailedNow('portwatch');
   const up1 = await S.refreshShipping();
   const seenDrops = Ch.kvGet('seen:shipping-drop', null);
-  ok(up1.latestDate === '2027-04-18' && up1.drops === 0 && seenDrops?.keys?.includes('shipping:drop50:chokepoint6:2027-W15') && !Ch.getChange('shipping:drop50:chokepoint6:2027-W15'), 'the first run after the upgrade (no list of drops seen yet) records the drop under way as seen, and alerts no one: the second rule has a producer of its own, shipping-drop', { drops: up1.drops, seen: seenDrops });
+  ok(up1.reference.ok && up1.latestDate === '2027-04-18' && up1.drops === 0 && seenDrops?.keys?.includes('shipping:drop50:chokepoint6:2027-W15') && !Ch.getChange('shipping:drop50:chokepoint6:2027-W15'), 'the first run that can judge the second rule (no list of drops seen yet) records the drop under way as seen, and alerts no one: the second rule has a producer of its own, shipping-drop', { drops: up1.drops, seen: seenDrops });
   const up2 = await S.refreshShipping();
   ok(up2.drops === 0 && !Ch.getChange('shipping:drop50:chokepoint6:2027-W15'), 'and the next run does not record it either');
   Ch.kvSet('shipping:lastWeek', lastWeekBefore);
@@ -721,6 +781,9 @@ console.log('The upgrade: the second rule’s first run records what is under wa
 console.log('PortWatch’s disruption register: new events and ends are recorded');
 const regItems = S.registerChanges(S.parseDisruptions({ events: [X.disruptionEvents()] }, S.parsePortNames(X.portNamesPages())), (id: string) => (id === 'chokepoint6' ? ['country:IRN', 'country:OMN', 'country:ARE'] : []));
 ok(regItems.map((c: any) => c.key).sort().join() === 'shipping:register:9000001:2026-03-01,shipping:register:9000002:2023-12-16,shipping:register:9000005:2023-11-03,shipping:register:9000005:end:2024-08-05', 'other events (closures, strikes, conflicts) and their ends; the Orange storm and the Green earthquake are not announced', regItems.map((c: any) => c.key));
+const regEnd = regItems.find((c: any) => /:end:/.test(c.key));
+ok(Sh.alertDateWords(regItems[0].key) === 'from' && Sh.alertDateWords(regEnd.key) === 'ended' && Sh.alertDateWords(r18[0].key) === 'week to' && Sh.alertDateWords(newYear[0].key) === 'week to' && /\{alertDateWords\(String\(c\.key\)\)\} \{fmtDate\(String\(c\.at\)/.test(fs.readFileSync('src/pages/ShippingPage.tsx', 'utf8')),
+  'the page’s list of shipping alerts dates each one as what it is: the week a fall was measured in, the day a register event began, or the day it ended', [regItems[0].key, regEnd.key]);
 const strait26 = regItems.find((c: any) => c.key === 'shipping:register:9000001:2026-03-01');
 ok(strait26.entityIds.join() === 'country:IRN,country:OMN,country:ARE' && strait26.kind === 'shipping' && strait26.sourceId === 'imf-portwatch-disruptions' && strait26.importance === 7 && strait26.at === '2026-03-01T12:00:00Z' && strait26.grp === 'shipping:register:9000001' && /Strait of Hormuz/.test(strait26.title) && strait26.detail.includes(S.DISRUPTION_CITATION), 'an event at a chokepoint (like HORMUZ-26): the countries on its shores, its own date, the register’s citation', strait26);
 regRows = [...X.EVENT_ROWS,

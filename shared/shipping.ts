@@ -70,3 +70,7 @@ export function portsText(e: { affected: string[]; chokepoints: string[]; ports?
   if (!shown.length) return more ? ports(more) : '';
   return `${shown.join(', ')}${more ? ` and ${more} more port${more === 1 ? '' : 's'}` : ''}`;
 }
+/** What a shipping change's date is, from its key: the last day of the week a fall was measured in
+ *  (`shipping:fall30|fall50|drop30|drop50:<chokepoint>:<week>`), or the day an event of PortWatch's
+ *  disruption register began (`shipping:register:<id>:<from>`) or ended (`…:end:<to>`). */
+export const alertDateWords = (key: string) => (/^shipping:register:[^:]+:end:/.test(key) ? 'ended' : /^shipping:register:/.test(key) ? 'from' : 'week to');

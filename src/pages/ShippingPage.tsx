@@ -11,6 +11,7 @@ import { useIsDark } from '../state';
 import { ago, fmtDate } from '../format';
 import { overlayColor, overlayDef } from '../map/overlays';
 import { AlertLevel, ChangeText, Citation, RegisterLine, eventDates, fmtShips, portsText, type RegisterEvent } from './shippingBits';
+import { alertDateWords } from '../../shared/shipping';
 
 type Level = 'down50' | 'down15' | 'flat' | 'up15' | 'nocmp';
 interface Win { from: string; to: string; span: number; days: number; avg: number | null; byType: Record<string, number | null>; }
@@ -330,7 +331,7 @@ function AlertsCard({ refLabel }: { refLabel: string }) {
         <div className="stack" style={{ gap: 8 }}>
           {list.map((c) => (
             <div key={c.key} className="small">
-              <div><span aria-hidden>{c.icon}</span> {c.url ? <a href={c.url} target="_blank" rel="noreferrer">{c.title}</a> : c.title} <span className="tiny muted">· week to {fmtDate(String(c.at).slice(0, 10))} · importance {c.importance}/10</span></div>
+              <div><span aria-hidden>{c.icon}</span> {c.url ? <a href={c.url} target="_blank" rel="noreferrer">{c.title}</a> : c.title} <span className="tiny muted">· {alertDateWords(String(c.key))} {fmtDate(String(c.at).slice(0, 10))} · importance {c.importance}/10</span></div>
               {c.detail && <div className="tiny muted">{c.detail}</div>}
             </div>
           ))}

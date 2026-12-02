@@ -246,7 +246,16 @@ export async function fetchChokepoints(info?: any): Promise<ChokepointBundle> {
   const latest = await latestDay(PW_LAYERS.chokepointDays);
   const last = latestOf(latest);
   if (!last) throw new Error(`PortWatch layer ${PW_LAYERS.chokepointDays} gave no latest date`);
-  const days = await queryPaged(PW_LAYERS.chokepointDays, { where: `date >= DATE '${addDays(last, -FETCH_DAYS)}' AND date <= DATE '${last}'`, outFields: DAY_FIELDS.join(','), orderByFields: 'date ASC,portid ASC', returnGeometry: 'false' }, 10000);
+  const first = addDays(last, -FETCH_DAYS);
+  const days = await queryPaged(PW_LAYERS.chokepointDays, { where: `date >= DATE '${first}' AND date <= DATE '${last}'`, outFields: DAY_FIELDS.join(','), orderByFields: 'date ASC,portid ASC', returnGeometry: 'false' }, 10000);
+  // An answer far short of what was asked for (an outage can answer with no rows and no error) is a
+  // failure, never a new copy: the last good one stays in use, labelled with its date. Short means a
+  // tenth or more of the days asked for, or of the chokepoints listed, have no count at all.
+  const got = rowsOfPages(days);
+  const daysGot = new Set(got.map((a) => dayOf(a.date)).filter((d): d is string => !!d && d >= first && d <= last));
+  const idsGot = new Set(got.map((a) => (typeof a.portid === 'string' ? a.portid.trim() : '')).filter((id) => /^chokepoint\d+$/.test(id)));
+  requireRows([...daysGot], Math.floor(0.9 * (FETCH_DAYS + 1)), `PortWatch’s daily chokepoint counts from ${fmtDay(first)} to ${fmtDay(last)}: days with a count`);
+  requireRows([...idsGot], Math.floor(0.9 * parseMeta(meta).size), `PortWatch’s daily chokepoint counts: chokepoints with a count, of the ${parseMeta(meta).size} it lists`);
   const baseYear = baselineYearOf(last);
   const base = await query(PW_LAYERS.chokepointDays, {
     where: `date >= DATE '${baseYear}-01-01' AND date <= DATE '${baseYear}-12-31'`,
@@ -257,17 +266,23 @@ export async function fetchChokepoints(info?: any): Promise<ChokepointBundle> {
 }
 /** A conditional fetcher for cached(): reads the layer's description (about 10 KB) and fetches the
  *  counts again only when PortWatch has edited the layer since the copy held (its edit date is kept with
- *  the copy, in its Last-Modified slot). An unedited layer moves the copy's retrieval time only. */
-export function ifEdited<T>(layer: string, fetch: (info: any) => Promise<T>) {
+ *  the copy, in its Last-Modified slot), or when the copy was made for another `shape` (what this code
+ *  asks for, such as the span of days: after an upgrade that needs more days, the next check fetches
+ *  them instead of waiting for PortWatch's next weekly edit). An unedited layer moves the copy's
+ *  retrieval time only. */
+export function ifEdited<T>(layer: string, fetch: (info: any) => Promise<T>, shape = '') {
   return async (v?: Conditional): Promise<T | NotModified> => {
     const info = await layerInfo(layer);
     const edited = editedOf(info);
-    if (v) v.next = { lastModified: edited || undefined };
-    if (edited && v?.lastModified === edited) return NOT_MODIFIED;
+    const stamp = edited ? `${edited}${shape}` : null;
+    if (v) v.next = { lastModified: stamp || undefined };
+    if (stamp && v?.lastModified === stamp) return NOT_MODIFIED;
     return fetch(info);
   };
 }
-export const fetchChokepointsIfEdited = ifEdited(PW_LAYERS.chokepointDays, fetchChokepoints);
+/** The shape of the counts copy: the days fetched before the latest (a copy made for fewer is fetched again). */
+export const CHOKEPOINT_SHAPE = ` (${FETCH_DAYS} days)`;
+export const fetchChokepointsIfEdited = ifEdited(PW_LAYERS.chokepointDays, fetchChokepoints, CHOKEPOINT_SHAPE);
 
 // ───────────────────────── The reference period (2022–23) ─────────────────────────
 /** The reference period's counts as the shipping job keeps them, from PortWatch's own statistics
@@ -511,6 +526,9 @@ interface Computed extends ChokepointSummary {
 }
 export interface ChokepointView {
   latestDate: string; start: string; dataUpdated: string | null; sparkDates: string[];
+  /** The first day the counts copy holds (normally `start`; later for a copy fetched for fewer days, whose
+   *  earlier days are not held, which is not the same as PortWatch having no count for them). */
+  heldFrom: string;
   /** The calendar year of the longer baseline: the year before the latest day's (see baselineYearOf). */
   baseYear: number;
   chokepoints: ChokepointSummary[]; counts: Record<Level, number>; rows: { read: number; skipped: number; duplicates: number };
@@ -647,15 +665,23 @@ export function buildChokepoints(b: ChokepointBundle, events: Disruption[] = [],
   if (!latest) throw new Error('PortWatch sent no daily chokepoint counts');
   const start = addDays(latest, -FETCH_DAYS);
   const { byPort, names, read, skipped, duplicates } = alignDays(b.days, start, latest);
+  // The first day the copy holds a count for any chokepoint. A copy fetched for fewer days (before an
+  // upgrade lengthened FETCH_DAYS) starts later: its earlier days are not held, which must never read as
+  // a gap in PortWatch's counts that ends a run (see belowSince).
+  let firstHeld = daysBetween(start, latest);
+  for (const arr of byPort.values()) { const k = arr.findIndex((x) => x !== undefined); if (k >= 0 && k < firstHeld) firstHeld = k; }
+  const heldFrom = addDays(start, firstHeld);
   const base = parseBaseline(b?.base);
   const baseYear = b?.baseYear ?? baselineYearOf(latest);
   const ref = parseReference(extra.reference);
   // Older totals are used only when they reach the counts held (no gap between the two reads).
   const h = extra.history;
-  const hist = h && isDay(h.from) && isDay(h.to) && h.from < start && h.to >= addDays(start, -1) && h.totals && typeof h.totals === 'object' ? h : null;
+  const hist = h && isDay(h.from) && isDay(h.to) && h.from < heldFrom && h.to >= addDays(heldFrom, -1) && h.totals && typeof h.totals === 'object' ? h : null;
   const allStart = hist ? hist.from : start;
   const dates: string[] = []; for (let d = allStart; d <= latest; d = addDays(d, 1)) dates.push(d);
   const off = daysBetween(allStart, start);
+  /** The index in `dates` of the first day held: before it, a run is "since before" (not known). */
+  const heldIdx = daysBetween(allStart, heldFrom);
   const mds = dates.map((d) => d.slice(5));
   const ids = [...new Set([...meta.keys(), ...byPort.keys()])].filter((id) => /^chokepoint\d+$/.test(id)).sort(byNumber);
   const yearIdx = daysBetween(start, addDays(latest, -364)); // the first day of the one-year charts
@@ -686,7 +712,7 @@ export function buildChokepoints(b: ChokepointBundle, events: Disruption[] = [],
     const older = hist?.totals[id];
     if (older) for (let i = 0; i < older.length && i < dates.length; i++) totals[i] = older[i] ?? null;
     if (arr) for (let i = 0; i < arr.length; i++) if (arr[i]) totals[off + i] = arr[i]!.total;
-    const first = older ? 0 : off;
+    const first = older ? 0 : heldIdx;
     const refAt = (i: number) => {
       if (!refDays || i < 6) return null;
       let s = 0, n = 0;
@@ -707,13 +733,13 @@ export function buildChokepoints(b: ChokepointBundle, events: Disruption[] = [],
       spark: sparkDates.map((d) => round(ma[daysBetween(addDays(latest!, -364), d)] ?? null, 1)),
       industries: m?.industries || [], events: events.filter((e) => e.chokepoints.includes(id)), weeks,
       // The fall began before the counts held: the job reads (and keeps current) the older totals of this chokepoint.
-      needsHistory: !!since && since.index <= off + 6,
+      needsHistory: !!since && since.index <= heldIdx + 6,
     };
   });
   const counts = Object.fromEntries(LEVELS.map((l) => [l.key, computed.filter((c) => c.level === l.key).length])) as Record<Level, number>;
   const referenceCounts = Object.fromEntries(REFERENCE_LEVELS.map((l) => [l.key, computed.filter((c) => c.referenceLevel === l.key).length])) as Record<Level, number>;
   return {
-    latestDate: latest, start, dataUpdated: editedOf(b?.info), sparkDates, baseYear, chokepoints: computed.map(({ weeks: _w, needsHistory: _n, ...pub }) => pub), counts, referenceCounts,
+    latestDate: latest, start, heldFrom, dataUpdated: editedOf(b?.info), sparkDates, baseYear, chokepoints: computed.map(({ weeks: _w, needsHistory: _n, ...pub }) => pub), counts, referenceCounts,
     hasReference: ref.days.size > 0, rows: { read, skipped, duplicates }, series: byPort, computed, referenceDays: ref.days, referenceYears: ref.years,
   };
 }
@@ -998,7 +1024,10 @@ export function fallChanges(v: ChokepointView, o: FallOptions = {}): Change[] {
       ].filter(Boolean).join(', and ');
       lead = `${fmtShips(w.avg)} ships a day in the week to ${fmtDay(w.to)} (7-day average), against ${fmtShips(ref)} a day in the four weeks before the drop (${fmtDay(levelFrom)} to ${fmtDay(levelTo)}).${e.at < e.began ? ` The drop began in the week to ${fmtDay(first.to)} (${fmtPct(pctChange(first.avg, ref)!)}).` : ''}${whyText ? ` A year earlier is no guide here, as traffic was already well below its ${REFERENCE_LABEL} level: ${whyText}.` : ''} The same days a year earlier: ${w.before == null ? 'no complete count' : `${fmtShips(w.before)} a day${w.pct == null ? '' : ` (${fmtPct(w.pct)})`}`}.`;
     } else {
-      lead = `${fmtShips(w.avg)} ships a day in the week to ${fmtDay(w.to)} (7-day average), against ${fmtShips(ref)} in the same days of ${+w.to.slice(0, 4) - 1}.${e.at < e.began ? ` The fall began in the week to ${fmtDay(first.to)} (${fmtPct(first.pct!)}).` : ''}${refNote}`;
+      // The same days a year earlier, named by their year, or by their dates when they span a New Year.
+      const yFrom = shiftYears(addDays(w.to, -6), -1), yTo = shiftYears(w.to, -1);
+      const yearAgo = yFrom.slice(0, 4) === yTo.slice(0, 4) ? `the same days of ${yTo.slice(0, 4)}` : `the same days a year earlier (${fmtDay(yFrom)} to ${fmtDay(yTo)})`;
+      lead = `${fmtShips(w.avg)} ships a day in the week to ${fmtDay(w.to)} (7-day average), against ${fmtShips(ref)} in ${yearAgo}.${e.at < e.began ? ` The fall began in the week to ${fmtDay(first.to)} (${fmtPct(first.pct!)}).` : ''}${refNote}`;
     }
     const change: Change = {
       key: `shipping:${step}:${c.id}:${began}`, grp: `shipping:fall:${c.id}:${began}`, kind: 'shipping', entityIds: coast.ids,
@@ -1370,10 +1399,11 @@ async function refreshReference(edited: string | null, counted: number) {
 async function refreshHistory(view: ChokepointView) {
   const need = view.computed.filter((c) => c.needsHistory).map((c) => c.id);
   if (!need.length) return { ok: true as const, read: [] as string[] };
-  const from = historyFrom(); const to = [addDays(view.start, 35), view.latestDate].sort()[0];
+  // Up to five weeks into the counts held (from their first day held: a copy made for fewer days starts later).
+  const from = historyFrom(); const to = [addDays(view.heldFrom, 35), view.latestDate].sort()[0];
   const held = await heldCopy<HistoryCopy>(KEYS.history);
   const h = held?.data;
-  if (h && h.edited === view.dataUpdated && need.every((id) => h.ids.includes(id)) && h.from <= from && h.to >= addDays(view.start, -1)) return { ok: true as const, read: [] as string[] };
+  if (h && h.edited === view.dataUpdated && need.every((id) => h.ids.includes(id)) && h.from <= from && h.to >= addDays(view.heldFrom, -1)) return { ok: true as const, read: [] as string[] };
   let error: string | null = null;
   try {
     const r = await cached(KEYS.history, REFERENCE_TTL, async () => { try { return await fetchHistory(need, from, to, view.dataUpdated); } catch (e: any) { error = String(e?.message || e).slice(0, 200); throw e; } }, { maxAgeSec: 0, grace: 0 });
@@ -1410,10 +1440,12 @@ export async function refreshShipping(ctx?: ShipCtx) {
   const lateSince = missed > 0 ? ctx?.lastSuccessAt ?? `${lastWeek}T23:59:59Z` : undefined;
   // No chokepoint down this week is a real state, so an empty list of falls is a baseline. The two rules
   // have their own producers: the sudden-drop rule's first run after it arrived is a silent baseline.
+  // Without the 2022–23 counts the second rule cannot be judged at all (its empty list is not a state of
+  // the world), so its producer is left alone until they are held: never a baseline taken from nothing.
   const all = stale ? [] : fallChanges(view, { lookback, lateSince });
   const none = { baseline: false, recorded: 0 };
   const falls = stale ? none : emitNew('shipping', all.filter((c) => !isDropKey(c.key)), undefined, { minBaseline: 0 });
-  const drops = stale ? none : emitNew(DROP_PRODUCER, all.filter((c) => isDropKey(c.key)), undefined, { minBaseline: 0 });
+  const drops = stale || !view.hasReference ? none : emitNew(DROP_PRODUCER, all.filter((c) => isDropKey(c.key)), undefined, { minBaseline: 0 });
   if (!stale && (!lastWeek || alertEnd > lastWeek)) kvSet(LAST_WEEK_KV, alertEnd);
   // The register: its events as changes (the first read is a silent baseline).
   const rs = disruptions.status;
