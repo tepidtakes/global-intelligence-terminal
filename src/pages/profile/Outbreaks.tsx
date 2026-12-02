@@ -86,9 +86,12 @@ export function OutbreakStatus({ data }: { data: any }) {
 
 const STATE_WORDS: Record<string, string> = { 'in force': 'In force', 'to verify': '⚠ To verify', ended: 'Ended' };
 /** The public health emergencies of international concern: in force, ended, or to verify, each with
- *  WHO's statement and its date. */
-function Emergencies({ list, declarations, job }: { list: any[]; declarations: any[]; job?: any }) {
+ *  WHO's statement and its date, and whether WHO's page of IHR Emergency Committees still lists its
+ *  committee as ongoing. */
+function Emergencies({ list, declarations, committees, job }: { list: any[]; declarations: any[]; committees?: any; job?: any }) {
   const checked = list.map((e) => e.checked).sort().at(-1);
+  const page = committees?.page || 'https://www.who.int/teams/ihr/ihr-emergency-committees';
+  const pageLink = <a href={page} target="_blank" rel="noopener noreferrer">WHO’s page of IHR Emergency Committees ↗</a>;
   return (
     <div className="obEmergencies">
       <h3>Public health emergencies of international concern</h3>
@@ -98,15 +101,18 @@ function Emergencies({ list, declarations, job }: { list: any[]; declarations: a
             <strong>{e.short}</strong>: <span className={e.state === 'to verify' ? 'warnText' : ''}>{STATE_WORDS[e.state] || e.state}</span>
             {e.state === 'in force' && <> since {fmtDay(e.declared.date)} (<a href={e.declared.url} target="_blank" rel="noopener noreferrer">declared ↗</a>). WHO last confirmed it on {fmtDay(e.basis.date)}{e.basis.note ? `, ${e.basis.note}${e.basis.meeting ? ` on ${fmtDay(e.basis.meeting)}` : ''}` : ''}: <a href={e.basis.url} target="_blank" rel="noopener noreferrer">{e.basis.title} ↗</a>{e.basis.by === 'statement' ? ' (read by the terminal)' : ''}.</>}
             {e.state === 'ended' && <> according to WHO’s statement of {fmtDay(e.basis.date)}: <a href={e.basis.url} target="_blank" rel="noopener noreferrer">{e.basis.title} ↗</a>. Its notices are no longer marked as part of an emergency.</>}
-            {e.state === 'to verify' && e.unread?.[0] && <>: WHO published <a href={e.unread[0].url} target="_blank" rel="noopener noreferrer">{e.unread[0].title} ↗</a> on {fmtDay(e.unread[0].date)}, {e.unread[0].verdict === 'ended' ? 'which seems to say it has ended (the terminal announces an end only from an Emergency Committee statement)' : 'which the terminal could not read as continuing or ending it'}. Until a person checks it, its notices are not marked as part of an emergency.</>}
-            {e.state === 'in force' && !e.current && <div className="tiny warnText">{e.statementsCheckedAt ? 'Not confirmed recently enough' : 'WHO’s statements have not been read yet'}: its notices are not marked as part of an emergency until they are.</div>}
+            {e.state === 'to verify' && e.verify === 'committees' && <>: {pageLink}{e.committeesReadAt ? `, read ${fmtWhen(e.committeesReadAt)},` : ''} no longer lists its committee among the ongoing ones. Until a person checks whether it has ended, its notices are not marked as part of an emergency.</>}
+            {e.state === 'to verify' && e.verify !== 'committees' && e.unread?.[0] && <>: WHO published <a href={e.unread[0].url} target="_blank" rel="noopener noreferrer">{e.unread[0].title} ↗</a> on {fmtDay(e.unread[0].date)}, {e.unread[0].verdict === 'ended' ? 'which seems to say it has ended (the terminal announces an end only from an Emergency Committee statement)' : 'which the terminal could not read as continuing or ending it'}. Until a person checks it, its notices are not marked as part of an emergency.</>}
+            {e.state === 'in force' && e.listedAt && <div className="tiny muted">Its committee, <a href={e.committee?.url} target="_blank" rel="noopener noreferrer">{e.committee?.name} ↗</a>, is listed as ongoing on WHO’s page of IHR Emergency Committees, last seen there {fmtWhen(e.listedAt)}.</div>}
+            {e.state === 'in force' && !e.current && <div className="tiny warnText">{!e.statementsCheckedAt ? 'WHO’s statements have not been read yet' : !e.confirmed ? `Not confirmed on WHO’s page of IHR Emergency Committees ${e.listedAt ? `since ${fmtDay(e.listedAt)}` : 'yet'}` : `No WHO determination on it since ${fmtDay(e.basis.date)}`}: its notices are not marked as part of an emergency until it is.</div>}
             <div className="tiny muted">{e.name}.</div>
           </li>
         ))}
+        {(committees?.unknown || []).map((c: any) => <li key={c.url}><strong className="warnText">⚠ Listed by WHO as an ongoing Emergency Committee, not in this list:</strong> <a href={c.url} target="_blank" rel="noopener noreferrer">{c.name} ↗</a>. A person needs to check whether WHO has determined an emergency; until then no notice is marked as part of it.</li>)}
         {declarations.map((d) => <li key={d.url}><strong className="warnText">⚠ Declared by WHO on {fmtDay(d.date)}, not yet in this list:</strong> <a href={d.url} target="_blank" rel="noopener noreferrer">{d.title} ↗</a></li>)}
       </ul>
       <div className="tiny muted">
-        Kept by hand from WHO’s statements (last checked by a person on {fmtDay(checked)}) and compared with WHO’s news every 6 hours{job?.lastFreshAt ? `, last on ${fmtWhen(job.lastFreshAt)}` : ''}: a newer Emergency Committee statement, or other WHO news about the disease, is opened and the Director-General’s determination it reports is read, so an emergency WHO confirms stays in force and one WHO ends is shown as ended. A notice about a disease whose emergency is in force has importance 9 in alerts, otherwise 7.
+        Kept by hand from WHO’s statements (last checked by a person on {fmtDay(checked)}) and checked by the terminal every 6 hours{job?.lastFreshAt ? `, last on ${fmtWhen(job.lastFreshAt)}` : ''}: against {pageLink}, which lists a committee as ongoing for as long as its emergency is in force, and against WHO’s news, where a newer Emergency Committee statement, or other WHO news about the disease, is opened and the Director-General’s determination it reports is read. An emergency WHO confirms stays in force, one WHO ends is shown as ended, and one WHO’s page stops listing is marked “to verify”. A notice about a disease whose emergency is in force and confirmed within the last month has importance 9 in alerts, otherwise 7.
       </div>
     </div>
   );
@@ -139,7 +145,7 @@ export function OutbreaksCard() {
             <OutbreakTable rows={all ? rows : rows.slice(0, SHOWN)} />
             {rows.length > SHOWN && <button className="btn ghost sm hazShowMore" onClick={() => setAll(!all)} aria-expanded={all}>{all ? 'Show fewer' : `Show all ${rows.length} notices`}</button>}
           </> : <div className="small muted">{family ? 'No notice of that kind in the past year.' : 'WHO published no outbreak notice in the past year.'}</div>}
-          <Emergencies list={data.emergencies || []} declarations={data.declarations || []} job={data.emergencyJob} />
+          <Emergencies list={data.emergencies || []} declarations={data.declarations || []} committees={data.committees} job={data.emergencyJob} />
           <OutbreakStatus data={data} />
           <div className="tiny muted">The grouping of diseases (and the map’s colours) is the terminal’s own, not WHO’s. Source: {data.credit}. <SourceRef id="who-don" prefix="" /> <SourceRef id="who-ihr-statements" prefix="· " /></div>
         </>

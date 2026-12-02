@@ -318,3 +318,37 @@ export function declarationCountries(title: string, resolve: Resolve): string[] 
   const p = parsePlaces(m[1].replace(/\s+\d{4}$/, ''), resolve);
   return p.unresolved.length ? [] : p.countries;
 }
+
+/** WHO's page of IHR Emergency Committees: under "Ongoing emergency committees" it lists one link per
+ *  committee still sitting (one sits for as long as its emergency is in force), then "Previous
+ *  emergency committees". */
+export const COMMITTEES_PAGE = 'https://www.who.int/teams/ihr/ihr-emergency-committees';
+export interface Committee { name: string; url: string }
+const unescapeHtml = (s: string) => s.replace(/&nbsp;|&#160;/g, ' ').replace(/&amp;/g, '&').replace(/&rsquo;|&#8217;|&#39;|&apos;/g, '\'').replace(/&quot;/g, '"').replace(/&ndash;/g, '–');
+/** The committees WHO lists as ongoing: each link between the "Ongoing emergency committees" heading
+ *  and the next heading, as WHO names it, with its address. Undefined when the page has no such
+ *  heading (another page, or WHO changed it: never read as "none ongoing"); [] when the section is
+ *  there and lists none. Only names and links are kept. */
+export function ongoingCommittees(html: string): Committee[] | undefined {
+  const t = String(html || '');
+  const head = /<h[1-6][^>]*>\s*Ongoing (?:IHR )?emergency committees\s*<\/h[1-6]>/i.exec(t);
+  if (!head) return undefined;
+  const after = t.slice(head.index + head[0].length);
+  const next = after.search(/<h[1-6][\s>]/i);
+  const section = next < 0 ? after : after.slice(0, next);
+  const out: Committee[] = [];
+  for (const m of section.matchAll(/<a\b[^>]*\bhref\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)) {
+    const name = tidy(unescapeHtml(m[2].replace(/<[^>]+>/g, ' ')));
+    let url: string;
+    try { url = new URL(unescapeHtml(m[1]), 'https://www.who.int').href; } catch { continue; }
+    if (name && !out.some((c) => c.url === url)) out.push({ name, url });
+  }
+  return out;
+}
+/** The same committee: the same address on WHO's site (case, a trailing slash and a query aside) or
+ *  the same name. */
+export function sameCommittee(a: Committee, b: Committee) {
+  const path = (u: string) => { try { return new URL(u).pathname.replace(/\/+$/, '').toLowerCase(); } catch { return u.toLowerCase(); } };
+  const name = (n: string) => keyOf(n);
+  return path(a.url) === path(b.url) || name(a.name) === name(b.name);
+}

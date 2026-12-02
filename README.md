@@ -276,7 +276,8 @@ its premise, and the order in which they are being closed, is in
   country, and says so), and a link to the notice on WHO's site, never its text; a filter by the
   terminal's own grouping of diseases (Ebola and other haemorrhagic fevers, polio, mpox, cholera,
   coronaviruses, influenza, dengue and other insect-borne, other); and the public health
-  emergencies of international concern in force, each with WHO's statement and its date. On the map
+  emergencies of international concern in force, each with WHO's statement and its date, confirmed
+  every 6 hours against WHO's list of ongoing Emergency Committees and WHO's news. On the map
   as the layer **Outbreak notices (WHO, 90 days)**, on every country profile (the notices naming it
   in the last year, or plainly that WHO published none), and in alerts when WHO publishes a notice
   naming a country you follow (importance 9 when its disease's emergency is in force, else 7). WHO

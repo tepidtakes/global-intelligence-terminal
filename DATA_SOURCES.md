@@ -36,7 +36,7 @@ Missing values are shown as "—" or "no data", never as 0.
 | Disruptions at ports and chokepoints (the shipping page, profiles, alerts) | IMF PortWatch disruption register (with GDACS): events, alert levels and dates as the register gives them. It is edited when PortWatch sees fit, so it can lag behind GDACS; the page says when it was last edited | 12 h | IMF terms of use; cite "Sources: GDACS; IMF PortWatch" |
 | Disaster alerts: earthquakes, tropical cyclones, floods, volcanoes, droughts and forest fires with a Green, Orange or Red level (page `/hazards`, map points and country layer, country profiles, alerts) | GDACS, the Global Disaster Alert and Coordination System (European Commission Joint Research Centre and UN OCHA): its event search and RSS feeds — [details below](#disaster-alerts) | 15 min (the 90-day list of Green alerts: in ten-day blocks, recent ones daily, older ones weekly) | © European Union, CC BY 4.0, credit GDACS; provided as is: automated estimates, not official warnings |
 | Disease outbreak notices: the disease, the countries named, WHO's date and link (HAZ page, map layer, country profiles, alerts) | World Health Organization, Disease Outbreak News API (`www.who.int/api/news/diseaseoutbreaknews`, titles, dates, numbers and links only) — [details below](#disease-outbreak-notices-who) | 3 h (WHO's own last-edited field; the list is downloaded only when it changed) | © WHO; only titles, dates, numbers and links are kept, never the notices' texts; cite “World Health Organization, Disease Outbreak News” |
-| Public health emergencies of international concern in force (HAZ page; importance of outbreak alerts) | Kept by hand from WHO's statements (checked 2 Dec 2026), compared with the titles of WHO's news and, for a newer Emergency Committee statement or other WHO news about the disease, the Director-General's determination it reports | 6 h | © WHO; only titles, dates, links and whether a statement says the emergency continues or ended are kept |
+| Public health emergencies of international concern in force (HAZ page; importance of outbreak alerts) | Kept by hand from WHO's statements (checked 2 Dec 2026), confirmed against WHO's page of IHR Emergency Committees (the committees it lists as ongoing) and compared with the titles of WHO's news and, for a newer Emergency Committee statement or other WHO news about the disease, the Director-General's determination it reports | 6 h | © WHO; only titles, dates, links, committee names and whether a statement says the emergency continues or ended are kept |
 | Satellite damage mapping activations (linked from disaster alerts and profiles) | Copernicus Emergency Management Service, On-Demand (Rapid) Mapping API (European Commission Joint Research Centre) | 1 h | Free, full and open access (Regulation (EU) 2021/696), cited as its guidelines ask |
 | Travel advice — United States (WARN, map layer, profiles) | U.S. Department of State travel advisories API: each advisory's level (1–4) and words, its date, and any higher level it states for some areas. The country is read from each advisory's address: its Category field holds the State Department's own codes, not ISO (DA is Denmark, CH China). | 6 h | Public domain |
 | Travel advice — Canada | Government of Canada travel advice and advisories (open data): the risk level, whether regional advisories apply (their levels are not in the feed), the date and what changed. | 6 h | Open Government Licence – Canada |
@@ -453,7 +453,15 @@ on country profiles, on the map and in alerts, and never calls them live.
   poliovirus (since 2014; WHO confirmed it continues on 12 November 2026) and the epidemic of Ebola
   disease caused by Bundibugyo virus in the Democratic Republic of the Congo (since 17 May 2026;
   confirmed on 25 November 2026). The mpox emergency ended on 5 September 2025. Every 6 hours the
-  terminal reads the titles of WHO's news since its last check. A newer Emergency Committee
+  terminal reads WHO's page of IHR Emergency Committees
+  (`www.who.int/teams/ihr/ihr-emergency-committees`), which lists a committee under "Ongoing
+  emergency committees" for as long as its emergency is in force (on 2 December 2026: polio and
+  Bundibugyo, exactly the two above). A row whose committee the page lists is confirmed; a row it no
+  longer lists is marked "to verify" (an end is never announced from that page alone); a committee it
+  lists that the hand-kept list lacks is an audit warning; a page that fails, or no longer has that
+  list, keeps the last reading and is tried again soon, and a row not confirmed for a month loses its
+  importance 9 and gets an audit warning naming the day it was last confirmed. The terminal also
+  reads the titles of WHO's news since its last check. A newer Emergency Committee
   statement about one of them is opened and the Director-General's determination it reports
   ("continues to constitute", "no longer constitutes") is kept as one word, never the text. Other
   WHO news naming the disease is opened too, because WHO sometimes reports the determination in a
@@ -462,11 +470,13 @@ on country profiles, on the map and in alerts, and never calls them live.
   that seems to end the emergency marks it "to verify" for a person, never announced as an end. A
   statement it cannot read as either, more than a month after the last determination it knows (one
   it read, or the one checked by hand), marks that emergency "to verify"; a page that does not load
-  is tried again on the job's retries and settled as unreadable after four tries. WHO's statements
+  is tried again on the job's retries and settled as unreadable after four tries (until then it is
+  no doubt: the emergency stays as the last determination known left it). WHO's statements
   unread for a month, or no statement on an emergency for six months (the polio committee's longest
   gap since 2024 was 174 days), are audit warnings (importance 5, so the default "Data sources" rule
   hears them); a new declaration WHO makes is announced at importance 9 with the countries its title
-  names. Only an emergency in force and confirmed recently makes its notices importance 9.
+  names. Only an emergency in force, with a WHO determination within six months and confirmed on
+  WHO's page of committees within a month, makes its notices importance 9.
 - **Alerts.** A new notice is a change of kind "Disease outbreak notices" (importance 9 when its
   disease's emergency is in force, else 7) filed under every country its title names; a regional or
   global notice has no country, so only a rule on the kind hears it. The first run only records what

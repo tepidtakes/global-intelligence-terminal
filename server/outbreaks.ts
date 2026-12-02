@@ -82,17 +82,22 @@ export interface Emergency {
    *  the page that reports it (WHO's title), the day WHO published that page, and after which meeting
    *  (in words, with the meeting's day as WHO's page gives it). */
   confirmed: { date: string; title: string; url: string; published: string; note?: string; meeting?: string };
+  /** Its Emergency Committee as WHO's page of IHR Emergency Committees (P.COMMITTEES_PAGE) names and
+   *  links it: the job confirms the row while that page lists the committee as ongoing. */
+  committee: P.Committee;
   /** The day a person last checked this row against WHO's pages. */
   checked: string;
 }
-/** Checked on WHO's own pages on 2 Dec 2026. The mpox emergency is not here: the Director-General
- *  determined on 5 Sep 2025 that it no longer constitutes one (statement of 30 Oct 2025). */
+/** Checked on WHO's own pages on 2 Dec 2026 (the page of IHR Emergency Committees listed exactly these
+ *  two as ongoing). The mpox emergency is not here: the Director-General determined on 5 Sep 2025 that
+ *  it no longer constitutes one (statement of 30 Oct 2025). */
 export const EMERGENCIES: Emergency[] = [
   {
     id: 'polio', short: 'Polio', name: 'International spread of poliovirus (wild poliovirus type 1 and circulating vaccine-derived poliovirus)',
     notices: /polio|\b(?:c?vdpv\d?|wpv\d?)\b/i, statements: /\bpolio/i, related: /\bpolio/i, countries: [],
     declared: { date: '2014-05-05', title: 'WHO statement on the meeting of the International Health Regulations Emergency Committee concerning the international spread of wild poliovirus', url: 'https://www.who.int/news/item/05-05-2014-who-statement-on-the-meeting-of-the-international-health-regulations-emergency-committee-concerning-the-international-spread-of-wild-poliovirus' },
     confirmed: { date: '2026-11-12', title: 'Statement of the Forty-sixth Meeting of the Polio IHR Emergency Committee', url: 'https://www.who.int/news/item/13-11-2026-statement-of-the-forty-sixth-meeting-of-the-polio-ihr-emergency-committee', published: '2026-11-13', note: 'after the 46th meeting of its Emergency Committee', meeting: '2026-09-30' },
+    committee: { name: 'Poliovirus IHR Emergency Committee', url: 'https://www.who.int/groups/poliovirus-ihr-emergency-committee' },
     checked: '2026-12-02',
   },
   {
@@ -100,6 +105,7 @@ export const EMERGENCIES: Emergency[] = [
     notices: /bundibugyo/i, statements: /bundibugyo|\bBVD\b/i, related: /\bebola\b|bundibugyo|\bBVD\b/i, countries: ['COD', 'UGA'],
     declared: { date: '2026-05-17', title: 'Epidemic of Ebola Disease caused by Bundibugyo virus in the Democratic Republic of the Congo and Uganda determined a public health emergency of international concern', url: 'https://www.who.int/news/item/17-05-2026-epidemic-of-ebola-disease-in-the-democratic-republic-of-the-congo-and-uganda-determined-a-public-health-emergency-of-international-concern' },
     confirmed: { date: '2026-11-25', title: 'WHO issues updated Ebola response recommendations, calling for improved security and accelerated research', url: 'https://www.who.int/news/item/27-11-2026-who-issues-updated-ebola-response-recommendations--calling-for-improved-security-and-accelerated-research', published: '2026-11-27', note: 'after the third meeting of its Emergency Committee', meeting: '2026-11-17' },
+    committee: { name: 'Ebola Bundibugyo virus disease epidemic in the Democratic Republic of the Congo IHR Emergency Committee', url: 'https://www.who.int/groups/ihr-emergency-committee-regarding-the-epidemic-of-ebola-bundibugyo-virus-disease-in-the-drc' },
     checked: '2026-12-02',
   },
 ];
@@ -108,6 +114,10 @@ export const EMERGENCIES: Emergency[] = [
 const STATEMENT_DAYS = 180;
 /** WHO's statements unread for this long: the list is no longer checked, so its importance 9 stops. */
 const UNCHECKED_DAYS = 30;
+/** A row WHO's page of Emergency Committees has not listed as ongoing for this long (the page not
+ *  read, or no longer naming the committee as the terminal knows it) is not confirmed: an audit
+ *  warning, and its importance 9 stops. */
+const CONFIRM_DAYS = 30;
 /** Statements this close after the last determination known (one the terminal read, or the one checked
  *  by hand) belong to the same meeting: its recommendations and its report come days or weeks apart. */
 const COMPANION_DAYS = 30;
@@ -119,8 +129,12 @@ const TRACKED_KV = 'who-don:tracked';
 /** A WHO news item about an emergency: a committee statement (kind absent, as stored before), or other
  *  news about it ('related'). Only its title, date, link and the determination read from its page. */
 export interface EcItem { id: string; title: string; date: string; url: string; kind?: 'related'; verdict?: P.Verdict; readAt?: string; error?: string; tries?: number }
-interface EcState { checkedAt?: string; newestNews?: string; items: EcItem[] }
+/** What the job knows: WHO's news items of interest, and WHO's list of ongoing Emergency Committees as
+ *  last read (`committees`) with, for each row, the last read that listed its committee (`listed`). */
+interface EcState { checkedAt?: string; newestNews?: string; items: EcItem[]; committees?: { readAt: string; ongoing: P.Committee[] }; listed?: Record<string, string> }
 const ecState = (): EcState => { const s = kvGet<EcState | null>(EC_KV, null); return s && Array.isArray(s.items) ? s : { items: [] }; };
+/** Committees WHO lists as ongoing that no row of the hand-kept list is about. */
+export const unknownCommittees = (ec = ecState()) => (ec.committees?.ongoing ?? []).filter((c) => !EMERGENCIES.some((r) => P.sameCommittee(c, r.committee)));
 const LIST_CHECKED = EMERGENCIES.map((e) => e.checked).sort().at(-1) ?? '2026-12-01';
 
 export type EmState = 'in force' | 'ended' | 'to verify';
@@ -131,8 +145,15 @@ export interface EmergencyStatus {
   basis: { date: string; title: string; url: string; by: 'hand' | 'statement'; note?: string; meeting?: string };
   /** Newer WHO statements about it whose determination could not be read (or news that seems to end it). */
   unread: EcItem[];
-  /** In force, confirmed within STATEMENT_DAYS, and WHO's statements read within UNCHECKED_DAYS: only
-   *  then do its notices get importance 9. */
+  /** Why it is "to verify": a newer statement it could not read, news that seems to end it, or WHO's
+   *  page of Emergency Committees no longer listing its committee as ongoing. */
+  verify?: 'statement' | 'news' | 'committees';
+  /** Its committee, the last time WHO's page of Emergency Committees listed it as ongoing, and
+   *  whether that was within CONFIRM_DAYS. */
+  committee: P.Committee; listedAt?: string; committeesReadAt?: string; confirmed: boolean;
+  /** In force; WHO's latest determination within STATEMENT_DAYS; WHO's statements read within
+   *  UNCHECKED_DAYS; and listed as ongoing by WHO's page of committees within CONFIRM_DAYS: only then
+   *  do its notices get importance 9. */
   current: boolean;
   statementsCheckedAt?: string;
 }
@@ -143,7 +164,10 @@ const aboutEmergency = (r: Emergency, i: Pick<EcItem, 'title' | 'kind'>) => (i.k
  *  emergency continues. "To verify" when a newer statement could not be read (unless it came within a
  *  month of the last determination known, read or checked by hand: a meeting's recommendations and its
  *  report come days or weeks apart, while a later meeting's, unread, is a determination nobody has
- *  seen), or when other news seems to end it (an end is announced only from a committee statement). */
+ *  seen), or when other news seems to end it (an end is announced only from a committee statement).
+ *  A statement whose page has not loaded yet is no doubt while the job still tries it (MAX_TRIES).
+ *  WHO's page of Emergency Committees is the other authority: a row whose committee it no longer lists
+ *  as ongoing is "to verify" too (unless a committee statement the terminal read says it ended). */
 export function emergencyStatus(now = clock()): EmergencyStatus[] {
   const ec = ecState();
   const checkedOk = !!ec.checkedAt && now - Date.parse(ec.checkedAt) <= UNCHECKED_DAYS * DAY;
@@ -153,11 +177,18 @@ export function emergencyStatus(now = clock()): EmergencyStatus[] {
     const basis = clear ? { date: clear.date.slice(0, 10), title: clear.title, url: clear.url, by: 'statement' as const } : { date: r.confirmed.date, title: r.confirmed.title, url: r.confirmed.url, by: 'hand' as const, note: r.confirmed.note, meeting: r.confirmed.meeting };
     const known = Date.parse(clear ? clear.date : r.confirmed.published);
     const after = newer.filter((i) => i !== clear && (!clear || i.date > clear.date));
-    const doubts = after.filter((i) => (i.kind === 'related' ? i.verdict === 'ended' : Date.parse(i.date) - known > COMPANION_DAYS * DAY));
-    const state: EmState = clear?.verdict === 'ended' && !doubts.length ? 'ended' : doubts.length ? 'to verify' : 'in force';
+    // Read (or settled as unreadable) and saying neither: a doubt; still waiting for its page: not yet.
+    const doubts = after.filter((i) => (i.kind === 'related' ? i.verdict === 'ended' : !!i.verdict && Date.parse(i.date) - known > COMPANION_DAYS * DAY));
+    const listedAt = ec.listed?.[r.id];
+    const delisted = !!ec.committees && !ec.committees.ongoing.some((c) => P.sameCommittee(c, r.committee));
+    const ended = clear?.verdict === 'ended' && !doubts.length;
+    const state: EmState = ended ? 'ended' : doubts.length || delisted ? 'to verify' : 'in force';
+    const verify = state !== 'to verify' ? undefined : doubts.length ? (doubts[0].kind === 'related' ? 'news' as const : 'statement' as const) : 'committees' as const;
     const fresh = now - Date.parse(basis.date) <= STATEMENT_DAYS * DAY;
+    const confirmed = !!listedAt && now - Date.parse(listedAt) <= CONFIRM_DAYS * DAY;
     return { id: r.id, name: r.name, short: r.short, countries: r.countries, declared: r.declared, checked: r.checked, state, basis,
-      unread: doubts.length ? doubts : after.filter((i) => i.kind !== 'related'), current: state === 'in force' && fresh && checkedOk, statementsCheckedAt: ec.checkedAt };
+      unread: doubts.length ? doubts : after.filter((i) => i.kind !== 'related'), verify, committee: r.committee, listedAt, committeesReadAt: ec.committees?.readAt, confirmed,
+      current: state === 'in force' && fresh && checkedOk && confirmed, statementsCheckedAt: ec.checkedAt };
   });
 }
 /** The emergency a notice belongs to, when it is in force and current. */
@@ -173,18 +204,24 @@ export function newDeclarations(ec = ecState(), now = clock()) {
 const whoEntity = () => entityByQid('Q7817');
 
 /** Audit warnings (server/outbreakAudit.ts registers them; importance 5 in the feed, "schedule-ending"):
- *  a row to verify, a row whose last statement is old, WHO's statements unread, a new declaration. The
- *  words name dates, never counts of days, so each warning is recorded once. */
+ *  a row to verify, a row WHO's page of Emergency Committees has not confirmed for a month, a row whose
+ *  last statement is old, WHO's statements unread, an ongoing committee or a new declaration the list
+ *  does not have. The words name dates, never counts of days, so each warning is recorded once. */
 export function emergencyIssues(now = clock()): Issue[] {
   const ec = ecState(); const entityId = whoEntity(); const out: Issue[] = [];
   const push = (message: string) => out.push({ severity: 'warning', category: 'schedule-ending', message, ...(entityId ? { entityId } : {}) });
   const tracked = kvGet<number | null>(TRACKED_KV, null) ?? now;
-  if (ec.checkedAt ? now - Date.parse(ec.checkedAt) > UNCHECKED_DAYS * DAY : now - tracked > UNCHECKED_DAYS * DAY) push(`WHO’s emergencies of international concern have not been checked against WHO’s statements since ${ec.checkedAt ? P.fmtDay(ec.checkedAt) : `the terminal started checking them on ${P.fmtDay(iso(tracked))}`}: outbreak notices are not marked as part of an emergency until they are.`);
+  const checkedOk = ec.checkedAt ? now - Date.parse(ec.checkedAt) <= UNCHECKED_DAYS * DAY : now - tracked <= UNCHECKED_DAYS * DAY;
+  if (!checkedOk) push(`WHO’s emergencies of international concern have not been checked against WHO’s statements since ${ec.checkedAt ? P.fmtDay(ec.checkedAt) : `the terminal started checking them on ${P.fmtDay(iso(tracked))}`}: outbreak notices are not marked as part of an emergency until they are.`);
   for (const s of emergencyStatus(now)) {
-    if (s.state === 'to verify') push(`WHO’s emergency list: “${s.short}” needs checking against WHO’s ${s.unread[0]?.kind === 'related' ? 'news' : 'statement'} “${s.unread[0]?.title}” of ${P.fmtDay(s.unread[0]?.date || s.basis.date)}, ${s.unread[0]?.verdict === 'ended' ? 'which seems to say it has ended' : 'which the terminal could not read as continuing or ending it'}.`);
+    if (s.state === 'to verify' && s.verify === 'committees') push(`WHO’s emergency list: “${s.short}” needs checking: WHO’s page of IHR Emergency Committees no longer lists “${s.committee.name}” among the ongoing ones.`);
+    else if (s.state === 'to verify') push(`WHO’s emergency list: “${s.short}” needs checking against WHO’s ${s.unread[0]?.kind === 'related' ? 'news' : 'statement'} “${s.unread[0]?.title}” of ${P.fmtDay(s.unread[0]?.date || s.basis.date)}, ${s.unread[0]?.verdict === 'ended' ? 'which seems to say it has ended' : 'which the terminal could not read as continuing or ending it'}.`);
+    // The job runs (else the warning above says so) but WHO's page has not confirmed the row for a month.
+    else if (s.state === 'in force' && ec.checkedAt && checkedOk && !s.confirmed && now - tracked > CONFIRM_DAYS * DAY) push(`WHO’s emergency list: “${s.short}” has not been confirmed on WHO’s page of IHR Emergency Committees since ${s.listedAt ? P.fmtDay(s.listedAt) : `the terminal started checking it on ${P.fmtDay(iso(tracked))}`}: its outbreak notices are not marked as part of an emergency until it is.`);
     else if (s.state === 'in force' && now - Date.parse(s.basis.date) > STATEMENT_DAYS * DAY) push(`WHO’s emergency list: no WHO statement on “${s.short}” since ${P.fmtDay(s.basis.date)}: check on WHO’s pages whether it is still in force.`);
     else if (s.state === 'ended') out.push({ severity: 'info', category: 'schedule-ending', message: `WHO’s emergency list: “${s.short}” ended according to WHO’s statement of ${P.fmtDay(s.basis.date)}; the terminal treats it as ended, and the row can be removed.`, ...(entityId ? { entityId } : {}) });
   }
+  for (const c of unknownCommittees(ec)) push(`WHO lists an ongoing IHR Emergency Committee that the terminal’s emergency list does not have, “${c.name}”: check whether WHO has determined a public health emergency of international concern (its outbreak notices are not marked as part of an emergency until the list has it).`);
   for (const d of newDeclarations(ec, now)) push(`WHO declared a public health emergency of international concern on ${P.fmtDay(d.date)} (“${d.title}”) that the terminal’s emergency list does not have: its outbreak notices are not marked as part of an emergency until it is added.`);
   return out;
 }
@@ -388,7 +425,19 @@ async function checkStatements(ctx: Pick<JobContext, 'now'> & Partial<JobContext
   }
   const waiting = toRead.length - reads;
   if (waiting > 0) runJobSoon('who-emergencies', 2 * 60_000);
-  kvSet(EC_KV, { checkedAt: iso(now), newestNews, items });
+  // WHO's page of IHR Emergency Committees: the committees still sitting, one per emergency in force.
+  // Each row it lists is confirmed now; a row it no longer lists is "to verify". A page that fails, or
+  // no longer has its list, keeps the last reading, and the run is tried again soon.
+  let committees = ec.committees; const listed = { ...(ec.listed ?? {}) }; let committeesError: string | undefined;
+  try {
+    const ongoing = P.ongoingCommittees(await fetchText(P.COMMITTEES_PAGE, {}, 30_000));
+    if (!ongoing) throw new Error('the page no longer has its list of ongoing committees');
+    committees = { readAt: iso(now), ongoing };
+    for (const r of EMERGENCIES) if (ongoing.some((c) => P.sameCommittee(c, r.committee))) listed[r.id] = iso(now);
+  } catch (e: any) { committeesError = String(e?.message || e).replace(/;/g, ',').slice(0, 160); }
+  const committeesSig = (c?: EcState['committees']) => (c ? c.ongoing.map((x) => x.url).sort().join('|') : '');
+  const committeesMoved = !!ec.committees && committeesSig(ec.committees) !== committeesSig(committees);
+  kvSet(EC_KV, { checkedAt: iso(now), newestNews, items, committees, listed });
   // Changes: none on the first run (a baseline); then an emergency WHO ended, and a new one WHO declared.
   let recorded = 0;
   if (!first) {
@@ -410,17 +459,21 @@ async function checkStatements(ctx: Pick<JobContext, 'now'> & Partial<JobContext
   const st = emergencyStatus(now);
   // The first run's findings are the baseline, not new information; other news is new information only
   // when it changes what the terminal knows (an emergency's state or the determination it rests on).
-  const changed = !first && (added.some((i) => i.kind !== 'related') || recorded > 0 || st.some((s) => before.get(s.id) !== `${s.state}|${s.basis.url}`));
+  const changed = !first && (added.some((i) => i.kind !== 'related') || recorded > 0 || committeesMoved || st.some((s) => before.get(s.id) !== `${s.state}|${s.basis.url}`));
   if (changed) publishRun('outbreaks', true);
+  const unknown = unknownCommittees({ items, committees });
   return {
     detail: [
       st.map((s) => `${s.short}: ${s.state}${s.state === 'in force' ? ` (WHO, ${P.fmtDay(s.basis.date)}${s.basis.by === 'statement' ? ', read by the terminal' : ''})` : ''}`).join('; '),
       `${plural(got.filter((i) => i.kind !== 'related').length, 'committee statement or declaration', 'committee statements or declarations')} and ${plural(got.filter((i) => i.kind === 'related').length, 'other news item', 'other news items')} about the emergencies in WHO’s news since ${since.slice(0, 10)}`,
       reads ? `${plural(reads, 'WHO page', 'WHO pages')} read for the determination${readErrors ? `, ${readErrors} could not be (tried again soon)` : ''}${waiting > 0 ? `; ${waiting} more to read in a few minutes` : ''}` : '',
+      committeesError ? `WHO’s page of IHR Emergency Committees could not be read (${committeesError}), tried again soon`
+        : committees ? `WHO’s page of IHR Emergency Committees lists ${plural(committees.ongoing.length, 'ongoing committee', 'ongoing committees')}${unknown.length ? `, ${unknown.length} not on the terminal’s list (${unknown.map((c) => c.name).join(', ')})` : ''}` : '',
       first ? 'first run: nothing announced' : recorded ? `${recorded} change${recorded === 1 ? '' : 's'} recorded` : '',
     ].filter(Boolean).join('; '),
-    // WHO's news list is read afresh on every run (no copy is kept but the titles of interest).
-    fresh: readErrors === 0, fetchedAt: iso(now), newest: newestNews, recorded, changed,
+    // WHO's news list is read afresh on every run (no copy is kept but the titles of interest); a
+    // statement page or the page of committees that failed makes the run be tried again soon.
+    fresh: readErrors === 0 && !committeesError, fetchedAt: iso(now), newest: newestNews, recorded, changed,
   };
 }
 
@@ -480,6 +533,7 @@ export function registerOutbreakRoutes(api: express.Router) {
         notices: all.filter((n) => !fam || n.family === fam).map((n) => noticeView(n, status)), total: all.length, byFamily,
         families: familiesView(), filters: { family: fam || null }, days: PAGE_DAYS, layerDays: LAYER_DAYS,
         emergencies: status.map(emergencyView), declarations: newDeclarations().map(({ title, date, url }) => ({ title, date, url })),
+        committees: { page: P.COMMITTEES_PAGE, readAt: ecState().committees?.readAt ?? null, unknown: unknownCommittees() },
         fetchedAt: s.fetchedAt, stale: s.stale, note: NOTE, credit: CREDIT, sourceIds: ['who-don', 'who-ihr-statements'],
         job: jobInfo('who-don'), emergencyJob: jobInfo('who-emergencies'),
       });

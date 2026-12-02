@@ -201,7 +201,7 @@ ok(P.DON_FIELDS === 'Id,DonId,UrlName,Title,OverrideTitle,UseOverrideTitle,Publi
 ok(/\$filter=PublicationDateAndTime%20ge%202025-10-27T00:00:00Z/.test(P.listUrl('2025-10-27T00:00:00Z')) && /\$top=100&\$skip=200&\$count=true/.test(P.listUrl('2025-10-27T00:00:00Z', 200)), 'the list is filtered by the date WHO shows, 100 a page (WHO’s limit), counted');
 
 // A stubbed WHO for the rest: the last-edited check, the list (pages of it) and the news titles.
-interface Who { probe: any; list: any[]; count?: number; news: any[]; pages: Record<string, string>; fail?: string | null; extra?: Record<string, unknown> }
+interface Who { probe: any; list: any[]; count?: number; news: any[]; pages: Record<string, string>; fail?: string | null; extra?: Record<string, unknown>; committees?: string | null }
 const who: Who = { probe: fxJson('don-probe.json'), list: listRaw.value, news: fxJson('news-items.json').value, pages: {} };
 const asked: string[] = [];
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
@@ -219,6 +219,8 @@ const whoFetch = (async (u: any) => {
     return json({ '@odata.count': who.count ?? who.list.length, value: rows });
   }
   if (url.startsWith(`${P.NEWS_API}?`)) return json({ value: who.news });
+  // WHO's page of IHR Emergency Committees (null: it fails, as a page that does not load).
+  if (url === P.COMMITTEES_PAGE) return who.committees === null ? new Response('Bad Gateway', { status: 502 }) : new Response(who.committees ?? fx('ihr-committees.html'), { status: 200, headers: { 'content-type': 'text/html' } });
   if (who.pages[url]) return new Response(who.pages[url], { status: 200, headers: { 'content-type': 'text/html' } });
   throw new Error(`network call in an offline check: ${url}`);
 }) as any;
@@ -390,7 +392,7 @@ const getJson = (p: string) => new Promise<{ status: number; body: any; headers:
   ok(all.status === 200 && b.notices.length === 44 && b.total === 44 && b.notices[0].key === 'who-don:2026-DON629' && b.notices.at(-1).key === 'who-don:2025-DON589' && b.days === 365 && b.layerDays === 90, 'the HAZ page’s list: every notice of the past year (44 of the 47 held, from 1 Dec 2025), newest first', { status: all.status, n: b?.notices?.length, last: b?.notices?.at(-1)?.key });
   const n630 = b.notices.find((n: any) => n.donId === '2026-DON630');
   ok(n630 && n630.countries.map((c: any) => c.iso3).join() === 'COD,KEN,NGA' && n630.countries[0].id === 'country:COD' && n630.familyLabel === 'Ebola and other haemorrhagic fevers' && n630.emergency?.id === 'bvd-2026' && n630.url.startsWith('https://www.who.int/'), 'a notice: its countries as entities, its grouping, the emergency it belongs to, WHO’s link', n630);
-  ok(b.emergencies.length === 2 && b.emergencies.every((e: any) => e.state === 'in force' && e.current) && b.note === O.NOTE && b.credit === 'World Health Organization, Disease Outbreak News' && b.sourceIds.join() === 'who-don,who-ihr-statements' && typeof b.fetchedAt === 'string' && b.stale === false, 'the emergencies in force, the note, WHO’s credit, the sources and the retrieval time');
+  ok(b.emergencies.length === 2 && b.emergencies.every((e: any) => e.state === 'in force' && e.current && e.confirmed === true && typeof e.listedAt === 'string' && /^https:\/\/www\.who\.int\/groups\//.test(e.committee?.url)) && b.committees?.page === P.COMMITTEES_PAGE && typeof b.committees.readAt === 'string' && b.committees.unknown.length === 0 && b.note === O.NOTE && b.credit === 'World Health Organization, Disease Outbreak News' && b.sourceIds.join() === 'who-don,who-ihr-statements' && typeof b.fetchedAt === 'string' && b.stale === false, 'the emergencies in force (each confirmed on WHO’s page of committees, with its committee), that page and when it was read, the note, WHO’s credit, the sources and the retrieval time');
   ok(!/"(Summary|Assessment|Advice|Overview|Epidemiology|Response|FurtherInformation)"/.test(JSON.stringify(b)), 'no WHO text in the answer: titles, dates and links only');
   const vhf = await getJson('/api/outbreaks?family=vhf');
   ok(vhf.status === 200 && vhf.body.notices.length === vhf.body.byFamily.vhf && vhf.body.notices.every((n: any) => n.family === 'vhf') && vhf.body.total === 44 && vhf.body.filters.family === 'vhf', 'filtered by family: only those, with the counts of all', vhf.body.byFamily);
@@ -585,6 +587,60 @@ ok(/3 WHO pages read for the determination, 3 could not be \(tried again soon\);
 O._test.setStarted(false);
 // The audit module registers these checks with the consistency audit.
 ok(/registerAuditCheck\(\(\) => emergencyIssues\(\)\)/.test(fs.readFileSync(path.resolve('server/outbreakAudit.ts'), 'utf8')) && /import '\.\/outbreakAudit\.js';/.test(fs.readFileSync(path.resolve('server/index.ts'), 'utf8')), 'server/index.ts loads the audit module, which registers the emergencies’ warnings');
+
+// ───────────────────────── Emergencies: WHO's page of IHR Emergency Committees ─────────────────────────
+// The live authority for each row: WHO lists a committee as ongoing for as long as its emergency is in
+// force. The job reads the page on every run; a row it lists is confirmed, one it no longer lists is "to
+// verify", and a row not confirmed for a month loses its importance 9 and raises a warning.
+console.log('Emergencies: WHO’s page of IHR Emergency Committees');
+{
+  const ongoing = P.ongoingCommittees(fx('ihr-committees.html'));
+  ok(ongoing?.map((c: any) => c.name).join('|') === 'Poliovirus IHR Emergency Committee|Ebola Bundibugyo virus disease epidemic in the Democratic Republic of the Congo IHR Emergency Committee' && ongoing.every((c: any) => c.url.startsWith('https://www.who.int/groups/')), 'WHO’s page (2 Dec 2026) lists two ongoing committees, polio and Ebola caused by Bundibugyo virus: the links under “Ongoing”, not the menu above nor the previous committees below', ongoing);
+  ok(O.EMERGENCIES.every((r: any) => ongoing.filter((c: any) => P.sameCommittee(c, r.committee)).length === 1), 'each row of the hand-kept list names its committee as WHO’s page does');
+  ok(P.ongoingCommittees('<html><h1>Disease Outbreak News</h1><a href="/groups/x">X</a></html>') === undefined && P.ongoingCommittees('<h2>Ongoing emergency committees</h2><p>None at present.</p><h2>Previous emergency committees</h2><a href="/groups/x">X</a>')?.length === 0, 'a page without the list is no reading (never “none ongoing”); a list with no committee is none');
+}
+Ch.kvSet(O._test.keys.statements, null); Ch.kvSet(O._test.keys.tracked, null);
+who.news = fxJson('news-items.json').value; who.committees = undefined; who.fail = null;
+const K0 = NOW;
+const k0 = await O._test.checkStatements({ now: K0 });
+ok(O.emergencyStatus(K0).every((s: any) => s.state === 'in force' && s.current && s.listedAt === new Date(K0).toISOString()) && /WHO’s page of IHR Emergency Committees lists 2 ongoing committees/.test(k0.detail) && k0.fresh !== false, 'each run reads WHO’s page of committees: both rows are listed as ongoing, so confirmed now', k0.detail);
+// A newer statement whose page has not loaded yet is no doubt while the job still tries it.
+const KP = K0 + 40 * DAY;
+who.news = [statement('polio-47-pending', 'Statement of the Forty-seventh Meeting of the Polio IHR Emergency Committee', KP - HOUR)];
+const kp = await O._test.checkStatements({ now: KP, lastSuccessAt: K0, gapMs: 0 });
+const pending = O.emergencyStatus(KP)[0];
+ok(kp.fresh === false && pending.state === 'in force' && pending.current && !O.emergencyIssues(KP).some((i: any) => /“Polio” needs checking/.test(i.message)), 'a newer statement whose page has not loaded yet (tried again soon): no doubt yet, polio stays in force and current, and no warning goes to every reader', { fresh: kp.fresh, state: pending.state, current: pending.current });
+who.pages[P.newsPage('/polio-47-pending')] = fx('statement-continues.html');
+await O._test.checkStatements({ now: KP + 5 * 60_000, lastSuccessAt: K0, gapMs: 0 });
+ok(O.emergencyStatus(KP + 5 * 60_000)[0].basis.url === P.newsPage('/polio-47-pending'), 'read on the retry: confirmed by that statement');
+// WHO's page no longer lists the Bundibugyo committee: that row is "to verify" (never announced as an end).
+who.committees = fx('ihr-committees.html').replace(/<div class="arrowed-link"><a href="\/groups\/ihr-emergency-committee-regarding[^<]*<\/a><\/div>/, '');
+const K1 = KP + 6 * HOUR;
+const k1 = await O._test.checkStatements({ now: K1, lastSuccessAt: KP + 5 * 60_000, gapMs: 0 });
+let ks = O.emergencyStatus(K1);
+const kIssues = O.emergencyIssues(K1);
+ok(ks[1].state === 'to verify' && ks[1].verify === 'committees' && !ks[1].current && ks[0].state === 'in force' && ks[0].current && k1.recorded === 0 && k1.changed === true && O.noticeChange(notices.find((n: any) => n.donId === '2026-DON630'), K1).importance === 7 && kIssues.some((i: any) => i.category === 'schedule-ending' && i.severity === 'warning' && /“Ebola \(Bundibugyo virus\)” needs checking: WHO’s page of IHR Emergency Committees no longer lists “Ebola Bundibugyo virus disease epidemic in the Democratic Republic of the Congo IHR Emergency Committee” among the ongoing ones/.test(i.message)), 'WHO’s page no longer lists the Bundibugyo committee: that row is “to verify” with an audit warning and its notices drop to 7; no end is announced; polio is untouched', { states: ks.map((s: any) => [s.id, s.state, s.current]), issues: kIssues.map((i: any) => i.message) });
+who.committees = undefined;
+await O._test.checkStatements({ now: K1 + 6 * HOUR, lastSuccessAt: K1, gapMs: 0 });
+ok(O.emergencyStatus(K1 + 6 * HOUR).every((s: any) => s.state === 'in force' && s.current), 'listed again: in force and current again');
+// An ongoing committee the list does not have: the run says so, and an audit warning asks a person.
+who.committees = fx('ihr-committees.html').replace('</a></div></div>', '</a></div><div class="arrowed-link"><a href="/groups/marburg-virus-disease-ihr-emergency-committee">Marburg virus disease IHR Emergency Committee</a></div></div>');
+const K2 = K1 + 12 * HOUR;
+const k2 = await O._test.checkStatements({ now: K2, lastSuccessAt: K1 + 6 * HOUR, gapMs: 0 });
+ok(/lists 3 ongoing committees, 1 not on the terminal’s list \(Marburg virus disease IHR Emergency Committee\)/.test(k2.detail) && k2.changed === true && O.emergencyIssues(K2).some((i: any) => /WHO lists an ongoing IHR Emergency Committee that the terminal’s emergency list does not have, “Marburg virus disease IHR Emergency Committee”/.test(i.message)) && O.emergencyStatus(K2).every((s: any) => s.state === 'in force' && s.current), 'WHO lists a committee the hand-kept list lacks: the run says so, an audit warning asks a person to check, the rows stay as they were', k2.detail);
+// The page does not load: the last reading stays and the run is tried again soon.
+who.committees = null;
+const K3 = K2 + 6 * HOUR;
+const k3 = await O._test.checkStatements({ now: K3, lastSuccessAt: K2, gapMs: 0 });
+ok(k3.fresh === false && /WHO’s page of IHR Emergency Committees could not be read/.test(k3.detail) && O.emergencyStatus(K3).every((s: any) => s.state === 'in force' && s.current && s.listedAt === new Date(K2).toISOString()), 'the page fails: the run is not fresh (tried again soon), the last reading and confirmation stay', k3.detail);
+// The page no longer has its list: never read as "none ongoing"; after a month unconfirmed, no importance 9 and a warning per row.
+who.committees = '<html><h1>IHR emergency committees</h1><p>This page has moved.</p></html>';
+const K4 = K2 + 31 * DAY;
+const k4 = await O._test.checkStatements({ now: K4, lastSuccessAt: K3, gapMs: 0 });
+const k4i = O.emergencyIssues(K4);
+ok(k4.fresh === false && O.emergencyStatus(K4).every((s: any) => s.state === 'in force' && !s.current) && O.noticeChange(notices.find((n: any) => n.donId === '2026-DON628'), K4).importance === 7 && k4i.some((i: any) => i.severity === 'warning' && /“Polio” has not been confirmed on WHO’s page of IHR Emergency Committees since/.test(i.message)) && !k4i.some((i: any) => /not been checked against WHO’s statements/.test(i.message)), 'a page without its list for a month: the rows stay in force but unconfirmed, so their notices are 7, and a warning per row says since when', k4i.map((i: any) => i.message));
+ok(k4i.filter((i: any) => /has not been confirmed/.test(i.message)).length === 2 && k4i.filter((i: any) => /has not been confirmed/.test(i.message)).every((i: any) => !/\b\d+ days?\b/.test(i.message)), 'one such warning per row, naming a date, never a count of days (each is recorded once)');
+who.committees = undefined;
 
 // ───────────────────────── Registry, sources, net ─────────────────────────
 console.log('Registry, sources and the network gate');
