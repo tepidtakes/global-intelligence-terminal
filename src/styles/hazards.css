@@ -60,3 +60,41 @@
   .hazToolbar .seg button + button { border-left: 1px solid var(--border-strong); }
   .hazToolbar .lbl { flex-basis: 100%; }
 }
+
+/* WHO's disease outbreak notices: the terminal's grouping of diseases as a swatch (the map's colour)
+   beside its name, never the colour alone. */
+:root {
+  --fam-vhf: #9f1d1d; --fam-polio: #6741b5; --fam-mpox: #b3307a; --fam-cholera: #1f6db3;
+  --fam-corona: #0e7f74; --fam-influenza: #b86e00; --fam-insect: #4f7d1c; --fam-other: #7a6f5c;
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    --fam-vhf: #ff7b72; --fam-polio: #b9a2f0; --fam-mpox: #f28bc2; --fam-cholera: #73b4ff;
+    --fam-corona: #4fd1c0; --fam-influenza: #f5b041; --fam-insect: #9fd35f; --fam-other: #c2b8a3;
+  }
+}
+:root[data-theme="dark"] {
+  --fam-vhf: #ff7b72; --fam-polio: #b9a2f0; --fam-mpox: #f28bc2; --fam-cholera: #73b4ff;
+  --fam-corona: #4fd1c0; --fam-influenza: #f5b041; --fam-insect: #9fd35f; --fam-other: #c2b8a3;
+}
+.famTag { display: inline-flex; align-items: center; gap: 5px; margin-right: 10px; }
+.famSwatch { width: 10px; height: 10px; border-radius: 2px; flex: none; background: var(--fam-other); box-shadow: 0 0 0 1px color-mix(in srgb, var(--text, #000) 18%, transparent); }
+.fam-vhf .famSwatch { background: var(--fam-vhf); }
+.fam-polio .famSwatch { background: var(--fam-polio); }
+.fam-mpox .famSwatch { background: var(--fam-mpox); }
+.fam-cholera .famSwatch { background: var(--fam-cholera); }
+.fam-corona .famSwatch { background: var(--fam-corona); }
+.fam-influenza .famSwatch { background: var(--fam-influenza); }
+.fam-insect .famSwatch { background: var(--fam-insect); }
+.obTags { display: flex; flex-wrap: wrap; gap: 2px 0; margin-top: 3px; }
+.obEm { color: var(--warn); font-weight: 600; }
+.obTable td { overflow-wrap: anywhere; }
+.obTable td:first-child { white-space: nowrap; }
+.obEmergencies { margin: 12px 0 6px; }
+.obEmergencies h3, .obCountry h3 { font-size: 14px; margin: 0 0 6px; }
+.obEmergencies ul { margin: 4px 0 6px; padding-left: 18px; }
+.obEmergencies li { margin: 4px 0; overflow-wrap: anywhere; }
+.obCountry { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); }
+@media (max-width: 760px) {
+  .obTable td:first-child { width: 30%; white-space: normal; }
+}

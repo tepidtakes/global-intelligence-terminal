@@ -53,6 +53,7 @@ import { resolveCommandEntities } from './command.js';
 import { indexBoard, fxMatrix } from './marketBoards.js';
 import { overlaysData, overlayIds, registeredLayer } from './mapRegistry.js';
 import './hazards.js';
+import './outbreakAudit.js';
 import { registerDeadlineRoutes } from './deadlines.js';
 import './web/curatedPolitics.js';
 import { startPredictionMarkets } from './predictionMarkets.js';

@@ -2,13 +2,15 @@
 // from GDACS (earthquakes, tropical cyclones, floods, volcanoes, droughts, forest fires) with their
 // Green / Orange / Red alert levels, who is affected and how many people are exposed where GDACS
 // estimates it; the strongest earthquakes of the week (USGS); and Copernicus satellite damage
-// mapping. Current Red and Orange alerts first, then recent ones, then Green.
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
+// mapping. Current Red and Orange alerts first, then recent ones, then Green; then WHO's disease
+// outbreak notices (src/pages/profile/Outbreaks.tsx), which load on their own.
+import { useEffect, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { useApi } from '../api';
 import { Card, Loading, SourceRef, Unavailable } from '../components/common';
 import { ago } from '../format';
 import { Disclaimer, HazardStatus, HazardTable, fmtUtc, TYPE_NAME, type Level } from './profile/HazardsSection';
+import { OutbreaksCard } from './profile/Outbreaks';
 
 const TYPES: [string, string][] = [['', 'All'], ['eq', 'Earthquakes'], ['tc', 'Cyclones'], ['fl', 'Floods'], ['vo', 'Volcanoes'], ['dr', 'Droughts'], ['wf', 'Forest fires']];
 const LEVELS: [string, string][] = [['', 'All levels'], ['red', 'Red'], ['orange', 'Orange'], ['green', 'Green']];
@@ -26,15 +28,20 @@ export function HazardsPage() {
   const green = events.filter((e) => e.group === 'green');
   const filtered = !!(type || level);
   const days = data?.recentDays ?? 30;
+  // Arriving at /hazards#outbreaks (from a profile): to WHO's notices once the alerts above them have
+  // loaded (or failed), so the card is where it will stay.
+  const loc = useLocation(); const scrolled = useRef(false);
+  useEffect(() => { if (loc.hash === '#outbreaks' && (data || error) && !scrolled.current) { scrolled.current = true; document.getElementById('outbreaks')?.scrollIntoView({ block: 'start' }); } }, [loc.hash, data, error]);
   return (
     <div className="page wide">
       <div className="row wrap" style={{ alignItems: 'baseline', gap: 12, marginBottom: 6 }}>
         <h1>Disasters and hazards</h1>
         <Link className="btn primary sm" to="/?points=disasters,quakes">◎ Show on the map</Link>
         <Link className="btn sm" to="/?fill=hazards">Countries by highest alert</Link>
+        <a className="btn sm" href="#outbreaks">Disease outbreak notices (WHO)</a>
       </div>
       <p className="small muted" style={{ maxWidth: 900, marginTop: 0 }}>
-        Earthquakes, tropical cyclones, floods, volcanic eruptions, droughts and forest fires with an alert from GDACS, the Global Disaster Alert and Coordination System run by the European Commission’s Joint Research Centre and the UN. Each alert has a level: <strong>Red</strong> means high expected humanitarian impact, <strong>Orange</strong> medium, <strong>Green</strong> low. Red and Orange alerts are listed while they go on and for {days} days after they end; Green alerts while they go on. Green forest-fire notices, which are many and minor, are left out. Dates and times are in UTC.
+        Earthquakes, tropical cyclones, floods, volcanic eruptions, droughts and forest fires with an alert from GDACS, the Global Disaster Alert and Coordination System run by the European Commission’s Joint Research Centre and the UN. Each alert has a level: <strong>Red</strong> means high expected humanitarian impact, <strong>Orange</strong> medium, <strong>Green</strong> low. Red and Orange alerts are listed while they go on and for {days} days after they end; Green alerts while they go on. Green forest-fire notices, which are many and minor, are left out. Dates and times are in UTC. Below the alerts: the disease outbreak notices the World Health Organization publishes.
       </p>
       <Disclaimer text={data?.disclaimer} />
 
@@ -64,7 +71,12 @@ export function HazardsPage() {
               {green.length > GREEN_SHOWN && <button className="btn ghost sm hazShowMore" onClick={() => setAllGreen(!allGreen)} aria-expanded={allGreen}>{allGreen ? 'Show fewer' : `Show all ${green.length} Green alerts`}</button>}
             </> : <div className="small muted">{filtered ? 'None that match the filter.' : 'GDACS has no current Green alert.'}</div>}
           </Card>
-
+        </>
+      )}
+      {/* WHO's notices have their own fetch: they show whatever GDACS answers. */}
+      <OutbreaksCard />
+      {data && (
+        <>
           <div className="grid2" style={{ gap: 14, alignItems: 'start', marginBottom: 14 }}>
             <Quakes q={data.quakes} />
             <Mapping list={data.mapping || []} credit={data.mappingCredit} feed={(data.feeds || []).find((f: any) => f.id === 'cems')} />

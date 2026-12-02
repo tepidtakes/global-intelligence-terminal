@@ -28,6 +28,7 @@ import { publishRun } from './live.js';
 import { registerJob, runJobSoon, removeJob, sleep, type JobResult, type JobContext } from './schedule.js';
 import { byIso3, countryIdByName, stub } from './graph.js';
 import * as P from './hazardParse.js';
+import { startOutbreaks, registerOutbreakRoutes } from './outbreaks.js';
 
 export const QUAKE_FEED = 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_week.geojson';
 export const QUAKE_CACHE_KEY = 'usgs:quakes:4.5_week';
@@ -681,6 +682,8 @@ export function registerHazardRoutes(api: express.Router, opts: { start?: boolea
       });
     } catch (e) { answerError(res, e); }
   });
+  // WHO's disease outbreak notices (server/outbreaks.ts): /api/outbreaks and /api/outbreaks/country/:iso3.
+  registerOutbreakRoutes(api);
   if (opts.start !== false) startHazards();
 }
 
@@ -732,6 +735,8 @@ export function startHazards() {
       return cycle(ctx);
     },
   });
+  // WHO's disease outbreak notices and emergencies have jobs of their own (their rhythm is WHO's).
+  startOutbreaks();
 }
 
 export const _test = {
