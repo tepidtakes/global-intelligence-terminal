@@ -447,6 +447,7 @@ const age = () => Cache.invalidate('who-don'); // the pinned clock cannot age a 
 await SC._test.tick(NOW + 60_000); await SC._test.idle();
 let job = SC.jobStatus('who-don'); let ej = SC.jobStatus('who-emergencies');
 ok(job.state === 'ok' && job.lastReason === 'start' && /baseline/.test(job.detail) && ej.state === 'ok' && job.everyMs === 3 * HOUR && ej.everyMs === 6 * HOUR && job.expectNewestDays === 45 && job.group === 'world', 'at start both jobs run (who-don every 3 hours, expecting a notice within 45 days; the emergencies every 6): the baseline', { job: job.state, detail: job.detail, ej: ej.state });
+ok(ej.expectNewestDays === 21, 'the emergencies’ check calls WHO’s news list frozen only after 21 days: WHO’s news pauses for up to 13 days over the year end (12.9 days in 2025)', ej.expectNewestDays);
 publish(newRow('99999999', '2026-DON640', 'Nipah virus disease - India', NOW + 2 * HOUR));
 O._test.setNow(NOW + 3 * HOUR + 2 * 60_000); age();
 const started = await SC._test.tick(NOW + 3 * HOUR + 2 * 60_000); await SC._test.idle();

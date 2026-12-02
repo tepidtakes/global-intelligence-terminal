@@ -586,8 +586,10 @@ export function startOutbreaks() {
   });
   registerJob({
     id: 'who-emergencies', label: 'Emergencies of international concern (WHO statements)', group: 'world', everyMs: EMERGENCY_EVERY_MS, firstDelayMs: 50_000, sourceIds: ['who-ihr-statements'],
-    rhythm: 'WHO’s Emergency Committees meet about every three months; WHO’s news list, read for their statements, changes daily',
-    expectNewestDays: 14, run: (ctx) => checkStatements(ctx),
+    rhythm: 'WHO’s Emergency Committees meet about every three months; WHO’s news list, read for their statements, changes daily but pauses for up to two weeks over the year end',
+    // WHO's news list goes quiet every year end: 11.1 days in 2021, 12.7 in 2023, 12.9 in 2025 (its longest
+    // gaps since 2019). 21 days leaves room for a longer holiday, so no false "frozen" reaches every reader.
+    expectNewestDays: 21, run: (ctx) => checkStatements(ctx),
   });
 }
 
