@@ -11,8 +11,15 @@ export type Resolve = (name: string) => string | undefined;
 /** One row of WHO's API, with only the fields the request selects. */
 export interface DonRow {
   Id?: string | null; DonId?: string | null; UrlName?: string | null; Title?: string | null;
+  /** The title WHO's page shows instead of Title when UseOverrideTitle is set (sometimes the only one
+   *  naming the place: 2024-DON506's Title is "Middle East Respiratory Syndrome Coronavirus", its page
+   *  reads "… - Kingdom of Saudi Arabia"). */
+  OverrideTitle?: string | null; UseOverrideTitle?: boolean | null;
   PublicationDate?: string | null; PublicationDateAndTime?: string | null; LastModified?: string | null;
 }
+/** The title WHO's page shows: its override title when WHO set one, else its title. */
+export const shownTitle = (r: Pick<DonRow, 'Title' | 'OverrideTitle' | 'UseOverrideTitle'> | null | undefined) =>
+  (r?.UseOverrideTitle === true && typeof r.OverrideTitle === 'string' && r.OverrideTitle.trim() ? r.OverrideTitle : typeof r?.Title === 'string' ? r.Title : '');
 export type Scope = 'countries' | 'region' | 'global' | 'multi-country' | 'none';
 export interface TitleParse {
   /** What the notice is about: the title before the place (or the whole title when it names none). */
@@ -51,7 +58,7 @@ export const DON_API = 'https://www.who.int/api/news/diseaseoutbreaknews';
 export const DON_PAGE = 'https://www.who.int/emergencies/disease-outbreak-news';
 export const NEWS_API = 'https://www.who.int/api/news/newsitems';
 /** The fields asked for: never Summary, Assessment, Advice, Overview, Epidemiology or Response. */
-export const DON_FIELDS = 'Id,DonId,UrlName,Title,PublicationDate,PublicationDateAndTime,LastModified';
+export const DON_FIELDS = 'Id,DonId,UrlName,Title,OverrideTitle,UseOverrideTitle,PublicationDate,PublicationDateAndTime,LastModified';
 export const PAGE_SIZE = 100; // WHO refuses $top above 100
 /** WHO's list of notices dated on or after `since`, newest first, one page. */
 export const listUrl = (since: string, skip = 0) => `${DON_API}?$select=${DON_FIELDS}&$filter=PublicationDateAndTime%20ge%20${since}&$orderby=PublicationDateAndTime%20desc&$top=${PAGE_SIZE}&$skip=${skip}&$count=true`;
@@ -217,7 +224,8 @@ export const familyLabel = (k: string) => FAMILIES.find((f) => f.key === k)?.lab
 
 // ───────────────────────── Notices ─────────────────────────
 const NUMBERED = /^\d{4}-DON\d+$/;
-/** The notices of WHO's rows, newest first (by the date WHO shows, then the one that went up later).
+/** The notices of WHO's rows, newest first (by the date WHO shows, then the one that went up later),
+ *  each with the title WHO's page shows (shownTitle).
  *  Rows without an id, a title or a date are skipped and counted. Keys: who-don:<notice number>;
  *  WHO has given one number to two notices (2022-DON398, 2020-DON281), so the later of two gets
  *  who-don:<number>:<its id>; a notice without a usable number, who-don:<its id>. */
@@ -226,7 +234,7 @@ export function parseRows(rows: DonRow[] | unknown, resolve: Resolve): { notices
   const out: Notice[] = []; let skipped = 0; const seenIds = new Set<string>();
   for (const r of list) {
     const id = typeof r?.Id === 'string' ? r.Id.trim() : '';
-    const title = typeof r?.Title === 'string' ? tidy(r.Title) : '';
+    const title = tidy(shownTitle(r));
     const date = isoOf(r?.PublicationDateAndTime) ?? isoOf(r?.PublicationDate);
     if (!id || !title || !date || seenIds.has(id)) { skipped++; continue; }
     seenIds.add(id);

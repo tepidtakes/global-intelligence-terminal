@@ -192,7 +192,7 @@ export function emergencyIssues(now = clock()): Issue[] {
 // ═════════════════════════ The list of notices ═════════════════════════
 interface ListPayload { rows: P.DonRow[]; count: number; since: string; probe: string }
 /** Only the fields asked for, whatever WHO sends. */
-const trimRow = (r: any): P.DonRow => ({ Id: r?.Id ?? null, DonId: r?.DonId ?? null, UrlName: r?.UrlName ?? null, Title: r?.Title ?? null, PublicationDate: r?.PublicationDate ?? null, PublicationDateAndTime: r?.PublicationDateAndTime ?? null, LastModified: r?.LastModified ?? null });
+const trimRow = (r: any): P.DonRow => ({ Id: r?.Id ?? null, DonId: r?.DonId ?? null, UrlName: r?.UrlName ?? null, Title: r?.Title ?? null, OverrideTitle: r?.OverrideTitle ?? null, UseOverrideTitle: r?.UseOverrideTitle ?? null, PublicationDate: r?.PublicationDate ?? null, PublicationDateAndTime: r?.PublicationDateAndTime ?? null, LastModified: r?.LastModified ?? null });
 const JSON_HDR = { Accept: 'application/json' };
 /** WHO's "last edited" check, then (only when it changed) the list. `v.etag` carries the check's answer
  *  of the copy held (cache.ts keeps it with the copy): the same answer is "not modified". */

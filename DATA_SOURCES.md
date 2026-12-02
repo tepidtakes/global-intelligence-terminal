@@ -409,9 +409,10 @@ outbreak with the country concerned: about one a week (40 in 2025), on working d
 weeks after the first reports. The terminal lists them on the HAZ page beside the disaster alerts,
 on country profiles, on the map and in alerts, and never calls them live.
 
-- **What is kept.** Each notice's title, the date WHO shows on it, the time it went up on WHO's site,
-  its number (2026-DON629) and its link. The summary, assessment, advice and other texts are WHO's
-  and are not kept: the request (`$select=Id,DonId,UrlName,Title,PublicationDate,
+- **What is kept.** Each notice's title (and the title its page shows, when WHO set another), the
+  date WHO shows on it, the time it went up on WHO's site, its number (2026-DON629) and its link. The
+  summary, assessment, advice and other texts are WHO's and are not kept: the request
+  (`$select=Id,DonId,UrlName,Title,OverrideTitle,UseOverrideTitle,PublicationDate,
   PublicationDateAndTime,LastModified`) does not even ask for them, and only those fields are stored
   whatever WHO sends. Windows use the date WHO shows: WHO re-publishes old notices now and then
   (1998DON236 went up again in 2024), and those are listed under their own date, never announced.
@@ -431,7 +432,10 @@ on country profiles, on the map and in alerts, and never calls them live.
   or a country ("Timor-Leste") never splits a title. A notice about a region ("WHO African Region",
   "Region of the Americas"), the world ("Global situation") or several unnamed countries
   ("Multi-country") is listed under no country and says so; a place nothing matches is shown as
-  written, never guessed. All 380 notices WHO dates since 2020 parse with no place left unmatched.
+  written, never guessed. The title read is the one WHO's page shows: when WHO sets an override title
+  its page shows that one, and for some notices only it names the place (2024-DON506's title field
+  reads "Middle East Respiratory Syndrome Coronavirus", its page "… - Kingdom of Saudi Arabia"). All
+  380 notices WHO dates since 2020 parse with no place left unmatched; 11 name no place at all.
   WHO's own country tags are not used: they file regional and global notices under Western Sahara or
   Kosovo, and add countries a notice does not name.
 - **The terminal's grouping.** For the map's colours and the page's filter, diseases are grouped by

@@ -7,8 +7,8 @@
 // late, a failing or short answer keeps the last good copy labelled stale and is retried within 5
 // minutes, a frozen source is flagged. Run: npm run check:outbreaks
 //
-// Fixtures in scripts/fixtures/outbreaks/ are WHO's own answers retrieved on 1 Dec 2026 (the fields the
-// request asks for only: titles, dates, numbers and links): the last-edited check, the list of notices
+// Fixtures in scripts/fixtures/outbreaks/ are WHO's own answers retrieved on 1 and 2 Dec 2026 (the fields
+// the request asks for only: titles, dates, numbers and links): the last-edited check, the list of notices
 // dated since 27 Oct 2025, every notice dated since 1 Jan 2020, and WHO's news titles since 9 Nov 2026.
 // The three statement pages are synthetic, written in the shape of WHO's (not WHO's text).
 import { pathToFileURL } from 'node:url';
@@ -145,7 +145,15 @@ const byScope: Record<string, number> = {};
 for (const n of all2020) byScope[n.scope] = (byScope[n.scope] || 0) + 1;
 const unres = all2020.filter((n: any) => n.unresolved.length);
 ok(all2020.length === 380 && unres.length === 0, `all ${all2020.length} notices WHO dates since 2020 parse with no place left unmatched`, unres.map((n: any) => n.title));
-ok(byScope.countries === 316 && byScope.region === 19 && byScope.global === 13 && byScope['multi-country'] === 18 && byScope.none === 14, 'since 2020: 316 notices name countries, 19 a region, 13 the global situation, 18 several countries unnamed, 14 no place', byScope);
+ok(byScope.countries === 319 && byScope.region === 19 && byScope.global === 13 && byScope['multi-country'] === 18 && byScope.none === 11, 'since 2020: 319 notices name countries, 19 a region, 13 the global situation, 18 several countries unnamed, 11 no place (read from the title WHO’s page shows)', byScope);
+{ // WHO's page shows OverrideTitle when UseOverrideTitle is set; for some notices only that title names the place.
+  const shown = (id: string) => all2020.find((n: any) => n.donId === id);
+  const d506 = shown('2024-DON506'); const brazil = all2020.find((n: any) => n.date.startsWith('2020-07-09'));
+  ok(d506?.title === 'Middle East Respiratory Syndrome Coronavirus - Kingdom of Saudi Arabia' && d506.countries.join() === 'SAU' && brazil?.countries.join() === 'BRA' && all2020.find((n: any) => n.date.startsWith('2021-04-14'))?.countries.join() === 'SAU', 'the title WHO’s page shows is read: 2024-DON506 (“… - Kingdom of Saudi Arabia”, while its Title field names no place) is listed under Saudi Arabia; the 2020 H1N2 notice under Brazil', { d506: d506 && [d506.title, d506.countries], brazil: brazil?.countries });
+  const row = { Id: 'eeee', DonId: '2026-DON900', UrlName: '2026-DON900', PublicationDateAndTime: '2026-11-30T19:00:00Z' };
+  const r = P.parseRows([{ ...row, Title: 'Measles', OverrideTitle: 'Measles - Mongolia', UseOverrideTitle: true }, { ...row, Id: 'ffff', DonId: '2026-DON901', Title: 'Cholera - Chad', OverrideTitle: '', UseOverrideTitle: true }, { ...row, Id: 'gggg', DonId: '2026-DON902', Title: 'Dengue - Peru', OverrideTitle: 'Dengue - Chile', UseOverrideTitle: false }], resolve).notices;
+  ok(r.map((n: any) => `${n.title}:${n.countries}`).join('|') === 'Measles - Mongolia:MNG|Cholera - Chad:TCD|Dengue - Peru:PER', 'the override title when WHO uses it; else (no override, or not used) the title', r.map((n: any) => `${n.title}:${n.countries}`));
+}
 ok(all2020.find((n: any) => /Northern Hemisphere/.test(n.title)).regions.join() === 'the Northern Hemisphere', 'a region after “in” is named without it');
 ok(all2020.every((n: any) => n.disease && n.disease.length >= 3 && !/[-–,]\s*$/.test(n.disease)), 'every notice has a disease, with no separator left at its end');
 ok(!all2020.some((n: any) => n.countries.includes('MMR')) && !all2020.some((n: any) => n.countries.includes('IRL')), 'a country named inside the disease (“Myanmar Nationals”) or Northern Ireland never becomes a place');
@@ -189,7 +197,7 @@ ok(d588 && d588.key === `who-don:${d588.id}` && d588.scope === 'region', 'a numb
 
 // ───────────────────────── The request: titles, dates and links only ─────────────────────────
 console.log('The request asks for titles, dates and links only');
-ok(P.DON_FIELDS === 'Id,DonId,UrlName,Title,PublicationDate,PublicationDateAndTime,LastModified' && !/Summary|Assessment|Advice|Overview|Epidemiology|Response|FurtherInformation/.test(P.listUrl('2025-10-27T00:00:00Z') + P.probeUrl() + P.newsUrl('2026-11-10T00:00:00Z')), 'every request selects only the fields kept: never the summary, assessment or advice');
+ok(P.DON_FIELDS === 'Id,DonId,UrlName,Title,OverrideTitle,UseOverrideTitle,PublicationDate,PublicationDateAndTime,LastModified' && !/Summary|Assessment|Advice|Overview|Epidemiology|Response|FurtherInformation/.test(P.listUrl('2025-10-27T00:00:00Z') + P.probeUrl() + P.newsUrl('2026-11-10T00:00:00Z')), 'every request selects only the fields kept: never the summary, assessment or advice');
 ok(/\$filter=PublicationDateAndTime%20ge%202025-10-27T00:00:00Z/.test(P.listUrl('2025-10-27T00:00:00Z')) && /\$top=100&\$skip=200&\$count=true/.test(P.listUrl('2025-10-27T00:00:00Z', 200)), 'the list is filtered by the date WHO shows, 100 a page (WHO’s limit), counted');
 
 // A stubbed WHO for the rest: the last-edited check, the list (pages of it) and the news titles.
@@ -221,7 +229,7 @@ O._test.setNow(NOW);
   const got = await O._test.fetchList({});
   who.extra = undefined;
   const keys = new Set(got.rows.flatMap((r: any) => Object.keys(r)));
-  ok(got.rows.length === 47 && [...keys].sort().join() === 'DonId,Id,LastModified,PublicationDate,PublicationDateAndTime,Title,UrlName' && !JSON.stringify(got).includes('WHO’s text'), 'even if WHO sent its texts, only the title, dates, number and link are kept', [...keys]);
+  ok(got.rows.length === 47 && [...keys].sort().join() === 'DonId,Id,LastModified,OverrideTitle,PublicationDate,PublicationDateAndTime,Title,UrlName,UseOverrideTitle' && !JSON.stringify(got).includes('WHO’s text'), 'even if WHO sent its texts, only the title, dates, number and link are kept', [...keys]);
   ok(got.probe === '3209|2026-11-27T18:47:09Z|a7f77226-d760-4fb3-b32d-45c0bbc72c54' && got.since === '2025-10-27T00:00:00Z' && got.count === 47, 'the copy carries WHO’s last-edited answer and the first day it covers (400 days back)', { probe: got.probe, since: got.since });
   asked.length = 0;
   const v: any = { etag: got.probe };
