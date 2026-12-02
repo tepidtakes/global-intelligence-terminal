@@ -10,6 +10,7 @@ import { TYPE_ICON } from '../format';
 import { ago, fmtDate } from '../format';
 
 const KINDS: [string, string, string][] = [['release', 'Data releases', '📊'], ['central-bank', 'Central banks', '🏦'], ['igo', 'Summits, assemblies & votes', '🗓'], ['budget', 'Budgets', '💰'], ['election', 'Elections', '🗳'], ['event', 'Other events', '◷']];
+KINDS.push(['deadline', 'Policy deadlines', '⏳']); // server/deadlines.ts: sanctions regimes, national emergencies and UN mandates that lapse unless renewed
 const BASIS: Record<string, { label: string; help: string; cls: string }> = {
   'official-live': { label: 'official', help: 'From an official calendar or the institution’s own schedule page, read live', cls: 'ok' },
   'official-curated': { label: 'official', help: 'From an official published schedule, entered by hand and checked against several sources', cls: 'ok' },
@@ -29,6 +30,7 @@ const localTime = (e: any) => (e.allDay ? 'All day' : new Date(e.start).toLocale
 /** What the result column says while an event has no result: the terminal reads results for some
  *  releases and decisions only (`resultFrom`), so for the others it says so instead of "not published". */
 function noResult(e: any, today: string) {
+  if (e.kind === 'deadline') return (e.end || e.start).slice(0, 10) < today ? (e.deadline?.src === 'us' ? 'No continuation notice read yet' : 'No new date read yet') : e.deadline?.expected === 'end' ? 'Expected: end (called final)' : 'Expected: renewal';
   if (e.status === 'result-pending') return 'Result not published in the open data yet';
   const past = e.allDay ? (e.end || e.start).slice(0, 10) < today : Date.parse(e.start) <= Date.now();
   if (!past) return 'Scheduled';

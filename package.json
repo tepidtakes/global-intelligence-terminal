@@ -21,6 +21,7 @@
     "check:data": "tsx scripts/check-data.mts",
     "check:parsers": "tsx scripts/check-parsers.mts",
     "check:econ": "tsx scripts/check-econ.mts",
+    "check:deadlines": "tsx scripts/check-deadlines.mts",
     "check:web": "tsx scripts/check-web.mts",
     "check:politics": "tsx scripts/check-politics.mts",
     "check:quality": "tsx scripts/check-quality.mts",
