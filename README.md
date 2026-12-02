@@ -248,15 +248,22 @@ its premise, and the order in which they are being closed, is in
 - **Shipping lanes and ports** (`LANE`, `/shipping`): how many ships pass each of the 28 sea
   chokepoints IMF PortWatch tracks (Suez, Panama, Hormuz, Bab el-Mandeb, Malacca, the Bosporus,
   Gibraltar, the Taiwan Strait, the Cape of Good Hope…): ships a day over the last 7 days against
-  the same days a year earlier and the 2025 daily average, by vessel type, with a year's chart
-  for each, and PortWatch's own disruption register beside the figures. On the map the
-  chokepoints are points (`MAP shipping`), coloured by the change and sized by ships a day,
-  and **Port calls against a year earlier** colours the countries. On a country's profile
-  (`EGY LANE`), **Ports and shipping**: its main ports by share of its sea trade, with port
-  calls and cargo over the last 28 days against a year earlier. An alert is recorded when a
-  chokepoint's traffic first falls 30% or more below a year earlier, and again if that fall
-  deepens to half. Counts come from ships' AIS signals; PortWatch updates them weekly and
-  revises them.
+  the same days of **2022–23, before the Red Sea and Hormuz disruptions** (a fixed period that a
+  long disruption cannot drift into), against the same days a year earlier, and against the daily
+  average of the last full calendar year, by vessel type, with a year's chart for each (the
+  2022–23 level dashed) and PortWatch's own disruption register beside the figures. Each
+  chokepoint says since when it has been 15% or more below its 2022–23 level (Hormuz: since
+  1 March 2026). On the map the chokepoints are points (`MAP shipping`), coloured against 2022–23
+  (the legend switches to a year earlier) and sized by ships a day, and **Port calls against a
+  year earlier** colours the countries. On a country's profile (`EGY LANE`), **Ports and
+  shipping**: its main ports by share of its sea trade, with port calls and cargo over the last
+  28 days against a year earlier. An alert is recorded when a chokepoint's traffic first falls 30%
+  or more below a year earlier, or, where a year earlier is no guide (the chokepoint already 30%
+  or more below 2022–23), when a week falls 30% or more below the four weeks before it; once more
+  if the fall deepens to half, and one event gives one alert. Alerts are filed under the
+  countries on the chokepoint's shores. The terminal checks PortWatch every hour and reads the
+  counts again only when PortWatch has updated them (weekly), and the 2022–23 counts only when
+  PortWatch revises them. Counts come from ships' AIS signals; PortWatch revises them.
 - **Disasters and hazards** (`HAZ`, page `/hazards`; `JPN HAZ` for one country): the sudden-onset
   disasters the world is dealing with now (earthquakes, tropical cyclones, floods, volcanic
   eruptions, droughts and forest fires) with the alert level GDACS gave each: Red, Orange or
