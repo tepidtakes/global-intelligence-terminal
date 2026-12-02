@@ -791,6 +791,14 @@ ok(regItems.map((c: any) => c.key).sort().join() === 'shipping:register:9000001:
 const regEnd = regItems.find((c: any) => /:end:/.test(c.key));
 ok(Sh.alertDateWords(regItems[0].key) === 'from' && Sh.alertDateWords(regEnd.key) === 'ended' && Sh.alertDateWords(r18[0].key) === 'week to' && Sh.alertDateWords(newYear[0].key) === 'week to' && /\{alertDateWords\(String\(c\.key\)\)\} \{fmtDate\(String\(c\.at\)/.test(fs.readFileSync('src/pages/ShippingPage.tsx', 'utf8')),
   'the page’s list of shipping alerts dates each one as what it is: the week a fall was measured in, the day a register event began, or the day it ended', [regItems[0].key, regEnd.key]);
+const redPort = S.registerChanges(S.parseDisruptions({ events: [X.envelope(X.disruptionEvents().fields, [{ ...X.EVENT_ROWS[2], eventid: 9000099, alertlevel: 'RED', todate: null }])] }, S.parsePortNames(X.portNamesPages())))[0];
+const shipChanges = [r18[0], newYear[0], ...regItems, redPort];
+ok(shipChanges.every((c: any) => new RegExp(`Importance ${c.importance}: [^.]+\\.`).test(c.detail)) && redPort?.importance === 6
+  && /Importance 7: a sea chokepoint already well below its 2022–23 level lost half or more of its traffic in a week\. Sources: Kpler/.test(r18[0].detail)
+  && /Importance 7: a sea chokepoint with at least 5 ships a day lost half or more of its traffic in a week\./.test(newYear[0].detail)
+  && /Importance 7: PortWatch lists a disruption to shipping itself/.test(regItems.find((c: any) => c.key === 'shipping:register:9000001:2026-03-01').detail) && /Importance 5: a listed disruption ended\./.test(regEnd.detail)
+  && /Importance 7: .* Found after the terminal was not running/.test(late27[0].detail),
+  'every shipping change says its importance and why: a fall or a drop 7, a closure, conflict or strike in the register 7, a Red alert at ports 6, an end 5 (a late copy keeps the reason and adds when it was found)', shipChanges.map((c: any) => [c.importance, /Importance \d+: [^.]+\./.exec(c.detail)?.[0]]));
 const strait26 = regItems.find((c: any) => c.key === 'shipping:register:9000001:2026-03-01');
 ok(strait26.entityIds.join() === 'country:IRN,country:OMN,country:ARE' && strait26.kind === 'shipping' && strait26.sourceId === 'imf-portwatch-disruptions' && strait26.importance === 7 && strait26.at === '2026-03-01T12:00:00Z' && strait26.grp === 'shipping:register:9000001' && /Strait of Hormuz/.test(strait26.title) && strait26.detail.includes(S.DISRUPTION_CITATION), 'an event at a chokepoint (like HORMUZ-26): the countries on its shores, its own date, the register’s citation', strait26);
 regRows = [...X.EVENT_ROWS,

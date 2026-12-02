@@ -72,6 +72,8 @@ const ALERT_WEEKS = ALERT_EPISODE_WEEKS + ALERT_QUIET_WEEKS;
 /** …at a chokepoint that had at least this many ships a day then (below it a handful of ships either
  *  way swings the percentage). */
 export const ALERT_MIN_SHIPS = 5;
+/** A chokepoint's traffic falling (either rule, either step): a measured effect of a closure, a conflict or a disaster on trade. */
+export const FALL_IMPORTANCE = 7;
 /** The second rule, for falls a year earlier cannot show (a fresh collapse after a partial recovery when
  *  the same weeks a year earlier had already collapsed, as at Hormuz from March 2027): a sudden drop, a
  *  week's average 30% or more below the average of the four weeks before it, at a chokepoint that was
@@ -1029,11 +1031,13 @@ export function fallChanges(v: ChokepointView, o: FallOptions = {}): Change[] {
       const yearAgo = yFrom.slice(0, 4) === yTo.slice(0, 4) ? `the same days of ${yTo.slice(0, 4)}` : `the same days a year earlier (${fmtDay(yFrom)} to ${fmtDay(yTo)})`;
       lead = `${fmtShips(w.avg)} ships a day in the week to ${fmtDay(w.to)} (7-day average), against ${fmtShips(ref)} in ${yearAgo}.${e.at < e.began ? ` The fall began in the week to ${fmtDay(first.to)} (${fmtPct(first.pct!)}).` : ''}${refNote}`;
     }
+    // Why importance 7, in words (rule: every change states its importance and the reason).
+    const importanceWhy = `Importance ${FALL_IMPORTANCE}: a sea chokepoint ${drop ? `already well below its ${REFERENCE_LABEL} level` : `with at least ${ALERT_MIN_SHIPS} ships a day`} lost ${e.deepest === 2 ? 'half or more' : `${-ALERT_FALL_PCT}% or more`} of its traffic in a week.`;
     const change: Change = {
       key: `shipping:${step}:${c.id}:${began}`, grp: `shipping:fall:${c.id}:${began}`, kind: 'shipping', entityIds: coast.ids,
       title: `${c.name}: ships a day down ${Math.round(-pct)}% on ${drop ? 'the four weeks before the drop' : 'a year earlier'}`,
-      detail: `${lead} Ships are counted from their AIS signals; PortWatch revises the counts later.${ev.length ? ` PortWatch's disruption register lists ${ev.map(eventText).join('; ')}.` : ''}${coastText(coast.ids, coast.unnamed)} ${CITATION}.`,
-      url: c.url, sourceId: SOURCE_ID, quality: 'estimate', importance: 7, magnitude: Math.round(-pct), at: `${w.to}T12:00:00Z`,
+      detail: `${lead} Ships are counted from their AIS signals; PortWatch revises the counts later.${ev.length ? ` PortWatch's disruption register lists ${ev.map(eventText).join('; ')}.` : ''}${coastText(coast.ids, coast.unnamed)} ${importanceWhy} ${CITATION}.`,
+      url: c.url, sourceId: SOURCE_ID, quality: 'estimate', importance: FALL_IMPORTANCE, magnitude: Math.round(-pct), at: `${w.to}T12:00:00Z`,
     };
     out.push(o.lateSince !== undefined && e.at >= 1 ? lateChange(change, o.lateSince) : change);
   }
@@ -1060,12 +1064,15 @@ export function registerChanges(events: Disruption[], coastOf: (chokepointId: st
     const entityIds = [...new Set([...e.ports.map((p) => (p.iso3 ? `country:${p.iso3}` : '')).filter((id) => id && getEntity(id)), ...e.chokepoints.flatMap((id) => coastOf(id)), ...named])];
     const where = [...new Set([...e.chokepoints.map((id) => chokepointName.get(id) || id), ...(e.ports.length ? [portsWords(e)] : []), ...(e.where ? [e.where] : [])])].filter(Boolean).join('; ');
     const base = { kind: 'shipping', entityIds, sourceId: DISRUPTION_SOURCE_ID, quality: 'curated' as const, url: e.url || PW_SITE, grp: `shipping:register:${e.id}` };
-    out.push({ ...base, key: `shipping:register:${e.id}:${e.from}`, importance: e.type === 'OT' ? 7 : 6, at: `${e.from}T12:00:00Z`,
+    // Importance with its reason: a closure, conflict or strike (type OT) is 7, a Red alert naming ports or chokepoints 6, an end 5.
+    const importance = e.type === 'OT' ? 7 : 6;
+    const why = e.type === 'OT' ? 'Importance 7: PortWatch lists a disruption to shipping itself (a closure, a conflict, a strike or the like).' : 'Importance 6: a Red alert that names ports or chokepoints.';
+    out.push({ ...base, key: `shipping:register:${e.id}:${e.from}`, importance, at: `${e.from}T12:00:00Z`,
       title: `PortWatch disruption register: ${e.title} (${e.alertLabel.toLowerCase()} alert)${where ? ` — ${where}` : ''}`.slice(0, 400),
-      detail: `${e.typeLabel}, from ${fmtDay(e.from!)}${e.noEnd ? ', no end date' : ` to ${fmtDay(e.to!)}`}, as PortWatch’s register lists it${e.severity ? ` (${e.severity})` : ''}. ${DISRUPTION_CITATION}.` });
+      detail: `${e.typeLabel}, from ${fmtDay(e.from!)}${e.noEnd ? ', no end date' : ` to ${fmtDay(e.to!)}`}, as PortWatch’s register lists it${e.severity ? ` (${e.severity})` : ''}. ${why} ${DISRUPTION_CITATION}.` });
     if (e.to && !e.noEnd) out.push({ ...base, key: `shipping:register:${e.id}:end:${e.to}`, importance: 5, at: `${e.to}T12:00:00Z`,
       title: `PortWatch disruption register: ${e.title} ended ${fmtDay(e.to)}${where ? ` — ${where}` : ''}`.slice(0, 400),
-      detail: `${e.typeLabel}, ${e.alertLabel.toLowerCase()} alert, from ${fmtDay(e.from!)} to ${fmtDay(e.to)}, as PortWatch’s register lists it. ${DISRUPTION_CITATION}.` });
+      detail: `${e.typeLabel}, ${e.alertLabel.toLowerCase()} alert, from ${fmtDay(e.from!)} to ${fmtDay(e.to)}, as PortWatch’s register lists it. Importance 5: a listed disruption ended. ${DISRUPTION_CITATION}.` });
   }
   return out;
 }
