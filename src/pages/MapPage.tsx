@@ -53,7 +53,7 @@ export function MapPage() {
     if (!f && !show && !words && !pts) return;
     if (f && layerDefFor(f)) setMap({ fill: f });
     // /?points=quakes,… turns point overlays on, keeping the layer underneath.
-    const addPoints = (ids: string[]) => { const known = ids.filter((id) => overlayDef(id)); const sib = (a: string, b: string) => overlayVariants(a).some((o) => o.id === b); if (known.length) setMap({ points: [...new Set([...onPoints.filter((x) => !known.some((k) => sib(k, x))), ...known])] }); };
+    const addPoints = (ids: string[]) => { const sib = (a: string, b: string) => overlayVariants(a).some((o) => o.id === b); const known = ids.filter((id) => overlayDef(id)).filter((id, i, a) => !a.slice(i + 1).some((k) => sib(k, id))); if (known.length) setMap({ points: [...new Set([...onPoints.filter((x) => !known.some((k) => sib(k, x))), ...known])] }); };
     if (pts) addPoints(pts.split(','));
     if (words) {
       const def = layerByWords(words); const ov = def ? undefined : overlayByWords(words);
@@ -204,7 +204,7 @@ export function MapPage() {
             )}
             {onPoints.map((oid) => <OverlayLegend key={oid} id={oid} data={ov.data?.overlays[oid]} error={ov.data?.errors[oid] || (ov.error && !ov.data ? ov.error.message : undefined)} loading={ov.loading} dark={dark}
               onOff={() => setMap({ points: onPoints.filter((x) => x !== oid) })}
-              onSwitch={(to) => { setMap({ points: onPoints.map((x) => (x === oid ? to : x)) }); setPinned((p) => (p && p.oid === oid ? { oid: to, pid: p.pid } : p)); }}
+              onSwitch={(to) => { setMap({ points: [...new Set(onPoints.map((x) => (x === oid ? to : x)))] }); setPinned((p) => (p && p.oid === oid ? { oid: to, pid: p.pid } : p)); }}
               onPick={(pt) => { setPinned({ oid, pid: pt.id }); setFly((f) => ({ id: `point:${oid}:${pt.id}`, coords: [pt.lon, pt.lat], n: (f?.n || 0) + 1 })); }} />)}
           </div>
         )}

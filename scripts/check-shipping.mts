@@ -244,6 +244,8 @@ ok(/overlayVariants\(id\)/.test(mapSrc) && /aria-label="Colours compare with"/.t
 const shipSrc = fs.readFileSync('src/pages/ShippingPage.tsx', 'utf8');
 ok(/switchedTo = \{ id: o\.id, at: Date\.now\(\) \}; onSwitch\(o\.id\)/.test(mapSrc) && /ref=\{\(el\) => \{ if \(el && o\.id === id && switchedTo\?\.id === id[^}]*el\.focus\(\)/.test(mapSrc)
   && /^function SortHead\(/m.test(shipSrc) && !/const SortHead =/.test(shipSrc), 'keyboard focus survives: the legend’s new switch takes it back, and the table’s sort headings are a component of their own, not one made anew at each render');
+ok(/const known = ids\.filter\(\(id\) => overlayDef\(id\)\)\.filter\(\(id, i, a\) => !a\.slice\(i \+ 1\)\.some\(\(k\) => sib\(k, id\)\)\)/.test(mapSrc) && /points: \[\.\.\.new Set\(onPoints\.map\(\(x\) => \(x === oid \? to : x\)\)\)\]/.test(mapSrc),
+  'one comparison at a time also from an address: /?points=chokepoints,chokepoints-yoy keeps the last one named (checked in a browser), and a switch never leaves the same overlay twice');
 
 
 const layer = S.portCallsLayer(X.countriesBundle(), '2026-11-24T10:00:00.000Z', false);
