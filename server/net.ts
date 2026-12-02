@@ -34,6 +34,7 @@ const POLICIES: Record<string, Partial<HostPolicy>> = {
   'api.imf.org': { concurrency: 2 }, 'jonathanmpowell.com': { concurrency: 1, minGapMs: 1000 },
   'ourworldindata.org': { concurrency: 2 }, 'api.ourworldindata.org': { concurrency: 2 },
   'api.elections.kalshi.com': { concurrency: 1, minGapMs: 1000 },
+  'www.who.int': { concurrency: 2, minGapMs: 500 },
 };
 
 /** A shared slot counts against the host's limit; the reserved slot is one extra, for urgent
