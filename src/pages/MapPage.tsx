@@ -214,6 +214,8 @@ export function MapPage() {
   );
 }
 
+/** The overlay a legend's comparison switch just turned on: its legend mounts afresh (keyed by overlay) and takes the keyboard focus back on its switch. */
+let switchedTo: { id: string; at: number } | null = null;
 /** The legend of one point overlay: what the colours and sizes mean, how many points, the source. */
 function OverlayLegend({ id, data, error, loading, dark, onOff, onSwitch, onPick }: { id: string; data?: OverlayData; error?: string; loading: boolean; dark: boolean; onOff: () => void; onSwitch: (to: string) => void; onPick: (p: OverlayPoint) => void }) {
   const def = overlayDef(id);
@@ -231,7 +233,8 @@ function OverlayLegend({ id, data, error, loading, dark, onOff, onSwitch, onPick
         <div className="row wrap tiny" style={{ gap: 6, alignItems: 'center', margin: '0 0 6px' }}>
           <span className="muted">Colours compare with</span>
           <div className="seg" role="group" aria-label="Colours compare with">
-            {variants.map((o) => <button key={o.id} className={o.id === id ? 'on' : ''} aria-pressed={o.id === id} onClick={() => { if (o.id !== id) onSwitch(o.id); }}>{o.switchLabel || o.label}</button>)}
+            {variants.map((o) => <button key={o.id} className={o.id === id ? 'on' : ''} aria-pressed={o.id === id} onClick={() => { if (o.id !== id) { switchedTo = { id: o.id, at: Date.now() }; onSwitch(o.id); } }}
+              ref={(el) => { if (el && o.id === id && switchedTo?.id === id && Date.now() - switchedTo.at < 3000) { switchedTo = null; el.focus(); } }}>{o.switchLabel || o.label}</button>)}
           </div>
         </div>
       )}

@@ -239,6 +239,11 @@ ok(yoyDef?.variantOf === 'chokepoints' && O.overlayVariants('chokepoints').map((
 ok(Sh.LEVELS.every((l: any) => JSON.stringify(yoyDef.colors[l.key]) === JSON.stringify(refDef.colors[l.key])) && /same days of 2022–23/.test(refDef.hint) && /a year earlier/.test(refDef.hint) && O.overlayByWords('shipping')?.id === 'chokepoints', 'both comparisons use the same colours; the panel’s hint names 2022–23 as the default; MAP shipping still opens the default', refDef.hint);
 const mapSrc = fs.readFileSync('src/pages/MapPage.tsx', 'utf8'); const panelSrc = fs.readFileSync('src/map/LayerPanel.tsx', 'utf8');
 ok(/overlayVariants\(id\)/.test(mapSrc) && /aria-label="Colours compare with"/.test(mapSrc) && /aria-pressed=\{o\.id === id\}/.test(mapSrc) && /onSwitch=\{\(to\) =>/.test(mapSrc) && /!o\.variantOf && pointMatches\(o\)/.test(panelSrc) && /isOn\(o\.id\)/.test(panelSrc), 'the map page draws the switch (a pressed button, not only a colour) and the panel treats a variant as its main overlay');
+// Keyboard: the switch remounts its legend (keyed by overlay), and a sort heading must not remount at all,
+// or Enter leaves the focus on the page's body (checked in a browser; these keep the fixes in place).
+const shipSrc = fs.readFileSync('src/pages/ShippingPage.tsx', 'utf8');
+ok(/switchedTo = \{ id: o\.id, at: Date\.now\(\) \}; onSwitch\(o\.id\)/.test(mapSrc) && /ref=\{\(el\) => \{ if \(el && o\.id === id && switchedTo\?\.id === id[^}]*el\.focus\(\)/.test(mapSrc)
+  && /^function SortHead\(/m.test(shipSrc) && !/const SortHead =/.test(shipSrc), 'keyboard focus survives: the legend’s new switch takes it back, and the table’s sort headings are a component of their own, not one made anew at each render');
 
 
 const layer = S.portCallsLayer(X.countriesBundle(), '2026-11-24T10:00:00.000Z', false);

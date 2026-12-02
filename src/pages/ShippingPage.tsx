@@ -73,12 +73,7 @@ export function ShippingPage() {
   const def = overlayDef('chokepoints');
   const names = new Map(list.map((c) => [c.id, c.name]));
   const sorts: [Sort, string][] = [['busy', 'Busiest first'], ['ref', `Largest fall on ${R}`], ['fall', 'Largest fall on a year earlier'], ['name', 'A to Z']];
-  // A column heading that sorts the table (and says so to screen readers).
-  const SortHead = ({ k, children, className }: { k: Sort; children: React.ReactNode; className?: string }) => (
-    <th className={className} aria-sort={sort === k ? (k === 'name' ? 'ascending' : k === 'busy' ? 'descending' : 'ascending') : undefined}>
-      <button className="thSort" onClick={() => setSort(k)} title={sorts.find(([x]) => x === k)?.[1]}>{children}{sort === k && <span aria-hidden> ▾</span>}</button>
-    </th>
-  );
+  const head = (k: Sort) => ({ k, sort, onSort: setSort, title: sorts.find(([x]) => x === k)?.[1] });
   return (
     <div className="page wide shipPage">
       <div className="row wrap" style={{ alignItems: 'baseline', gap: 12, marginBottom: 6 }}>
@@ -109,8 +104,8 @@ export function ShippingPage() {
         <div className="shipScroll">
           <table className="data shipTable">
             <thead><tr>
-              <SortHead k="name">Chokepoint</SortHead><SortHead k="busy" className="r">Ships a day<div className="tiny muted">7-day average</div></SortHead>
-              <SortHead k="ref" className="r">Change on {R}<div className="tiny muted">the same days</div></SortHead><SortHead k="fall" className="r">Change on a year earlier</SortHead>
+              <SortHead {...head('name')}>Chokepoint</SortHead><SortHead {...head('busy')} className="r">Ships a day<div className="tiny muted">7-day average</div></SortHead>
+              <SortHead {...head('ref')} className="r">Change on {R}<div className="tiny muted">the same days</div></SortHead><SortHead {...head('fall')} className="r">Change on a year earlier</SortHead>
               <th className="r">Tankers</th><th className="r">Containers</th><th className="r">Dry bulk</th>
               <th data-export="skip">Last 12 months</th><th className="r wideHead">{data.baselineYear} daily average<div className="tiny muted">and the last 7 days against it</div></th><th>Week to</th>
             </tr></thead>
@@ -156,6 +151,16 @@ export function ShippingPage() {
         <div><SourceRef id="imf-portwatch-disruptions" /></div>
       </div>
     </div>
+  );
+}
+
+/** A column heading that sorts the table (and says so to screen readers). It lives outside the page's
+ *  render, so a re-render keeps the same button, and with it the keyboard focus after Enter. */
+function SortHead({ k, sort, onSort, title, children, className }: { k: Sort; sort: Sort; onSort: (k: Sort) => void; title?: string; children: React.ReactNode; className?: string }) {
+  return (
+    <th className={className} aria-sort={sort === k ? (k === 'busy' ? 'descending' : 'ascending') : undefined}>
+      <button className="thSort" onClick={() => onSort(k)} title={title}>{children}{sort === k && <span aria-hidden> ▾</span>}</button>
+    </th>
   );
 }
 
