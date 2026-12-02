@@ -48,6 +48,11 @@ const NEWS_DAYS = 7;
 export const CATCHUP_DAYS = 365;
 /** …the newest dozen one by one (marked as found late), any more in one summary. */
 export const NEWS_CAP = 12;
+/** A run is catching up (what it finds may be marked as found late) only when it is at least this far
+ *  behind its schedule: the terminal was off or asleep, or WHO could not be read. Every regular run
+ *  starts a moment after its due time, so ctx.gapMs is a few milliseconds above 0 even on time (HAZ,
+ *  server/hazards.ts, uses the same hour). */
+const LATE_GAP_MS = HOUR;
 /** WHO has published at least 38 notices a year since 2020: fewer than this in 400 days is a broken answer. */
 const MIN_ROWS = 5;
 const MAX_PAGES = 10;
@@ -320,7 +325,7 @@ export function announce(s: OutbreakState, ctx: AnnounceCtx) {
   const now = ctx.now;
   const since = Math.max(now - CATCHUP_DAYS * DAY, Math.min(now - NEWS_DAYS * DAY, ctx.lastSuccessAt != null ? ctx.lastSuccessAt - HOUR : now));
   const news = unseen.filter((n) => Date.parse(n.date) >= since);
-  const behind = ctx.lastSuccessAt != null && (ctx.gapMs ?? 0) > 0;
+  const behind = ctx.lastSuccessAt != null && (ctx.gapMs ?? 0) >= LATE_GAP_MS;
   // Late: it went up at WHO before the last interval, so a run would have found it had one run.
   const isLate = (n: P.Notice) => behind && Date.parse(n.published) < now - EVERY_MS;
   const status = emergencyStatus(now);
@@ -452,13 +457,15 @@ async function checkStatements(ctx: Pick<JobContext, 'now'> & Partial<JobContext
   let recorded = 0;
   if (!first) {
     const since2 = Math.min(now - 7 * DAY, ctx.lastSuccessAt != null ? ctx.lastSuccessAt - HOUR : now);
-    const behind = ctx.lastSuccessAt != null && (ctx.gapMs ?? 0) > 0;
+    const behind = ctx.lastSuccessAt != null && (ctx.gapMs ?? 0) >= LATE_GAP_MS;
     const late = (c: Change, when: string) => (behind && Date.parse(when) < now - EMERGENCY_EVERY_MS ? lateChange(c, ctx.lastSuccessAt!, ctx.behind) : c);
     for (const s of emergencyStatus(now)) {
       if (s.state !== 'ended' || before.get(s.id)?.startsWith('ended|')) continue;
+      // The statement's own date and time (the basis keeps only its day, whose midnight would read as hours earlier).
+      const when = items.find((i) => i.url === s.basis.url)?.date ?? s.basis.date;
       const c: Change = { key: `who-don:pheic-ended:${s.id}:${s.basis.date}`, kind: 'outbreak', entityIds: [...entityIdsOf(s.countries), ...(whoEntity() ? [whoEntity()!] : [])], sourceId: 'who-ihr-statements', quality: 'official', importance: 8,
-        title: `WHO says the public health emergency of international concern over ${s.short} has ended`, detail: `According to WHO’s statement “${s.basis.title}” of ${P.fmtDay(s.basis.date)}. Declared on ${P.fmtDay(s.declared.date)}. Its outbreak notices are no longer marked as part of an emergency.`, url: s.basis.url, at: iso(Math.min(Date.parse(s.basis.date), now)) };
-      if (recordChange(late(c, s.basis.date))) recorded++;
+        title: `WHO says the public health emergency of international concern over ${s.short} has ended`, detail: `According to WHO’s statement “${s.basis.title}” of ${P.fmtDay(s.basis.date)}. Declared on ${P.fmtDay(s.declared.date)}. Its outbreak notices are no longer marked as part of an emergency.`, url: s.basis.url, at: iso(Math.min(Date.parse(when), now)) };
+      if (recordChange(late(c, when))) recorded++;
     }
     for (const d of newDeclarations({ checkedAt: iso(now), items }, now).filter((x) => added.includes(x) && Date.parse(x.date) >= since2)) {
       const c: Change = { key: `who-don:pheic:${d.id}`, kind: 'outbreak', entityIds: [...entityIdsOf(P.declarationCountries(d.title, resolveCountry)), ...(whoEntity() ? [whoEntity()!] : [])], sourceId: 'who-ihr-statements', quality: 'official', importance: 9,

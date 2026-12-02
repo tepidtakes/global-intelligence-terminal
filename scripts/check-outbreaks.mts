@@ -322,6 +322,16 @@ ok(afro && afro.entityIds.length === 0 && afro.importance === 7 && /A notice abo
   ok(A.matches(rule, sudan) && !A.matches(kenya, sudan) && A.matches(kindRule, afro) && !A.matches(rule, afro) && A.matches(kindRule, chad), 'a reader who follows Sudan (default rule, importance 5 and up) is alerted; one who follows Kenya is not; a rule on the kind hears the regional notice too');
   ok(A.matches(rule, Ch.lateChange(sudan, T0, { why: 'not running', offMs: DAY })) && Ch.lateChange(sudan, T0, { why: 'not running', offMs: DAY }).importance === 6, 'found late it is 6, still above the default threshold of 5');
 }
+// A punctual run starts a moment after its due time, so the scheduler hands it a gapMs a few seconds
+// above 0 (and a reason, "unread"): that is no catch-up. A notice that went up just after the last run,
+// found by a run 5 seconds late, is news, not "found late".
+{
+  const P0 = T1 + 4 * HOUR, PR = P0 + 3 * HOUR + 5_000;
+  publish(newRow('2bbbbbbb', '2026-DON637', 'Cholera - Chad', P0 + 2_000));
+  const rp = await O._test.cycle({ now: PR, maxAgeSec: 0, lastSuccessAt: P0, gapMs: 5_000, behind: { why: 'unread', offMs: 0 } });
+  const chadCholera = Ch.getChange('who-don:2026-DON637');
+  ok(rp.recorded === 1 && chadCholera?.importance === 7 && !/Found/.test(chadCholera.detail) && !/found late/.test(rp.detail), 'a run 5 seconds after its due time is on time: the notice that went up just after the last run is news at 7, not “found late”', { detail: chadCholera?.detail, run: rp.detail });
+}
 
 // ───────────────────────── Catch-up after time off ─────────────────────────
 console.log('Catch-up after the terminal was off');
@@ -551,6 +561,28 @@ ok(ce.recorded === 1 && decl && decl.importance === 9 && decl.entityIds.join() =
 // WHO's statements unread for a month: a warning, and importance 9 stops.
 const TF = TE + 31 * DAY;
 ok(O.emergencyStatus(TF).every((s: any) => !s.current) && O.emergencyIssues(TF).some((i: any) => /have not been checked against WHO’s statements since/.test(i.message)), 'WHO’s statements unread for a month: no emergency is current, and the audit says so');
+// Found on time or after time off. A punctual run (the scheduler's gapMs a few seconds above 0) is no
+// catch-up: a declaration WHO dates at a round hour long before it goes up (its 2024 mpox declaration is
+// dated 04:00 UTC and came out that evening), or an emergency's end, is news, not "found late". After
+// two days off, a declaration made meanwhile is marked as found late.
+{
+  who.news = [];
+  await O._test.checkStatements({ now: TF, lastSuccessAt: TE, gapMs: 31 * DAY - 6 * HOUR, behind: { why: 'not running', offMs: 31 * DAY } });
+  const TP = TF + 6 * HOUR + 4_000, TQ = TP + 6 * HOUR + 3_000, TR = TQ + 2 * DAY;
+  who.news = [statement('decl-2', 'WHO Director-General declares Nipah virus outbreak a public health emergency of international concern', TP - 12 * HOUR)];
+  const cp = await O._test.checkStatements({ now: TP, lastSuccessAt: TF, gapMs: 4_000, behind: { why: 'unread', offMs: 0 } });
+  const d2 = Ch.getChange('who-don:pheic:decl-2');
+  ok(cp.recorded === 1 && d2?.importance === 9 && !/Found/.test(d2.detail), 'a declaration found by a run 4 seconds after its due time is news at 9, not “found late”, although WHO dates it 12 hours earlier', d2);
+  who.news = [statement('polio-end', 'Statement of the Fifty-first Meeting of the Polio IHR Emergency Committee', TQ - 2 * HOUR)];
+  who.pages[P.newsPage('/polio-end')] = fx('statement-ended.html');
+  const cq = await O._test.checkStatements({ now: TQ, lastSuccessAt: TP, gapMs: 3_000, behind: { why: 'unread', offMs: 0 } });
+  const pe = Ch.getChange(`who-don:pheic-ended:polio:${new Date(TQ - 2 * HOUR).toISOString().slice(0, 10)}`);
+  ok(cq.recorded === 1 && pe?.importance === 8 && !/Found/.test(pe.detail) && pe.at === new Date(TQ - 2 * HOUR).toISOString(), 'an emergency’s end found by a punctual run is announced at 8 with the statement’s own time, not “found late”', pe);
+  who.news = [statement('decl-3', 'Outbreak of Marburg virus disease in Rwanda determined a public health emergency of international concern', TR - DAY)];
+  const cr = await O._test.checkStatements({ now: TR, lastSuccessAt: TQ, gapMs: 2 * DAY - 6 * HOUR, behind: { why: 'not running', offMs: 2 * DAY } });
+  const d3 = Ch.getChange('who-don:pheic:decl-3');
+  ok(cr.recorded === 1 && d3?.importance === 8 && /Found after the terminal was not running/.test(d3.detail) && d3.entityIds.includes('country:RWA'), 'after two days off, a declaration made meanwhile is announced once, marked as found late (9 → 8)', d3);
+}
 // No statement for six months: the row needs a look.
 Ch.kvSet(O._test.keys.statements, null);
 await O._test.checkStatements({ now: Date.parse('2027-06-01T00:00:00Z') });

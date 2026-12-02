@@ -482,8 +482,11 @@ on country profiles, on the map and in alerts, and never calls them live.
 - **Alerts.** A new notice is a change of kind "Disease outbreak notices" (importance 9 when its
   disease's emergency is in force, else 7) filed under every country its title names; a regional or
   global notice has no country, so only a rule on the kind hears it. The first run only records what
-  WHO lists. After the terminal was off, the notices of that time are announced once, marked as found
-  late (one point lower), the newest twelve one by one and any more in one summary.
+  WHO lists. After the terminal was off, or WHO could not be read, for an hour or more beyond the
+  usual 3 hours, the notices of that time are announced once, marked as found late (one point lower),
+  the newest twelve one by one and any more in one summary; a run that is only moments behind its
+  schedule is on time, and nothing it finds is marked late. The same holds for an emergency's end or
+  a new declaration found by the 6-hourly check.
 - **Terms.** WHO's pages are © World Health Organization. WHO lets its publications be reused under
   CC BY-NC-SA 3.0 IGO; other material needs its permission, and no use may suggest that WHO endorses
   it. The terminal keeps only titles, dates, numbers and links, links to WHO for the text, and cites
