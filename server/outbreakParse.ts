@@ -339,8 +339,11 @@ export function ongoingCommittees(html: string): Committee[] | undefined {
   const out: Committee[] = [];
   for (const m of section.matchAll(/<a\b[^>]*\bhref\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)) {
     const name = tidy(unescapeHtml(m[2].replace(/<[^>]+>/g, ' ')));
-    let url: string;
-    try { url = new URL(unescapeHtml(m[1]), 'https://www.who.int').href; } catch { continue; }
+    let u: URL;
+    try { u = new URL(unescapeHtml(m[1]), 'https://www.who.int'); } catch { continue; }
+    // Only web links: the pages show these as links, and a javascript: or mailto: address is never one.
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') continue;
+    const url = u.href;
     if (name && !out.some((c) => c.url === url)) out.push({ name, url });
   }
   return out;
