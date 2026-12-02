@@ -14,18 +14,30 @@ export interface OverlayDef {
   colors: Record<string, string | [string, string]>;
   /** Where the full list lives, if a page shows it. */
   page?: { path: string; label: string };
+  /** The overlay this one is a variant of: the same points compared another way. The panel lists only
+   *  the main one; the legend switches between them (one at a time). */
+  variantOf?: string;
+  /** This overlay's words on the legend's switch, after "Colours compare with" ("2022–23", "a year earlier"). */
+  switchLabel?: string;
 }
+
+/** The chokepoints' colours, the same whichever comparison they show. */
+const CHOKEPOINT_COLORS: OverlayDef['colors'] = { down50: ['#a8201a', '#cf3a36'], down15: ['#e8743b', '#d58a1f'], flat: ['#8c8b85', '#8f8e88'], up15: ['#1d63c4', '#4a95ec'], nocmp: ['#d6d5ce', '#3f3f3c'] };
 
 export const OVERLAYS: OverlayDef[] = [
   { id: 'quakes', label: 'Earthquakes (past 7 days)', hint: 'Magnitude 4.5 and above, from the USGS real-time feed. Dot size and colour follow magnitude.', keywords: 'earthquake earthquakes quake seismic tremor usgs hazard hazards disaster',
     colors: { m7: ['#7f1d1d', '#fca5a5'], m6: ['#c2410c', '#fb923c'], m5: ['#d97706', '#fbbf24'], m45: ['#ca8a04', '#fde68a'] } },
-  { id: 'chokepoints', label: 'Shipping chokepoints (ships a day)', hint: 'The 28 sea passages IMF PortWatch tracks: ships a day over the last 7 days against the same days a year earlier. Red and orange = fewer ships, grey = little change, blue = more; dot size = ships a day.', keywords: 'shipping ships lanes chokepoint chokepoints strait straits canal suez panama hormuz malacca bosporus gibraltar maritime vessels transits portwatch',
-    colors: { down50: ['#a8201a', '#cf3a36'], down15: ['#e8743b', '#d58a1f'], flat: ['#8c8b85', '#8f8e88'], up15: ['#1d63c4', '#4a95ec'], nocmp: ['#d6d5ce', '#3f3f3c'] }, page: { path: '/shipping', label: 'All chokepoints' } },
+  { id: 'chokepoints', label: 'Shipping chokepoints (ships a day)', hint: 'The 28 sea passages IMF PortWatch tracks: ships a day over the last 7 days against the same days of 2022–23, before the Red Sea and Hormuz disruptions (the legend switches to a year earlier). Red and orange = fewer ships, grey = little change, blue = more; dot size = ships a day.', keywords: 'shipping ships lanes chokepoint chokepoints strait straits canal suez panama hormuz malacca bosporus gibraltar maritime vessels transits portwatch',
+    colors: CHOKEPOINT_COLORS, page: { path: '/shipping', label: 'All chokepoints' }, switchLabel: '2022–23' },
+  { id: 'chokepoints-yoy', label: 'Shipping chokepoints against a year earlier', hint: 'The same chokepoints, coloured by ships a day over the last 7 days against the same days a year earlier.', variantOf: 'chokepoints', switchLabel: 'a year earlier',
+    colors: CHOKEPOINT_COLORS, page: { path: '/shipping', label: 'All chokepoints' } },
   { id: 'disasters', label: 'Disaster alerts (GDACS)', hint: 'Earthquakes, cyclones, floods, volcanoes, droughts and forest fires with a GDACS alert: Red and Orange ones going on or from the past 30 days, Green ones going on now. Automated estimates, not official warnings.', keywords: 'disaster disasters alert alerts gdacs cyclone cyclones hurricane typhoon flood floods drought droughts volcano volcanoes eruption wildfire wildfires emergency humanitarian',
     colors: { red: ['#c81e1e', '#ff6b6b'], orange: ['#e8590c', '#ffa94d'], green: ['#2b8a3e', '#69db7c'] }, page: { path: '/hazards', label: 'All disaster alerts' } },
 ];
 
 export const overlayDef = (id: string) => OVERLAYS.find((o) => o.id === id);
+/** An overlay and its variants (the main one first): the legend's switch offers them, one at a time. */
+export const overlayVariants = (id: string) => { const main = overlayDef(id)?.variantOf || id; return OVERLAYS.filter((o) => o.id === main || o.variantOf === main); };
 
 const FALLBACK: [string, string][] = [['#6250d6', '#9085e9'], ['#1d8399', '#4fb0c2'], ['#a35d3d', '#c97b52'], ['#5d6b78', '#8c99a5']];
 

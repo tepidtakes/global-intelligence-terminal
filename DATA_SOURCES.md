@@ -32,8 +32,8 @@ Missing values are shown as "—" or "no data", never as 0.
 | Central banks: policy-rate moves day by day; hiking, holding or cutting (`CBANK`, the rate-cycle map layer, central banks' own profiles) | Bank for International Settlements, daily policy rates (WS_CBPOL) from 1 January three years back, and the last ten days of each series: the day each new rate took effect, as the BIS dates it — [details below](#central-banks) | Checked every 3 hours by a background job: the BIS is asked whether it has released anything since (it publishes about weekly), and only a new release is downloaded; *Sources* on the Data page shows when it last refreshed | Free reuse with attribution |
 | Year-on-year consumer price inflation for real policy rates (`CBANK`, the real-rate map layer) | IMF CPI dataset through the IMF's SDMX API (dataflow `IMF.STA:CPI`, no key): the national CPI each month, the HICP where that is all the IMF has, quarterly for New Zealand; about 170 economies, the last 13 months. Cross-checked with the BIS long consumer-price series (WS_LONG_CPI, year-on-year change), which also stands in, marked, where the IMF has nothing from the last six months. The real rate is the terminal's own calculation | Checked once a day the same way (monthly figures) | IMF terms for statistical data: free reuse with attribution, figures unaltered · BIS: free reuse with attribution |
 | Traders' bets on the next central-bank decision (the Fed, the Bank of England, the Bank of Japan; the ECB above the floor) | Kalshi public API, decision series `KXFEDDECISION`, `KXCBDECISIONENGLAND`, `KXCBDECISIONJAPAN` and `KXCBDECISIONEU` (no key); shown only with 25,000 contracts traded or more and when the market settles on the bank's next meeting in the calendar | Every 3 hours, about 15 minutes after a market settles, and every 15 minutes while a page is open | Public market data; prices are traders' bets, not forecasts |
-| Ships through the 28 sea chokepoints, by vessel type; port calls and cargo at each country's ports; the chokepoint points and the port-calls layer on the map | IMF PortWatch (with Kpler and the UN Global Platform), read from its public ArcGIS layers. Ships are counted from their AIS signals; PortWatch updates the counts weekly (Tuesdays), 2–8 days behind, and revises earlier days. 7-day averages, changes on a year earlier, the 2025 average and port totals are the terminal's own calculations — [details below](#shipping-lanes-and-ports) | 12 h | IMF terms of use; cite "Sources: Kpler; UN Global Platform; IMF PortWatch (portwatch.imf.org)"; questions about commercial redistribution go to the IMF |
-| Disruptions at ports and chokepoints (the shipping page, profiles, alerts) | IMF PortWatch disruption register (with GDACS): events, alert levels and dates as the register gives them. It is edited when PortWatch sees fit, so it can lag behind GDACS; the page says when it was last edited | 12 h | IMF terms of use; cite "Sources: GDACS; IMF PortWatch" |
+| Ships through the 28 sea chokepoints, by vessel type; port calls and cargo at each country's ports; the chokepoint points and the port-calls layer on the map | IMF PortWatch (with Kpler and the UN Global Platform), read from its public ArcGIS layers. Ships are counted from their AIS signals; PortWatch updates the counts weekly (Tuesdays), 2–8 days behind, and revises earlier days. 7-day averages, changes on a year earlier and on the same days of 2022–23, the last full year's average and port totals are the terminal's own calculations — [details below](#shipping-lanes-and-ports) | checked hourly (edit date); counts read again when PortWatch updates them, 2022–23 when it revises them | IMF terms of use; cite "Sources: Kpler; UN Global Platform; IMF PortWatch (portwatch.imf.org)"; questions about commercial redistribution go to the IMF |
+| Disruptions at ports and chokepoints (the shipping page, profiles, alerts) | IMF PortWatch disruption register (with GDACS): events, alert levels and dates as the register gives them. It is edited when PortWatch sees fit, so it can lag behind GDACS; the page says when it was last edited | checked hourly (edit date) | IMF terms of use; cite "Sources: GDACS; IMF PortWatch" |
 | Disaster alerts: earthquakes, tropical cyclones, floods, volcanoes, droughts and forest fires with a Green, Orange or Red level (page `/hazards`, map points and country layer, country profiles, alerts) | GDACS, the Global Disaster Alert and Coordination System (European Commission Joint Research Centre and UN OCHA): its event search and RSS feeds — [details below](#disaster-alerts) | 15 min (the 90-day list of Green alerts: in ten-day blocks, recent ones daily, older ones weekly) | © European Union, CC BY 4.0, credit GDACS; provided as is: automated estimates, not official warnings |
 | Disease outbreak notices: the disease, the countries named, WHO's date and link (HAZ page, map layer, country profiles, alerts) | World Health Organization, Disease Outbreak News API (`www.who.int/api/news/diseaseoutbreaknews`, titles, dates, numbers and links only) — [details below](#disease-outbreak-notices-who) | 3 h (WHO's own last-edited field; the list is downloaded only when it changed) | © WHO; only titles, dates, numbers and links are kept, never the notices' texts; cite “World Health Organization, Disease Outbreak News” |
 | Public health emergencies of international concern in force (HAZ page; importance of outbreak alerts) | Kept by hand from WHO's statements (checked 2 Dec 2026), confirmed against WHO's page of IHR Emergency Committees (the committees it lists as ongoing) and compared with the titles of WHO's news and, for a newer Emergency Committee statement or other WHO news about the disease, the Director-General's determination it reports | 6 h | © WHO; only titles, dates, links, committee names and whether a statement says the emergency continues or ended are kept |
@@ -302,23 +302,47 @@ as such — they measure different things and are no longer both called "Govt de
 IMF PortWatch counts ships from their AIS transponder signals as they pass the 28 sea
 chokepoints it tracks and as they call at about 2,000 ports. The terminal reads five of its
 public ArcGIS layers by name (daily chokepoint transits, the chokepoint list, daily port
-activity, the port list, the disruption register) when a page asks, keeps each answer 12 hours,
-and stores nothing from PortWatch in its code. A layer that disappears or refuses a query is a
-failure on the Data page, never a quiet switch to another layer.
+activity, the port list, the disruption register). Every hour it asks each layer when it was last
+edited (about 10 KB) and fetches the counts again only when PortWatch has edited them (weekly, on
+Tuesdays); it stores nothing from PortWatch in its code. A layer that disappears or refuses a query
+is a failure on the Data page, and so is an answer with no rows or far fewer than asked for: the last good copy stays in use, labelled with its date, the job asks
+again within minutes, and it never switches to another layer by itself (as when Daily_Chokepoints_Data
+refused every query for some days in late November 2026).
 
 - **Ships a day** is the average of PortWatch's daily counts over the 7 days to the latest date
   it has published. **A year earlier** is the same calendar days one year before; the change is
-  in percent. The **2025 daily average** is the longer baseline. A window with a day missing has
-  no average, and a missing year-earlier window shows "no comparison", never a change from zero.
+  in percent. The **daily average of the last full calendar year** before the latest day is the
+  longer baseline (worked out from the data, so it moves on in January). A window with a day
+  missing has no average, and a missing year-earlier window shows "no comparison", never a change
+  from zero.
+- **On 2022–23** compares the same 7 days with a fixed period: **2022–23, before the Red Sea and
+  Hormuz disruptions**. A year earlier drifts into a long disruption (Hormuz has carried about 3
+  ships a day since March 2026, so from March 2027 a year earlier will be collapsed too), and so
+  does a recent year's average; 2022 and 2023 are the last two full years before the Red Sea
+  attacks (from November 2023) and the closure of Hormuz. Each of the 7 calendar days is matched
+  with the same calendar day of 2022 and of 2023, and the 14 counts are averaged, in total and by
+  vessel type. 29 February has no match in those years and is left out (the week's other days are
+  averaged); a matched day without a count leaves the week without a 2022–23 level, never a guess.
+  The counts come from PortWatch's own statistics queries (sums by chokepoint and calendar day, two
+  requests), are checked after each weekly update (one request: their totals by chokepoint) and
+  read again only when PortWatch has revised them; a revision is reported on the Data page.
+- **Below its 2022–23 level since**: the first day of the current unbroken run of days whose 7-day
+  average stayed 15% or more below the 2022–23 level of the same 7 calendar days, judged on the
+  percentage as written (like the colours). A day without a full count ends the run, and nothing
+  is shown when the last 7 days are not that far below. Where the run began before the daily
+  counts the terminal holds (Suez and Bab el-Mandeb, since the turn of 2024), it reads those
+  chokepoints' older daily totals, from a week before 2023 (a fall still going on cannot cover the
+  same days of both 2022 and 2023).
   The one-year chart is the 7-day moving average by vessel type (tankers, container ships, dry
   bulk, general cargo, ro-ro). All of these are the terminal's own calculations from
   PortWatch's counts, and recent days can change when PortWatch revises them. A ship with its
   AIS transponder switched off is not counted.
-- **Map colours**: down by half or more, down 15–50%, within 15%, up 15% or more, or no
-  comparison, judged on the change as it is written (−14.8% is written −15% and coloured as a
-  fall of 15% or more). Falls are warm colours and rises cool ones, and each label says the
+- **Map colours**: against 2022–23 by default, or against a year earlier on the legend's switch
+  (the legend names the comparison): down by half or more, down 15–50%, within 15%, up 15% or
+  more, or no comparison, judged on the change as it is written (−14.8% is written −15% and
+  coloured as a fall of 15% or more). Falls are warm colours and rises cool ones, and each label says the
   change in words. Where fewer than 5 ships a day passed a year earlier, a few ships either way
-  swing the percentage, and the dot and the table say so.
+  swing the percentage (or under 5 in the same days of 2022–23), and the dot and the table say so.
 - **Disruption context** comes only from PortWatch's register, in its own words: event name,
   type, alert level, dates, the countries it gives and the ports it affects (named from
   PortWatch's port list, or counted if that list is unavailable). The terminal does not explain
@@ -326,10 +350,25 @@ failure on the Data page, never a quiet switch to another layer.
 - **Alerts**: a shipping alert is recorded when a chokepoint's average over a week (Monday to
   Sunday) falls 30% or more below the same days a year earlier for the first time after four
   weeks that were not, and once more if that fall deepens to half or more, at chokepoints that
-  had at least 5 ships a day a year earlier. PortWatch's chokepoint list names no countries, so
-  these alerts are not attached to a country (the chokepoint is named in the title) and alert
-  rules, which follow countries, places and other entities, do not pick them up: the shipping
-  page lists them.
+  had at least 5 ships a day a year earlier. A second rule catches what a year earlier cannot
+  show, such as a fresh collapse after a partial recovery when the same weeks a year earlier had
+  already collapsed (Hormuz from March 2027): at a chokepoint already 30% or more below its
+  2022–23 level (in the four weeks before, or in the same days a year earlier), a week's average
+  30% or more below the average of the four weeks before it, after four weeks that were not, with
+  at least 5 ships a day in those four weeks; once more if a later week has half that level or
+  less. One event gives one alert: neither rule reports a fall that begins while the other is
+  following one at that chokepoint (for up to 12 weeks), and when both begin in the same week the
+  year-earlier rule reports it. Replayed day by day over PortWatch's history from July 2020 to
+  November 2026, the year-earlier rule recorded 101 alerts and the second rule 10 (six at Kerch,
+  one of them a deepening step; one each at Hormuz, Bab el-Mandeb, Mindoro and Balabac), and no
+  event was alerted by both.
+  PortWatch names no countries for its chokepoints, so the terminal works out the countries on
+  each chokepoint's shores from PortWatch's position and the Natural Earth borders (every
+  non-landlocked country within 100 km, or the nearest other shore within 200 km), and files the
+  alert under them; the detail says so. After the terminal was off, the weeks it did not evaluate
+  are caught up (up to 12 weeks), marked as found late. New events in PortWatch's disruption
+  register (closures, strikes, conflicts, and Red alerts at ports) and their end dates are
+  recorded too, for the countries of the ports and chokepoints they name.
 - **Ports**: a country's ports are ranked by PortWatch's shares of its seaborne imports and
   exports (the average of the two); the layer does not state the period the shares cover.
   Port calls and cargo tonnes (PortWatch's estimates) are summed over the last 28 days and the
