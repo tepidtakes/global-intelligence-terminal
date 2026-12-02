@@ -1,12 +1,14 @@
 // Disasters and hazards on a country profile: the GDACS alerts (earthquakes, cyclones, floods,
-// volcanoes, droughts, forest fires) that concerned the country in the last 90 days, and any
-// Copernicus satellite damage mapping activated for it. Also the pieces the /hazards page shares:
+// volcanoes, droughts, forest fires) that concerned the country in the last 90 days, any
+// Copernicus satellite damage mapping activated for it, and the WHO disease outbreak notices naming
+// it in the last year (Outbreaks.tsx, loaded on its own so it shows whatever GDACS answers). Also the pieces the /hazards page shares:
 // the alert badge, the alert table, the disclaimer and the line that says where the data comes from.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useApi } from '../../api';
 import { Card, EntityChip, Loading, SourceRef, Unavailable } from '../../components/common';
 import { ago } from '../../format';
+import { CountryOutbreaks } from './Outbreaks';
 import '../../styles/hazards.css';
 
 export type Level = 'Red' | 'Orange' | 'Green';
@@ -193,6 +195,7 @@ export function HazardsSection({ iso3, name }: { iso3: string; name: string }) {
           <SourceRef id="gdacs" />{data.mapping?.length > 0 && <> <SourceRef id="cems-rapid-mapping" prefix="· " /></>}
         </>
       )}
+      <CountryOutbreaks iso3={iso3} name={name} />
     </Card>
   );
 }

@@ -35,6 +35,8 @@ Missing values are shown as "—" or "no data", never as 0.
 | Ships through the 28 sea chokepoints, by vessel type; port calls and cargo at each country's ports; the chokepoint points and the port-calls layer on the map | IMF PortWatch (with Kpler and the UN Global Platform), read from its public ArcGIS layers. Ships are counted from their AIS signals; PortWatch updates the counts weekly (Tuesdays), 2–8 days behind, and revises earlier days. 7-day averages, changes on a year earlier and on the same days of 2022–23, the last full year's average and port totals are the terminal's own calculations — [details below](#shipping-lanes-and-ports) | checked hourly (edit date); counts read again when PortWatch updates them, 2022–23 when it revises them | IMF terms of use; cite "Sources: Kpler; UN Global Platform; IMF PortWatch (portwatch.imf.org)"; questions about commercial redistribution go to the IMF |
 | Disruptions at ports and chokepoints (the shipping page, profiles, alerts) | IMF PortWatch disruption register (with GDACS): events, alert levels and dates as the register gives them. It is edited when PortWatch sees fit, so it can lag behind GDACS; the page says when it was last edited | checked hourly (edit date) | IMF terms of use; cite "Sources: GDACS; IMF PortWatch" |
 | Disaster alerts: earthquakes, tropical cyclones, floods, volcanoes, droughts and forest fires with a Green, Orange or Red level (page `/hazards`, map points and country layer, country profiles, alerts) | GDACS, the Global Disaster Alert and Coordination System (European Commission Joint Research Centre and UN OCHA): its event search and RSS feeds — [details below](#disaster-alerts) | 15 min (the 90-day list of Green alerts: in ten-day blocks, recent ones daily, older ones weekly) | © European Union, CC BY 4.0, credit GDACS; provided as is: automated estimates, not official warnings |
+| Disease outbreak notices: the disease, the countries named, WHO's date and link (HAZ page, map layer, country profiles, alerts) | World Health Organization, Disease Outbreak News API (`www.who.int/api/news/diseaseoutbreaknews`, titles, dates, numbers and links only) — [details below](#disease-outbreak-notices-who) | 3 h (WHO's own last-edited field; the list is downloaded only when it changed) | © WHO; only titles, dates, numbers and links are kept, never the notices' texts; cite “World Health Organization, Disease Outbreak News” |
+| Public health emergencies of international concern in force (HAZ page; importance of outbreak alerts) | Kept by hand from WHO's statements (checked 2 Dec 2026), confirmed against WHO's page of IHR Emergency Committees (the committees it lists as ongoing) and compared with the titles of WHO's news and, for a newer Emergency Committee statement or other WHO news about the disease, the Director-General's determination it reports | 6 h | © WHO; only titles, dates, links, committee names and whether a statement says the emergency continues or ended are kept |
 | Satellite damage mapping activations (linked from disaster alerts and profiles) | Copernicus Emergency Management Service, On-Demand (Rapid) Mapping API (European Commission Joint Research Centre) | 1 h | Free, full and open access (Regulation (EU) 2021/696), cited as its guidelines ask |
 | Travel advice — United States (WARN, map layer, profiles) | U.S. Department of State travel advisories API: each advisory's level (1–4) and words, its date, and any higher level it states for some areas. The country is read from each advisory's address: its Category field holds the State Department's own codes, not ISO (DA is Denmark, CH China). | 6 h | Public domain |
 | Travel advice — Canada | Government of Canada travel advice and advisories (open data): the risk level, whether regional advisories apply (their levels are not in the feed), the date and what changed. | 6 h | Open Government Licence – Canada |
@@ -441,6 +443,96 @@ says when the latest update is lower ("Red at its peak, down to Green in the lat
   reviewed by experts, may contain errors, come as is, and do not replace official warnings from
   national authorities. Content of the European Union may be reused under CC BY 4.0 with credit.
   The page, the profile section and the map legend say this in plain words.
+
+## Disease outbreak notices (WHO)
+
+The World Health Organization publishes a Disease Outbreak News notice when it has verified an
+outbreak with the country concerned: about one a week (40 in 2025), on working days, often days or
+weeks after the first reports. The terminal lists them on the HAZ page beside the disaster alerts,
+on country profiles, on the map and in alerts, and never calls them live.
+
+- **What is kept.** Each notice's title (and the title its page shows, when WHO set another), the
+  date WHO shows on it, the time it went up on WHO's site, its number (2026-DON629) and its link. The
+  summary, assessment, advice and other texts are WHO's and are not kept: the request
+  (`$select=Id,DonId,UrlName,Title,OverrideTitle,UseOverrideTitle,PublicationDate,
+  PublicationDateAndTime,LastModified`) does not even ask for them, and only those fields are stored
+  whatever WHO sends. Windows use the date WHO shows: WHO re-publishes old notices now and then
+  (1998DON236 went up again in 2024), and those are listed under their own date, never announced.
+- **How it stays current.** Every 3 hours the job asks WHO's own "last edited" field first (how many
+  notices there are and when one was last edited, under 1 KB; WHO's API sends no ETag or
+  Last-Modified) and downloads the list only when that changed: every notice WHO dates within the
+  last 400 days, 100 a page, read in full or not at all (WHO's own count must match). An empty,
+  short or failed answer keeps the last good copy, labelled with its retrieval date, and is tried
+  again within 5 minutes. If WHO's newest notice is more than 45 days old the source is shown as
+  frozen (WHO's longest gap since 2025 was 37 days).
+- **Countries from the title.** Titles name the places after a dash, a comma or "in": "Ebola disease
+  caused by Bundibugyo virus- Democratic Republic of the Congo, Kenya and Nigeria", "… virus, Democratic
+  Republic of the Congo & Uganda", "Human infection with avian influenza A(H5N1) ｰ India". Places
+  are matched by the knowledge web's name index, with WHO's own spellings added ("La Réunion",
+  "occupied Palestinian territory, including east Jerusalem", "Northern China" as China,
+  "Northern Ireland" as the United Kingdom). A dash inside a disease ("Crimean-Congo", "SARS-CoV-2")
+  or a country ("Timor-Leste") never splits a title. A notice about a region ("WHO African Region",
+  "Region of the Americas"), the world ("Global situation") or several unnamed countries
+  ("Multi-country") is listed under no country and says so; a place nothing matches is shown as
+  written, never guessed. The title read is the one WHO's page shows: when WHO sets an override title
+  its page shows that one, and for some notices only it names the place (2024-DON506's title field
+  reads "Middle East Respiratory Syndrome Coronavirus", its page "… - Kingdom of Saudi Arabia"). All
+  380 notices WHO dates since 2020 parse with no place left unmatched; 11 name no place at all.
+  WHO's own country tags are not used: they file regional and global notices under Western Sahara or
+  Kosovo, and add countries a notice does not name.
+- **The terminal's grouping.** For the map's colours and the page's filter, diseases are grouped by
+  the terminal (WHO does not): Ebola and other haemorrhagic fevers; polio; mpox; cholera;
+  coronaviruses (MERS, COVID-19); influenza; dengue and other insect-borne (mosquitoes and biting
+  midges: dengue, chikungunya, Zika, yellow fever, West Nile, Oropouche, malaria); other. The map
+  colours each country named in a notice of the past 90 days by the group of its notices ("several"
+  when they differ), always with the group's name beside the colour.
+- **Missing is missing.** The list is complete for its 400 days (WHO's count is checked), so a
+  country no notice named is coloured "Named in no notice", and its profile says "WHO published no
+  outbreak notice naming <country> in the last year" (with the retrieval date when WHO has not
+  answered since). It never means there was no outbreak there.
+- **Emergencies of international concern.** The ones in force are a short list kept by hand from
+  WHO's statements, checked on WHO's pages on 2 December 2026: the international spread of
+  poliovirus (since 2014; WHO confirmed it continues on 12 November 2026) and the epidemic of Ebola
+  disease caused by Bundibugyo virus in the Democratic Republic of the Congo (since 17 May 2026;
+  confirmed on 25 November 2026). The mpox emergency ended on 5 September 2025. Every 6 hours the
+  terminal reads WHO's page of IHR Emergency Committees
+  (`www.who.int/teams/ihr/ihr-emergency-committees`), which lists a committee under "Ongoing
+  emergency committees" for as long as its emergency is in force (on 2 December 2026: polio and
+  Bundibugyo, exactly the two above). It is asked with the last reading's Last-Modified
+  (If-Modified-Since): while the page is unchanged WHO answers 304 and nothing is downloaded, and
+  only the committees' names and links are kept, never the page. A row whose committee the page lists is confirmed; a row it no
+  longer lists is marked "to verify" (an end is never announced from that page alone); a committee it
+  lists that the hand-kept list lacks is an audit warning; a page that fails, or no longer has that
+  list, keeps the last reading and is tried again soon, and a row not confirmed for a month loses its
+  importance 9 and gets an audit warning naming the day it was last confirmed. The terminal also
+  reads the titles of WHO's news since its last check. A newer Emergency Committee
+  statement about one of them is opened and the Director-General's determination it reports
+  ("continues to constitute", "no longer constitutes") is kept as one word, never the text. Other
+  WHO news naming the disease is opened too, because WHO sometimes reports the determination in a
+  release whose title names no committee (the Bundibugyo one of 25 November 2026 came in "WHO issues
+  updated Ebola response recommendations…"): from such news only "continues" is taken, while one
+  that seems to end the emergency marks it "to verify" for a person, never announced as an end. A
+  statement it cannot read as either, more than a month after the last determination it knows (one
+  it read, or the one checked by hand), marks that emergency "to verify"; a page that does not load
+  is tried again on the job's retries and settled as unreadable after four tries (until then it is
+  no doubt: the emergency stays as the last determination known left it). WHO's statements
+  unread for a month, or no statement on an emergency for six months (the polio committee's longest
+  gap since 2024 was 174 days), are audit warnings (importance 5, so the default "Data sources" rule
+  hears them); a new declaration WHO makes is announced at importance 9 with the countries its title
+  names. Only an emergency in force, with a WHO determination within six months and confirmed on
+  WHO's page of committees within a month, makes its notices importance 9.
+- **Alerts.** A new notice is a change of kind "Disease outbreak notices" (importance 9 when its
+  disease's emergency is in force, else 7) filed under every country its title names; a regional or
+  global notice has no country, so only a rule on the kind hears it. The first run only records what
+  WHO lists. After the terminal was off, or WHO could not be read, for an hour or more beyond the
+  usual 3 hours, the notices of that time are announced once, marked as found late (one point lower),
+  the newest twelve one by one and any more in one summary; a run that is only moments behind its
+  schedule is on time, and nothing it finds is marked late. The same holds for an emergency's end or
+  a new declaration found by the 6-hourly check.
+- **Terms.** WHO's pages are © World Health Organization. WHO lets its publications be reused under
+  CC BY-NC-SA 3.0 IGO; other material needs its permission, and no use may suggest that WHO endorses
+  it. The terminal keeps only titles, dates, numbers and links, links to WHO for the text, and cites
+  "World Health Organization, Disease Outbreak News".
 
 ## Travel advice
 
