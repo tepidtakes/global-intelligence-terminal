@@ -456,7 +456,9 @@ on country profiles, on the map and in alerts, and never calls them live.
   terminal reads WHO's page of IHR Emergency Committees
   (`www.who.int/teams/ihr/ihr-emergency-committees`), which lists a committee under "Ongoing
   emergency committees" for as long as its emergency is in force (on 2 December 2026: polio and
-  Bundibugyo, exactly the two above). A row whose committee the page lists is confirmed; a row it no
+  Bundibugyo, exactly the two above). It is asked with the last reading's Last-Modified
+  (If-Modified-Since): while the page is unchanged WHO answers 304 and nothing is downloaded, and
+  only the committees' names and links are kept, never the page. A row whose committee the page lists is confirmed; a row it no
   longer lists is marked "to verify" (an end is never announced from that page alone); a committee it
   lists that the hand-kept list lacks is an audit warning; a page that fails, or no longer has that
   list, keeps the last reading and is tried again soon, and a row not confirmed for a month loses its

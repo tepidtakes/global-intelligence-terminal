@@ -201,11 +201,11 @@ ok(P.DON_FIELDS === 'Id,DonId,UrlName,Title,OverrideTitle,UseOverrideTitle,Publi
 ok(/\$filter=PublicationDateAndTime%20ge%202025-10-27T00:00:00Z/.test(P.listUrl('2025-10-27T00:00:00Z')) && /\$top=100&\$skip=200&\$count=true/.test(P.listUrl('2025-10-27T00:00:00Z', 200)), 'the list is filtered by the date WHO shows, 100 a page (WHO’s limit), counted');
 
 // A stubbed WHO for the rest: the last-edited check, the list (pages of it) and the news titles.
-interface Who { probe: any; list: any[]; count?: number; news: any[]; pages: Record<string, string>; fail?: string | null; extra?: Record<string, unknown>; committees?: string | null }
+interface Who { probe: any; list: any[]; count?: number; news: any[]; pages: Record<string, string>; fail?: string | null; extra?: Record<string, unknown>; committees?: string | null; committeesModified?: string; committeesAsked?: (string | undefined)[] }
 const who: Who = { probe: fxJson('don-probe.json'), list: listRaw.value, news: fxJson('news-items.json').value, pages: {} };
 const asked: string[] = [];
 const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
-const whoFetch = (async (u: any) => {
+const whoFetch = (async (u: any, init?: any) => {
   const url = String(u); asked.push(url);
   if (!url.startsWith('https://www.who.int/')) throw new Error(`network call in an offline check: ${url}`);
   if (who.fail === 'refused') throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
@@ -220,7 +220,15 @@ const whoFetch = (async (u: any) => {
   }
   if (url.startsWith(`${P.NEWS_API}?`)) return json({ value: who.news });
   // WHO's page of IHR Emergency Committees (null: it fails, as a page that does not load).
-  if (url === P.COMMITTEES_PAGE) return who.committees === null ? new Response('Bad Gateway', { status: 502 }) : new Response(who.committees ?? fx('ihr-committees.html'), { status: 200, headers: { 'content-type': 'text/html' } });
+  // With committeesModified, it sends Last-Modified and answers a matching If-Modified-Since with 304, as WHO does.
+  if (url === P.COMMITTEES_PAGE) {
+    const since = init?.headers?.['If-Modified-Since'];
+    who.committeesAsked?.push(since);
+    if (who.committees === null) return new Response('Bad Gateway', { status: 502 });
+    const lm = who.committeesModified;
+    if (lm && since === lm) return new Response(null, { status: 304, headers: { 'last-modified': lm } });
+    return new Response(who.committees ?? fx('ihr-committees.html'), { status: 200, headers: { 'content-type': 'text/html', ...(lm ? { 'last-modified': lm } : {}) } });
+  }
   if (who.pages[url]) return new Response(who.pages[url], { status: 200, headers: { 'content-type': 'text/html' } });
   throw new Error(`network call in an offline check: ${url}`);
 }) as any;
@@ -646,7 +654,28 @@ const k4 = await O._test.checkStatements({ now: K4, lastSuccessAt: K3, gapMs: 0 
 const k4i = O.emergencyIssues(K4);
 ok(k4.fresh === false && O.emergencyStatus(K4).every((s: any) => s.state === 'in force' && !s.current) && O.noticeChange(notices.find((n: any) => n.donId === '2026-DON628'), K4).importance === 7 && k4i.some((i: any) => i.severity === 'warning' && /“Polio” has not been confirmed on WHO’s page of IHR Emergency Committees since/.test(i.message)) && !k4i.some((i: any) => /not been checked against WHO’s statements/.test(i.message)), 'a page without its list for a month: the rows stay in force but unconfirmed, so their notices are 7, and a warning per row says since when', k4i.map((i: any) => i.message));
 ok(k4i.filter((i: any) => /has not been confirmed/.test(i.message)).length === 2 && k4i.filter((i: any) => /has not been confirmed/.test(i.message)).every((i: any) => !/\b\d+ days?\b/.test(i.message)), 'one such warning per row, naming a date, never a count of days (each is recorded once)');
-who.committees = undefined;
+// WHO answers If-Modified-Since with 304 (checked live on 2 Dec 2026): the page is asked with the
+// reading's Last-Modified, downloaded only when it changed, and a 304 confirms the reading as of now.
+{
+  const LM1 = 'Tue, 01 Dec 2026 17:41:29 GMT', LM2 = 'Fri, 08 Jan 2027 09:00:00 GMT';
+  who.committees = undefined; who.committeesModified = LM1; who.committeesAsked = [];
+  const C1 = K4 + 6 * HOUR, C2 = C1 + 6 * HOUR, C3 = C2 + 6 * HOUR, C4 = C3 + 6 * HOUR;
+  const c1 = await O._test.checkStatements({ now: C1, lastSuccessAt: K4, gapMs: 0 });
+  const c2 = await O._test.checkStatements({ now: C2, lastSuccessAt: C1, gapMs: 0 });
+  const s2 = O.emergencyStatus(C2);
+  ok(c1.fresh !== false && who.committeesAsked.join('|') === `|${LM1}` && c2.fresh !== false && c2.fetchedAt === new Date(C2).toISOString() && /lists 2 ongoing committees \(unchanged: WHO answered “not modified”, nothing downloaded\)/.test(c2.detail) && s2.every((s: any) => s.state === 'in force' && s.current && s.listedAt === new Date(C2).toISOString()), 'the page is asked with its Last-Modified: unchanged, WHO answers 304, nothing is downloaded, and both rows are confirmed as of this run', { asked: who.committeesAsked, detail: c2.detail });
+  // WHO changes the page (a new Last-Modified, the Bundibugyo committee gone): downloaded and read again.
+  who.committees = fx('ihr-committees.html').replace(/<div class="arrowed-link"><a href="\/groups\/ihr-emergency-committee-regarding[^<]*<\/a><\/div>/, ''); who.committeesModified = LM2;
+  const c3 = await O._test.checkStatements({ now: C3, lastSuccessAt: C2, gapMs: 0 });
+  const s3 = O.emergencyStatus(C3);
+  ok(who.committeesAsked.at(-1) === LM1 && !/unchanged/.test(c3.detail) && s3[1].state === 'to verify' && s3[1].verify === 'committees' && s3[0].current && c3.changed === true, 'a changed page (new Last-Modified) is downloaded and read: the row it no longer lists is “to verify”', { asked: who.committeesAsked, states: s3.map((s: any) => s.state) });
+  // The page fails: the run rests on the last reading, so its retrieval time is that reading's.
+  who.committees = null;
+  const c4 = await O._test.checkStatements({ now: C4, lastSuccessAt: C3, gapMs: 0 });
+  ok(who.committeesAsked.at(-1) === LM2 && c4.fresh === false && c4.fetchedAt === new Date(C3).toISOString(), 'the page fails: not fresh, and the run’s retrieval time is the last reading’s (the copy it relied on), not now', { fetchedAt: c4.fetchedAt });
+  ok(!/<a\b|<div\b|arrowed-link/.test(JSON.stringify(Ch.kvGet(O._test.keys.statements, null))), 'only the committees’ names and links are kept, never the page');
+}
+who.committees = undefined; who.committeesModified = undefined; who.committeesAsked = undefined;
 
 // ───────────────────────── Registry, sources, net ─────────────────────────
 console.log('Registry, sources and the network gate');

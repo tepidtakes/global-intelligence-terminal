@@ -22,7 +22,7 @@
 // copyright, and the request asks only for the fields kept (server/outbreakParse.ts).
 import type express from 'express';
 import crypto from 'node:crypto';
-import { cached, fetchJson, fetchText, heldCopy, nameProvider, requireRows, NOT_MODIFIED, type Conditional } from './cache.js';
+import { cached, fetchConditional, fetchJson, fetchText, heldCopy, nameProvider, requireRows, NOT_MODIFIED, type Conditional } from './cache.js';
 import { registerLayer } from './mapRegistry.js';
 import { registerChangeKind, recordChange, lateChange, lateWhy, kvGet, kvSet, type Change } from './changes.js';
 import { publishRun } from './live.js';
@@ -130,8 +130,9 @@ const TRACKED_KV = 'who-don:tracked';
  *  news about it ('related'). Only its title, date, link and the determination read from its page. */
 export interface EcItem { id: string; title: string; date: string; url: string; kind?: 'related'; verdict?: P.Verdict; readAt?: string; error?: string; tries?: number }
 /** What the job knows: WHO's news items of interest, and WHO's list of ongoing Emergency Committees as
- *  last read (`committees`) with, for each row, the last read that listed its committee (`listed`). */
-interface EcState { checkedAt?: string; newestNews?: string; items: EcItem[]; committees?: { readAt: string; ongoing: P.Committee[] }; listed?: Record<string, string> }
+ *  last read (`committees`, with the page's Last-Modified and ETag for the next conditional read) with,
+ *  for each row, the last read that listed its committee (`listed`). */
+interface EcState { checkedAt?: string; newestNews?: string; items: EcItem[]; committees?: { readAt: string; ongoing: P.Committee[]; lastModified?: string; etag?: string }; listed?: Record<string, string> }
 const ecState = (): EcState => { const s = kvGet<EcState | null>(EC_KV, null); return s && Array.isArray(s.items) ? s : { items: [] }; };
 /** Committees WHO lists as ongoing that no row of the hand-kept list is about. */
 export const unknownCommittees = (ec = ecState()) => (ec.committees?.ongoing ?? []).filter((c) => !EMERGENCIES.some((r) => P.sameCommittee(c, r.committee)));
@@ -427,13 +428,21 @@ async function checkStatements(ctx: Pick<JobContext, 'now'> & Partial<JobContext
   const waiting = toRead.length - reads;
   if (waiting > 0) runJobSoon('who-emergencies', 2 * 60_000);
   // WHO's page of IHR Emergency Committees: the committees still sitting, one per emergency in force.
-  // Each row it lists is confirmed now; a row it no longer lists is "to verify". A page that fails, or
-  // no longer has its list, keeps the last reading, and the run is tried again soon.
-  let committees = ec.committees; const listed = { ...(ec.listed ?? {}) }; let committeesError: string | undefined;
+  // Each row it lists is confirmed now; a row it no longer lists is "to verify". It is asked with the
+  // last reading's Last-Modified (If-Modified-Since): WHO answers 304 while the page is unchanged, so
+  // most runs download nothing and the reading is confirmed as of now. Only the committees' names and
+  // links are kept, never the page. A page that fails, or no longer has its list, keeps the last
+  // reading, and the run is tried again soon.
+  let committees = ec.committees; const listed = { ...(ec.listed ?? {}) }; let committeesError: string | undefined; let committeesUnchanged = false;
   try {
-    const ongoing = P.ongoingCommittees(await fetchText(P.COMMITTEES_PAGE, {}, 30_000));
+    const v: Conditional = committees ? { etag: committees.etag, lastModified: committees.lastModified } : {};
+    const page = await fetchConditional(P.COMMITTEES_PAGE, v, {}, 30_000);
+    if (page === NOT_MODIFIED && !committees) throw new Error('WHO answered “not modified” but no reading is held');
+    const ongoing = page === NOT_MODIFIED ? committees!.ongoing : P.ongoingCommittees(page);
     if (!ongoing) throw new Error('the page no longer has its list of ongoing committees');
-    committees = { readAt: iso(now), ongoing };
+    committeesUnchanged = page === NOT_MODIFIED;
+    const held = committeesUnchanged ? committees : undefined;
+    committees = { readAt: iso(now), ongoing, lastModified: v.next?.lastModified ?? held?.lastModified, etag: v.next?.etag ?? held?.etag };
     for (const r of EMERGENCIES) if (ongoing.some((c) => P.sameCommittee(c, r.committee))) listed[r.id] = iso(now);
   } catch (e: any) { committeesError = String(e?.message || e).replace(/;/g, ',').slice(0, 160); }
   const committeesSig = (c?: EcState['committees']) => (c ? c.ongoing.map((x) => x.url).sort().join('|') : '');
@@ -469,12 +478,13 @@ async function checkStatements(ctx: Pick<JobContext, 'now'> & Partial<JobContext
       `${plural(got.filter((i) => i.kind !== 'related').length, 'committee statement or declaration', 'committee statements or declarations')} and ${plural(got.filter((i) => i.kind === 'related').length, 'other news item', 'other news items')} about the emergencies in WHO’s news since ${since.slice(0, 10)}`,
       reads ? `${plural(reads, 'WHO page', 'WHO pages')} read for the determination${readErrors ? `, ${readErrors} could not be (tried again soon)` : ''}${waiting > 0 ? `; ${waiting} more to read in a few minutes` : ''}` : '',
       committeesError ? `WHO’s page of IHR Emergency Committees could not be read (${committeesError}), tried again soon`
-        : committees ? `WHO’s page of IHR Emergency Committees lists ${plural(committees.ongoing.length, 'ongoing committee', 'ongoing committees')}${unknown.length ? `, ${unknown.length} not on the terminal’s list (${unknown.map((c) => c.name).join(', ')})` : ''}` : '',
+        : committees ? `WHO’s page of IHR Emergency Committees lists ${plural(committees.ongoing.length, 'ongoing committee', 'ongoing committees')}${committeesUnchanged ? ' (unchanged: WHO answered “not modified”, nothing downloaded)' : ''}${unknown.length ? `, ${unknown.length} not on the terminal’s list (${unknown.map((c) => c.name).join(', ')})` : ''}` : '',
       first ? 'first run: nothing announced' : recorded ? `${recorded} change${recorded === 1 ? '' : 's'} recorded` : '',
     ].filter(Boolean).join('; '),
     // WHO's news list is read afresh on every run (no copy is kept but the titles of interest); a
-    // statement page or the page of committees that failed makes the run be tried again soon.
-    fresh: readErrors === 0 && !committeesError, fetchedAt: iso(now), newest: newestNews, recorded, changed,
+    // statement page or the page of committees that failed makes the run be tried again soon, and the
+    // run then rests on the committees' last reading, whose time is the run's retrieval time.
+    fresh: readErrors === 0 && !committeesError, fetchedAt: committeesError && committees?.readAt ? committees.readAt : iso(now), newest: newestNews, recorded, changed,
   };
 }
 
