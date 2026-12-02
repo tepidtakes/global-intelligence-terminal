@@ -29,6 +29,7 @@
     "check:monitors": "tsx scripts/check-monitors.mts",
     "check:shipping": "tsx scripts/check-shipping.mts",
     "check:hazards": "tsx scripts/check-hazards.mts",
+    "check:outbreaks": "tsx scripts/check-outbreaks.mts",
     "check:travel": "tsx scripts/check-travel.mts",
     "check:unrest": "tsx scripts/check-unrest.mts",
     "check:leaders": "tsx scripts/check-leaders.mts",
