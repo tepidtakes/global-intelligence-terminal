@@ -204,7 +204,7 @@ it creates the note, and saving a note with that title re-points the link).
 | Macro indicators (GDP, PPP, growth, inflation, unemployment, debt, trade, FDI…) | World Bank WDI API (CC BY 4.0). `wbCountrySeries` and `wbIndicatorAll` take the database's source id (`WB_SOURCES`: 2 WDI by default, 3 Worldwide Governance Indicators, 6 International Debt Statistics, read per creditor on its own path); the source is part of the cache key and every series carries its database's `sourceId` | 24 h | official, with observation year |
 | Income groups, regions | World Bank country API | 7 d | official |
 | Exports/imports by HS chapter | UN Comtrade public preview API | 7 d | official |
-| US Treasury yield curve | U.S. Treasury daily par yield curve | 6 h | official |
+| US Treasury yield curve | U.S. Treasury daily par yield curve, from its own files: `current.json` each round, one CSV archive a year (both asked with their ETags), the current-month CSV in January until the year's archive is posted; the two bases kept in kv `treasury:paths` and found again on the TextView page after a 404, at most daily | 6 h; the market watch hourly | official |
 | Company fundamentals (US filers) | SEC EDGAR XBRL company facts | 24 h | official |
 | Equity, futures quotes and price history | Yahoo Finance chart endpoint | 5 min | **delayed** (personal research use; swap for a licensed feed in production) |
 | News headlines (per-entity search) | Google News RSS, GDELT DOC 2.0 fallback | 1–2 h, GDELT throttled 1 req / 6 s | each headline labelled with its outlet's tier |

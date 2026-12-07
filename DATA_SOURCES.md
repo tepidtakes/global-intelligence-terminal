@@ -27,7 +27,7 @@ Missing values are shown as "—" or "no data", never as 0.
 | IMF growth, inflation, unemployment, debt forecasts | IMF World Economic Outlook (DataMapper) | 24 h | Free reuse with attribution |
 | Central-bank policy rates | Bank for International Settlements | 6 h | Free reuse with attribution |
 | 10-year government bond yields | Daily: US Treasury, Bank of Canada, Japan MOF, Bank of England (par yields). Monthly: ECB convergence yields (all EU members), OECD via FRED (others) | 6–24 h | Free with attribution / OECD terms |
-| Daily yield curves | US Treasury · European Central Bank · Bank of England · Japan Ministry of Finance · Bank of Canada | 6 h | Public / free with attribution |
+| Daily yield curves | US Treasury (its own files: `current.json` and one CSV a year, asked with their ETags — [details below](#rates-one-number-per-country)) · European Central Bank · Bank of England · Japan Ministry of Finance · Bank of Canada | 6 h | Public / free with attribution |
 | Earthquakes on the map (magnitude 4.5+, past 7 days) | U.S. Geological Survey real-time GeoJSON feed. The feed changes every minute; recent magnitudes and locations are automatic solutions and are revised, and each dot says whether a seismologist has reviewed it. The impact alert is USGS PAGER's estimate of losses; the "ocean event" flag only says the quake was large and at sea, not that a tsunami happened. | 10 min | Public domain |
 | Central banks: policy-rate moves day by day; hiking, holding or cutting (`CBANK`, the rate-cycle map layer, central banks' own profiles) | Bank for International Settlements, daily policy rates (WS_CBPOL) from 1 January three years back, and the last ten days of each series: the day each new rate took effect, as the BIS dates it — [details below](#central-banks) | Checked every 3 hours by a background job: the BIS is asked whether it has released anything since (it publishes about weekly), and only a new release is downloaded; *Sources* on the Data page shows when it last refreshed | Free reuse with attribution |
 | Year-on-year consumer price inflation for real policy rates (`CBANK`, the real-rate map layer) | IMF CPI dataset through the IMF's SDMX API (dataflow `IMF.STA:CPI`, no key): the national CPI each month, the HICP where that is all the IMF has, quarterly for New Zealand; about 170 economies, the last 13 months. Cross-checked with the BIS long consumer-price series (WS_LONG_CPI, year-on-year change), which also stands in, marked, where the IMF has nothing from the last six months. The real rate is the terminal's own calculation | Checked once a day the same way (monthly figures) | IMF terms for statistical data: free reuse with attribution, figures unaltered · BIS: free reuse with attribution |
@@ -299,6 +299,21 @@ rates last reported more than 120 days ago are marked **stale** and left off the
 Bank "latest available" map layers leave out countries whose latest figure is more than six
 years old. Central-government debt (World Bank) and general-government debt (IMF) are labelled
 as such — they measure different things and are no longer both called "Govt debt".
+
+The daily closes are checked within the hour by the market watch. **US Treasury:** the
+terminal reads the Treasury's own files, as its TextView page does. `current.json`, the latest
+close (under 1 KB), is read every round and used only when it says it is complete and is the
+par curve's. The year's archive, `par-yield-curve-rates-<year>.csv`, is asked when
+`current.json` has a new close or the copy held ends before it, and at least once a day; last
+year's archive weekly (daily in January). Each request carries the copy's ETag and
+Last-Modified, so most rounds are one request answered "not modified". The year is the
+close's own, never the clock's. In January, until the Treasury posts the new year's archive,
+its 404 means "not published yet": January's closes come from the current-month CSV, used only
+when it ends at the latest close, and the curve says so. From February a missing archive is a
+failure. Any file that fails (an error, or a copy served instead) makes the curve not current,
+and the file is named. The Treasury moved these paths twice in one week: after a 404 its
+TextView page is read, at most once a day, for where the files are now (its
+`data-dfu-textview-api-base` and `-chart-base`), and the file is asked there once.
 
 ## Shipping lanes and ports
 

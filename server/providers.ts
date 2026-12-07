@@ -1,6 +1,6 @@
 // External data adapters. Each returns provenance (source id, period, retrieval time)
 // alongside the values so the UI can always say where a number came from.
-import { cached, fetchJson, fetchText, requireRows, whatItSaid, type Cached } from './cache.js';
+import { cached, fetchJson, fetchText, fetchConditional, heldCopy, requireRows, whatItSaid, whatCameInstead, oneLine, NOT_MODIFIED, type Cached, type CacheOpts, type Conditional, type NotModified } from './cache.js';
 import { kvGet, kvSet, recordChange, lateChange } from './changes.js';
 import type { Indicator, Quote, SeriesPoint } from '../shared/types.js';
 import { USER_AGENT } from './config.js';
@@ -444,15 +444,182 @@ export function treasuryCurveFrom(cur: ReturnType<typeof parseTreasuryCsv>, prev
     ...(cur.length ? {} : { note: `Par yields, daily close. The Treasury has posted no close for ${year} yet: the latest is from ${latest.date}.` }) };
 }
 
-export async function usTreasuryCurve(opts: { grace?: number; maxAgeSec?: number } = {}) {
-  return cached('treasury:curve', Math.max(60, Math.min(6 * 3600, opts.maxAgeSec ?? 6 * 3600)), async () => {
-    const year = new Date().getUTCFullYear();
-    const url = (y: number) => `https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rates.csv/${y}/all?type=daily_treasury_yield_curve&field_tdr_date_value=${y}&page&_format=csv`;
-    const cur = parseTreasuryCsv(await fetchText(url(year)));
-    // Last year's file changes only in its first days: kept a week on its own (a day in January).
-    const prev = await cached(`treasury:curve:${year - 1}`, new Date().getUTCMonth() === 0 ? 86400 : 7 * 86400, async () => parseTreasuryCsv(await fetchText(url(year - 1))), { grace: 0 });
-    return treasuryCurveFrom(cur, prev.data, year);
-  }, { grace: opts.grace, maxAgeSec: opts.maxAgeSec });
+// Read as the Treasury's own TextView page reads them (7 Dec 2026): current.json, the latest close (under
+// 1 KB); one archive a year, par-yield-curve-rates-<year>.csv (about 19 KB by December); and, in January
+// only, the current month's CSV. Each is asked with the copy's validators (ETag, Last-Modified), so most
+// rounds send one request, current.json, answered 304. The Treasury moved these paths twice in one week:
+// the two bases are kept in kv and found again on its TextView page after a 404, at most once a day.
+const TREASURY = 'https://home.treasury.gov';
+const TREASURY_PATHS_KV = 'treasury:paths', TREASURY_MISSING_KV = 'treasury:missing';
+const DAY_MS = 86400_000;
+/** The two bases the TextView page named on 7 Dec 2026 (its data-dfu-textview-api-base and -chart-base). */
+export const TREASURY_PATHS = { apiBase: '/api/rates', chartBase: '/resource-center/data-chart-center/interest-rates' };
+export interface TreasuryPaths { apiBase: string; chartBase: string; readAt?: string }
+const treasuryPaths = (): TreasuryPaths => ({ ...TREASURY_PATHS, ...(kvGet<Partial<TreasuryPaths> | null>(TREASURY_PATHS_KV, null) || {}) });
+export const treasuryUrl = {
+  current: (p: TreasuryPaths) => `${TREASURY}${p.apiBase}/daily_treasury_yield_curve/current.json`,
+  archive: (p: TreasuryPaths, year: number) => `${TREASURY}${p.chartBase}/daily-treasury-rate-archives/par-yield-curve-rates-${year}.csv`,
+  month: (p: TreasuryPaths) => `${TREASURY}${p.chartBase}/current-month/par-yield-curve/csv/current-month.csv`,
+  textView: (chartBase: string, year: number) => `${TREASURY}${chartBase}/TextView?type=daily_treasury_yield_curve&field_tdr_date_value=${year}`,
+};
+const utcAt = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
+const errText = (e: unknown) => String((e as any)?.message || e);
+const statusOf = (e: unknown) => Number(errText(e).match(/^(\d{3}) from /)?.[1] || 0);
+/** The new year's archive in January, before the Treasury posts it: not a failure. */
+class NotPublished extends Error {}
+
+/** The TextView page's two data-dfu-textview-*-base attributes (quoted or not): where its script finds the
+ *  files. Only a path on the same site is taken: one that starts with a single "/". */
+export function parseTreasuryTextView(html: string): { apiBase?: string; chartBase?: string } {
+  const attr = (name: string) => {
+    const m = html.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'=<>\`]+))`, 'i'));
+    const v = (m?.[1] ?? m?.[2] ?? m?.[3] ?? '').trim().replace(/\/+$/, '');
+    return /^\/(?!\/)[\w\-./~%]*$/.test(v) && !/(^|\/)\.\.?(\/|$)/.test(v) ? v : undefined;
+  };
+  return { apiBase: attr('data-dfu-textview-api-base'), chartBase: attr('data-dfu-textview-chart-base') };
+}
+
+/** The Treasury's current.json for the par yield curve → its close. Used only when the file says it is
+ *  whole, as the TextView page's own script requires: complete is true, legacy_type is
+ *  daily_treasury_yield_curve, effective_date is a date and the 10-year value is a number. The strings are
+ *  read through TENORS ("1.5 Month" is left out, as in the archives). */
+export function parseTreasuryCurrent(text: string): TreasuryRow & { publishedAt?: string } {
+  let j: any;
+  try { j = JSON.parse(text); } catch (e) { throw new Error(`The Treasury’s current.json is not data: ${whatCameInstead(text, null, e)}`); }
+  const day = typeof j?.effective_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(j.effective_date) && Number.isFinite(Date.parse(j.effective_date)) ? j.effective_date as string : undefined;
+  if (j?.legacy_type !== 'daily_treasury_yield_curve') throw new Error(`The Treasury’s current.json is not the par yield curve’s (legacy_type ${oneLine(String(j?.legacy_type ?? 'missing'), 40)})`);
+  if (j.complete !== true) throw new Error(`The Treasury’s current.json says its close${day ? ` for ${day}` : ''} is not complete`);
+  if (!day) throw new Error('The Treasury’s current.json has no effective date');
+  const num = (s: unknown) => (typeof s === 'string' && /^\s*-?\d+(\.\d+)?\s*$/.test(s) ? Number(s) : typeof s === 'number' && Number.isFinite(s) ? s : null);
+  const c = j.current && typeof j.current === 'object' ? j.current : {};
+  if (num(c['10 Yr']) == null) throw new Error(`The Treasury’s current.json for ${day} has no 10-year yield`);
+  const points = TENORS.flatMap(([label, years]) => { const v = num(c[label]); return v == null ? [] : [{ label, years, value: v }]; });
+  return { date: day, points, ...(typeof j.published_at === 'string' ? { publishedAt: j.published_at } : {}) };
+}
+
+/** After a 404 at the place held: the bases the TextView page names now, kept in kv. Read at most once a
+ *  day (readAt is set on every attempt); throws the reason when the page cannot help. The page is asked
+ *  under the chart base held, then at its address of 7 Dec 2026 if that differs and fails. */
+async function treasuryFindAgain(what: string, held: TreasuryPaths, year: number): Promise<TreasuryPaths> {
+  const now = Date.now(), notFound = `${what} answered 404 (not found)`;
+  if (held.readAt && now - Date.parse(held.readAt) < DAY_MS) throw new Error(`${notFound}, and the Treasury’s TextView page, read ${utcAt(held.readAt)}, is read again after a day`);
+  const readAt = new Date(now).toISOString();
+  kvSet(TREASURY_PATHS_KV, { apiBase: held.apiBase, chartBase: held.chartBase, readAt });
+  let page: string | undefined, why = '';
+  for (const base of new Set([held.chartBase, TREASURY_PATHS.chartBase])) {
+    try { page = await fetchText(treasuryUrl.textView(base, year)); break; } catch (e) { why = errText(e); }
+  }
+  if (page === undefined) throw new Error(`${notFound}, and the Treasury’s TextView page could not be read (${why})`);
+  const found = parseTreasuryTextView(page);
+  if (!found.apiBase || !found.chartBase) throw new Error(`${notFound}, and the Treasury’s TextView page does not name where its files are`);
+  const next = { apiBase: found.apiBase, chartBase: found.chartBase, readAt };
+  kvSet(TREASURY_PATHS_KV, next);
+  return next;
+}
+
+/** One Treasury file, asked with the copy's validators at the place held. A 404 there: with `missingOk`
+ *  (the new year's archive in January, no copy held) the file is not published yet; otherwise the
+ *  TextView page is read (treasuryFindAgain) and, if it names another place, the file is asked once more
+ *  there. `year`: the TextView page's year. */
+async function treasuryGet(what: string, file: (p: TreasuryPaths) => string, v: Conditional | undefined, year: number, missingOk = false): Promise<string | NotModified> {
+  const held = treasuryPaths(), url = file(held);
+  try { return await fetchConditional(url, v); } catch (e) {
+    if (statusOf(e) !== 404) throw new Error(`${what} could not be read (${errText(e)})`);
+    if (missingOk) throw new NotPublished(`${what} is not published yet (404)`);
+    const moved = await treasuryFindAgain(what, held, year);
+    if (file(moved) === url) throw new Error(`${what} answered 404 (not found), and the Treasury’s TextView page names the same place`);
+    try { return await fetchConditional(file(moved), v); } catch (e2) { throw new Error(`${what} answered 404 (not found), and ${errText(e2)} at the place the Treasury’s TextView page names now`); }
+  }
+}
+
+/** cached() that also says why a read failed: a copy served stale comes with `why`; with no copy at all
+ *  `got` is absent. A failure remembered from moments ago (the cache does not ask again) keeps its words. */
+const whyFailed = new Map<string, string>();
+async function readOrWhy<T>(key: string, ttlSec: number, fetcher: (v?: Conditional) => Promise<T | NotModified>, opts: CacheOpts): Promise<{ got?: Cached<T>; why?: string; error?: unknown }> {
+  try {
+    const got = await cached<T>(key, ttlSec, async (v) => { try { return await fetcher(v); } catch (e) { whyFailed.set(key, errText(e)); throw e; } }, opts);
+    return got.stale ? { got, why: whyFailed.get(key) ?? 'it could not be read again' } : { got };
+  } catch (e) { return { error: e, why: errText(e) }; }
+}
+
+type TreasuryRow = ReturnType<typeof parseTreasuryCsv>[number];
+/** The curve with what kept it from being current: a part that failed (`problem`), or how January's closes were found (`note`). */
+export type TreasuryCurve = ReturnType<typeof treasuryCurveFrom> & { problem?: string };
+
+/** One round: current.json every time; the archive of its year Y when it can hold something new; last
+ *  year's archive weekly (daily in January); the current-month file only in January before Y's archive is
+ *  posted. Y is effective_date's year, never the clock's: nothing is asked for a year after it. */
+async function treasuryRound(): Promise<TreasuryCurve> {
+  const problems: string[] = [];
+  const heldCur = await heldCopy<TreasuryRow>('treasury:current');
+  let currentNew = false;
+  const cur = await readOrWhy<TreasuryRow & { publishedAt?: string }>('treasury:current', 6 * 3600, async (v) => {
+    const t = await treasuryGet('The Treasury’s current.json', treasuryUrl.current, v, Number(heldCur?.data?.date?.slice(0, 4)) || new Date().getUTCFullYear());
+    if (t === NOT_MODIFIED) return t;
+    const row = parseTreasuryCurrent(t); currentNew = true; return row;
+  }, { conditional: true, maxAgeSec: 0, grace: 0 });
+  // Without a current.json read this round the round fails: the curve held stays in use, and the reason is named.
+  if (!cur.got || cur.got.stale) throw new Error(cur.why);
+  const row = cur.got.data, eff = row.date, Y = Number(eff.slice(0, 4)), jan = eff.slice(5, 7) === '01', now = Date.now();
+  // In January, until the Treasury posts Y's archive, a 404 for it (or an empty file) means "not published yet".
+  const heldY = await heldCopy<TreasuryRow[]>(`treasury:curve:${Y}`), missingOk = jan && !heldY;
+  const archive = (y: number) => async (v?: Conditional) => {
+    const t = await treasuryGet(`The Treasury’s file for ${y}`, (p) => treasuryUrl.archive(p, y), v, y, y === Y && missingOk);
+    if (t === NOT_MODIFIED) return t;
+    const rows = parseTreasuryCsv(t);
+    if (!rows.length && y === Y && missingOk) throw new NotPublished(`The Treasury’s file for ${y} is not published yet (an empty file)`);
+    return requireRows(rows, 1, `The Treasury’s file for ${y}`);
+  };
+  const failed = (r: { got?: Cached<unknown>; why?: string }) => `${r.why}${r.got ? `: its copy read ${utcAt(r.got.fetchedAt)} is in use` : ''}`;
+
+  // Last year's archive changes only in the new year's first days: weekly, daily in January.
+  const prev = await readOrWhy<TreasuryRow[]>(`treasury:curve:${Y - 1}`, (jan ? 1 : 7) * 86400, archive(Y - 1), { conditional: true, grace: 0 });
+  if (!prev.got || prev.got.stale) problems.push(failed(prev));
+
+  // This year's archive: asked when current.json had a new close or the copy held ends before it, and once
+  // a day; otherwise the copy held. In January, before it is posted, its 404 is remembered for a day.
+  const missing = kvGet<Record<string, string> | null>(TREASURY_MISSING_KV, null) || {};
+  const ask = currentNew || (heldY ? !((heldY.data?.[0]?.date ?? '') >= eff) : !(missingOk && now - Date.parse(missing[Y] || '') < DAY_MS));
+  let rows: TreasuryRow[] = [], fromMonth = missingOk && !ask, note: string | undefined;
+  if (!fromMonth) {
+    const yr = await readOrWhy<TreasuryRow[]>(`treasury:curve:${Y}`, 86400, archive(Y), { conditional: true, grace: 0, ...(ask ? { maxAgeSec: 0 } : {}) });
+    if (yr.got) { rows = yr.got.data; if (yr.got.stale) problems.push(failed(yr)); }
+    else if (yr.error instanceof NotPublished) {
+      fromMonth = true;
+      for (const k of Object.keys(missing)) if (Number(k) < Y) delete missing[k];
+      kvSet(TREASURY_MISSING_KV, { ...missing, [Y]: new Date(now).toISOString() });
+    } else throw new Error(yr.why); // no copy of this year's closes: without them, `previous` would compare with last December
+  }
+  // January, before Y's archive is posted: the current-month file, used only when it ends at effective_date
+  // (which shows it is this month's).
+  if (fromMonth) {
+    const heldM = await heldCopy<TreasuryRow[]>('treasury:current-month');
+    const askM = currentNew || !((heldM?.data?.[0]?.date ?? '') >= eff);
+    const m = await readOrWhy<TreasuryRow[]>('treasury:current-month', 86400, async (v) => {
+      const t = await treasuryGet('The Treasury’s current-month file', treasuryUrl.month, v, Y);
+      return t === NOT_MODIFIED ? t : requireRows(parseTreasuryCsv(t), 1, 'The Treasury’s current-month file');
+    }, { conditional: true, grace: 0, ...(askM ? { maxAgeSec: 0 } : {}) });
+    if (!m.got || m.got.stale) problems.push(failed(m));
+    if (m.got && m.got.data[0]?.date === eff) {
+      rows = m.got.data;
+      note = `The Treasury’s file for ${Y} is not published yet: January’s closes come from its current-month file.`;
+    } else if (m.got) problems.push(`The Treasury’s current-month file ends at ${m.got.data[0]?.date ?? 'no close'}, not at its latest close (${eff}): not this month’s file yet, so it is not used`);
+  }
+  // current.json's close wins for its day: the archive is posted after it.
+  const byDay = new Map(rows.map((r) => [r.date, r]));
+  byDay.set(eff, { date: eff, points: row.points });
+  const curve = treasuryCurveFrom([...byDay.values()].sort((a, b) => b.date.localeCompare(a.date)), prev.got?.data || [], Y, jan ? 0 : 1);
+  return { ...curve, ...(note ? { note } : {}), ...(problems.length ? { problem: problems.join('. ') } : {}) };
+}
+
+export async function usTreasuryCurve(opts: { grace?: number; maxAgeSec?: number } = {}): Promise<Cached<TreasuryCurve>> {
+  // A copy stored with a problem (a part that failed) is asked again within four minutes, not kept for the
+  // round's hour: the failed file is asked again, and the round is fresh once it answers (F6).
+  const held = await heldCopy<TreasuryCurve>('treasury:curve');
+  const maxAgeSec = held?.data?.problem ? Math.min(opts.maxAgeSec ?? 6 * 3600, 240) : opts.maxAgeSec;
+  const r = await readOrWhy<TreasuryCurve>('treasury:curve', Math.max(60, Math.min(6 * 3600, maxAgeSec ?? 6 * 3600)), () => treasuryRound(), { grace: opts.grace, maxAgeSec });
+  if (!r.got) throw r.error;
+  return r.got.stale ? { ...r.got, data: { ...r.got.data, problem: `${r.why}: the curve read ${utcAt(r.got.fetchedAt)} is in use` } } : r.got;
 }
 
 // ───────────────────────── Market quotes (Yahoo chart endpoint, delayed) ─────────────────────────

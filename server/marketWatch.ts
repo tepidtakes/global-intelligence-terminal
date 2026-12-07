@@ -282,7 +282,8 @@ export async function checkMarkets(ctx: Partial<JobContext> = {}) {
       // that of the quotes read each round, so the Data page does not call a copy under an hour old "did
       // not refresh". A curve that could not be read again is still named below, and the round not fresh.
       t.newest.push({ what: `${iso} 10-year`, day: c.latest.date });
-      if (c.stale) { t.problems.push(`${iso} 10-year yield: an older copy (read ${utc(c.fetchedAt)}) is in use`); continue; }
+      // A curve that names its problem (a part that failed this round) is described by it, never as "an older copy".
+      if (c.stale) { t.problems.push(`${iso} 10-year yield: ${c.problem || `an older copy (read ${utc(c.fetchedAt)}) is in use`}`); continue; }
       const id = `y10:${iso}`; const seen = last[id]; const today = new Date(now).toISOString().slice(0, 10);
       const recent = c.tenRecent?.length ? c.tenRecent : [c.latest, c.previous].filter(Boolean).flatMap((x) => { const p = x!.points.find((q) => q.years === 10); return p ? [{ date: x!.date, value: p.value }] : []; });
       // First check: only a close dated today. Official closes come a few hours after the market shuts.

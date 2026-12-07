@@ -782,7 +782,8 @@ export interface CurvePoint { label: string; years: number; value: number; }
 export interface Curve { date: string; points: CurvePoint[]; }
 /** `tenRecent`: the 10-year yield on the last days the source has (newest first), for the market
  *  watch to catch up on days it missed. */
-export interface CurveResult { name: string; latest: Curve; previous?: Curve; monthAgo?: Curve; yearAgo?: Curve; sourceId: string; note?: string; fetchedAt?: string; stale?: boolean; tenRecent?: { date: string; value: number }[]; }
+/** `problem`: what kept the curve from being current this round (a part that failed, named), with `stale` set. */
+export interface CurveResult { name: string; latest: Curve; previous?: Curve; monthAgo?: Curve; yearAgo?: Curve; sourceId: string; note?: string; fetchedAt?: string; stale?: boolean; problem?: string; tenRecent?: { date: string; value: number }[]; }
 
 /** The 10-year yield of each of the newest `n` days that have one, newest first. */
 export const tenRecentOf = (sorted: Curve[], n = 15) => sorted.slice(0, n).flatMap((r) => { const p = r.points.find((x) => x.years === 10); return p ? [{ date: r.date, value: p.value }] : []; });
@@ -919,7 +920,8 @@ export async function tenYearRecent(iso3: string, opts: LoadOpts = {}): Promise<
 export async function yieldCurve(iso3: string, opts: LoadOpts = {}): Promise<(CurveResult & { fetchedAt: string; stale: boolean }) | null> {
   if (iso3 === 'USA') {
     const r = await usTreasuryCurve({ grace: opts.grace, maxAgeSec: opts.maxAgeSec });
-    return { name: 'US Treasury par yield curve', ...r.data, fetchedAt: r.fetchedAt, stale: r.stale, note: r.data.note || 'Par yields, daily close.' } as any;
+    // A part that failed this round (a year's file, current.json) makes the curve not current, named in `problem`.
+    return { name: 'US Treasury par yield curve', ...r.data, fetchedAt: r.fetchedAt, stale: r.stale || !!r.data.problem, note: r.data.note || 'Par yields, daily close.' } as any;
   }
   const fn = iso3 === 'CAN' ? canadaCurve : iso3 === 'JPN' ? japanCurve : iso3 === 'GBR' ? ukCurve : EURO_AREA.includes(iso3) || iso3 === 'EUR' ? () => euroCurve() : null;
   if (!fn) return null;
