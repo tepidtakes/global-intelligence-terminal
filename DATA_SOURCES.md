@@ -894,7 +894,8 @@ or organisation, `/calendar?view=due&place=…`) lists the dates on which polici
 renewed, as calendar events of the kind *Policy deadlines*. Three sources, each read once a day by
 its own background job with nobody looking. None of them sends an ETag or a Last-Modified date, so
 each job downloads its list (EU about 400 KB, Federal Register about 130 KB, UN two lists of about
-50 KB) and compares it with the last reading.
+50 KB) and compares it with the last reading. What was read is kept: right after a restart the tab
+lists the stored deadlines, before the calendar's first build (within about a minute).
 
 **EU sanctions regimes.** The EU Sanctions Map's API lists each restrictive-measures regime (55 on
 1 December 2026, 32 with an expiry date). Its timestamps are midnight in Brussels, so they are read

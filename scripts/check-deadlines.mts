@@ -478,6 +478,10 @@ ok(warn.key !== outcome.key && warn.grp !== outcome.grp, 'the warning and the ou
 // ───────────────────────── The calendar ─────────────────────────
 console.log('\nThe calendar: its own window, its own places');
 setClock('2026-12-11T06:00:00Z');
+// Right after a start, before the calendar's first build (about a minute): the stored deadlines are listed all the same.
+const unbuilt = EC.calendarFor({ kinds: ['deadline'] }).map((e: any) => e.id).sort();
+ok(EC.calendarStatus() === null && EC._test.calendar().length === 0 && unbuilt.length >= 30 && JSON.stringify(unbuilt) === JSON.stringify(D.deadlineEvents(Date.now()).map((e: any) => e.id).sort()) && unbuilt.includes('due:eu:44:2027-01-10'),
+  'before the first build since the start, the DUE view lists the stored deadlines', unbuilt.length);
 EC._test.setCalendar(D.deadlineEvents(Date.now()));
 const cal = (o: any) => EC.calendarFor({ kinds: ['deadline'], ...o }).map((e: any) => e.id);
 ok(cal({}).includes('due:eu:46:2031-10-30') && cal({}).includes('due:eu:36:2029-09-22'), 'deadlines run to the furthest date read (2031), not the calendar’s 120 days');
