@@ -699,7 +699,8 @@ SC._test.reset();
   const second = status('news');
   ok(first.lastOutcome === 'fresh' && second.runs === 2 && second.lastReason === 'regular' && second.lastOutcome === 'fresh' && searches() === 0 && !NRg.newsStatus().backfill,
     'news: a regular run 4 seconds after its due time (a gap of seconds) searches no time off', { first: [first.lastOutcome, first.detail], second: [second.runs, second.lastReason, second.lastOutcome], searches: searches() });
-  SC._test.reset(); SC._test.only(null); SC._test.setSpacing(0); globalThis.fetch = offline;
+  await NRg.newsSaved(); await (await imp('server/cache.ts')).pendingWrites(); // on disk before the folder goes at the end
+  SC._test.reset(); SC._test.only(null); SC._test.setSpacing(3000); globalThis.fetch = offline; // the scheduler's own spacing again
 }
 
 // ───────────────────────── 12c. Slots: frequent jobs start on time ─────────────────────────
