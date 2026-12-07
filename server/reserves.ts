@@ -403,7 +403,7 @@ const monthWords = (ym: string) => new Date(`${ym}-15T12:00:00Z`).toLocaleDateSt
  *  was off or the source failed): said so, one point less important (rule 5). `lateSince`: that fresh run. */
 const recordRelease = (c: Change, lateSince?: number) => (recordChange(lateSince != null ? lateChange(c, lateSince) : c) ? 1 : 0);
 /** The late rule lives in server/schedule.ts (lateSinceOf: a round is late only when it missed a whole
- *  interval, or on a catch-up); re-exported here under the same name for the modules that import it from here. */
+ *  interval beyond the regular one); re-exported here under the same name for the modules that import it from here. */
 export { lateSinceOf };
 /** Both reserves jobs ask every 3 hours whether their files changed. */
 const EVERY_3H = 3 * 3600_000;
