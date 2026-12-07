@@ -326,6 +326,56 @@ ok(soonRuns === 3, 'an ask during a run means one more run once it ends', soonRu
   await SC._test.idle();
 }
 
+// ───────────────────────── 8b. Waiting for another job ─────────────────────────
+// fixes2 item 8b: a job that can do nothing until another job has run returns waitingOn. It is
+// 'waiting' (never 'failed' or 'overdue') while that job has had no fresh run, runs again within seconds
+// of that job's run ending, and follows the normal overdue rule once that job has run fresh.
+console.log('Waiting for another job');
+{
+  SC._test.reset();
+  const TW = at('2026-12-14T00:00:00Z');
+  SC._test.pin(TW);
+  let orgsData = true, eventsStuck = false;
+  const orgs = job('wt-orgs', { everyMs: H, firstDelayMs: 60_000, label: 'Check organizations', behave: () => { if (!orgsData) throw new Error('down'); return { fresh: true }; } });
+  const waitOn = { id: 'wt-orgs', label: 'Check organizations' };
+  const events = job('wt-events', { everyMs: 30 * M, firstDelayMs: 10_000, label: 'Check events', behave: () => (orgs.length && orgsData && !eventsStuck ? { fresh: true, detail: 'events read' } : { waitingOn: waitOn, detail: 'the organizations are not read yet' }) });
+  SC.startScheduler();
+  const states = new Set<string>(); let statesFrom = 0; // the states seen once the events job has run that many times
+  const tickTo = async (from: number, to: number) => { for (let t = from; t <= to; t += 5000) { await tick(t); if (events.length > statesFrom) states.add(status('wt-events').state); } };
+  await tickTo(TW, TW + 30_000);
+  const w1 = status('wt-events');
+  ok(w1.state === 'waiting' && w1.lastOutcome === 'waiting' && w1.failures === 0 && w1.waitingOn?.id === 'wt-orgs' && w1.waitingOn?.label === 'Check organizations', 'run before the job it needs: "waiting", with what it waits for, and no failure counted', w1);
+  ok(w1.detail === 'Waiting for Check organizations: the organizations are not read yet' && (w1.detail.match(/Waiting for/g) || []).length === 1, 'the detail reads "Waiting for <label>: <detail>", the prefix exactly once', w1.detail);
+  await tickTo(TW + 35_000, TW + 2 * H);
+  const firstOrgs = orgs[0].now, afterOrgs = events.find((r) => r.now >= firstOrgs);
+  ok(!!afterOrgs && afterOrgs.now - firstOrgs <= 10_000 && status('wt-events').state === 'ok' && !status('wt-events').waitingOn, 'it runs within seconds of that job’s run ending, and is "ok" once it has what it needs', { orgs: (firstOrgs - TW) / 1000, events: events.map((r) => (r.now - TW) / 1000).slice(0, 4) });
+  // The organizations are lost and the source fails for 5 hours: the events wait all that time.
+  const freshBefore = status('wt-events').lastFreshAt!, okBefore = status('wt-events').lastOkAt!;
+  orgsData = false; states.clear();
+  const nBefore = events.length, orgsBefore = orgs.length; statesFrom = nBefore;
+  await tickTo(TW + 2 * H + 5000, TW + 7 * H);
+  const w2 = status('wt-events'), waitRuns = events.slice(nBefore);
+  ok([...states].every((x) => x === 'waiting' || x === 'running') && !w2.overdueSince && w2.failures === 0 && sourceChanges('wt-events').length === 0, 'its prerequisite failing for 5 hours (beyond its own 2-hour overdue time): "waiting" from its first run after that, never "failed" or "overdue", nothing recorded', { states: [...states], overdueSince: w2.overdueSince, failures: w2.failures });
+  ok(status('wt-orgs').state === 'overdue' && sourceChanges('wt-orgs').length === 1, 'the wait that does not end is reported on the prerequisite itself: it is the one overdue', status('wt-orgs').state);
+  ok(w2.lastFreshAt === freshBefore && w2.lastOkAt === okBefore && waitRuns.length > 0 && waitRuns.every((r) => r.lastSuccessAt === Date.parse(freshBefore)), 'waiting runs do not move lastFreshAt or lastOkAt: the next run still measures what is new from the last run that read', { freshBefore, fresh: w2.lastFreshAt, ok: w2.lastOkAt, since: waitRuns.map((r) => r.lastSuccessAt).slice(0, 3) });
+  const orgsEnds = orgs.slice(orgsBefore).map((r) => r.now);
+  ok(orgsEnds.length >= 5 && orgsEnds.every((e) => events.some((r) => r.now > e && r.now - e <= 10_000)), 'each failed run of the prerequisite is followed within seconds by a run of the waiting job (fresh or not)', orgsEnds.map((e) => (e - TW) / 60_000));
+  // The organizations come back, but the events still wait (a fault of their own): the normal rule applies.
+  orgsData = true; eventsStuck = true;
+  await tickTo(TW + 7 * H + 5000, TW + 7 * H + 30 * M);
+  const w3 = status('wt-events');
+  ok(w3.state === 'overdue' && !!w3.overdueSince && Date.parse(w3.overdueSince) - Date.parse(status('wt-orgs').lastFreshAt!) <= 20_000, 'still waiting after the prerequisite’s fresh run, and past its overdue time: "overdue" at once', { state: w3.state, overdueSince: w3.overdueSince, orgsFresh: status('wt-orgs').lastFreshAt });
+  eventsStuck = false;
+  await tickTo(TW + 7 * H + 30 * M + 5000, TW + 8 * H + 10 * M);
+  ok(status('wt-events').state === 'ok' && sourceChanges('wt-events').length === 2, 'reading again: "ok", with one change in and one out', sourceChanges('wt-events').map((c: any) => c.key));
+  // An id that is no job: not waiting (it would hold the overdue clock for ever), and the detail names it.
+  job('wt-unknown', { everyMs: H, firstDelayMs: 0, label: 'Check unknown', behave: () => ({ waitingOn: { id: 'no-such-job', label: 'No such job' }, detail: 'nothing to read' }) });
+  await tick(TW + 8 * H + 15 * M);
+  const u = status('wt-unknown');
+  ok(u.state === 'failed' && !u.waitingOn && u.lastOutcome === 'failed' && /unknown job, “no-such-job”: nothing to read/.test(u.detail || ''), 'waiting for an id that is no job is not waiting: the run failed, and the detail names the id', u);
+  await SC._test.idle();
+}
+
 // ───────────────────────── 9. A connector re-reading its cache ─────────────────────────
 console.log('Connectors: a re-read is no news');
 const CON = await imp('server/web/connectors.ts');
