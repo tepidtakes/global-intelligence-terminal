@@ -289,6 +289,42 @@ await SC._test.tick(tS + 11_000);
 ok(soonRuns === 2 && status('soon').running, 'the second ask started a run that is still going', soonRuns);
 hold.fn?.(); await SC._test.idle(); await tick(tS + 15_000);
 ok(soonRuns === 3, 'an ask during a run means one more run once it ends', soonRuns);
+// A run that starts after the ask answers it (fixes2 item 7). Live on 1 Dec, live-data asked market-lists
+// at 22:30:33 to run within 60 s; its first-delay run started at 22:31:06, took 163 s, and ran again at
+// once as "soon", reading every list a second time. Ticks every 4 s, so the run starts at +93 s, a few
+// seconds after it is due, as it does live.
+{
+  SC._test.reset();
+  const TR = at('2026-12-13T06:00:00Z');
+  SC._test.pin(TR);
+  const sec = () => (SC._test.now() - TR) / 1000;
+  const holds: { until: number; r: () => void }[] = [];
+  const holdFor = (ms: number) => new Promise<void>((r) => holds.push({ until: SC._test.now() + ms, r }));
+  const runs: Record<string, { t: number; reason: string }[]> = { repro: [], during: [], self: [] }; const asked: Record<string, number> = {};
+  const soonJob = (id: string, firstDelayMs: number, behave: (n: number) => Promise<void>) => SC.registerJob({ id: `soon-${id}`, label: `Check soon ${id}`, group: 'politics', everyMs: 6 * H, firstDelayMs, sourceIds: [],
+    run: async (ctx: Ctx) => { runs[id].push({ t: (ctx.now - TR) / 1000, reason: ctx.reason }); await behave(runs[id].length); return { fresh: true }; } });
+  const ask = (id: string, ms: number) => { asked[id] = sec(); SC.runJobSoon(`soon-${id}`, ms); };
+  soonJob('repro', 90_000, () => holdFor(163_000));
+  soonJob('during', 300_000, async (n) => { if (n === 1) { await holdFor(4_000); ask('during', 120_000); await holdFor(16_000); } }); // asks, mid-run, for a run 2 minutes later
+  soonJob('self', 600_000, async (n) => { if (n === 1) ask('self', 120_000); }); // as outbreaks.ts asks for itself while pages are left
+  SC.startScheduler();
+  const tickTo = async (endS: number, from = 1) => {
+    for (let s = from; s <= endS; s += 4) {
+      await SC._test.tick(TR + s * 1000);
+      if (s === 57) ask('repro', 60_000); // asked 33 s before its first-delay run, to run within a minute
+      for (const h of holds.filter((x) => x.until <= TR + s * 1000)) { holds.splice(holds.indexOf(h), 1); h.r(); }
+      for (let k = 0; k < 4; k++) await new Promise((r) => setImmediate(r));
+    }
+  };
+  await tickTo(300);
+  ok(runs.repro.length === 1 && runs.repro[0].t === 93 && runs.repro[0].reason === 'start', 'asked at +57 s to run within a minute, a job whose first-delay run starts at +93 s and takes 163 s runs once by +300 s: that run answered the ask', runs.repro);
+  await tickTo(1100, 301);
+  const after = (id: string) => (runs[id][1] ? runs[id][1].t - asked[id] : undefined);
+  ok(runs.during.length === 2 && runs.during[1].reason === 'soon' && after('during')! >= 120 && after('during')! < 124, 'an ask made during a run gives exactly one more run, at the time asked (2 minutes after the ask)', { runs: runs.during, asked: asked.during });
+  ok(runs.self.length === 2 && runs.self[1].reason === 'soon' && after('self')! >= 120 && after('self')! < 124, 'a job that asks for itself during its run (as outbreaks.ts does) gets exactly one more run, 2 minutes later', { runs: runs.self, asked: asked.self });
+  for (const h of holds.splice(0)) h.r();
+  await SC._test.idle();
+}
 
 // ───────────────────────── 9. A connector re-reading its cache ─────────────────────────
 console.log('Connectors: a re-read is no news');

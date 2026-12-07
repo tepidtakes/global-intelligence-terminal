@@ -38,6 +38,7 @@ export interface JobContext {
   /** How far behind the job is: time since its last fresh run beyond one interval (0 when on time
    *  or on a first run). */
   gapMs: number;
+  /** The job's interval (ms). With gapMs it tells whether this run missed a whole interval: lateSinceOf. */ everyMs?: number;
   /** Read with cached(key, ttl, fetch, { maxAgeSec: ctx.maxAgeSec, grace: 0 }) so every run fetches
    *  what is due: the interval less a margin of 10% (at most 10 minutes). */
   maxAgeSec: number;
@@ -107,6 +108,7 @@ interface JobState {
 interface Job {
   spec: JobSpec; st: JobState;
   dueAt?: number; dueReason?: RunReason; soonAt?: number;
+  /** When the latest runJobSoon request was made: any run that starts at or after it answers it. */ soonAskedAt?: number;
   running?: Promise<JobStatus>; runStartedAt?: number;
   /** The run under way: its requests waiting in a host's queue or in flight (server/runScope.ts). */
   scope?: RunScope;
@@ -160,6 +162,12 @@ function load() {
 
 export const overdueMsOf = (s: JobSpec) => s.overdueMs ?? 2 * s.everyMs + HOUR;
 export const maxAgeSecOf = (everyMs: number) => Math.max(1, Math.round(everyMs / 1000 - Math.min(600, everyMs / 10_000)));
+/** The late rule. The time of the last fresh run when this run missed at least one whole interval
+ *  (`everyMs`) beyond the regular one (the terminal was off, or the source failed for that long), else
+ *  undefined. A run that starts seconds or minutes after it was due (timer slack, the four-at-a-time
+ *  queue) is on time: ctx.gapMs is almost never exactly 0, so "any gap" would mark everything found on
+ *  a regular run as found late. (server/reserves.ts re-exports it under the same name.) */
+export const lateSinceOf = (ctx: { gapMs?: number; lastSuccessAt?: number }, everyMs: number) => (ctx.lastSuccessAt != null && (ctx.gapMs ?? 0) >= everyMs ? ctx.lastSuccessAt : undefined);
 
 /** Register a background job. Registering the same id again (same label) keeps the first. */
 export function registerJob(spec: JobSpec) {
@@ -342,13 +350,14 @@ const dueTime = (j: Job) => Math.min(j.dueAt ?? Infinity, j.soonAt ?? Infinity);
 
 function launch(j: Job, reason: RunReason): Promise<JobStatus> {
   const t0 = wall(); const st = j.st; const every = j.spec.everyMs;
-  if (j.soonAt !== undefined && j.soonAt <= t0) j.soonAt = undefined;
+  if (j.soonAt !== undefined && t0 >= (j.soonAskedAt ?? -Infinity)) j.soonAt = j.soonAskedAt = undefined; // this run answers every request made before it started
   if (reason !== 'soon' && reason !== 'manual') j.dueAt = undefined; // a soon or manual run leaves the plan; the result sets the next
   if (reason === 'start' || reason === 'catch-up' || reason === 'manual') st.retries = 0; // a new series of quick retries
   if (reason === 'start' || reason === 'catch-up' || reason === 'regular' || st.cycleAt === undefined) st.cycleAt = t0;
   st.lastRunAt = t0; st.lastReason = reason; j.runStartedAt = t0;
   save(j);
   const ctx: JobContext = { reason, lastSuccessAt: st.lastFreshAt ?? st.lastOkAt, gapMs: st.lastFreshAt ? Math.max(0, t0 - st.lastFreshAt - every) : 0, maxAgeSec: maxAgeSecOf(every), now: t0 };
+  ctx.everyMs = every;
   if (ctx.gapMs > 0 && st.lastFreshAt !== undefined) ctx.behind = whyLate(st.lastFreshAt, t0, every);
   const scope: RunScope = { id: j.spec.id, everyMs: every, startedAt: t0, why: (since) => whyLate(since, t0, every), queued: new Map(), inFlight: 0 };
   let done!: (s: JobStatus) => void;
@@ -509,12 +518,13 @@ export function runJobNow(id: string): Promise<JobStatus> {
   const j = jobs.get(id); if (!j) return Promise.reject(new Error(`Unknown job ${id}`));
   return j.running || launch(j, 'manual');
 }
-/** Run a job within `ms` (several asks within that time make one run). A job running at that time
- *  runs again as soon as it ends. */
+/** Run a job within `ms` (several asks within that time make one run). Any run that starts after the
+ *  ask answers it (a regular run included); an ask made while a run is under way means one more run. */
 export function runJobSoon(id: string, ms = 1000) {
   const j = jobs.get(id); if (!j) return;
-  const at = wall() + Math.max(0, ms);
+  const now = wall(), at = now + Math.max(0, ms);
   if (j.soonAt === undefined || at < j.soonAt) j.soonAt = at;
+  j.soonAskedAt = now;
   wake(j.soonAt);
 }
 
