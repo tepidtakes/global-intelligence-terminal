@@ -474,8 +474,8 @@ await new Promise((r) => realSetTimeout(r, 15));
 LV.flush();
 const c2 = await condRead();
 const evCond = LV.flush();
-await new Promise((r) => realSetTimeout(r, 100)); // the disk copy is written in the background
-const disk = JSON.parse(fs.readFileSync(cacheFile('tst:cond'), 'utf8'));
+await CA.pendingWrites(); // the disk copy is written in the background
+const disk = (() => { try { return JSON.parse(fs.readFileSync(cacheFile('tst:cond'), 'utf8')); } catch (e: any) { return { error: e.message }; } })();
 ok(c1.data.rows.length === 2 && !asked[0]['if-none-match'] && asked[1]['if-none-match'] === '"v1"' && asked[1]['if-modified-since'] === 'Mon, 30 Nov 2026 08:00:00 GMT', 'the held copy’s ETag and Last-Modified are sent', asked);
 ok(JSON.stringify(c2.data) === JSON.stringify(c1.data) && c2.fetchedAt > c1.fetchedAt && !c2.stale, 'a 304 keeps the payload and advances fetchedAt', [c1.fetchedAt, c2.fetchedAt]);
 ok(!evCond && disk.etag === '"v1"' && disk.fetchedAt === c2.fetchedAt && disk.payload.rows.length === 2, 'and publishes nothing; the disk copy has the new time and keeps its validators', { evCond, disk });
@@ -529,6 +529,30 @@ ok(keptRead.data.v === 1 && fs.existsSync(cacheFile('tst:kept-read')) && !fs.exi
 ok(CA.providerHealth().some((h: any) => h.provider === 'tst'), 'provider health counts these reads');
 CA.saveHealth();
 ok((CH.kvGet('cache:health', []) as any[]).some((h) => h.provider === 'tst'), 'provider health is kept in the key-value store (it survives a restart)');
+// Disk copies on a busy machine (fixes2 item 12): writes are delayed here as a slow disk delays them. A key's
+// writes land in order, and forget waits for the write under way, so a check that then removes the file is
+// not undone by it (check:lists failed at random that way).
+{
+  const realWrite = fs.promises.writeFile, realWriteCb = fs.writeFile;
+  const delays: number[] = []; const later = (ms: number) => new Promise((r) => realSetTimeout(r, ms));
+  (fs.promises as any).writeFile = async (...a: any[]) => { await later(delays.shift() ?? 0); return (realWrite as any)(...a); };
+  (fs as any).writeFile = (...a: any[]) => { realSetTimeout(() => (realWriteCb as any)(...a), delays.shift() ?? 0); };
+  try {
+    let n = 0;
+    const readOne = () => CA.cached('tst:slow-one', 3600, async () => `copy ${++n}`, { maxAgeSec: 3600 });
+    delays.push(200); await readOne();
+    await CA._test.forget('tst:slow-one'); fs.rmSync(cacheFile('tst:slow-one'), { force: true });
+    await later(300); // other work meanwhile: a write still on its way would land now
+    const again = await readOne();
+    ok(again.data === 'copy 2' && n === 2, 'writes taking 200 ms: a key forgotten, its file removed, is fetched again (forget waited for the write under way)', { data: again.data, fetches: n });
+    delays.push(200, 0);
+    await CA.cached('tst:slow-two', 3600, async () => 'first', { maxAgeSec: 0 });
+    await CA.cached('tst:slow-two', 3600, async () => 'second', { maxAgeSec: 0 });
+    await CA.pendingWrites(); await later(300);
+    const held = JSON.parse(fs.readFileSync(cacheFile('tst:slow-two'), 'utf8')).payload;
+    ok(held === 'second', 'two copies of one key, the first written slowly: they land in order, and the disk holds the second', held);
+  } finally { (fs.promises as any).writeFile = realWrite; (fs as any).writeFile = realWriteCb; }
+}
 
 // ───────────────────────── 11. emitNew ─────────────────────────
 console.log('emitNew: baselines and trimming');

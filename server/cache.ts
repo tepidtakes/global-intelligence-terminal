@@ -29,6 +29,26 @@ const failed = new Map<string, { until: number; err: unknown }>();
 const failMemoryMs = (ttlSec: number) => Math.min(30_000, ttlSec * 250);
 
 const file = (key: string) => path.join(DATA_DIR, 'cache', crypto.createHash('sha1').update(key).digest('hex') + '.json');
+/** Each key's disk copies are written one after another: the write under way, and the newest copy
+ *  waiting for it (a newer copy replaces one still waiting). So a copy that lands late never overwrites a
+ *  later one, and the offline checks can wait for the writes (pendingWrites, _test.forget). */
+const writes = new Map<string, { busy: Promise<void>; next?: string }>();
+function writeCopy(key: string, text: string) {
+  const w = writes.get(key);
+  if (w) { w.next = text; return; }
+  const q: { busy: Promise<void>; next?: string } = { busy: Promise.resolve() };
+  writes.set(key, q);
+  q.busy = (async () => {
+    let t: string | undefined = text;
+    while (t !== undefined) {
+      try { await fs.promises.writeFile(file(key), t); } catch { /* the copy in memory stays in use; the next fetch writes again */ }
+      t = q.next; q.next = undefined;
+    }
+    writes.delete(key);
+  })();
+}
+/** Resolves once every disk copy written so far has landed (offline checks, before they remove files or exit). */
+export async function pendingWrites() { while (writes.size) await Promise.all([...writes.values()].map((w) => w.busy)); }
 
 export interface Cached<T> { data: T; fetchedAt: string; stale: boolean; }
 
@@ -139,7 +159,7 @@ export async function cached<T>(key: string, ttlSec: number, fetcher: (v?: Condi
           mem.set(key, e);
           const body = JSON.stringify(e.payload) ?? 'null';
           const validators = `${e.etag ? `,"etag":${JSON.stringify(e.etag)}` : ''}${e.lastModified ? `,"lastModified":${JSON.stringify(e.lastModified)}` : ''}`;
-          fs.writeFile(file(key), `{"fetchedAt":${JSON.stringify(e.fetchedAt)}${validators},"payload":${body}}`, () => {});
+          writeCopy(key, `{"fetchedAt":${JSON.stringify(e.fetchedAt)}${validators},"payload":${body}}`);
           h.lastOk = e.fetchedAt; touched();
           failed.delete(key);
           if (got === NOT_MODIFIED) return e;
@@ -198,8 +218,13 @@ export async function heldCopy<T>(key: string): Promise<{ data: T; fetchedAt: st
   if (!e) { try { e = JSON.parse(await fs.promises.readFile(file(key), 'utf8')); if (e) mem.set(key, e); } catch { return undefined; } }
   return e ? { data: e.payload, fetchedAt: e.fetchedAt } : undefined;
 }
-/** For tests: drop the in-memory copy of a key, so the next call reads the disk copy again. */
-export const _test = { forget: (key: string) => { mem.delete(key); sigs.delete(key); failed.delete(key); }, resetEpochs: () => { epochs = null; } };
+/** For tests: drop the in-memory copy of a key at once (so the next call reads the disk copy again) and
+ *  its disk write still waiting; the promise ends once a write already under way has landed, so a check
+ *  that then removes the file is not undone by it. */
+export const _test = {
+  forget: (key: string): Promise<void> => { mem.delete(key); sigs.delete(key); failed.delete(key); const w = writes.get(key); if (!w) return Promise.resolve(); w.next = undefined; return w.busy; },
+  resetEpochs: () => { epochs = null; },
+};
 /** Forget remembered failures (tests, and "run now" on the Data page: a person asked to try again). */
 export function retryFailedNow(prefix = '') { for (const k of [...failed.keys()]) if (k.startsWith(prefix)) failed.delete(k); }
 
