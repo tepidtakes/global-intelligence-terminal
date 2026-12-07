@@ -48,6 +48,8 @@ for (const [col, def] of [['attempts', 'INTEGER NOT NULL DEFAULT 0'], ['next_att
   if (!outboxCols.has(col)) db.exec(`ALTER TABLE alert_outbox ADD COLUMN ${col} ${def}`);
 }
 db.exec('CREATE INDEX IF NOT EXISTS alert_outbox_pending_idx ON alert_outbox(sent_at, given_up_at, next_attempt_at)');
+// A message a feature assembled for one reader (TODAY's daily brief), kept with its change: deliveries render it.
+db.exec('CREATE TABLE IF NOT EXISTS alert_bodies (change_key TEXT PRIMARY KEY, owner TEXT NOT NULL, body TEXT NOT NULL, created_at TEXT NOT NULL)');
 
 export interface RuleConfig {
   entities?: string[]; watchlists?: string[]; noteIds?: string[]; allNotes?: boolean; positions?: boolean;
@@ -190,14 +192,127 @@ const destKey = (url: string) => { let host = ''; try { host = new URL(url).host
 const destLabel = (key: string) => key.replace(/:[0-9a-f]{12}$/, '');
 /** Links in deliveries open this terminal only when it has a public address; otherwise the change's
  *  own source (never "localhost", which on a phone means the phone). */
-const publicUrl = () => (process.env.TERMINAL_PUBLIC_URL || '').trim().replace(/\/+$/, '') || undefined;
+export const publicUrl = () => (process.env.TERMINAL_PUBLIC_URL || '').trim().replace(/\/+$/, '') || undefined;
 
 interface Message { items: StoredChange[]; more: number; digest?: { total: number; since: string } }
 const NTFY_MAX_BYTES = 4000;
+/** One line of a message made of sections (TODAY's daily brief): its producer's own words, its source,
+ *  the item's own time (`at`, and `when` as the reader reads it), when this terminal recorded it, its
+ *  link and its group (a day, an entity, a kind). */
+export interface BodyLine { text: string; source: string; sourceId: string; at: string; when: string; recordedAt?: string; url?: string; group?: string }
+/** A message a feature assembled for one reader from facts the terminal holds (TODAY's daily brief),
+ *  stored with its change: the inbox shows the change, and each destination gets this, fitted to it. */
+export interface MessageBody {
+  title: string; head: string[];
+  /** `more`: the lines the section left out; `empty`: why it has none. */ sections: { title: string; lines: BodyLine[]; more: number; empty?: string }[];
+  notes: string[]; sources: { id: string; name: string; publisher?: string; license?: string }[];
+  /** The terminal's own page for it, a path: absolute in deliveries when the terminal has a public address, else left out. */ open?: string;
+}
+/** The message stored with a change (an ordinary change has none). */
+export function bodyOf(key: string): MessageBody | undefined { const r = get<{ body: string }>('SELECT body FROM alert_bodies WHERE change_key = ?', key); return r ? J(r.body, undefined) : undefined; }
+/** Queue one reader's own message (the daily brief): its body is kept with its change, then the change
+ *  is recorded, so that reader's rules put it in the inbox, on the desktop and in the outbox like any
+ *  alert (the budget, rate limits and retries unchanged). It opens no transaction: db.ts tx() is not
+ *  re-entrant, and TODAY calls this inside its own. */
+export function queueDigest(c: Change, body: MessageBody): boolean {
+  if (!c.owner) throw new Error('A message with a body belongs to one reader: its change needs an owner.');
+  run('INSERT OR IGNORE INTO alert_bodies (change_key, owner, body, created_at) VALUES (?,?,?,?)', c.key, c.owner, JSON.stringify(body), now());
+  return recordChange(c);
+}
+/** An ntfy address read as webhookRequest reads it: the server's root, the topic, and any credentials as a Basic header. */
+function ntfyTarget(url: string) {
+  const u = new URL(url);
+  const parts = u.pathname.split('/').filter(Boolean);
+  const topic = decodeURIComponent(parts.pop() || '');
+  const headers: Record<string, string> = {};
+  if (u.username) headers.Authorization = `Basic ${Buffer.from(`${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`).toString('base64')}`;
+  const root = `${u.protocol}//${u.host}/${parts.length ? `${parts.join('/')}/` : ''}${u.search}`;
+  return { root, topic, headers };
+}
+const cutText = (s: string, n: number) => ([...s].length > n ? `${[...s].slice(0, n - 1).join('').trimEnd()}…` : s);
+interface BodyFit { title?: string; earlier: number; open?: string; abs: (u?: string) => string | undefined; cut: number; notesCut: number; links: boolean; foot: boolean }
+/** A body as text: the head, each section with its lines (a group's name when the group changes, each
+ *  line "• text — source, when link") and "+N more", the notes, then the sources of the lines kept. */
+function bodyText(b: MessageBody, sections: MessageBody['sections'], o: BodyFit) {
+  const out: string[] = o.title ? [o.title] : [];
+  out.push(...b.head);
+  if (o.earlier) out.push(`+${o.earlier} earlier ${o.earlier === 1 ? 'brief' : 'briefs'} in the inbox`);
+  const used = new Set<string>();
+  for (const s of sections) {
+    out.push('', s.title);
+    if (!s.lines.length && s.empty) out.push(s.empty);
+    let group: string | undefined;
+    for (const l of s.lines) {
+      if (l.group && l.group !== group) out.push(`${l.group}:`);
+      group = l.group; used.add(l.sourceId);
+      const u = o.links ? o.abs(l.url) : undefined;
+      out.push(`• ${cutText(l.text, o.cut)} — ${l.source}, ${l.when}${u ? ` ${u}` : ''}`);
+    }
+    if (s.more > 0) out.push(`+${s.more} more`);
+  }
+  if (b.notes.length) out.push('', ...b.notes.map((n) => cutText(n, o.notesCut)));
+  const src = b.sources.filter((x) => used.has(x.id));
+  if (src.length) out.push('', `Sources: ${src.map((x) => (o.foot && (x.publisher || x.license) ? `${x.name} (${[x.publisher, x.license].filter(Boolean).join('; ')})` : x.name)).join(' · ')}`);
+  if (o.open) out.push('', o.open);
+  return out.join('\n');
+}
+/** Fit a body to a destination's limit (ntfy's 4,000 bytes, Discord's 1,900 characters), one step at a
+ *  time until it fits: 1. texts cut to 200 characters; 2. the last line of the section with the most
+ *  lines kept dropped (each section keeps one), counted in its "+N more"; 3. the links dropped; 4.
+ *  texts and notes cut to 80 characters; 5. the sources' publishers and licences dropped (each line
+ *  keeps its source's name); 6. the end cut with "…". Links go late: a reader on a phone wants each
+ *  line with its link more than every line. */
+function fitBody(b: MessageBody, base: Pick<BodyFit, 'title' | 'earlier' | 'open' | 'abs'>, fits: (s: string) => boolean, cutToFit: (s: string) => string) {
+  const secs = b.sections.map((s) => ({ ...s, lines: [...s.lines] }));
+  const o: BodyFit = { ...base, cut: Infinity, notesCut: Infinity, links: true, foot: true };
+  let text = bodyText(b, secs, o);
+  if (fits(text)) return text;
+  o.cut = 200; text = bodyText(b, secs, o);
+  while (!fits(text)) {
+    let k = -1;
+    secs.forEach((s, j) => { if (s.lines.length > 1 && (k < 0 || s.lines.length >= secs[k].lines.length)) k = j; });
+    if (k < 0) break;
+    secs[k].lines.pop(); secs[k].more++; text = bodyText(b, secs, o);
+  }
+  if (!fits(text)) { o.links = false; text = bodyText(b, secs, o); }
+  if (!fits(text)) { o.cut = 80; o.notesCut = 80; text = bodyText(b, secs, o); }
+  if (!fits(text)) { o.foot = false; text = bodyText(b, secs, o); }
+  return fits(text) ? text : cutToFit(text);
+}
+/** The longest start of `s` that, with "…", is at most `max` bytes. */
+function cutBytes(s: string, max: number) {
+  const cps = [...s]; let lo = 0, hi = cps.length;
+  while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (Buffer.byteLength(`${cps.slice(0, mid).join('')}…`) <= max) lo = mid; else hi = mid - 1; }
+  return `${cps.slice(0, lo).join('')}…`;
+}
+/** The request for a message whose every item has a body (one reader's briefs that waited together):
+ *  the newest in full, fitted to the destination, and how many earlier ones the inbox holds. */
+function bodyRequest(format: string, url: string, m: Message, bodies: MessageBody[], ruleName: string): { url: string; headers: Record<string, string>; body: string } {
+  const app = publicUrl();
+  const abs = (u?: string) => (u?.startsWith('/') ? (app ? `${app}${u}` : undefined) : u);
+  let k = 0;
+  m.items.forEach((c, i) => { const n = m.items[k]; if (c.at > n.at || (c.at === n.at && c.createdAt > n.createdAt)) k = i; });
+  const b = bodies[k]; const earlier = m.items.length - 1; const open = abs(b.open);
+  const json = { 'Content-Type': 'application/json' };
+  if (format === 'ntfy') {
+    const t = ntfyTarget(url);
+    // The title goes in its own field, and a tap opens the brief on the terminal when it has a public address.
+    const message = fitBody(b, { earlier, abs }, (s) => Buffer.byteLength(s) <= NTFY_MAX_BYTES, (s) => cutBytes(s, NTFY_MAX_BYTES));
+    return { url: t.root, headers: { ...json, ...t.headers }, body: JSON.stringify({ topic: t.topic, title: b.title, message, ...(open ? { click: open } : {}), priority: 3 }) };
+  }
+  const title = `${b.title} · Global Intelligence Terminal`;
+  if (format === 'slack') return { url, headers: json, body: JSON.stringify({ text: bodyText(b, b.sections, { title, earlier, open, abs, cut: Infinity, notesCut: Infinity, links: true, foot: true }) }) };
+  if (format === 'discord') return { url, headers: json, body: JSON.stringify({ content: fitBody(b, { title, earlier, open, abs }, (s) => s.length <= 1900, (s) => `${s.slice(0, /[\uD800-\uDBFF]/.test(s[1898]) ? 1898 : 1899)}…`) }) };
+  const lines = (ls: BodyLine[]) => ls.map(({ url: u, ...l }) => (abs(u) ? { ...l, url: abs(u) } : l));
+  return { url, headers: json, body: JSON.stringify({ rule: ruleName, brief: { ...b, sections: b.sections.map((s) => ({ ...s, lines: lines(s.lines) })), open }, ...(earlier ? { earlier } : {}), ...(app ? { inbox: `${app}/alerts` } : {}) }) };
+}
 /** The HTTP request for one message to a destination. ntfy gets JSON posted to the server's root
  *  (https://ntfy.sh/, the topic in the body, as docs.ntfy.sh/publish describes), so a title with any
  *  character works: header values must be Latin-1, and fetch refuses anything else before sending. */
 export function webhookRequest(format: string, url: string, m: Message, ruleName: string): { url: string; headers: Record<string, string>; body: string } {
+  m = { ...m, items: m.items.map((c) => (c.url?.startsWith('/') ? { ...c, url: publicUrl() ? `${publicUrl()}${c.url}` : undefined } : c)) }; // a link to this terminal opens only with its public address
+  const bodies = m.digest ? [] : m.items.map((c) => bodyOf(c.key)); // briefs alone, never in an over-limit digest: their own message
+  if (bodies.length && bodies.every((x) => x)) return bodyRequest(format, url, m, bodies as MessageBody[], ruleName);
   const head = (c: StoredChange) => `${CHANGE_KINDS[c.kind]?.icon || '•'} [${c.importance}/10]`;
   const line = (c: StoredChange) => `${head(c)} ${c.title}${c.url ? ` — ${c.url}` : ''}`;
   const app = publicUrl();
@@ -505,6 +620,7 @@ function housekeeping(t = Date.now()) {
   kvSet('alerts:housekeeping-at', t);
   const events = run('DELETE FROM alert_events WHERE change_key NOT IN (SELECT key FROM change_feed)').changes;
   const matched = run('DELETE FROM alert_matches WHERE change_key NOT IN (SELECT key FROM change_feed)').changes;
+  run('DELETE FROM alert_bodies WHERE change_key NOT IN (SELECT key FROM change_feed)');
   const week = iso(t - 7 * DAY);
   const outbox = run('DELETE FROM alert_outbox WHERE (sent_at IS NOT NULL AND sent_at < ?) OR (given_up_at IS NOT NULL AND given_up_at < ?)', week, week).changes;
   return { events: Number(events), matched: Number(matched), outbox: Number(outbox) };

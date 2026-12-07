@@ -9,13 +9,15 @@
 // cached() read, and keeps no timer: a page view never reaches a source. Memory holds only caches
 // (editions, formatters), never anything that decides a send.
 import type { Router, Response } from 'express';
-import { db, all, get, run, uid } from './db.js';
-import { CHANGE_KINDS, registerChangeKind, kvSet } from './changes.js';
-import { jobsStatus, gaps, runJobSoon, type JobStatus } from './schedule.js';
+import { db, all, get, run, uid, tx } from './db.js';
+import { CHANGE_KINDS, registerChangeKind, kvGet, kvSet, lateChange, type Change } from './changes.js';
+import { jobsStatus, gaps, runJobSoon, registerJob, whyLate, type JobStatus, type JobContext, type JobResult } from './schedule.js';
 import { calendarFor, calendarStatus, type CalEvent } from './econCalendar.js';
 import { expectedText } from './deadlines.js';
 import { getEntity, membersOf, geoChain, countryOf, onGraphChange, sources } from './graph.js';
-import { invalidateRules, type RuleConfig } from './alerts.js';
+import { invalidateRules, queueDigest, bodyOf, publicUrl, type RuleConfig, type MessageBody, type BodyLine } from './alerts.js';
+import { lateSinceOf } from './reserves.js';
+import type { LateWhy } from './runScope.js';
 import { requireUser, type AuthedRequest } from './auth.js';
 
 const MIN = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
@@ -640,9 +642,223 @@ function settingsOf(userId: string, t: number) {
 const rescheduled = () => runJobSoon('today-digest', 1000);
 const ZONE_NOTE = 'Times in UTC: your time zone is not known yet. It is taken from this browser when you sign in, or choose one below.';
 
+// ───────────────────────── The daily brief ─────────────────────────
+// The job today-digest looks every 5 minutes and at each reader's due time. Whether a brief is due
+// is read from the database alone (the reader's row, their rules and the briefs sent), so a restart,
+// a crash or a second look never sends one twice. One brief per reader and local date, at most.
+const EVERY = 5 * MIN;
+/** The longest a due brief waits for the calendar's first build and the other jobs' catch-up. */
+const WAIT_MAX = 10 * MIN;
+/** Briefs older than this are pruned (each reader's latest stays: the next one starts from it). */
+const KEEP_DAYS = 120;
+/** For the checks: queueing a brief throws in runs before this instant. */
+let failQueueBefore: number | undefined;
+/** What the briefs due are waiting for, and since when (words only: it never decides a send). */
+let waited: { what: string; from: number } | undefined;
+
+/** Give each reader (or one) the rule "Daily brief" once, as alerts.ts ensureDefaultRules gives its
+ *  rule: a rule the reader deleted stays deleted, and their brief is then off. */
+export function ensureBriefRules(userId?: string, t = Date.now()) {
+  const users = all<{ id: string }>(`SELECT u.id FROM users u WHERE ${userId ? 'u.id = ? AND ' : ''}NOT EXISTS (SELECT 1 FROM kv WHERE kv.k = 'today:rule:' || u.id)`, ...(userId ? [userId] : []));
+  for (const u of users) createBriefRule(u.id, t);
+  return users.length;
+}
+
+type Schedule = Pick<ReaderRow, 'user_id' | 'time' | 'zone' | 'schedule_from'>;
+const lastSent = (userId: string) => get<{ d: string | null }>('SELECT MAX(local_date) AS d FROM today_digests WHERE user_id = ?', userId)?.d ?? undefined;
+export interface DueBrief { date: string; at: number; skipped: string[] }
+/** The brief due now for a reader, if any: the latest local date whose time has come (today's, else
+ *  yesterday's), unless that time is before `schedule_from` or a brief for that date or a later one was
+ *  sent (so a zone change never sends an earlier date after a later one). The dates between the
+ *  previous brief and this one whose time came after `schedule_from` were missed: named, never sent. */
+export function dueNow(r: Schedule, t: number): DueBrief | undefined {
+  const zone = validZone(r.zone) ?? 'UTC';
+  let date = localDate(t, zone), at = dueInstant(date, r.time, zone);
+  if (at > t) { date = addDays(date, -1); at = dueInstant(date, r.time, zone); }
+  const from = Date.parse(r.schedule_from);
+  if (!(at >= from)) return undefined;
+  const last = lastSent(r.user_id);
+  if (last && last >= date) return undefined;
+  const skipped: string[] = []; let after = false;
+  for (let d = last ? addDays(last, 1) : localDate(from, zone); d < date; d = addDays(d, 1)) {
+    after ||= dueInstant(d, r.time, zone) >= from; // and every later date's time is later still
+    if (after) skipped.push(d);
+  }
+  return { date, at, skipped };
+}
+/** The next due instant after `t` for a reader: their time on local today, tomorrow or the day after,
+ *  not sent yet and not before `schedule_from`. */
+export function nextDue(r: Schedule, t: number): number | undefined {
+  const zone = validZone(r.zone) ?? 'UTC'; const today = localDate(t, zone);
+  const from = Date.parse(r.schedule_from); const last = lastSent(r.user_id);
+  for (const d of [today, addDays(today, 1), addDays(today, 2)]) {
+    if (last && last >= d) continue;
+    const at = dueInstant(d, r.time, zone);
+    if (at > t && at >= from) return at;
+  }
+  return undefined;
+}
+/** What a due brief waits for, if anything: the calendar's first build since the start (without it Due
+ *  would miss every item), then a job that fell due during the latest time off and has not run since
+ *  (what it finds belongs in the brief). */
+function waitFor(t: number): string | undefined {
+  if (!calendarReady()) return "the calendar's first build since the start";
+  const j = othersCatchingUp(t);
+  return j ? `${j.label} to catch up after the time off` : undefined;
+}
+
+const andList = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
+/** '28 and 29 Mar', '30 and 31 Mar and 1 Apr' (with the year when it is not `today`'s). */
+function datesWords(dates: string[], today: string) {
+  const months: { ym: string; days: string[] }[] = [];
+  for (const d of dates) {
+    const m = months.at(-1); const day = String(Number(d.slice(8, 10)));
+    if (m?.ym === d.slice(0, 7)) m.days.push(day); else months.push({ ym: d.slice(0, 7), days: [day] });
+  }
+  return andList(months.map((m) => `${andList(m.days)} ${MONTHS[Number(m.ym.slice(5, 7)) - 1]}${m.ym.slice(0, 4) !== today.slice(0, 4) ? ` ${m.ym.slice(0, 4)}` : ''}`));
+}
+const NAMED_DATES = 7;
+const utcMinute = (ms: number) => `${iso(ms).slice(0, 16).replace('T', ' ')} UTC`;
+interface Late { since: number; why: LateWhy }
+/** Why a brief went late: the time off around its due time, or that the job could not queue it. */
+function lateWords(dueAt: number, late: Late, t: number): string {
+  const after = waited ? ` It then waited for ${waited.what} from ${utcWords(waited.from, t)} UTC.` : '';
+  if (late.why.why !== 'unread') {
+    const near = gaps().filter((g) => Date.parse(g.to) > late.since && Date.parse(g.from) < t);
+    const g = near.find((x) => Date.parse(x.from) <= dueAt && dueAt <= Date.parse(x.to)) ?? near[0];
+    if (g) return `${GAP_WORDS[g.kind]} from ${utcWords(g.from)} to ${utcWords(g.to, g.from)} UTC.${after}`;
+  }
+  return waited ? `It waited for ${waited.what} from ${utcWords(waited.from, t)} UTC.` : `It could not be queued since ${utcWords(dueAt, t)} UTC.`;
+}
+const shownIn = (s: TodaySection) => s.groups.reduce((n, g) => n + g.lines.length, 0);
+const bodyLine = (l: TodayLine, group: string): BodyLine => ({
+  text: l.text, source: l.source, sourceId: l.sourceId, at: l.at, when: l.when, ...(l.recordedAt ? { recordedAt: l.recordedAt } : {}),
+  ...(l.url ? { url: l.url } : {}), ...(group ? { group } : {}),
+});
+/** One reader's brief: the five sections built as the page builds them (with the brief's caps), the
+ *  message stored for deliveries, and its change (owned by the reader, so only their rules hear it). */
+function assembleBrief(r: ReaderRow, d: DueBrief, t: number, period: { from: string; to: string }, late?: Late): { body: MessageBody; change: Change; lines: number } {
+  const zone = validZone(r.zone) ?? 'UTC';
+  const b = buildToday({ userId: r.user_id, zone }, { period, edition: r.edition, caps: DIGEST_CAPS, now: t });
+  const lines = b.sections.reduce((n, s) => n + shownIn(s), 0);
+  const title = `Daily brief, ${dayWords(d.date, true)}: ${lines ? `${num(lines)} line${lines === 1 ? '' : 's'}` : 'nothing new'}`;
+  const fromWords = periodWords(Date.parse(period.from), zone, b.localDate);
+  const head = [`Times in ${zone}. Changes since ${fromWords}.`];
+  if (late) head.push(`Sent late: due ${periodWords(d.at, zone, b.localDate)}, sent ${b.localDate === d.date ? wall(t, zone).slice(11) : periodWords(t, zone, b.localDate)}. ${lateWords(d.at, late, t)}`);
+  if (d.skipped.length) {
+    const named = d.skipped.slice(0, NAMED_DATES); const rest = d.skipped.length - named.length; const one = d.skipped.length === 1;
+    head.push(`The brief${one ? '' : 's'} due on ${datesWords(named, b.localDate)}${rest ? `, and on ${rest} more day${rest === 1 ? '' : 's'},` : ''} ${one ? 'was' : 'were'} not sent; this one covers everything since ${fromWords}.`);
+  }
+  if (r.edition !== 'world') { const e = EDITIONS.find((x) => x.id === r.edition); if (e) head.push(`${e.label} edition: ${e.about}`); }
+  const body: MessageBody = {
+    title, head,
+    sections: b.sections.map((s) => ({ title: s.title, lines: s.groups.flatMap((g) => g.lines.map((l) => bodyLine(l, g.label))), more: s.more + s.groups.reduce((n, g) => n + g.more, 0), ...(s.empty ? { empty: s.empty } : {}) })),
+    notes: [...b.notes, ...b.sections.flatMap((s) => (s.notes ?? []).map((n) => `${s.title}: ${n.charAt(0).toLowerCase()}${n.slice(1)}`))],
+    sources: b.sources.map((s) => ({ id: s.id, name: s.name, ...(s.publisher ? { publisher: s.publisher } : {}), ...(s.license ? { license: s.license } : {}) })),
+    open: `/today?brief=${d.date}`,
+  };
+  const minute = (s: string) => s.slice(0, 16).replace('T', ' ');
+  const base: Change = {
+    key: `today:${r.user_id}:${d.date}`, kind: 'brief', owner: r.user_id, entityIds: [], title,
+    detail: `${b.sections.map((s) => `${s.title} ${shownIn(s)}`).join(' · ')}. Period ${minute(period.from)} to ${minute(period.to)} UTC; times in ${zone}. Importance 5: the daily brief this reader set up.`,
+    url: `${publicUrl() ?? ''}/today?brief=${d.date}`, sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(d.at),
+  };
+  // Late after time off: the shared note (lateChange). Late because the job could not queue it: no
+  // source went unread, so TODAY says what happened, and lowers the importance by one as lateChange does.
+  const change = !late ? base : late.why.why === 'unread'
+    ? { ...base, detail: `${base.detail} Sent late: the daily-brief job could not queue it since ${utcMinute(d.at)}. Importance lowered to ${base.importance - 1}.`, importance: base.importance - 1 }
+    : lateChange(base, late.since, late.why);
+  return { body, change, lines };
+}
+/** Queue one reader's brief, in one transaction: the row that says it was sent, its message and its
+ *  change commit together or not at all. Undefined when that date was already sent. */
+function sendBrief(r: ReaderRow, d: DueBrief, ctx: JobContext, lateSince: number | undefined): { late: boolean } | undefined {
+  const t = ctx.now; const zone = validZone(r.zone) ?? 'UTC';
+  // Late: the job missed a whole interval (lateSinceOf) and so did this brief. Never ctx.gapMs > 0,
+  // which a run a moment after its due time also has.
+  const late: Late | undefined = lateSince !== undefined && d.at <= t - EVERY ? { since: lateSince, why: ctx.behind ?? whyLate(lateSince, t, EVERY) } : undefined;
+  return tx(() => {
+    const prev = get<{ period_to: string }>('SELECT period_to FROM today_digests WHERE user_id = ? ORDER BY local_date DESC LIMIT 1', r.user_id);
+    // From the previous brief's end, so periods follow each other with no gap and no overlap; a first
+    // brief covers the 24 hours before the first date it stands for.
+    const firstDue = d.skipped.length ? dueInstant(d.skipped[0], r.time, zone) : d.at;
+    const period = { from: prev?.period_to ?? iso(firstDue - DAY), to: iso(t) };
+    const key = `today:${r.user_id}:${d.date}`;
+    const added = run(`INSERT OR IGNORE INTO today_digests (user_id, local_date, due_at, zone, time, edition, period_from, period_to, change_key, queued_at, late_since, late_why, lines, skipped)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,0,?)`, r.user_id, d.date, iso(d.at), zone, r.time, r.edition, period.from, period.to, key, iso(t),
+      late ? iso(late.since) : null, late ? late.why.why : null, d.skipped.length ? JSON.stringify(d.skipped) : null);
+    if (!added.changes) return undefined;
+    const { body, change, lines } = assembleBrief(r, d, t, period, late);
+    if (failQueueBefore !== undefined && t < failQueueBefore) throw new Error('offline check: queueing made to fail');
+    queueDigest(change, body);
+    run('UPDATE today_digests SET lines = ? WHERE user_id = ? AND local_date = ?', lines, r.user_id, d.date);
+    return { late: !!late };
+  });
+}
+/** Once a day: briefs older than 120 days go (a date that old is never due again), except each
+ *  reader's latest. */
+function pruneBriefs(t: number) {
+  if (t - kvGet<number>('today:housekeeping-at', 0) < DAY) return;
+  kvSet('today:housekeeping-at', t);
+  run('DELETE FROM today_digests WHERE local_date < ? AND local_date < (SELECT MAX(d.local_date) FROM today_digests d WHERE d.user_id = today_digests.user_id)', iso(t - KEEP_DAYS * DAY).slice(0, 10));
+}
+async function runDigests(ctx: JobContext): Promise<JobResult> {
+  const t = ctx.now; const s = (n: number) => (n === 1 ? '' : 's');
+  ensureBriefRules(undefined, t);
+  pruneBriefs(t);
+  // Every account has a reader row; a new one is due nothing before now.
+  for (const u of all<{ id: string }>('SELECT u.id FROM users u LEFT JOIN today_readers r ON r.user_id = u.id WHERE r.user_id IS NULL')) ensureReader(u.id, t);
+  // On while one of the reader's enabled rules hears the kind 'brief' for anything.
+  const on = new Set(all<{ user_id: string; config: string }>('SELECT user_id, config FROM alert_rules WHERE enabled = 1')
+    .filter((x) => { const c = J<RuleConfig>(x.config, {}); return !!c.anyOfKinds && (c.kinds || []).includes('brief'); }).map((x) => x.user_id));
+  const readers: ReaderRow[] = [];
+  for (const r of all<ReaderRow>('SELECT * FROM today_readers ORDER BY user_id')) {
+    const isOn = on.has(r.user_id);
+    if (isOn !== !!r.brief_on) {
+      // Turned back on: from now, so a brief whose time passed while it was off is not sent.
+      if (isOn) r.schedule_from = iso(t);
+      run('UPDATE today_readers SET brief_on = ?, schedule_from = ?, updated_at = ? WHERE user_id = ?', isOn ? 1 : 0, r.schedule_from, iso(t), r.user_id);
+    }
+    if (isOn) readers.push(r);
+  }
+  const due = readers.flatMap((r) => { const d = dueNow(r, t); return d ? [{ r, d }] : []; });
+  const what = waitFor(t);
+  if (what) calendarWait.mark(t); else calendarWait.clear();
+  const since = calendarWait.since();
+  if (what && due.length && since !== undefined && t - since < WAIT_MAX) {
+    waited = { what, from: waited?.from ?? t };
+    return { detail: `Waiting for ${what}: ${due.length} brief${s(due.length)} due, sent by ${utcWords(since + WAIT_MAX)} UTC at the latest`,
+      fresh: false, nextInMs: MIN, counts: { readers: readers.length, queued: 0, late: 0, failed: 0, waiting: due.length } };
+  }
+  const lateSince = lateSinceOf(ctx, EVERY);
+  let queued = 0, late = 0, failed = 0, firstError = '';
+  for (const { r, d } of due) {
+    try { const sent = sendBrief(r, d, ctx, lateSince); if (sent) { queued++; if (sent.late) late++; } }
+    catch (e: any) { if (!failed++) firstError = String(e?.message || e).slice(0, 200); }
+  }
+  if (!failed) waited = undefined;
+  // Deliveries within seconds rather than at the next minute.
+  if (queued) runJobSoon('alert-delivery', 1000);
+  let next: number | undefined;
+  for (const r of readers) { const at = nextDue(r, t); if (at !== undefined && (next === undefined || at < next)) next = at; }
+  // Numbers only: never a reader's id, address, zone or time.
+  return {
+    detail: `${queued} brief${s(queued)} queued (${late} late) for ${readers.length} reader${s(readers.length)} with a brief on${failed ? `; ${failed} could not be queued: ${firstError}` : ''}`,
+    recorded: queued, changed: queued > 0, counts: { readers: readers.length, queued, late, failed },
+    fresh: failed === 0, ...(failed ? { nextInMs: MIN } : next !== undefined ? { nextInMs: Math.max(1000, next - t) } : {}),
+  };
+}
+/** The job, registered at import as alerts.ts registers 'alert-delivery' (a second registration is
+ *  ignored). */
+export function startToday() {
+  registerJob({ id: 'today-digest', label: 'Daily briefs (TODAY)', group: 'delivery', everyMs: EVERY, firstDelayMs: 45_000, light: true, sourceIds: [],
+    rhythm: 'once a day for each reader, at the local time they chose; checked every 5 minutes and at each due time', run: runDigests });
+}
+startToday();
+
 // ───────────────────────── Routes ─────────────────────────
 /** A stored brief's message, as the brief job keeps it with its change (none before it has). */
-let storedBody: (changeKey: string) => unknown = () => null;
+let storedBody: (changeKey: string) => unknown = (key) => bodyOf(key) ?? null;
 /** GET /api/today (signed in or out), the visit and zone reports (signed in, outside the private
  *  router so a report does not tell every open view of the account to refetch), and the reader's
  *  settings, rule and briefs on the private router. */
@@ -666,6 +882,7 @@ export function registerTodayRoutes(api: Router, priv: Router) {
     const b = buildToday({ userId, zone }, { period: { from, to: iso(t) }, edition: edition as Edition, place, caps: PAGE_CAPS, all: allQ as SectionId | undefined, now: t });
     let brief: unknown;
     if (userId) {
+      ensureBriefRules(userId, t); // as the Alerts pages give the default rule: a new reader sees the brief on
       const rules = briefRules(userId);
       const settings = settingsOf(userId, t);
       const last = get<any>('SELECT local_date, due_at, queued_at, late_since, lines FROM today_digests WHERE user_id = ? ORDER BY local_date DESC LIMIT 1', userId);
@@ -692,7 +909,7 @@ export function registerTodayRoutes(api: Router, priv: Router) {
     res.json({ zone, zoneFrom: 'browser', changed: true });
   });
 
-  priv.get('/today/settings', (req: AuthedRequest, res: Response) => { res.json({ ...settingsOf(req.userId!, Date.now()), editions: EDITIONS }); });
+  priv.get('/today/settings', (req: AuthedRequest, res: Response) => { const t = Date.now(); ensureBriefRules(req.userId!, t); res.json({ ...settingsOf(req.userId!, t), editions: EDITIONS }); });
   priv.put('/today/settings', (req: AuthedRequest, res: Response) => {
     const b = req.body || {}; const t = Date.now(); const userId = req.userId!;
     if (b.time !== undefined && !(typeof b.time === 'string' && TIME_RE.test(b.time))) return res.status(400).json({ error: 'The time is HH:MM, from 00:00 to 23:59.' });
@@ -739,7 +956,11 @@ export function registerTodayRoutes(api: Router, priv: Router) {
 export const _test = {
   /** Replace the calendar (and whether it counts as built); this also forgets a wait for it. */
   setCalendarReader(read: CalendarReader, ready: () => boolean = () => true) { readCalendar = read; calendarReady = ready; calendarWaitSince = undefined; },
-  buildToday, editionsOf, readerEntities, markVisit, nextBriefAt, dueInstant,
+  buildToday, editionsOf, readerEntities, markVisit, nextBriefAt, dueInstant, dueNow, nextDue, ensureBriefRules,
   setStoredBody(fn: (changeKey: string) => unknown) { storedBody = fn; },
+  /** Make queueing a brief throw in runs before `ms` (undefined: never). */
+  failQueueUntil(ms: number | undefined) { failQueueBefore = ms; },
+  /** Forget what the briefs waited for (as a new process would). */
+  resetWait() { waited = undefined; calendarWaitSince = undefined; },
   startedAt: () => STARTED_AT,
 };

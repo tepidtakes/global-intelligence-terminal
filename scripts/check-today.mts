@@ -41,8 +41,11 @@ const GR = await imp('server/graph.ts');
 for (const [k, l, i] of [['hazard', 'Disaster alerts', '🌋'], ['outbreak', 'Disease outbreak notices', '🦠']]) if (!CH.CHANGE_KINDS[k]) CH.registerChangeKind(k, l, i);
 
 // The scheduler on the pinned clock. Not reset first: the data folder is new, and 'alert-delivery'
-// (registered at import, never run here) must stay listed as a job in a good state (check 5).
-SC._test.pin(T0); SC._test.only(['today-digest', 'test-feed']); T.startToday?.(); SC.startScheduler();
+// (registered at import, never run here) must stay listed as a job in a good state (check 5). The
+// brief's own job 'today-digest' (registered at import too) does not run in checks 1 to 7, 0b, 0c,
+// 15 and 17, whose clock jumps by days: it runs in the checks of the daily brief, each in a world of
+// its own (0a, 8 to 14 and 18).
+SC._test.pin(T0); SC._test.only(['test-feed']); T.startToday(); SC.startScheduler();
 /** Move both clocks together and let what is due run. */
 const at = async (ms: number, mono?: number) => { clock = ms; await SC._test.tick(ms, mono); await SC._test.idle(); };
 let calendar: any[] = [];
@@ -308,9 +311,12 @@ await at(RealDate.parse('2027-04-04T12:00:00Z'));
 console.log('\n6. Each reader’s own');
 await at(RealDate.parse('2027-04-06T12:00:00Z'));
 {
+  // Each reader was given the rule on their first view of TODAY (check 2): asking for it again gives the same one.
+  const briefRulesOf = (u: Reader) => DB.all("SELECT id FROM alert_rules WHERE user_id = ? AND name = 'Daily brief'", u.id).map((r: any) => r.id);
   const ruleA = await call('POST', '/api/today/rule', { cookie: A.cookie }), ruleB = await call('POST', '/api/today/rule', { cookie: B.cookie });
   const againA = await call('POST', '/api/today/rule', { cookie: A.cookie });
-  ok(ruleA.status === 201 && ruleB.status === 201 && againA.status === 200 && againA.body.ruleId === ruleA.body.ruleId, 'the rule "Daily brief" is made once per reader', [ruleA.body, againA.body]);
+  ok(briefRulesOf(A).length === 1 && briefRulesOf(B).length === 1 && ruleA.status === 200 && !ruleA.body.made && ruleA.body.ruleId === briefRulesOf(A)[0] && ruleB.status === 200 && ruleB.body.ruleId === briefRulesOf(B)[0]
+    && againA.status === 200 && againA.body.ruleId === ruleA.body.ruleId, 'the rule "Daily brief" is made once per reader, on their first view of TODAY', [ruleA.body, ruleB.body, againA.body, briefRulesOf(A), briefRulesOf(B)]);
   const fra = made({ kind: 'news', ids: ['country:FRA'], imp: 6, title: 'a story on France', when: clock - HOUR });
   const jpn = made({ kind: 'news', ids: ['country:JPN'], imp: 6, title: 'a story on Japan', when: clock - HOUR });
   const ownA = made({ kind: 'source', key: `source:delivery-failing:ntfy.sh:made-up-a:${iso(clock - HOUR)}:${A.id}`, owner: A.id, ids: [], imp: 6, source: 'terminal-audit', url: null, title: 'A’s deliveries failed' });
