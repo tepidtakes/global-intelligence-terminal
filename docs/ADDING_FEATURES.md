@@ -73,6 +73,10 @@ this rule:
 5. **Catch up after downtime.** Measure "what is new" from `ctx.lastSuccessAt`, never from a fixed
    window before now; cap the backfill, mark late items with `lateChange()` and summarise anything
    beyond the cap in one change.
+   A run is late only after a catch-up or when it missed a whole interval (`lateSinceOf(ctx,
+   ctx.everyMs)`, or `lateFound` in a run); never test `ctx.gapMs > 0`, which a regular run a few
+   seconds after its due time also has. `lateChange`'s `floor` keeps a minimum importance, and its
+   text says the importance kept.
 6. **No typed-in schedules, lists or facts that expire.** Dates, meeting schedules, officeholders,
    codes and lists come from the source's own page, feed or API, read by the job. If no source exists,
    every hand-kept row carries its source and checked date; the live source is the authority and the
