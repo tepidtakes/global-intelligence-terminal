@@ -1,8 +1,10 @@
 // Offline checks for TODAY (npm run check:today): the instant a brief is due in any zone, what each
 // section holds and what it leaves to another, the caps and their "more" counts, the editions and
 // places, the last visit, each reader's privacy, no request on a page view, the wiring, and the
-// notes on when sources began to be tracked. The three reader stories of the brief are checks 0a to
-// 0c. Every fixture here is made up: titles start "Made up:", links go to example.org.
+// notes on when sources began to be tracked; then the daily brief: its job, once a day at each
+// reader's own time, never late when on time, one brief after time off, the waits after a start, the
+// rule that delivers it and the outbox's limits. The three reader stories of the brief are checks 0a
+// to 0c. Every fixture here is made up: titles start "Made up:", links go to example.org.
 // Run: npm run check:today
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
@@ -17,9 +19,26 @@ class PinnedDate extends RealDate { constructor(...a: any[]) { if (a.length) sup
 
 process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-today-check-'));
 delete process.env.TERMINAL_PUBLIC_URL;
-// Nothing here may reach the network: every request is recorded and fails.
+process.env.TERMINAL_WEBHOOK_HOSTS = 'example.org'; // a made-up JSON destination (check 14)
+// Nothing here may reach the network. A post to a made-up destination of the daily-brief checks
+// (ntfy.sh, Slack, Discord, example.org/made-up-hook) is kept in `posts` and answered by `answer`, as
+// the outbox would be; any other request is recorded in `calls` and fails. Requests made while a job
+// runs (the checks' ticks) are also kept in `requestsInRuns`: the brief's job must make none.
 const calls: string[] = [];
-globalThis.fetch = (async (u: any) => { calls.push(String(u)); throw new Error(`offline check: no network (${u})`); }) as typeof fetch;
+type Post = { url: string; at: number; headers: Record<string, string>; body: any; text: string };
+const posts: Post[] = []; const requestsInRuns: string[] = []; let inTick = false;
+const ok200 = () => new Response('{}', { status: 200 });
+let answer: (p: Post) => Response = ok200;
+globalThis.fetch = (async (u: any, init: any = {}) => {
+  const url = String(u);
+  if (inTick) requestsInRuns.push(url);
+  if (/^https:\/\/(ntfy\.sh\/|hooks\.slack\.com\/|discord\.com\/|example\.org\/made-up-hook)/.test(url) && init.method === 'POST') {
+    const headers: Record<string, string> = {}; new Headers(init.headers).forEach((v, k) => { headers[k] = v; });
+    const text = String(init.body ?? ''); let body: any = text; try { body = JSON.parse(text); } catch { /* not JSON */ }
+    const p: Post = { url, at: clock, headers, body, text }; posts.push(p); return answer(p);
+  }
+  calls.push(url); throw new Error(`offline check: no network (${u})`);
+}) as typeof fetch;
 const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
 
 let failures = 0;
@@ -31,7 +50,7 @@ const iso = (ms: number) => new RealDate(ms).toISOString();
 const DB = await imp('server/db.ts');
 const SC = await imp('server/schedule.ts');
 const CH = await imp('server/changes.ts');
-await imp('server/alerts.ts'); // registers 'alert-delivery' at import, as the server does
+const AL = await imp('server/alerts.ts'); // registers 'alert-delivery' at import, as the server does
 const DL = await imp('server/deadlines.ts');
 const C = await imp('server/data/curated.ts');
 const T = await imp('server/today.ts');
@@ -47,7 +66,7 @@ for (const [k, l, i] of [['hazard', 'Disaster alerts', '🌋'], ['outbreak', 'Di
 // its own (0a, 8 to 14 and 18).
 SC._test.pin(T0); SC._test.only(['test-feed']); T.startToday(); SC.startScheduler();
 /** Move both clocks together and let what is due run. */
-const at = async (ms: number, mono?: number) => { clock = ms; await SC._test.tick(ms, mono); await SC._test.idle(); };
+const at = async (ms: number, mono?: number) => { clock = ms; inTick = true; try { await SC._test.tick(ms, mono); await SC._test.idle(); } finally { inTick = false; } };
 let calendar: any[] = [];
 T._test.setCalendarReader(() => calendar);
 
@@ -57,6 +76,7 @@ const app = express(); const api = express.Router();
 app.use(express.json()); app.use(AUTH.sessionMiddleware);
 api.post('/auth/register', AUTH.register);
 T.registerTodayRoutes(api, priv);
+AL.registerAlertRoutes(priv);
 api.use(priv);
 app.use('/api', api);
 const server = http.createServer(app);
@@ -442,6 +462,443 @@ await at(base17 + 3 * HOUR);
   ok(![...notes, ...long.notes].some((x) => /\blost\b/i.test(x)), 'neither note says "lost"', null);
   SC.removeJob('late-feed');
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// The daily brief. Each check below starts a world of its own (world()): no reader, no change, no
+// stored state of the scheduler, the clock at Fri 26 Mar 2027 12:00 UTC (London keeps GMT until 28 Mar
+// 01:00 UTC), the brief's job, a stand-in for 'alert-delivery' (light, every minute, first after 30 s
+// as the real one; these checks flush the outbox themselves) and, where named, a made-up job
+// 'test-feed'. The calendar is built unless a check says it is not.
+const BRIEF_T0 = RealDate.parse('2027-03-26T12:00:00Z');
+const Z = (s: string) => RealDate.parse(s.endsWith('Z') ? s : `${s}Z`);
+let calReady = true; let briefEvents: any[] = [];
+function registerJobs(o: { feed?: number }) {
+  T.startToday();
+  SC.registerJob({ id: 'alert-delivery', label: 'Alert deliveries (webhooks)', group: 'delivery', everyMs: MIN, firstDelayMs: 30_000, light: true, priority: 1, sourceIds: [],
+    rhythm: 'as alerts arrive', run: async () => ({ detail: 'Made up: a stand-in; these checks flush the outbox themselves' }) });
+  if (o.feed !== undefined) SC.registerJob({ id: 'test-feed', label: 'Made up: test feed', group: 'world', everyMs: HOUR, firstDelayMs: o.feed, sourceIds: ['gdacs'], run: async () => ({ detail: 'Made up: read' }) });
+  SC._test.only(['today-digest', 'alert-delivery', ...(o.feed !== undefined ? ['test-feed'] : [])]);
+  SC._test.setParallel(4);
+}
+async function world(o: { feed?: number } = {}) {
+  SC._test.reset();
+  for (const t of ['today_digests', 'today_readers', 'alert_bodies', 'alert_outbox', 'alert_matches', 'alert_events', 'alert_rules', 'change_entities', 'change_feed', 'sessions', 'watchlists', 'users']) DB.run(`DELETE FROM ${t}`);
+  DB.run("DELETE FROM kv WHERE k LIKE 'today:%' OR k LIKE 'alerts:%'");
+  AL.invalidateRules();
+  clock = BRIEF_T0; SC._test.pin(BRIEF_T0);
+  registerJobs(o);
+  SC.startScheduler();
+  calReady = true; briefEvents = [];
+  T._test.setCalendarReader(() => briefEvents, () => calReady); T._test.resetWait(); T._test.failQueueUntil(undefined);
+  answer = ok200; delete process.env.TERMINAL_PUBLIC_URL;
+}
+/** As if the terminal stopped after its last tick and starts again at `t` on the same data folder. */
+async function restart(t: number, o: { feed?: number } = {}) {
+  SC._test.reset({ keepKv: true });
+  clock = t; SC._test.pin(t);
+  registerJobs(o);
+  T._test.resetWait();
+  SC.startScheduler();
+}
+const digestJob = () => SC.jobStatus('today-digest');
+/** Tick the brief's job at each of its due times, 3 s after (a run starts a moment after its time), up to `end`; then move the clock to `end`. */
+async function runTo(end: number) {
+  for (let i = 0; i < 5000; i++) {
+    const next = Date.parse(digestJob().nextAt) + 3000;
+    if (!(next <= end)) break;
+    await at(Math.max(next, clock));
+  }
+  if (clock < end) await at(end);
+}
+/** Tick at the brief job's next due time (+3 s). */
+const nextRun = async () => { await at(Math.max(Date.parse(digestJob().nextAt) + 3000, clock)); return digestJob(); };
+/** A reader with a time and zone, the rule "Daily brief" made by their first view of the settings, and, with `hook`, its destination. */
+async function briefReader(name: string, zone: string, time: string, hook?: { url: string; format: string }) {
+  const u = await reader(name);
+  await call('PUT', '/api/today/settings', { cookie: u.cookie, body: { zone, time } });
+  await call('GET', '/api/today/settings', { cookie: u.cookie });
+  const rule = DB.get("SELECT id FROM alert_rules WHERE user_id = ? AND name = 'Daily brief'", u.id);
+  if (hook) await call('PUT', `/api/alerts/rules/${rule.id}`, { cookie: u.cookie, body: { config: { kinds: ['brief'], anyOfKinds: true, minImportance: 1, browser: true, webhook: hook } } });
+  return { ...u, ruleId: rule.id as string };
+}
+const briefKey = (u: Reader, date: string) => `today:${u.id}:${date}`;
+const briefOf = (u: Reader, date: string) => {
+  const key = briefKey(u, date);
+  return { key, row: DB.get('SELECT * FROM today_digests WHERE user_id = ? AND local_date = ?', u.id, date), change: CH.getChange(key), body: AL.bodyOf(key),
+    events: DB.get('SELECT COUNT(*) AS n FROM alert_events WHERE user_id = ? AND change_key = ?', u.id, key).n,
+    outbox: DB.get('SELECT COUNT(*) AS n FROM alert_outbox WHERE user_id = ? AND change_key = ?', u.id, key).n };
+};
+const sentRows = (u: Reader) => DB.all('SELECT local_date, queued_at, late_since FROM today_digests WHERE user_id = ? ORDER BY local_date', u.id);
+const ON_TIME = 'Importance 5: the daily brief this reader set up.';
+const onTime = (b: ReturnType<typeof briefOf>) => !!b.row && b.row.late_since === null && b.change?.importance === 5 && !!b.change?.detail?.endsWith(ON_TIME) && !b.body?.head.some((h: string) => h.startsWith('Sent late'));
+const LONG = (i: number) => `long story ${i} ${'x'.repeat(170)}`.slice(0, 181); // with "Made up: ", 190 characters
+const linesIn = (body: any, title: string) => body.sections.find((s: any) => s.title === title)?.lines ?? [];
+const ntfyTo = (topic: string) => posts.filter((p) => p.url === 'https://ntfy.sh/' && p.body?.topic === topic);
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n0a. Story 1: "My daily brief reaches my phone at 07:00 my time, each line with its source and link."');
+await world();
+{
+  const A0 = await briefReader('a0', 'Europe/London', '07:00', { url: 'https://ntfy.sh/made-up-topic', format: 'ntfy' });
+  const watched = ['country:ITA', 'country:ESP', 'country:GRC', 'country:PRT', 'country:IRL'], others = ['country:BRA', 'country:IND', 'country:ZAF', 'country:MEX', 'country:IDN'];
+  watch(A0, watched);
+  const KINDS = ['news', 'election', 'conflict', 'tariff', 'outbreak', 'leader'];
+  for (let j = 0; j < 30; j++) made({ kind: KINDS[j % 6], ids: [j < 15 ? watched[j % 5] : others[j % 5]], imp: 6, title: LONG(j), when: Z('2027-03-26T13:00') + j * MIN });
+  const designations = [1, 2].map((i) => made({ kind: 'sanctions', ids: ['country:RUS'], imp: 6, source: 'eu-fsf', title: `the EU designates a person (${i})`, when: Z('2027-03-26T14:00') + i * MIN }));
+  const flood = made({ kind: 'hazard', ids: ['country:PAK'], imp: 8, source: 'gdacs', title: 'Red flood alert', when: Z('2027-03-26T14:05') });
+  briefEvents = [{ id: 'fed', kind: 'central-bank', title: 'Made up: Fed decision', placeIds: ['country:USA'], start: '2027-03-27T18:00:00Z', allDay: false, basis: 'official-page', sourceId: 'fed-fomc',
+    url: 'https://example.org/made-up/cal-fed', importance: 9, importanceWhy: ['Made up'], status: 'scheduled' }];
+  await runTo(Z('2027-03-27T07:00:03'));
+  const b = briefOf(A0, '2027-03-27'); const delivery = SC.jobStatus('alert-delivery');
+  ok(b.row?.queued_at === '2027-03-27T07:00:03.000Z' && b.events === 1 && b.outbox === 1 && sentRows(A0).length === 1, 'at 07:00:03Z on 27 Mar one brief is queued: in A’s inbox and outbox once', { row: b.row, events: b.events, outbox: b.outbox });
+  ok(delivery.nextAt === '2027-03-27T07:00:04.000Z' && delivery.nextKind === 'soon', 'and the delivery job is asked to run within a second', [delivery.nextAt, delivery.nextKind]);
+  const slack = JSON.parse(AL.webhookRequest('slack', 'https://hooks.slack.com/services/made-up', { items: [b.change], more: 0 }, 'Daily brief').body).text;
+  ok(Buffer.byteLength(slack) > 4000, 'its full text (the Slack format) is over 4,000 bytes', Buffer.byteLength(slack));
+  posts.length = 0;
+  await AL.flushOutbox(Z('2027-03-27T07:00:05'));
+  const p = posts[0]; const msg: string = p?.body?.message ?? '';
+  ok(posts.length === 1 && p.url === 'https://ntfy.sh/' && p.body.topic === 'made-up-topic' && p.body.title.startsWith('Daily brief, Sat 27 Mar 2027: ') && p.body.title === b.change.title,
+    'flushOutbox makes one POST to https://ntfy.sh/ with the topic and the title "Daily brief, Sat 27 Mar 2027: …"', posts.map((x) => ({ url: x.url, topic: x.body?.topic, title: x.body?.title })));
+  const lineWith = (text: string, url: string) => msg.split('\n').some((l) => l.startsWith(`• ${text} — `) && l.endsWith(` ${url}`));
+  const ch = (k: string) => CH.getChange(k);
+  ok(Buffer.byteLength(msg) <= 4000 && lineWith('Made up: Fed decision — date as read from the bank’s page', 'https://example.org/made-up/cal-fed')
+    && designations.every((k) => lineWith(ch(k).title, ch(k).url)) && lineWith(ch(flood).title, ch(flood).url),
+    'the message is at most 4,000 bytes and holds the decision, both designations and the flood alert, each line followed by its link', { bytes: Buffer.byteLength(msg), msg: msg.split('\n').slice(0, 14) });
+  ok(msg.split('\n').filter((l) => l.startsWith('• ')).every((l) => / — [^,]+, [^ ]/.test(l)), 'every line keeps its source and time', null);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n8. Once a day at each reader’s local time, through both changes of the clocks');
+await world();
+{
+  const A8 = await briefReader('a8', 'Europe/London', '07:00'), C8 = await briefReader('c8', 'Europe/London', '01:30'), B8 = await briefReader('b8', 'Asia/Tokyo', '08:00');
+  const got = (u: Reader) => sentRows(u).map((r: any) => `${r.local_date} ${r.queued_at.slice(0, 19)}`);
+  await runTo(Z('2027-03-29T12:00'));
+  ok(same(got(A8), ['2027-03-27 2027-03-27T07:00:03', '2027-03-28 2027-03-28T06:00:03', '2027-03-29 2027-03-29T06:00:03']),
+    'London 07:00: at 07:00:03Z on 27 Mar (GMT), then at 06:00:03Z on 28 and 29 Mar (BST); nothing at 07:00Z on 28 Mar', got(A8));
+  ok(same(got(C8), ['2027-03-27 2027-03-27T01:30:03', '2027-03-28 2027-03-28T01:00:03', '2027-03-29 2027-03-29T00:30:03']),
+    'London 01:30: 01:30:03Z on 27 Mar; on 28 Mar, when 01:30 does not exist, at 01:00:03Z (02:00 BST); then 00:30:03Z', got(C8));
+  ok(same(got(B8), ['2027-03-27 2027-03-26T23:00:03', '2027-03-28 2027-03-27T23:00:03', '2027-03-29 2027-03-28T23:00:03']), 'Tokyo 08:00: at 23:00:03Z the day before each date', got(B8));
+  // October: each reader's sends start at the window's start (a made-up state, set here), so nothing before it is due.
+  DB.run('UPDATE today_readers SET schedule_from = ?', '2027-10-29T00:00:00.000Z');
+  await at(Z('2027-10-29T00:00'));
+  ok(same([A8, C8, B8].map((u) => got(u).filter((x: string) => x < '2027-10')), [['2027-03-29 2027-03-29T06:00:03'], ['2027-03-29 2027-03-29T00:30:03'], ['2027-03-29 2027-03-28T23:00:03']]),
+    'briefs older than 120 days are pruned once a day, except each reader’s latest', [A8, C8, B8].map(got));
+  await runTo(Z('2027-11-01T12:00'));
+  const oct = (u: Reader) => got(u).filter((x: string) => x >= '2027-10');
+  ok(same(oct(A8), ['2027-10-29 2027-10-29T06:00:03', '2027-10-30 2027-10-30T06:00:03', '2027-10-31 2027-10-31T07:00:03', '2027-11-01 2027-11-01T07:00:03']),
+    'London 07:00 in October: 06:00:03Z (BST) on 29 and 30 Oct, 07:00:03Z (GMT) from 31 Oct', oct(A8));
+  ok(same(oct(C8), ['2027-10-29 2027-10-29T00:30:03', '2027-10-30 2027-10-30T00:30:03', '2027-10-31 2027-10-31T00:30:03', '2027-11-01 2027-11-01T01:30:03']),
+    'London 01:30 on 31 Oct, a time that occurs twice: once, at its first occurrence (00:30:03Z), not again at 01:30Z', oct(C8));
+  ok(same(oct(B8), ['2027-10-30 2027-10-29T23:00:03', '2027-10-31 2027-10-30T23:00:03', '2027-11-01 2027-10-31T23:00:03']), 'Tokyo 08:00 in October: at 23:00:03Z the day before each date', oct(B8));
+  const n = (u: Reader) => DB.get("SELECT COUNT(*) AS n FROM change_feed WHERE kind = 'brief' AND owner = ?", u.id).n;
+  ok(n(A8) === 7 && n(C8) === 7 && n(B8) === 6 && DB.get('SELECT COUNT(*) AS n FROM today_digests WHERE late_since IS NOT NULL').n === 0,
+    'one brief per reader and local date (7, 7 and 6), none of them late', [n(A8), n(C8), n(B8)]);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n9. On time is not late: the run 5 s after the due time');
+await world();
+{
+  const A9 = await briefReader('a9', 'Europe/London', '07:00');
+  await runTo(Z('2027-03-27T06:54'));
+  clock = Z('2027-03-27T06:55'); SC._test.pin(clock); SC.runJobSoon('today-digest', 0);
+  await at(Z('2027-03-27T06:55'));
+  const before = digestJob();
+  await at(Z('2027-03-27T07:00:05'));
+  const b = briefOf(A9, '2027-03-27');
+  ok(before.lastFreshAt === '2027-03-27T06:55:00.000Z' && before.nextAt === '2027-03-27T07:00:00.000Z' && digestJob().lastRunAt === '2027-03-27T07:00:05.000Z' && b.row?.queued_at === '2027-03-27T07:00:05.000Z',
+    'the job’s last fresh run is 06:55:00Z, the brief is due at 07:00:00Z and goes in the run at 07:00:05Z (gapMs 5 s)', [before.lastFreshAt, before.nextAt, digestJob().lastRunAt]);
+  ok(onTime(b), 'the brief has importance 5, no late note in its detail and no "Sent late" in its head', { row: b.row, detail: b.change?.detail, head: b.body?.head });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n9b. Retried within the interval, still not late (gapMs above 0, under one interval)');
+await world();
+{
+  const A9b = await briefReader('a9b', 'Europe/London', '07:00');
+  await runTo(Z('2027-03-27T06:56'));
+  clock = Z('2027-03-27T06:57'); SC._test.pin(clock); SC.runJobSoon('today-digest', 0);
+  await at(Z('2027-03-27T06:57'));
+  const fresh = digestJob().lastFreshAt;
+  T._test.failQueueUntil(Z('2027-03-27T07:05:30'));
+  const runs: string[] = [];
+  for (let i = 0; i < 20 && !briefOf(A9b, '2027-03-27').row; i++) runs.push((await nextRun()).lastRunAt);
+  T._test.failQueueUntil(undefined);
+  const b = briefOf(A9b, '2027-03-27'); const sentAt = Date.parse(b.row?.queued_at); const gapMs = sentAt - Date.parse(fresh) - 5 * MIN;
+  ok(fresh === '2027-03-27T06:57:00.000Z' && runs[0] === '2027-03-27T07:00:03.000Z' && runs.length >= 6 && sentAt > Z('2027-03-27T07:05:30') && sentAt < Z('2027-03-27T07:07') && gapMs > 0 && gapMs < 5 * MIN,
+    'the runs fail about once a minute from 07:00:03Z; the first after 07:05:30Z queues the brief, gapMs above 0 and under one interval', { fresh, runs, queued: b.row?.queued_at, gapMs });
+  ok(onTime(b) && sentRows(A9b).length === 1, 'it is not late: importance 5, no late note, no "Sent late"', { row: b.row, detail: b.change?.detail });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n10. No second brief after a restart');
+await world({ feed: 20_000 });
+{
+  const A10 = await briefReader('a10', 'Europe/London', '07:00', { url: 'https://ntfy.sh/made-up-restart', format: 'ntfy' });
+  await runTo(Z('2027-03-27T07:00:03'));
+  const first = briefOf(A10, '2027-03-27');
+  await restart(Z('2027-03-27T07:10'), { feed: 20_000 });
+  const g = SC.gaps()[0];
+  await at(Z('2027-03-27T07:10:23')); await at(Z('2027-03-27T07:10:33')); await at(Z('2027-03-27T07:10:48')); // the test feed's, the deliveries' and then the brief's catch-up
+  const j = digestJob(); const b = briefOf(A10, '2027-03-27');
+  ok(first.row?.queued_at === '2027-03-27T07:00:03.000Z' && g?.kind === 'not running' && g.from === '2027-03-27T07:00:03.000Z' && g.to === '2027-03-27T07:10:00.000Z',
+    'A’s brief went at 07:00:03Z; the start at 07:10Z records a "not running" gap since the last tick', { first: first.row?.queued_at, g });
+  ok(j.lastReason === 'catch-up' && j.lastRunAt === '2027-03-27T07:10:48.000Z' && j.counts?.queued === 0 && j.counts?.failed === 0 && j.lastOutcome === 'fresh',
+    'the catch-up run 45 s after the start queues nothing; it is fresh, nothing failed', { reason: j.lastReason, at: j.lastRunAt, counts: j.counts, outcome: j.lastOutcome });
+  ok(T._test.dueNow(DB.get('SELECT * FROM today_readers WHERE user_id = ?', A10.id), clock) === undefined, 'dueNow finds nothing due for A after the restart', null);
+  ok(b.events === 1 && b.outbox === 1 && sentRows(A10).length === 1, 'A still has one inbox row, one outbox row and one brief', { events: b.events, outbox: b.outbox, rows: sentRows(A10) });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n11. One late brief after three days off');
+await world({ feed: 20_000 });
+{
+  const A11 = await briefReader('a11', 'Europe/London', '07:00');
+  await runTo(Z('2027-03-27T20:00'));
+  const lastFresh = digestJob().lastFreshAt; const first = briefOf(A11, '2027-03-27');
+  await restart(Z('2027-03-30T09:00'), { feed: 20_000 });
+  await at(Z('2027-03-30T09:00:23')); await at(Z('2027-03-30T09:00:33')); await at(Z('2027-03-30T09:00:48'));
+  const j = digestJob(); const runAt = Date.parse(j.lastRunAt); const b = briefOf(A11, '2027-03-30');
+  ok(first.row?.queued_at === '2027-03-27T07:00:03.000Z' && j.lastReason === 'catch-up' && j.lastRunAt === '2027-03-30T09:00:48.000Z' && j.counts?.queued === 1 && j.counts?.late === 1
+    && same(sentRows(A11).map((r: any) => r.local_date), ['2027-03-27', '2027-03-30']), 'the catch-up run 45 s after the start queues exactly one brief, for 30 Mar; none for 28 or 29 Mar', { counts: j.counts, rows: sentRows(A11) });
+  ok(b.row?.due_at === '2027-03-30T06:00:00.000Z' && b.row.late_since === lastFresh && b.row.late_why === 'not running' && same(JSON.parse(b.row.skipped ?? 'null'), ['2027-03-28', '2027-03-29']),
+    'due at 06:00Z (07:00 BST), late since the job’s last fresh run before the stop, naming 28 and 29 Mar', b.row);
+  ok(!!b.body?.head.includes('The briefs due on 28 and 29 Mar were not sent; this one covers everything since Sat 27 Mar 07:00.') && b.row.period_from === first.row.period_to,
+    'its head names the dates not sent; its period starts where the 27 Mar brief’s ended', { head: b.body?.head, from: b.row?.period_from, prev: first.row?.period_to });
+  const lateSince = Date.parse(lastFresh);
+  const note = CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, lateSince, SC.whyLate(lateSince, runAt, 5 * MIN)).detail;
+  ok(!!b.change?.detail.endsWith(`${ON_TIME} ${note}`) && b.change.importance === 4, 'its detail ends with the note lateChange gives for that time off; its importance is 4', { detail: b.change?.detail, note });
+  ok(!!b.body?.head.some((h: string) => h.startsWith('Sent late: due Tue 30 Mar 07:00, sent 10:00. The terminal was not running from 27 Mar ') && h.endsWith(' to 30 Mar 09:00 UTC.')), 'its head says when it was due and sent, and the time off', b.body?.head);
+  await runTo(Z('2027-03-31T06:10'));
+  const next = briefOf(A11, '2027-03-31');
+  ok(next.row?.queued_at === '2027-03-31T06:00:03.000Z' && onTime(next), 'the 31 Mar brief comes at 06:00:03Z, on time', next.row);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n12. A run is not fresh only when a brief could not be queued');
+await world();
+{
+  const A12 = await briefReader('a12', 'Europe/London', '07:00');
+  await runTo(Z('2027-03-27T06:59'));
+  const idle = digestJob();
+  T._test.failQueueUntil(Z('2027-03-27T07:00:30'));
+  const failedRun = await nextRun();
+  ok(idle.state === 'ok' && idle.lastOutcome === 'fresh' && idle.counts?.queued === 0, 'a run with nothing due is fresh', idle);
+  ok(failedRun.lastRunAt === '2027-03-27T07:00:03.000Z' && failedRun.state === 'stale copy' && failedRun.nextKind === 'retry' && Date.parse(failedRun.nextAt) - Date.parse(failedRun.lastRunAt) === MIN
+    && !briefOf(A12, '2027-03-27').row && failedRun.detail === '0 briefs queued (0 late) for 1 reader with a brief on; 1 could not be queued: offline check: queueing made to fail',
+    'the 07:00:03Z run queues nothing and is not fresh: "stale copy", retried a minute later, the failure in its detail', failedRun);
+  const retry = await nextRun(); const b = briefOf(A12, '2027-03-27');
+  ok(retry.lastRunAt === '2027-03-27T07:01:06.000Z' && retry.state === 'ok' && retry.counts?.queued === 1 && onTime(b) && b.events === 1, 'the retry queues the brief once, not late; that run is fresh', { retry: [retry.lastRunAt, retry.state, retry.counts], row: b.row });
+  T._test.failQueueUntil(undefined);
+}
+await world();
+{
+  const A12b = await briefReader('a12b', 'Europe/London', '07:00');
+  await runTo(Z('2027-03-27T06:59'));
+  T._test.failQueueUntil(Z('2027-03-27T07:12'));
+  const runs: number[] = [];
+  for (let i = 0; i < 30 && !briefOf(A12b, '2027-03-27').row; i++) runs.push(Date.parse((await nextRun()).lastRunAt));
+  T._test.failQueueUntil(undefined);
+  const b = briefOf(A12b, '2027-03-27'); const sent = runs.at(-1)!; const failing = runs.slice(0, -1);
+  ok(failing.length >= 10 && failing.every((r, i) => r < Z('2027-03-27T07:12') && (i === 0 || r - failing[i - 1] <= 78_000)) && sent > Z('2027-03-27T07:12') && sent - failing.at(-1)! <= 78_000,
+    'the runs fail about once a minute until 07:12; the first after it queues the brief', runs.map(iso));
+  ok(b.row?.late_why === 'unread' && b.change?.importance === 4 && !!b.change.detail.endsWith(`${ON_TIME} Sent late: the daily-brief job could not queue it since 2027-03-27 07:00 UTC. Importance lowered to 4.`)
+    && !!b.body?.head.includes(`Sent late: due Sat 27 Mar 07:00, sent ${iso(sent).slice(11, 16)}. It could not be queued since 07:00 UTC.`), 'marked late, why "unread", with the brief’s own note (no source was read late)', { row: b.row, detail: b.change?.detail, head: b.body?.head });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n13. The rule "Daily brief": made once, deleted stays deleted, paused and resumed');
+await world();
+{
+  const A13 = await briefReader('a13', 'Europe/London', '07:00');
+  const rulesOf = () => DB.all("SELECT id, enabled FROM alert_rules WHERE user_id = ? AND config LIKE '%\"brief\"%'", A13.id);
+  await runTo(BRIEF_T0 + 20 * MIN); await page(A13); await call('GET', '/api/today/settings', { cookie: A13.cookie });
+  ok(rulesOf().length === 1 && rulesOf()[0].id === A13.ruleId && CH.kvGet(`today:rule:${A13.id}`, null)?.ruleId === A13.ruleId, 'the rule is made once, whatever the runs and views', rulesOf());
+  const del = await call('DELETE', `/api/alerts/rules/${A13.ruleId}`, { cookie: A13.cookie });
+  await runTo(BRIEF_T0 + 40 * MIN); await call('GET', '/api/today/settings', { cookie: A13.cookie });
+  const off = (await page(A13)).body.brief;
+  ok(del.status === 200 && rulesOf().length === 0 && off?.on === false && DB.get('SELECT brief_on FROM today_readers WHERE user_id = ?', A13.id).brief_on === 0, 'deleted, it stays deleted, and the brief is off', { del: del.status, rules: rulesOf(), off });
+  const back = await call('POST', '/api/today/rule', { cookie: A13.cookie });
+  ok(back.status === 201 && back.body.made && rulesOf().length === 1 && CH.kvGet(`today:rule:${A13.id}`, null)?.ruleId === back.body.ruleId, 'POST /api/today/rule brings it back', back.body);
+  await runTo(Z('2027-03-27T06:00'));
+  const paused = await call('PUT', `/api/alerts/rules/${back.body.ruleId}`, { cookie: A13.cookie, body: { enabled: false } });
+  await runTo(Z('2027-03-27T08:00'));
+  const resumed = await call('PUT', `/api/alerts/rules/${back.body.ruleId}`, { cookie: A13.cookie, body: { enabled: true } });
+  await runTo(Z('2027-03-28T06:10'));
+  ok(paused.status === 200 && resumed.status === 200 && !briefOf(A13, '2027-03-27').row, 'paused at 06:00Z and resumed at 08:00Z: that day’s 07:00 brief is not sent', sentRows(A13));
+  const next = briefOf(A13, '2027-03-28');
+  ok(next.row?.queued_at === '2027-03-28T06:00:03.000Z' && onTime(next) && sentRows(A13).length === 1, 'the next day’s goes on time', sentRows(A13));
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n14. Through the outbox, within its limits');
+await world();
+{
+  const ntfy = (topic: string) => ({ url: `https://ntfy.sh/${topic}`, format: 'ntfy' });
+  const destKv = (url: string) => `alerts:dest:${AL._test.destKey(url)}`;
+  const rule = (u: Reader, name: string, kinds: string[], hook: { url: string; format: string }) => call('POST', '/api/alerts/rules', { cookie: u.cookie, body: { name, config: { kinds, anyOfKinds: true, minImportance: 1, webhook: hook } } });
+  const R1 = await briefReader('r1', 'Europe/London', '07:00', ntfy('made-up-budget'));
+  const R2a = await briefReader('r2a', 'Europe/London', '07:00', ntfy('made-up-ratelimit')), R2b = await briefReader('r2b', 'Europe/London', '07:01', ntfy('made-up-ratelimit'));
+  const R3 = await briefReader('r3', 'Europe/London', '07:00', ntfy('made-up-500'));
+  const R4 = await briefReader('r4', 'Europe/London', '07:00', ntfy('made-up-two'));
+  const R5 = await briefReader('r5', 'Europe/London', '07:00', { url: 'https://hooks.slack.com/services/made-up/r5', format: 'slack' });
+  await rule(R5, 'Brief to Discord', ['brief'], { url: 'https://discord.com/api/webhooks/0/made-up-r5', format: 'discord' });
+  await rule(R5, 'Brief as JSON', ['brief'], { url: 'https://example.org/made-up-hook/r5', format: 'json' });
+  await rule(R5, 'Brief to the phone', ['brief'], ntfy('made-up-formats'));
+  const R6 = await briefReader('r6', 'Europe/London', '07:00'); await rule(R6, 'Briefs and floods', ['brief', 'hazard'], ntfy('made-up-shared'));
+  const R7 = await briefReader('r7', 'Europe/London', '07:00'); await rule(R7, 'Briefs and outbreaks', ['brief', 'outbreak'], ntfy('made-up-digest'));
+  const R8 = await briefReader('r8', 'Europe/London', '07:00', ntfy('made-up-lone'));
+  // A long brief for R5: ten long lines on its lists; ten in The world (everyone's).
+  const mine = ['country:ITA', 'country:ESP', 'country:GRC', 'country:PRT', 'country:IRL'], others = ['country:BRA', 'country:IND', 'country:ZAF', 'country:MEX', 'country:IDN'];
+  watch(R5, mine);
+  for (let j = 0; j < 30; j++) made({ kind: ['news', 'election', 'conflict', 'tariff', 'igo', 'leader'][j % 6], ids: [j < 15 ? mine[j % 5] : others[j % 5]], imp: 6, title: LONG(j), when: Z('2027-03-26T13:00') + j * MIN });
+  const flood = made({ kind: 'hazard', ids: ['country:PAK'], imp: 8, source: 'gdacs', title: 'Red flood alert', when: Z('2027-03-27T06:50') });
+  for (let i = 0; i < 11; i++) made({ kind: 'outbreak', ids: ['country:COD'], imp: 4, source: 'who-don', title: `outbreak notice ${i}`, when: Z('2027-03-27T06:40') + i * MIN });
+  // Budgets: R1's destination sent 250 messages at 07:30 the day before; R4's at 06:30 on the day; R7's 249.
+  CH.kvSet(destKv('https://ntfy.sh/made-up-budget'), { sent: Array(250).fill(Z('2027-03-26T07:30')) });
+  CH.kvSet(destKv('https://ntfy.sh/made-up-two'), { sent: Array(250).fill(Z('2027-03-27T06:30')) });
+  CH.kvSet(destKv('https://ntfy.sh/made-up-digest'), { sent: Array(249).fill(Z('2027-03-27T06:00')) });
+  let failedOnce = false;
+  answer = (p) => {
+    if (p.body?.topic === 'made-up-500' && !failedOnce) { failedOnce = true; return new Response('{"error":"Made up: internal error"}', { status: 500, statusText: 'Internal Server Error' }); }
+    if (p.body?.topic === 'made-up-ratelimit') return new Response('{}', { status: 200, headers: { RateLimit: '"messages";r=0;t=3600' } });
+    return ok200();
+  };
+  await runTo(Z('2027-03-27T07:00:30'));
+  DB.run('DELETE FROM alert_bodies WHERE change_key = ?', briefKey(R8, '2027-03-27')); // R8's brief has no body: an ordinary line, alone in its message
+  const queued = [R1, R2a, R3, R4, R5, R6, R7, R8].every((u) => briefOf(u, '2027-03-27').row?.queued_at === '2027-03-27T07:00:03.000Z');
+  const flushAt = async (t: number) => { await runTo(t); await AL.flushOutbox(clock); };
+  await flushAt(Z('2027-03-27T07:00:35'));
+  const outRow = (u: Reader, date: string, url: string) => DB.get('SELECT * FROM alert_outbox WHERE user_id = ? AND change_key = ? AND dest = ?', u.id, briefKey(u, date), AL._test.destKey(url));
+  ok(queued && ntfyTo('made-up-budget').length === 0 && outRow(R1, '2027-03-27', 'https://ntfy.sh/made-up-budget')?.next_attempt_at === '2027-03-27T07:30:00.000Z',
+    '250 messages sent in the last 24 hours: the brief waits until the time the budget frees (07:30Z), and no request is made', outRow(R1, '2027-03-27', 'https://ntfy.sh/made-up-budget'));
+  // Formats.
+  const slack = posts.find((p) => p.url === 'https://hooks.slack.com/services/made-up/r5'), discord = posts.find((p) => p.url === 'https://discord.com/api/webhooks/0/made-up-r5');
+  const json = posts.find((p) => p.url === 'https://example.org/made-up-hook/r5'), phone = ntfyTo('made-up-formats')[0];
+  const body5 = briefOf(R5, '2027-03-27').body; const all5 = body5.sections.flatMap((s: any) => s.lines);
+  ok(!!discord && discord.body.content.length <= 1900 && discord.body.content.split('\n').filter((l: string) => l.startsWith('• ')).every((l: string) => / — [^,]+, [^ ]/.test(l)) && discord.body.content.startsWith(`${body5.title} · Global Intelligence Terminal`),
+    'Discord: at most 1,900 characters, every line keeping its source and time', discord && { length: discord.body.content.length });
+  ok(!!slack && all5.length >= 20 && all5.every((l: any) => slack.body.text.includes(`• ${l.text} — ${l.source}, ${l.when}${l.url && !l.url.startsWith('/') ? ` ${l.url}` : ''}`)), 'Slack: every line, with its source, time and link', slack && { lines: all5.length });
+  const jl = json?.body?.brief?.sections?.flatMap((s: any) => s.lines) ?? [];
+  ok(!!json && json.body.rule === 'Brief as JSON' && jl.length === all5.length && jl.every((l: any) => l.source && l.sourceId && l.at && /^https:\/\//.test(l.url) && l.recordedAt) && json.body.brief.open === undefined,
+    'JSON: brief.sections[].lines[] with source, sourceId, at, recordedAt and link (no terminal link without a public address)', jl.slice(0, 2));
+  ok(!!phone && Buffer.byteLength(phone.body.message) <= 4000, 'ntfy: at most 4,000 bytes', phone && Buffer.byteLength(phone.body.message));
+  // A brief sharing a message with another alert, a brief in an over-limit digest, and a brief with no body: ordinary lines, no relative link.
+  const shared = ntfyTo('made-up-shared'), dig = ntfyTo('made-up-digest'), lone = ntfyTo('made-up-lone');
+  const t6 = briefOf(R6, '2027-03-27').change.title, t7 = briefOf(R7, '2027-03-27').change.title;
+  ok(shared.length === 1 && shared[0].body.title === 'Briefs and floods (2 alerts)' && shared[0].body.message.split('\n').includes(`🗞 [5/10] ${t6}`) && shared[0].body.message.includes(CH.getChange(flood).title),
+    'a brief sharing a message with another alert is one ordinary line: its title', shared.map((p) => p.body));
+  ok(dig.length === 1 && dig[0].body.message.startsWith('12 alerts since') && dig[0].body.message.split('\n').includes(`🗞 [5/10] ${t7}`), 'a brief in an over-limit digest is an ordinary line too', dig.map((p) => p.body?.message));
+  ok(lone.length === 1 && lone[0].body.title === 'Daily brief' && lone[0].body.message === `🗞 [5/10] ${briefOf(R8, '2027-03-27').change.title}`, 'a brief with no stored body goes as an ordinary alert', lone.map((p) => p.body));
+  ok([...shared, ...dig, ...lone].every((p) => !p.text.includes('/today?brief=') && p.body.click === undefined), 'without TERMINAL_PUBLIC_URL none of them prints "/today?brief=" or gives ntfy a relative click', [...shared, ...dig, ...lone].map((p) => p.body?.click));
+  // RateLimit: the answer to R2a's brief says nothing is left for an hour; R2b's (07:01) waits for it.
+  const rl = () => ntfyTo('made-up-ratelimit'), five = () => ntfyTo('made-up-500');
+  await flushAt(Z('2027-03-27T07:01:05'));
+  ok(rl().length === 1 && rl()[0].body.title === briefOf(R2a, '2027-03-27').change.title && outRow(R2b, '2027-03-27', 'https://ntfy.sh/made-up-ratelimit')?.next_attempt_at === '2027-03-27T08:00:35.000Z',
+    'RateLimit: "messages";r=0;t=3600 defers the next brief to that destination by the hour it gives', { posts: rl().length, row: outRow(R2b, '2027-03-27', 'https://ntfy.sh/made-up-ratelimit') });
+  ok(five().length === 1 && five()[0].at === Z('2027-03-27T07:00:35'), 'HTTP 500: nothing more half a minute later', five().map((p) => iso(p.at)));
+  await flushAt(Z('2027-03-27T07:01:35'));
+  const r3 = outRow(R3, '2027-03-27', 'https://ntfy.sh/made-up-500');
+  ok(five().length === 2 && five()[1].at === Z('2027-03-27T07:01:35') && r3.sent_at === '2027-03-27T07:01:35.000Z' && r3.attempts === 2, 'HTTP 500: the brief is tried again a minute later, and sent', five().map((p) => iso(p.at)));
+  await flushAt(Z('2027-03-27T07:30'));
+  const budget = ntfyTo('made-up-budget');
+  ok(budget.length === 1 && budget[0].at === Z('2027-03-27T07:30') && budget[0].body.title === briefOf(R1, '2027-03-27').change.title && !budget[0].body.message.includes('earlier brief'), 'after the budget frees, one request carries the brief alone', budget.map((p) => p.body?.title));
+  await flushAt(Z('2027-03-27T08:00:40'));
+  ok(rl().length === 2 && rl()[1].body.title === briefOf(R2b, '2027-03-27').change.title, 'the deferred brief goes after that hour', rl().map((p) => iso(p.at)));
+  // Two briefs waiting together (R4's budget frees at 06:30 on 28 Mar), with a public address this time.
+  await runTo(Z('2027-03-28T06:29'));
+  DB.run('DELETE FROM alert_bodies WHERE change_key = ?', briefKey(R8, '2027-03-28'));
+  process.env.TERMINAL_PUBLIC_URL = 'https://terminal.example.org';
+  await flushAt(Z('2027-03-28T06:30'));
+  delete process.env.TERMINAL_PUBLIC_URL;
+  const two = ntfyTo('made-up-two'), lone2 = ntfyTo('made-up-lone')[1];
+  ok(two.length === 1 && two[0].at === Z('2027-03-28T06:30') && two[0].body.title === briefOf(R4, '2027-03-28').change.title && two[0].body.message.split('\n').includes('+1 earlier brief in the inbox')
+    && two[0].body.click === 'https://terminal.example.org/today?brief=2027-03-28' && !!outRow(R4, '2027-03-27', 'https://ntfy.sh/made-up-two')?.sent_at,
+    'two briefs waiting together: one message, the newest with "+1 earlier brief in the inbox"; a tap opens it on the terminal', two.map((p) => ({ title: p.body?.title, click: p.body?.click })));
+  ok(lone2?.body.click === 'https://terminal.example.org/alerts' && lone2.body.message === `🗞 [5/10] ${briefOf(R8, '2027-03-28').change.title} — https://terminal.example.org/today?brief=2027-03-28`,
+    'with a public address, an ordinary brief line links to the terminal', lone2?.body);
+  ok(requestsInRuns.length === 0, 'no request is made by a run of the brief’s job: every post came from the outbox', requestsInRuns);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n18. After a start, a due brief waits for the calendar’s first build and the other jobs’ catch-up, 10 minutes at most');
+const WAIT_CAL = "Waiting for the calendar's first build since the start";
+const dueText = (b: ReturnType<typeof briefOf>) => linesIn(b.body, 'Due today and tomorrow').map((l: any) => l.text);
+await world();
+{
+  const A18 = await briefReader('a18', 'Europe/London', '07:00');
+  briefEvents = [{ id: 'ecb', kind: 'central-bank', title: 'Made up: ECB decision', placeIds: ['igo:eu'], start: '2027-03-27T12:15:00Z', allDay: false, basis: 'official-page', sourceId: 'fed-fomc',
+    url: 'https://example.org/made-up/cal-ecb', importance: 9, importanceWhy: ['Made up'], status: 'scheduled' }];
+  await runTo(Z('2027-03-27T06:55:30'));
+  calReady = false; // the terminal starts again at 06:58: its calendar is not built yet
+  await restart(Z('2027-03-27T06:58'));
+  await at(Z('2027-03-27T06:58:33')); await at(Z('2027-03-27T06:58:48'));
+  const startRun = digestJob();
+  const waiting = await nextRun();
+  ok(startRun.lastRunAt === '2027-03-27T06:58:48.000Z' && startRun.lastOutcome === 'fresh' && waiting.lastRunAt === '2027-03-27T07:00:03.000Z' && !briefOf(A18, '2027-03-27').row && waiting.state === 'stale copy'
+    && waiting.detail === `${WAIT_CAL}: 1 brief due, sent by 27 Mar 07:08 UTC at the latest` && waiting.lastFreshAt === startRun.lastFreshAt,
+    'with the calendar not built, the brief due at 07:00 is not queued; the job says it waits, and its last fresh run stays', { detail: waiting.detail, state: waiting.state, fresh: [startRun.lastFreshAt, waiting.lastFreshAt], start: [startRun.lastRunAt, startRun.lastOutcome], at: waiting.lastRunAt });
+  await nextRun();
+  calReady = true; // the calendar's first build ends
+  const sent = await nextRun(); const b = briefOf(A18, '2027-03-27');
+  ok(sent.lastRunAt === '2027-03-27T07:02:09.000Z' && b.row?.queued_at === sent.lastRunAt && onTime(b) && sentRows(A18).length === 1 && dueText(b).some((x: string) => x.startsWith('Made up: ECB decision')) && !dueText(b).some((x: string) => x.startsWith('The calendar has not been built')),
+    'once it is built, the next run queues the brief once, with the calendar’s items, on time after a short wait', { at: sent.lastRunAt, row: b.row, due: dueText(b) });
+}
+await world();
+{
+  const B18 = await briefReader('b18', 'Europe/London', '07:00');
+  await runTo(Z('2027-03-26T20:00'));
+  const lastFresh = digestJob().lastFreshAt;
+  calReady = false;
+  await restart(Z('2027-03-27T09:00'));
+  await at(Z('2027-03-27T09:00:33')); await at(Z('2027-03-27T09:00:48'));
+  const w = digestJob(); const none = briefOf(B18, '2027-03-27').row;
+  calReady = true;
+  const sent = await nextRun(); const b = briefOf(B18, '2027-03-27'); const runAt = Date.parse(sent.lastRunAt);
+  const note = CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, Date.parse(lastFresh), SC.whyLate(Date.parse(lastFresh), runAt, 5 * MIN)).detail;
+  ok(w.lastReason === 'catch-up' && w.detail.startsWith(WAIT_CAL) && !none && b.row?.queued_at === '2027-03-27T09:01:51.000Z' && b.row.late_since === lastFresh && b.row.late_why === 'not running'
+    && b.change.importance === 4 && b.change.detail.endsWith(`${ON_TIME} ${note}`) && b.body.head.some((h: string) => h.startsWith('Sent late: due Sat 27 Mar 07:00, sent 09:01. The terminal was not running from 26 Mar ') && h.endsWith(` UTC. It then waited for the calendar's first build since the start from 09:00 UTC.`)),
+    'after a long time off the catch-up waits too; once the calendar is built the brief goes, late by the rule (the time off), and says it waited', { detail: w.detail, row: b.row, head: b.body?.head });
+}
+await world();
+{
+  const C18 = await briefReader('c18', 'Europe/London', '07:00');
+  await runTo(Z('2027-03-27T06:55:30'));
+  calReady = false; // and it never builds
+  await restart(Z('2027-03-27T06:58'));
+  await at(Z('2027-03-27T06:58:33')); await at(Z('2027-03-27T06:58:48'));
+  const waits: string[] = [];
+  for (let i = 0; i < 20 && !briefOf(C18, '2027-03-27').row; i++) { const j = await nextRun(); if (j.detail?.startsWith(WAIT_CAL)) waits.push(j.lastRunAt); }
+  const b = briefOf(C18, '2027-03-27'); const at0 = Date.parse(b.row?.queued_at);
+  ok(waits[0] === '2027-03-27T07:00:03.000Z' && Date.parse(waits.at(-1)!) < Z('2027-03-27T07:08:48') && at0 >= Z('2027-03-27T07:08:48') && at0 < Z('2027-03-27T07:10:30'),
+    'if it is never built, the brief goes at the first run 10 minutes after the first wait (06:58:48)', { waits, queued: b.row?.queued_at });
+  ok(dueText(b)[0]?.startsWith('The calendar has not been built since the terminal started at ') && linesIn(b.body, 'Due today and tomorrow')[0].url === '/data' && b.body.sections[0].empty === undefined,
+    'with the line that says so first in Due, instead of "nothing is due"', dueText(b));
+  ok(b.row?.late_why === 'unread' && b.change.detail.endsWith(`${ON_TIME} Sent late: the daily-brief job could not queue it since 2027-03-27 07:00 UTC. Importance lowered to 4.`)
+    && b.body.head.some((h: string) => h.endsWith(" It waited for the calendar's first build since the start from 07:00 UTC.")), 'having waited more than an interval, it is late by the rule, and says what it waited for', { row: b.row, head: b.body?.head });
+}
+await world({ feed: 20_000 });
+{
+  const D18 = await briefReader('d18', 'Europe/London', '07:00');
+  await runTo(Z('2027-03-26T20:00'));
+  await restart(Z('2027-03-27T09:00'), { feed: 20_000 });
+  SC._test.setParallel(0); // the heavy jobs of the time off wait their turn
+  await at(Z('2027-03-27T09:00:33')); await at(Z('2027-03-27T09:00:48'));
+  const w = digestJob(); const none = briefOf(D18, '2027-03-27').row;
+  SC._test.setParallel(4);
+  await at(Z('2027-03-27T09:01:00')); // the test feed's catch-up
+  const sent = await nextRun(); const b = briefOf(D18, '2027-03-27');
+  const gapLine = linesIn(b.body, 'Data warnings').find((l: any) => l.text.startsWith('The terminal was not running'));
+  ok(w.detail?.startsWith('Waiting for Made up: test feed to catch up after the time off: 1 brief due') && !none && SC.jobStatus('test-feed').lastRunAt === '2027-03-27T09:01:00.000Z'
+    && b.row?.queued_at === sent.lastRunAt && sent.lastRunAt === '2027-03-27T09:01:51.000Z' && b.row.late_why === 'not running',
+    'after time off, a due brief also waits while another job of the time off has not run since; then it goes', { detail: w.detail, queued: b.row?.queued_at });
+  ok(!!gapLine && gapLine.text.endsWith('; caught up at 09:01 UTC') && !gapLine.text.includes('catching up'), 'and its Data warnings say the terminal caught up, not that it is catching up', gapLine?.text);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n15. No request on a page view or a run (the daily brief)');
+ok(requestsInRuns.length === 0 && calls.length === 0, 'no run of the brief’s job made a request, and nothing here asked for any address but the made-up destinations', { requestsInRuns, calls });
 
 server.close();
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
