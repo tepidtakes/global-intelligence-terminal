@@ -983,9 +983,10 @@ delays nothing); more than 20 outcomes in one reading are summarised in one chan
 
 **Checking freshness yourself.** The **Data** page (top bar, or <http://localhost:5180/data>)
 starts with **Sources**: every background job with its state (*ok*, *running*, *retrying*, *stale
-copy*, *overdue*, *frozen*, *failed*, *not run yet*), its last success and the age of the data in
-use, when it last brought something new, when it runs next (or is retried), the newest date the
-source's own data carries, and what the last run found or why it failed; signed in, *Run now*
+copy*, *overdue*, *frozen*, *failed*, or *waiting*: not run yet, or waiting for another source named
+in the detail), its last success and the age of the data in use, when it last brought something
+new, when it runs next (or is retried), the newest date the source's own data carries, and what
+the last run found or why it failed; signed in, *Run now*
 reads a source at once. These times are measured, not promised. A source is *overdue* after twice
 its interval and an hour without fresh data (counting only time the terminal was running) and
 *frozen* when it answers but its newest data is older than usual; both, and their recovery, also

@@ -67,7 +67,7 @@ export function DataPage() {
                 <tbody>{live.map(([k, v]) => (
                   <tr key={k}>
                     <td><strong>{k}</strong></td>
-                    <td><span className={`health ${!v.ok ? 'failing' : v.stale ? 'stale' : 'ok'}`} />{!v.ok ? 'failed' : v.stale ? 'stale copy' : 'ok'}</td>
+                    <td><span className={`health ${v.waiting ? '' : !v.ok ? 'failing' : v.stale ? 'stale' : 'ok'}`} />{v.waiting ? 'waiting' : !v.ok ? 'failed' : v.stale ? 'stale copy' : 'ok'}</td>
                     <td className="small">{v.fetchedAt ? ago(v.fetchedAt) : '—'}</td>
                     <td className="small">{v.detail}</td>
                   </tr>
@@ -206,9 +206,9 @@ function WebCard({ web }: { web: any }) {
       <div style={{ overflowX: 'auto' }}><table className="data"><thead><tr><th>Connector</th><th>Status</th><th>Updated</th><th>Adds to the web</th></tr></thead>
         <tbody>{web.connectors.map((c: any) => (
           <tr key={c.id}><td><strong>{c.label}</strong><div className="tiny muted">every {c.everyHours >= 24 ? `${Math.round(c.everyHours / 24)} day${c.everyHours >= 48 ? 's' : ''}` : c.everyHours >= 1 ? `${c.everyHours} h` : `${Math.round(c.everyHours * 60)} min`}</div></td>
-            <td className="small"><span className={`health ${!c.status ? '' : c.status.ok ? (c.status.stale ? 'stale' : 'ok') : 'failing'}`} />{c.running ? 'running…' : !c.status ? 'not yet run' : c.status.ok ? (c.status.stale ? 'stale copy' : 'ok') : 'failed'}</td>
+            <td className="small"><span className={`health ${!c.status || c.waiting ? '' : c.status.ok ? (c.status.stale ? 'stale' : 'ok') : 'failing'}`} />{c.running ? 'running…' : c.waiting ? 'waiting' : !c.status ? 'not yet run' : c.status.ok ? (c.status.stale ? 'stale copy' : 'ok') : 'failed'}</td>
             <td className="small">{c.status?.fetchedAt ? ago(c.status.fetchedAt) : c.status?.at ? ago(c.status.at) : '—'}</td>
-            <td className="small">{c.provides}<div className="tiny" style={{ color: c.status && !c.status.ok ? 'var(--warn)' : 'var(--muted)' }}>{c.status?.detail}</div></td></tr>
+            <td className="small">{c.provides}<div className="tiny" style={{ color: c.status && !c.status.ok && !c.waiting ? 'var(--warn)' : 'var(--muted)' }}>{c.status?.detail}</div></td></tr>
         ))}</tbody></table></div>
       <div className="tiny muted" style={{ marginTop: 6 }}>Largest kinds of link: {topTypes.map(([t, n]) => `${t.replace(/_/g, ' ')} ${n.toLocaleString()}`).join(' · ')}.{web.weights ? ` Economy weights: ${web.weights.source}, ${web.weights.year}.` : ''}</div>
     </Card>
@@ -296,7 +296,7 @@ const JOB_STATE: Record<Job['state'], { cls: string; label: string; help: string
   retrying: { cls: 'stale', label: 'retrying', help: 'The last run failed. The last good copy is in use, labelled with its date, and the source is tried again soon.', rank: 3 },
   'stale copy': { cls: 'stale', label: 'stale copy', help: 'Part of the last run failed or could only use an older copy. What is held is shown with its date, and the source is tried again soon.', rank: 4 },
   running: { cls: 'ok', label: 'running', help: 'A run is under way.', rank: 5 },
-  waiting: { cls: '', label: 'not run yet', help: 'Its first run comes a few seconds to minutes after the terminal starts.', rank: 6 },
+  waiting: { cls: '', label: 'waiting', help: 'Not run yet, or waiting for another source named in the detail.', rank: 6 },
   ok: { cls: 'ok', label: 'ok', help: 'The last run read the source afresh.', rank: 7 },
 };
 const attention = (j: Job) => JOB_STATE[j.state].rank <= 4;

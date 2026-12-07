@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 import { setLiveRels, byIso3, getEntity, addCountryNames, byCcn3 } from '../graph.js';
 import type { Relationship } from '../../shared/types.js';
-import { registerConnector, runConnector } from './connectors.js';
+import { registerConnector, runConnector, waitingFor } from './connectors.js';
 import { tradePartners, NotReported } from '../tradeExplorer.js';
 import { sanctionsFor, sanctionsStatus, LISTS, LIST_IDS } from '../sanctions.js';
 import { latestStories, newsStatus } from '../newsroom.js';
@@ -67,7 +67,7 @@ registerConnector({
   id: 'sanctions-web', label: 'Sanctions web', sourceIds: LIST_IDS.map((l) => LISTS[l].sourceId), everyHours: 6, delaySec: 240,
   provides: 'A link from the US, the EU, the UK and the UN to every country they run a sanctions programme against, sized by listings',
   run: async () => {
-    const st = sanctionsStatus(); if (!st) throw new Error('Sanctions lists not loaded yet');
+    const st = sanctionsStatus(); if (!st) return waitingFor('sanctions', 'no list is loaded yet');
     const n = setLiveRels('sanctions-web', sanctionLinks());
     // The links are as current as the lists: one that failed or is an older copy makes this run stale too.
     const lists = Object.entries(st.lists); const behind = lists.filter(([, l]) => !l || l.error || l.stale).map(([id]) => id);

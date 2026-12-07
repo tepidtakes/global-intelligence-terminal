@@ -28,6 +28,8 @@ const CN = await imp('server/web/connections.ts');
 const EC = await imp('server/econCalendar.ts');
 const S = await imp('server/sanctions.ts');
 const CH = await imp('server/changes.ts');
+const SC = await imp('server/schedule.ts');
+const CUR = await imp('server/web/currencies.ts');
 
 let failures = 0;
 const ok = (cond: unknown, label: string, detail?: unknown) => { console.log(`${cond ? '  ✓' : '  ✗'} ${label}${!cond && detail !== undefined ? ` — got ${JSON.stringify(detail)}` : ''}`); if (!cond) failures++; };
@@ -77,9 +79,31 @@ seed('wd:companies:25:v2', [...coMap.values()]);
 // the new keys must not announce every membership and governor again.
 CH.kvSet('seen:wikidata-memberships', { v: 2, keys: mem.filter((m: any) => !m.end).map((m: any) => `joined:${m.iso3}:${m.org}`) });
 CH.kvSet('seen:central-bank-heads', { v: 2, keys: W.parseHolders(rows('bankHeads'), 'bank').map((h: any) => `governor:${h.of}:${h.person}`) });
+// Connectors that need another job first say "waiting" (not "failed") until it has run: on the
+// Sources table, the knowledge-web card and the background loaders alike.
+console.log('\nConnectors that wait for another job');
+// No job starts by itself in this check: one woken after the job it waited for would read the network.
+SC._test.only([]);
+S.startSanctions(); // the lists job sanctions-web waits for (registered here, never run)
+seed('iso4217:list-one', CUR.parseIsoList(fs.readFileSync('scripts/fixtures/markets/iso4217-list-one.xml', 'utf8')));
+const webRow = (id: string) => CON.connectorsStatus().find((c: any) => c.id === id);
+for (const [id, on, label] of [['wikidata-events', 'wikidata-organizations', 'Wikidata — organizations & memberships'], ['currencies', 'wikidata-countries', 'Wikidata — countries'], ['sanctions-web', 'sanctions', 'Sanctions lists (OFAC, EU, UK, UN)']]) {
+  await CON.runConnector(id);
+  const row = webRow(id), job = SC.jobStatus(id);
+  ok(row.waiting === true && row.waitingOn?.id === on && row.status?.waiting === true && row.status.ok === false && job.state === 'waiting' && job.waitingOn?.id === on && job.retries <= 1 && !job.lastError,
+    `${id} before ${on} has run: its connector row and its job say “waiting”, not “failed”`, { row, state: job.state, lastError: job.lastError });
+  ok(job.detail.startsWith(`Waiting for ${label}: `) && job.detail.split('Waiting for').length === 2 && row.status.detail === job.detail,
+    `${id}: the detail names what it waits for, once, in the same words on the knowledge-web card`, { job: job.detail, card: row.status?.detail });
+}
 for (const id of ['wikidata-countries', 'wikidata-cities', 'wikidata-organizations', 'wikidata-central-banks', 'wikidata-companies']) {
   const st = await CON.runConnector(id);
   ok(st?.ok, `${id}: ${st?.detail}`, st);
+}
+{
+  const ev = SC.jobStatus('wikidata-events'), cur = SC.jobStatus('currencies');
+  const inSec = (j: any) => (Date.parse(j.nextAt) - Date.now()) / 1000;
+  ok(ev.nextKind === 'soon' && inSec(ev) <= 2 && cur.nextKind === 'soon' && inSec(cur) <= 2 && webRow('sanctions-web').waiting,
+    'once the job a connector waits for has run, the connector runs again within a second or two (here nothing starts by itself); sanctions-web still waits for the lists', { events: [ev.nextKind, inSec(ev)], currencies: [cur.nextKind, inSec(cur)] });
 }
 ok(!CH.recentChanges({ kinds: ['igo', 'leader'] }).length, 'the first run after the upgrade (new keys with start dates) records nothing: memberships, governors, organisation heads and chairs are a silent baseline', CH.recentChanges({ kinds: ['igo', 'leader'] }).map((c: any) => c.key));
 ok(G.countryIdByName('Allemagne') === 'country:DEU' && G.countryIdByName('Vereinigte Staaten') === 'country:USA', 'names in other languages resolve to the country (used by every source reader)');

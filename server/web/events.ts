@@ -9,7 +9,8 @@ import crypto from 'node:crypto';
 import { cached } from '../cache.js';
 import { emitNew, type Change } from '../changes.js';
 import { entityByQid, listByType } from '../graph.js';
-import { registerConnector, runConnector, onConnectorRun } from './connectors.js';
+import { registerConnector, onConnectorRun, waitingFor } from './connectors.js';
+import { runJobSoon } from '../schedule.js';
 import { sparql, qidOf } from './wikidata.js';
 
 export interface OrgEvent { qid: string; title: string; start: string; end?: string; placeIds: string[]; location?: string; url: string; }
@@ -67,14 +68,15 @@ export function emitFoundMeetings(list: OrgEvent[], now = Date.now()) {
   })));
 }
 
-// The organizations get their Wikidata ids from the organizations connector, so this one runs right
-// after each of its successful runs (and daily); the delayed first run is only a fallback.
+// The organizations get their Wikidata ids from the organizations connector: until they have them this
+// one waits for it (and runs again as soon as it has run), and it runs a minute after each of its runs
+// that changed the web (and daily), through the scheduler and its limit on parallel runs.
 registerConnector({
   id: 'wikidata-events', label: 'Wikidata — meetings and summits', sourceIds: ['wikidata'], everyHours: 24, delaySec: 300,
   provides: 'Upcoming summits, conferences and meetings of the organizations in the web, for the economic calendar',
   run: async (ctx) => {
     const orgs = [...new Set(listByType('igo').map((e) => e.attrs?.wikidata).filter((q): q is string => typeof q === 'string' && /^Q\d+$/.test(q)))].sort();
-    if (!orgs.length) throw new Error('Waiting for the organizations connector: no organization in the web has a Wikidata id yet');
+    if (!orgs.length) return waitingFor('wikidata-organizations', 'no organization in the web has a Wikidata id yet');
     // One cached answer per set of organizations, kept 23 hours so each daily run asks again (the
     // dates in the query move with it); yesterday's answer stands in when Wikidata cannot be reached.
     // The window starts where the calendar's look-back does: a meeting stays listed while it is
@@ -91,4 +93,4 @@ registerConnector({
     return { detail: `${events.length} upcoming meetings of ${orgCount} organizations${found.recorded ? `, ${found.recorded} found for the first time` : ''}`, fetchedAt: r.fetchedAt, stale: r.stale, ...(found.recorded ? { changed: true } : {}) };
   },
 });
-onConnectorRun((id, ok, changed) => { if (id === 'wikidata-organizations' && ok && changed) void runConnector('wikidata-events').catch(() => undefined); });
+onConnectorRun((id, ok, changed) => { if (id === 'wikidata-organizations' && ok && changed) runJobSoon('wikidata-events', 60_000); });

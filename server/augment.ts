@@ -32,8 +32,9 @@ registerChangeKind('congress', 'Members of Congress arriving or leaving', '🏛'
 
 type NewRel = Omit<Relationship, 'id' | 'origin'>;
 /** Each background loader's last run. `fetchedAt` is when its source data was downloaded; `stale`
- *  means the source failed and the previous copy was used (so "ok" never hides an outage). */
-export const liveStatus: Record<string, { ok: boolean; at: string; detail: string; fetchedAt?: string; stale?: boolean; sourceId?: string }> = {};
+ *  means the source failed and the previous copy was used (so "ok" never hides an outage); `waiting`
+ *  marks a connector whose last run waited for another job (ok is then false: it loaded nothing). */
+export const liveStatus: Record<string, { ok: boolean; at: string; detail: string; fetchedAt?: string; stale?: boolean; sourceId?: string; waiting?: boolean }> = {};
 type LoadResult = { detail: string; fetchedAt: string; stale: boolean };
 /** A step of the chain: `ctx` is the live-data job's (its age limit); absent when called on its own. */
 type Step = (ctx?: JobContext) => Promise<LoadResult>;

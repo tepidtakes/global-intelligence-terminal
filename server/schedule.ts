@@ -420,27 +420,36 @@ function launch(j: Job, reason: RunReason): Promise<JobStatus> {
   return p;
 }
 
+/** A wait a run of `selfId` asked for (JobResult.waitingOn), as the scheduler takes it: the job waited
+ *  for, with its label, and the words stored for the run ("Waiting for <label>: <detail>"; the job never
+ *  writes this prefix itself). An id that is no other registered job is no wait (it would hold the overdue
+ *  clock for ever): `error` says so, and that run failed. Connectors show the same words (web/connectors.ts). */
+export function takeWait(selfId: string, on: { id: string; label?: string }, detail?: string): { on: { id: string; label: string }; text: string } | { error: string } {
+  const p = on.id !== selfId ? jobs.get(on.id) : undefined;
+  if (!p) return { error: `${on.id === selfId ? `Waits for itself (“${on.id}”)` : `Waits for an unknown job, “${on.id}”`}${detail ? `: ${detail}` : ''}` };
+  const label = on.label || p.spec.label;
+  return { on: { id: on.id, label }, text: `Waiting for ${label}${detail ? `: ${detail}` : '.'}` };
+}
+
 function finish(j: Job, t0: number, r: JobResult | undefined, err: unknown) {
   const end = wall(); const st = j.st; const every = j.spec.everyMs;
   st.runs++; st.lastEndAt = end; st.lastDurationMs = end - t0;
   let fresh = false;
-  // A run that waits for another job (JobResult.waitingOn) is neither fresh nor failed. An id that is no
-  // other registered job is no wait (it would hold the overdue clock for ever): that run failed, and says so.
-  const asked = err === undefined ? r?.waitingOn : undefined;
-  const waitOn = asked && asked.id !== j.spec.id && jobs.has(asked.id) ? asked : undefined;
-  if (asked && !waitOn) err = new Error(`${asked.id === j.spec.id ? `Waits for itself (“${asked.id}”)` : `Waits for an unknown job, “${asked.id}”`}${r?.detail ? `: ${r.detail}` : ''}`);
+  // A run that waits for another job (JobResult.waitingOn) is neither fresh nor failed.
+  const wait = err === undefined && r?.waitingOn ? takeWait(j.spec.id, r.waitingOn, r.detail) : undefined;
+  if (wait && 'error' in wait) err = new Error(wait.error);
+  const waitOn = wait && 'on' in wait ? wait.on : undefined;
   if (err !== undefined) {
     st.failures++; st.lastOutcome = 'failed';
     st.lastError = String((err as any)?.message || err).slice(0, 300); st.lastErrorAt = end; st.lastDetail = st.lastError;
     if (!/^offline check/.test(st.lastError)) console.warn(`[schedule] ${j.spec.id} failed: ${st.lastError}`);
-  } else if (waitOn) {
+  } else if (wait && 'on' in wait) {
     // Nothing read: the copy, its dates and counts stay those of the last run that worked, and so do
     // lastOkAt and lastFreshAt (the next run measures what is new from there).
-    const label = waitOn.label || jobs.get(waitOn.id)!.spec.label;
     st.lastOutcome = 'waiting';
-    st.lastDetail = `Waiting for ${label}${r?.detail ? `: ${r.detail}` : '.'}`.slice(0, 600);
-    if (st.waitingOn?.id !== waitOn.id || st.waitingSince === undefined) st.waitingSince = t0;
-    st.waitingOn = { id: waitOn.id, label };
+    st.lastDetail = wait.text.slice(0, 600);
+    if (st.waitingOn?.id !== wait.on.id || st.waitingSince === undefined) st.waitingSince = t0;
+    st.waitingOn = wait.on;
     if (r?.changed || (r?.recorded ?? 0) > 0) st.lastNewAt = t0;
   } else {
     const res = r || {};

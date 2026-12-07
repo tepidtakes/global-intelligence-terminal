@@ -62,6 +62,14 @@ this rule:
    so the last good copy stays in use, labelled stale with its retrieval date. Return `newest` (the
    newest date the source itself carries) and declare `expectNewestDays`, so a source that answers but
    stopped updating is flagged as frozen.
+
+   A job that cannot start before another job has run (the currencies need Wikidata's countries, the
+   meetings need the organizations) does not throw: it returns `waitingOn: { id, label }` (a connector
+   returns `waitingFor(id, detail)`), with a detail that says what is missing and not "Waiting for",
+   which the scheduler adds. Such a run is neither failed nor fresh: its state is *waiting*, it runs
+   again within a second after the job it waits for ends a run (or at the retry steps, whichever comes
+   first), and it is not overdue while that job has had no fresh run since the wait began. An id that
+   is no other job is a failure that names the id.
 5. **Catch up after downtime.** Measure "what is new" from `ctx.lastSuccessAt`, never from a fixed
    window before now; cap the backfill, mark late items with `lateChange()` and summarise anything
    beyond the cap in one change.
