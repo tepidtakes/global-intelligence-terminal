@@ -207,11 +207,19 @@ function load() {
   } catch { /* first run */ }
   rebuildIndex(); setFloor();
 }
+/** The saves asked for so far, one after another (a later one never lands before an earlier one). */
+let saving: Promise<void> = Promise.resolve();
 function save() {
   fs.mkdirSync(path.dirname(STORE), { recursive: true });
   const body = JSON.stringify({ version: 1, savedAt: new Date().toISOString(), lastRun, backfill: lastBackfill, feeds: [...health.values()], articles: [...articles.values()], signals: [...signals.values()] });
-  fs.writeFile(STORE + '.tmp', body, (err) => { if (!err) fs.rename(STORE + '.tmp', STORE, () => {}); });
+  saving = saving.then(async () => {
+    try { await fs.promises.writeFile(STORE + '.tmp', body); await fs.promises.rename(STORE + '.tmp', STORE); } catch { /* the next run saves again */ }
+  });
+  return saving;
 }
+/** Resolves once every save of the store asked for so far is on disk (a check before it removes its
+ *  data folder or exits). */
+export const newsSaved = () => saving;
 
 // ───────────────────────── Tagger (built from the live graph) ─────────────────────────
 const SHORT_OK = new Set(['US', 'USA', 'U.S', 'UK', 'U.K', 'UAE', 'DRC', 'PRC', 'ROK', 'DPRK', 'EU', 'UN', 'U.N', 'G7', 'G20', 'BP', 'GM', 'VW', 'J&J', 'P&G']);

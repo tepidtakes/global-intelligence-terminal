@@ -247,8 +247,20 @@ const wsj = N.FEEDS.find((f: any) => f.id === 'wsj-world');
 // The listed address freezes; the fallback answers with current headlines.
 special.set(wsj.url, () => answerWith(fx('wsj-world-frozen.xml'))); special.set(wsj.fallbacks[0], () => answerWith(fx('wsj-world-current.xml')));
 SC._test.pin(clock); SC._test.setSpacing(0); SC._test.only(['news', 'news-retag']);
+// A slow disk for the store's save at the end of the run (store.json.tmp written, then renamed).
+const fastWrite = fs.promises.writeFile;
+(fs.promises as any).writeFile = async (...a: any[]) => { if (String(a[0]).endsWith('store.json.tmp')) await new Promise((r) => setTimeout(r, 200)); return (fastWrite as any).apply(fs.promises, a); };
 N.startNews(); SC.startScheduler();
 await tick(clock + 3000);
+await N.newsSaved();
+{
+  const storeFile = path.join(process.env.TERMINAL_DATA_DIR!, 'news', 'store.json');
+  const onDisk = (() => { try { return JSON.parse(fs.readFileSync(storeFile, 'utf8')); } catch (e: any) { return { error: e.message }; } })();
+  const ids = [...N._test.articles.keys()];
+  ok(onDisk.lastRun?.ok === N.FEEDS.length && ids.length > 0 && ids.every((id) => onDisk.articles?.some((a: any) => a.id === id)) && !fs.existsSync(`${storeFile}.tmp`),
+    'with the disk slow, newsSaved() resolves once the run’s headlines are in store.json, and no .tmp file is left', { lastRun: onDisk.lastRun, error: onDisk.error, inMemory: ids.length, onDisk: onDisk.articles?.length, tmp: fs.existsSync(`${storeFile}.tmp`) });
+}
+fs.promises.writeFile = fastWrite;
 const st1 = SC.jobStatus('news');
 ok(st1.lastReason === 'start' && st1.lastOutcome === 'fresh' && N.newsStatus().lastRun?.ok === N.FEEDS.length, 'the run at start reads every feed', { st: st1.state, detail: st1.detail });
 ok(!unexpected.length, 'no request went anywhere but the feeds', unexpected.slice(0, 5));

@@ -43,6 +43,9 @@ await imp('server/web/wikidata.ts'); await imp('server/web/links.ts'); await imp
 /** Large downloads, slow or rate-limited sources: run only when named. */
 const HEAVY = new Set(['live-data', 'sanctions', 'reserves', 'trade-web', 'indicator-catalog', 'cross-source-checks', 'wikidata-countries', 'wikidata-organizations', 'wikidata-central-banks', 'wikidata-cities', 'wikidata-companies', 'wikidata-events', 'news']);
 const every = (ms: number) => (ms >= 86400_000 ? `${+(ms / 86400_000).toFixed(1)} d` : ms >= 3600_000 ? `${+(ms / 3600_000).toFixed(1)} h` : `${Math.round(ms / 60_000)} min`);
+/** What the jobs are still writing (the news store, cache copies): waited for before the data folder
+ *  goes or the process exits, so nothing is left half-written and a run in a kept folder is saved. */
+const settle = async () => { await (await imp('server/newsroom.ts')).newsSaved(); await (await imp('server/cache.ts')).pendingWrites(); };
 const jobs = SC.jobsStatus();
 const known = new Set(C.SOURCES.map((s: any) => s.id));
 const unknown = jobs.flatMap((j: any) => j.sourceIds.filter((id: string) => !known.has(id)).map((id: string) => `${j.id}: ${id}`));
@@ -51,6 +54,7 @@ if (!args.length) {
   console.log(`${jobs.length} background jobs (name them to run them against the real sources; "light" runs all but the heavy ones):\n`);
   for (const j of jobs) console.log(`  ${j.id.padEnd(24)} ${j.group.padEnd(11)} every ${every(j.everyMs).padEnd(8)} ${HEAVY.has(j.id) ? 'heavy ' : '      '} ${j.sourceIds.join(', ') || '(no data source)'}`);
   console.log(unknown.length ? `\n  ✗ sources named by a job but missing from the source list: ${unknown.join('; ')}` : `\n  ✓ every source a job names is in the source list (${known.size} sources)`);
+  await settle();
   if (temp) fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
   process.exit(unknown.length ? 1 : 0);
 }
@@ -69,6 +73,7 @@ for (const id of ids) {
   console.log(`      ${(s.lastOutcome === 'failed' ? s.lastError : s.detail) || '—'}`);
   console.log(`      newest data: ${s.newest || '—'}${s.expectNewestDays ? ` (expected within ${s.expectNewestDays} d)` : ''} · retrieved: ${s.fetchedAt || '—'}${s.counts ? ` · ${Object.entries(s.counts).map(([k, v]) => `${k} ${v}`).join(', ')}` : ''}`);
 }
+await settle();
 if (temp) fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
 console.log(bad ? `\n${bad} of ${ids.length} job(s) not ok` : `\nAll ${ids.length} job(s) ok`);
 process.exit(bad ? 1 : 0);
