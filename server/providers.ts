@@ -1,6 +1,6 @@
 // External data adapters. Each returns provenance (source id, period, retrieval time)
 // alongside the values so the UI can always say where a number came from.
-import { cached, fetchJson, fetchText, requireRows, type Cached } from './cache.js';
+import { cached, fetchJson, fetchText, requireRows, whatItSaid, type Cached } from './cache.js';
 import { kvGet, kvSet, recordChange, lateChange } from './changes.js';
 import type { Indicator, Quote, SeriesPoint } from '../shared/types.js';
 import { USER_AGENT } from './config.js';
@@ -88,7 +88,7 @@ async function idsRows(country: string, codes: string[], time: string) {
   const text = await fetchText(`${WB}/sources/6/country/${country}/series/${codes.join(';')}/counterpart-area/WLD/time/${time}?format=json&per_page=5000`);
   if (/^\s*</.test(text)) {
     if (/Data not found/i.test(text)) return { rows: [], lastUpdated: undefined };
-    throw new Error(`World Bank debt statistics: ${text.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160)}`);
+    throw new Error(`World Bank debt statistics: ${whatItSaid(text)}`);
   }
   const json = JSON.parse(text);
   if (Array.isArray(json)) throw new Error(`World Bank debt statistics: ${json[0]?.message?.[0]?.value || 'unexpected answer'}`);
@@ -210,7 +210,7 @@ export async function wbSourceInfo(source: number, opts: { ttlSec?: number; grac
     const json = await fetchJson(`${WB}/sources/${source}?format=json`);
     const rec = (Array.isArray(json?.[1]) ? json[1] : []).find((x: any) => String(x?.id) === String(source));
     const lastUpdated = typeof rec?.lastupdated === 'string' && /^\d{4}-\d{2}-\d{2}/.test(rec.lastupdated) ? rec.lastupdated.slice(0, 10) : undefined;
-    if (!lastUpdated) throw new Error(`The World Bank’s record of source ${source} gives no update date (${JSON.stringify(json)?.slice(0, 120)})`);
+    if (!lastUpdated) throw new Error(`The World Bank’s record of source ${source} gives no update date (${rec ? 'its record has none' : whatItSaid(JSON.stringify(json ?? null), 'application/json')})`);
     return { source, sourceId, name: String(rec.name || WB_SOURCES[source].name), code: rec.code ? String(rec.code) : undefined, lastUpdated };
   }, { grace: opts.grace });
 }

@@ -12,7 +12,7 @@
 // What a reader covers is reported per indicator and month, so the calendar knows which months it
 // still has to place by the agency's usual timing, and says why.
 import crypto from 'node:crypto';
-import { cached, fetchConditional, nameProvider, requireRows, notJsonError, NOT_MODIFIED, type Conditional } from './cache.js';
+import { cached, fetchConditional, nameProvider, requireRows, notJsonError, refusedError, NOT_MODIFIED, type Conditional } from './cache.js';
 import { netFetch } from './net.js';
 import { USER_AGENT } from './config.js';
 import { kvGet, kvSet } from './changes.js';
@@ -458,7 +458,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 async function postJson(url: string, body: string, timeoutMs = 30_000) {
   const res = await netFetch(url, { method: 'POST', headers: { 'User-Agent': USER_AGENT, 'Content-Type': 'application/json', Accept: 'application/json' }, body, timeoutMs } as any);
   const text = await res.text();
-  if (!res.ok) throw new Error(`${res.status} from ${new URL(url).host}: ${text.slice(0, 160)}`);
+  if (!res.ok) throw refusedError(url, res.status, text, res.headers.get('content-type'));
   try { return JSON.parse(text); } catch (e) { throw notJsonError(url, text, res.headers.get('content-type'), e); }
 }
 /** A JSON GET that tells "no content" (204) apart from an answer. */
@@ -466,7 +466,7 @@ async function getJson(url: string, allow204 = false, timeoutMs = 60_000) {
   const res = await netFetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/ld+json, application/json' }, timeoutMs });
   if (res.status === 204 && allow204) return { __noContent: true };
   const text = await res.text();
-  if (!res.ok) throw new Error(`${res.status} from ${new URL(url).host}: ${text.slice(0, 160)}`);
+  if (!res.ok) throw refusedError(url, res.status, text, res.headers.get('content-type'));
   if (!text.trim() && allow204) return { __noContent: true };
   try { return JSON.parse(text); } catch (e) { throw notJsonError(url, text, res.headers.get('content-type'), e); }
 }

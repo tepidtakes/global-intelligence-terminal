@@ -19,7 +19,7 @@
 // is searched in ten-day blocks that load one at a time, and the list is rebuilt when a search lands.
 import type express from 'express';
 import crypto from 'node:crypto';
-import { cached, fetchJson, fetchText, nameProvider } from './cache.js';
+import { cached, fetchJson, fetchText, nameProvider, refusedError, whatCameInstead } from './cache.js';
 import { netFetch } from './net.js';
 import { USER_AGENT } from './config.js';
 import { registerOverlay, registerLayer, validLonLat, type MapPoint, type OverlayPayload } from './mapRegistry.js';
@@ -153,9 +153,9 @@ async function searchPage(url: string, page: number): Promise<any[]> {
   if (res.status === 204 || (res.status === 404 && page > 1)) return [];
   const text = await res.text();
   if (!res.ok && /Timeout expired|max pool size/i.test(text)) throw new Error('GDACS’s event search is overloaded: it timed out waiting for its own database');
-  if (!res.ok) throw new Error(`${res.status} from www.gdacs.org: ${text.slice(0, 160)}`);
+  if (!res.ok) throw refusedError(url, res.status, text, res.headers.get('content-type'));
   let j: any;
-  try { j = JSON.parse(text); } catch { throw new Error(`GDACS’s search answered something that is not a list of events: ${text.slice(0, 120) || 'an empty answer'}`); }
+  try { j = JSON.parse(text); } catch (e) { throw new Error(`GDACS’s search answered something that is not a list of events: ${whatCameInstead(text, res.headers.get('content-type'), e)}`); }
   if (!Array.isArray(j?.features)) throw new Error('GDACS search answered without a list of events');
   return j.features;
 }

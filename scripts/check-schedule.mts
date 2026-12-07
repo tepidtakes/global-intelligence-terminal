@@ -507,7 +507,7 @@ const notJson: [string, string, string, RegExp][] = [
   ['cut off', '{"head": {"vars": ["item"]}, "results": {"bindings": [' + '{"item": {"type": "uri", "value": "http://www.wikidata.org/entity/Q1"}}, '.repeat(600), 'application/sparql-results+json', /^Non-JSON response from query\.wikidata\.org: the answer was cut off before the end \(4\d KB received\)$/],
   ['a web page', '<!DOCTYPE html><html><head><title>Just a moment...</title></head><body>Checking your browser; please wait {x}</body></html>', 'text/html; charset=UTF-8', /^Non-JSON response from query\.wikidata\.org: a web page instead of data \(Just a moment\.\.\.\)$/],
   ['empty', '', 'application/json', /^Non-JSON response from query\.wikidata\.org: an empty answer$/],
-  ['plain text', 'Service temporarily unavailable; try again later', 'text/plain; charset=utf-8', /^Non-JSON response from query\.wikidata\.org: an answer of type text\/plain instead of data \(48 bytes\)$/],
+  ['plain text', 'Service temporarily unavailable; try again later', 'text/plain; charset=utf-8', /^Non-JSON response from query\.wikidata\.org: an answer of type text\/plain instead of data \(48 bytes\), saying “Service temporarily unavailable, try again later”$/],
   ['broken data', '{"a": 1}x', 'application/json', /^Non-JSON response from query\.wikidata\.org: the answer is not valid data \(9 bytes received\)$/],
 ];
 for (const [what, body, type, re] of notJson) {
@@ -515,9 +515,35 @@ for (const [what, body, type, re] of notJson) {
   let msg = ''; try { await CA.fetchJson('https://query.wikidata.org/sparql?query=x'); } catch (e: any) { msg = e.message; }
   ok(re.test(msg) && !/[{}<>;]/.test(msg), `an answer that is not JSON (${what}) is described in words: no braces, angle brackets or semicolons`, msg);
 }
+// A refusal says what the answer said, in words, on one line (fixes2 item 11): the status and host first, as
+// several modules read them back (newsroom.ts, predictionMarkets.ts, markets.ts, providers.ts).
+const refusals: [string, string, number, string, string, RegExp][] = [
+  ['an HTML 503 with a title', 'https://www.example.org/data.json', 503, '<!DOCTYPE html><html><head><title>Down for maintenance</title></head><body><h1>Back soon</h1><p>We are upgrading; {sorry}.</p></body></html>', 'text/html', /^503 from www\.example\.org: Down for maintenance$/],
+  ['FRED’s error_message (made up)', 'https://api.stlouisfed.org/fred/series/observations?series_id=XYZ', 400, '{"error_code":400,"error_message":"Bad Request.  The series does not exist."}', 'application/json', /^400 from api\.stlouisfed\.org: Bad Request\. The series does not exist\.$/],
+  ['a validation error with its title (made up)', 'https://www.federalregister.gov/api/v1/documents.json', 400, '{"errors":[{"status":"400","title":"Invalid parameter","detail":"conditions[signing_date] must be a date"}]}', 'application/json', /^400 from www\.federalregister\.gov: Invalid parameter: conditions signing_date must be a date$/],
+  ['the Federal Register’s errors object (its shape on 7 Dec 2026)', 'https://www.federalregister.gov/api/v1/documents.json', 400, '{"errors":{"proclamation_number":"is not a valid field"}}', 'application/json', /^400 from www\.federalregister\.gov: proclamation_number is not a valid field$/],
+  ['a multi-line 429 (as Wikipedia’s)', 'https://en.wikipedia.org/w/api.php', 429, 'You are making too many requests to the API.\nPlease slow down, and see the etiquette page.\nIf you are unsure how, ask.', 'text/plain', /^429 from en\.wikipedia\.org: You are making too many requests to the API\.$/],
+  ['a 429 in words (as GDELT’s)', 'https://api.gdeltproject.org/api/v2/doc/doc', 429, 'Please limit requests to one every 5 seconds or contact the GDELT team for larger queries.', 'text/plain', /^429 from api\.gdeltproject\.org: Please limit requests to one every 5 seconds or contact the GDELT team for larger queries\.$/],
+  ['a long sentence', 'https://www.example.org/data.json', 503, `The service is unavailable while ${'the nightly maintenance of every regional database '.repeat(4)}finishes.`, 'text/plain', /^503 from www\.example\.org: The service is unavailable while the nightly maintenance of every regional database the nightly maintenance of every…$/],
+];
+for (const [what, url, status, body, type, re] of refusals) {
+  globalThis.fetch = (async () => new Response(body, { status, headers: { 'content-type': type } })) as typeof fetch;
+  let msg = ''; try { await CA.fetchJson(url); } catch (e: any) { msg = e.message; }
+  const said = msg.replace(/^\d{3} from [^\s:]+: /, '');
+  ok(re.test(msg) && !/[{}<>;\n]/.test(msg) && said.length <= 120 && said !== msg, `a refusal (${what}) is one line: its status and host, then what it said in at most 120 characters`, msg);
+}
+// The readers of those words: index.ts:928 tells GDELT's rate limit by /limit requests/, as a 429 and as a 200 in
+// plain text; elections.ts:75 tells Wikipedia's by /too many requests/.
+const gdelt = 'Please limit requests to one every 5 seconds or contact the GDELT team for larger queries.';
+const refusedWith = async (status: number, body: string, url: string) => { globalThis.fetch = (async () => new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } })) as typeof fetch; try { await CA.fetchJson(url); return ''; } catch (e: any) { return e.message as string; } };
+const g429 = await refusedWith(429, gdelt, 'https://api.gdeltproject.org/api/v2/doc/doc?query=x'), g200 = await refusedWith(200, gdelt, 'https://api.gdeltproject.org/api/v2/doc/doc?query=x');
+const w429 = await refusedWith(429, refusals[4][3], 'https://en.wikipedia.org/w/api.php');
+ok(/limit requests/i.test(g429) && /limit requests/i.test(g200) && /^Non-JSON response from api\.gdeltproject\.org: an answer of type text\/plain instead of data \(\d+ bytes\), saying “Please limit requests/.test(g200), 'GDELT’s sentence, as a 429 and as a 200 in plain text, still reads as its rate limit (index.ts:928)', [g429, g200]);
+ok(/^429\b|rate limit|too many requests/i.test(w429) && /too many requests/i.test(w429), 'Wikipedia’s 429 still reads as “too many requests” (elections.ts:75)', w429);
 globalThis.fetch = offline;
-const quoting = ['server/cache.ts', 'server/releaseCalendars.ts', 'server/tariffs.ts'].filter((f) => /Non-JSON response from[^\n]*text\.slice/.test(fs.readFileSync(f, 'utf8')));
-ok(!quoting.length, 'no module that reads JSON itself quotes the answer in its error (the release calendars and the Census read use the same words)', quoting);
+const quoting = ['server/cache.ts', 'server/releaseCalendars.ts', 'server/tariffs.ts', 'server/travelAdvice.ts', 'server/hazards.ts', 'server/providers.ts']
+  .flatMap((f) => fs.readFileSync(f, 'utf8').split('\n').map((l, i) => [f, i + 1, l] as const)).filter(([, , l]) => /(new Error|throw)[^\n]*\$\{(text|t|body)\.(slice|replace)\(|JSON\.stringify\(json\)\?\.slice/.test(l)).map(([f, n]) => `${f}:${n}`);
+ok(!quoting.length, 'no error quotes the answer itself: the lines item 11 names use whatItSaid, refusedError or whatCameInstead', quoting);
 // The hourly upkeep removes cache files neither written nor read for 90 days; a copy still read stays.
 const longAgo = new Date(Date.now() - 200 * D).toISOString(), written = new Date(Date.now() - 120 * D);
 seed('tst:kept-read', { v: 1 }, longAgo); seed('tst:never-read', { v: 1 }, longAgo);

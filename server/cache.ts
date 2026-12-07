@@ -260,13 +260,60 @@ registerJob({ id: 'cache-maintenance', label: 'Cache upkeep', group: 'maintenanc
 
 const sizeOf = (text: string) => { const n = Buffer.byteLength(text); return n < 1024 ? `${n} byte${n === 1 ? '' : 's'}` : `${Math.round(n / 1024).toLocaleString('en-US')} KB`; };
 const inWords = (s: string) => s.replace(/<[^>]*>/g, ' ').replace(/&(amp|quot|#39|apos|nbsp);/g, (_m, e: string) => ({ amp: '&', quot: '"', '#39': '\'', apos: '\'', nbsp: ' ' } as Record<string, string>)[e]).replace(/&[a-z#0-9]+;|[{}[\]<>;]/gi, ' ').replace(/\s+/g, ' ').trim();
+/** One line of at most `max` characters, cut at a word (and marked …), with no brace, bracket, angle
+ *  bracket or semicolon (run details are split on semicolons: one becomes a comma). */
+export function oneLine(s: string, max = 120) {
+  const t = s.replace(/;/g, ',').replace(/[{}[\]<>]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max), sp = cut.lastIndexOf(' ');
+  return `${(sp >= max / 2 ? cut.slice(0, sp) : cut.slice(0, max - 1)).replace(/[\s,:–-]+$/, '')}…`;
+}
+const firstSentence = (s: string) => s.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s/)[0];
+const isWebPage = (t: string, ct: string) => (/html/.test(ct) && /<[a-z!]/i.test(t)) || /^<!doctype html|^<html[\s>]|<\/(head|body)>/i.test(t);
+/** A JSON answer's own words: `message`, `error_message` (FRED), `error.message` or `error`, a validation
+ *  error's title then its detail, or the first entry of an `errors` list or object (the Federal Register
+ *  answers {"errors":{"proclamation_number":"is not a valid field"}}: the field, then what is wrong). */
+function jsonSaid(j: any, depth = 0): string | undefined {
+  const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+  if (j == null || depth > 4) return undefined;
+  if (typeof j !== 'object') return s(j);
+  if (Array.isArray(j)) { for (const x of j) { const m = jsonSaid(x, depth + 1); if (m) return m; } return undefined; }
+  const title = s(j.title) ?? (depth ? s(j.key) : undefined), detail = s(j.detail) ?? (depth ? s(j.value) : undefined); // key and value: the World Bank's messages
+  const direct = s(j.message) ?? s(j.error_message) ?? s(j.error_description) ?? (title && detail && detail !== title ? `${title}: ${detail}` : detail ?? title);
+  if (direct) return direct;
+  for (const k of ['message', 'error', 'errors']) {
+    const v = j[k];
+    if (k === 'errors' && v && typeof v === 'object' && !Array.isArray(v)) {
+      for (const [field, e] of Object.entries(v)) { const m = jsonSaid(e, depth + 1); if (m) return m.toLowerCase().startsWith(field.toLowerCase()) ? m : `${field} ${m}`; }
+    } else { const m = jsonSaid(v, depth + 1); if (m) return m; }
+  }
+  return undefined;
+}
+/** What an answer said, in words, on one line of at most 120 characters (oneLine): a JSON answer's own
+ *  words (jsonSaid), an XML answer's message, a web page's title, or plain text's first sentence. For
+ *  refusals (refusedError); never the body itself. */
+export function whatItSaid(text: string, contentType?: string | null): string {
+  const t = text.trim(), ct = (contentType || '').toLowerCase();
+  if (!t) return 'an empty answer';
+  if (/json/.test(ct) || /^[[{]/.test(t)) {
+    try { const m = jsonSaid(JSON.parse(t)); return m ? oneLine(m) : 'an answer with no message'; } catch (e) { if (/^[[{]/.test(t)) return whatCameInstead(text, contentType, e); }
+  }
+  if (isWebPage(t, ct)) { const title = inWords(t.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || ''); return title ? oneLine(title) : 'a web page'; }
+  if (t.startsWith('<')) return oneLine(firstSentence(inWords(t.match(/<(?:[\w-]+:)?(?:message|error)\b[^>]*>([^<]+)</i)?.[1] || t))) || 'an answer with no message';
+  return oneLine(firstSentence(t));
+}
+/** The error for an answer whose status is not OK: "<status> from <host>: " and what it said (whatItSaid).
+ *  Modules read the status back from that prefix (newsroom.ts, predictionMarkets.ts, markets.ts,
+ *  providers.ts): keep it. */
+export const refusedError = (url: string, status: number, text: string, contentType?: string | null) => new Error(`${status} from ${new URL(url).host}: ${whatItSaid(text, contentType)}`);
 /** What came instead of data, in words: "an empty answer", "a web page instead of data (<its title>)",
- *  "the answer was cut off before the end (12 KB received)", or the content type. Never the answer
- *  itself, and no semicolon, brace or angle bracket (run details are split on semicolons). */
+ *  "the answer was cut off before the end (12 KB received)", or the content type, with a short plain-text
+ *  answer's first sentence. Never the answer itself, and no semicolon, brace or angle bracket (run details
+ *  are split on semicolons). */
 export function whatCameInstead(text: string, contentType?: string | null, parseError?: unknown) {
   const t = text.trim(); const ct = (contentType || '').split(';')[0].trim().toLowerCase().replace(/[^\w.+/-]/g, '');
   if (!t) return 'an empty answer';
-  if (/html/.test(ct) || /^<!doctype html|^<html[\s>]|<\/(head|body)>/i.test(t)) {
+  if (isWebPage(t, ct)) {
     const title = inWords(t.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '').slice(0, 80).trim();
     return `a web page instead of data${title ? ` (${title})` : ''}`;
   }
@@ -275,14 +322,16 @@ export function whatCameInstead(text: string, contentType?: string | null, parse
     const cutOff = !m || /end of JSON input|Unterminated/i.test(m) || (Number.isFinite(pos) && pos >= text.trimEnd().length && !/after JSON/i.test(m));
     return cutOff ? `the answer was cut off before the end (${sizeOf(text)} received)` : `the answer is not valid data (${sizeOf(text)} received)`;
   }
-  return `an answer of type ${ct || 'unknown'} instead of data (${sizeOf(text)})`;
+  // A short answer in words (GDELT's "Please limit requests to one every 5 seconds…" comes as a 200): its first sentence.
+  const said = t.length <= 400 && !t.startsWith('<') ? oneLine(firstSentence(t)) : '';
+  return `an answer of type ${ct || 'unknown'} instead of data (${sizeOf(text)})${said ? `, saying “${said}”` : ''}`;
 }
 /** The error for an answer that is not JSON: "Non-JSON response from <host>: " and what came instead, in words. */
 export const notJsonError = (url: string, text: string, contentType?: string | null, parseError?: unknown) => new Error(`Non-JSON response from ${new URL(url).host}: ${whatCameInstead(text, contentType, parseError)}`);
 export async function fetchJson(url: string, headers: Record<string, string> = {}, timeoutMs = 20000, o: { urgent?: boolean } = {}) {
   const res = await netFetch(url, { headers: { 'User-Agent': USER_AGENT, ...headers }, timeoutMs, urgent: o.urgent });
   const text = await res.text();
-  if (!res.ok) throw new Error(`${res.status} from ${new URL(url).host}: ${text.slice(0, 160)}`);
+  if (!res.ok) throw refusedError(url, res.status, text, res.headers.get('content-type'));
   try { return JSON.parse(text); } catch (e) { throw notJsonError(url, text, res.headers.get('content-type'), e); }
 }
 

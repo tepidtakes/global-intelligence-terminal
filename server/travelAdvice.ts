@@ -17,7 +17,7 @@
 // (labelled as such); each government's own words stay next to it. A government raising or
 // lowering its advice for a country becomes a change in the feed (kind "travel").
 import type { Router } from 'express';
-import { cached, fetchJson, fetchConditional, nameProvider, NOT_MODIFIED, type Conditional } from './cache.js';
+import { cached, fetchJson, fetchConditional, nameProvider, whatCameInstead, NOT_MODIFIED, type Conditional } from './cache.js';
 import { registerLayer } from './mapRegistry.js';
 import { registerChangeKind, emitNew, lateChange, kvGet, kvSet, type Change } from './changes.js';
 import { publishRun } from './live.js';
@@ -443,7 +443,7 @@ const errText = (e: any) => String(e?.message || e).slice(0, 200);
 
 type ReadOpts = { maxAgeSec?: number };
 /** JSON from a conditional answer (NOT_MODIFIED passes through: the copy held stays, with a new retrieval time). */
-const jsonOf = (t: string, what: string) => { try { return JSON.parse(t); } catch { throw new Error(`${what}: the answer is not JSON (${t.slice(0, 80)})`); } };
+const jsonOf = (t: string, what: string) => { try { return JSON.parse(t); } catch (e) { throw new Error(`${what}: the answer is not JSON: ${whatCameInstead(t, null, e)}`); } };
 async function loadUs(): Promise<Load> {
   // No ETag or Last-Modified, and HEAD is refused: the whole list (about 490 KB) every two hours.
   try {
