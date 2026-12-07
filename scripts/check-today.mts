@@ -206,10 +206,10 @@ watch(A, ['country:FRA', 'igo:eu']); watch(B, ['country:JPN', 'country:KOR']);
   ok(keysOf(pa, 'lists').includes(watched) && !keysOf(pa, 'world').includes(watched) && keysOf(pb, 'world').includes(watched), 'a change on a watched entity is under On your lists and not repeated in The world (another reader sees it in The world)', { a: keysOf(pa, 'lists'), b: keysOf(pb, 'world') });
   ok(keysOf(pa, 'markets')[0] === mine && keysOf(pb, 'markets')[0] === move, 'Markets: moves on the reader’s own entities first, then importance', [keysOf(pa, 'markets'), keysOf(pb, 'markets')]);
   const lw = linesOf(sec(pa, 'world')).find((l: any) => l.key === war);
-  ok(lw.source === 'List of ongoing armed conflicts' && lw.urlIs === 'item' && lw.url.startsWith('https://example.org/made-up/') && lw.when === '12:00' && lw.recordedAt === iso(t) && lw.kindLabel === 'Conflict changes',
+  ok(lw?.source === 'List of ongoing armed conflicts' && lw.urlIs === 'item' && lw.url.startsWith('https://example.org/made-up/') && lw.when === '12:00' && lw.recordedAt === iso(t) && lw.kindLabel === 'Conflict changes',
     'a line keeps its source, link, time (BST) and the time it was recorded', lw);
   const ls = linesOf(sec(pa, 'data')).find((l: any) => l.key === src);
-  ok(ls.urlIs === 'source' && ls.url === C.SOURCES.find((s: any) => s.id === 'terminal-audit')?.url || (ls.urlIs === 'none' && !ls.url), 'with no link of its own, a line links to its source’s page, or says it has none', ls);
+  ok(!C.SOURCES.find((s: any) => s.id === 'terminal-audit')?.url && ls?.urlIs === 'none' && ls.url === undefined, 'with no link of its own and a source with no page, a line says it has no link', ls);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
