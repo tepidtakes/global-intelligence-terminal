@@ -560,7 +560,7 @@ export function deadlineTitle(d: Deadline) {
   if (d.src === 'us') return `${SRC_TITLE.us}: ${d.name} (${d.act?.label.replace(/^Declared by /, '')}) — ends on ${longDay(d.date)} unless the President continues it`;
   return `${SRC_TITLE.un}: ${d.name} — until ${longDay(d.date)}${d.expected === 'end' ? ', an extension the Council called final' : ' unless renewed'}`;
 }
-const expectedText = (d: Pick<Deadline, 'expected'>) => (d.expected === 'end' ? 'Expected: end (the Council called this extension final)' : 'Expected: renewal');
+export const expectedText = (d: Pick<Deadline, 'expected'>) => (d.expected === 'end' ? 'Expected: end (the Council called this extension final)' : 'Expected: renewal');
 /** What the calendar says of a past deadline with no outcome: no new date read yet. */
 export const pendingText = (d: Pick<Deadline, 'src'>) => (d.src === 'us' ? 'No continuation notice read yet' : 'No new date read yet');
 const toInfo = (d: Deadline, s: SourceState): DeadlineInfo => {
