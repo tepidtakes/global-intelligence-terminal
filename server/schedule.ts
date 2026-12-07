@@ -84,7 +84,7 @@ export interface JobSpec {
   rhythm?: string;
   /** The newest date the source carries may be at most this many days old; older is "frozen". */
   expectNewestDays?: number;
-  /** A calendar: the last date it lists (`newest`) must be at least this many days ahead (0: today or later); nearer is "frozen": nobody extended it. */
+  /** A calendar: the last date it lists (`newest`) must be at least this many days ahead (0: today or later; −40: passed by at most 40 days, for a calendar published once a year); nearer is "frozen": nobody extended it. */
   expectAheadDays?: number;
   /** No fresh run for this long (running time) is "overdue". Default 2 × everyMs + 1 h. */
   overdueMs?: number;
@@ -108,6 +108,8 @@ interface JobState {
   overdueSince?: number; frozenSince?: number;
   /** Set while the latest run waited for another job (JobResult.waitingOn), from the first of those runs. */
   waitingOn?: { id: string; label: string }; waitingSince?: number;
+  /** The rule frozenSince was judged by ('newest:14', 'ahead:-40'): frozenRuleOf. Missing in state saved before it was kept. */
+  frozenRule?: string;
   /** The downtime counter when the overdue clock started (last fresh run, or tracking start). */
   downAt: number;
   runs: number; failures: number;
@@ -252,6 +254,11 @@ export const catchingUp = () => !!catchUp && [...catchUp.left].some((id) => { co
 interface PendingSource { state: 'overdue' | 'frozen' | 'overdue-ended' | 'frozen-ended'; id: string; label: string; at: number; since: number; title: string; detail: string; sourceIds: string[]; }
 const PENDING = 'sched:pending-source';
 function queueSource(p: PendingSource) { kvSet(PENDING, [...kvGet<PendingSource[]>(PENDING, []), p]); }
+/** Drop a job's entries of one kind still queued (not yet recorded) from sched:pending-source. */
+function dropQueued(id: string, state: PendingSource['state']) {
+  const pending = kvGet<PendingSource[]>(PENDING, []), keep = pending.filter((p) => !(p.id === id && p.state === state));
+  if (keep.length !== pending.length) kvSet(PENDING, keep);
+}
 const fmtWhen = (ms?: number) => (ms === undefined ? 'never' : `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`);
 const fmtEvery = (ms: number) => (ms >= DAY ? `${+(ms / DAY).toFixed(1)} days` : ms >= HOUR ? `${+(ms / HOUR).toFixed(1)} hours` : `${Math.round(ms / MIN)} minutes`);
 
@@ -281,12 +288,27 @@ function enterOverdue(j: Job, now: number) {
     title: `Data source stopped: ${j.spec.label} has not refreshed ${since}`,
     detail: `It is due every ${fmtEvery(j.spec.everyMs)}.${next}${st.lastOutcome === 'failed' && st.lastError ? ` Last error: ${st.lastError}.` : ''}${st.fetchedAt ? ` The last good copy (retrieved ${fmtWhen(Date.parse(st.fetchedAt))}) stays in use, labelled with its date.` : ' There is no earlier copy to show.'} Importance 5: a source the terminal depends on stopped.` });
 }
+/** The rule a job is judged frozen by, kept beside frozenSince (JobState.frozenRule). */
+const frozenRuleOf = (s: JobSpec) => [s.expectNewestDays !== undefined ? `newest:${s.expectNewestDays}` : '', s.expectAheadDays !== undefined ? `ahead:${s.expectAheadDays}` : ''].filter(Boolean).join(' ');
+/** A job marked frozen under another rule than its current one (the rule changed, or the state was saved
+ *  before rules were kept) is judged under the current rule, silently: still frozen, frozenSince and its
+ *  alarm stay and nothing is queued; not frozen, frozenSince is cleared with no "updating again" or
+ *  "Calendar extended", and its alarm still queued is dropped (F7). True when it decided this run. */
+function frozenUnderOtherRule(j: Job, frozen: boolean) {
+  const st = j.st, rule = frozenRuleOf(j.spec);
+  const other = st.frozenSince !== undefined && st.frozenRule !== rule;
+  st.frozenRule = rule;
+  if (!other) return false;
+  if (!frozen) { st.frozenSince = undefined; dropQueued(j.spec.id, 'frozen'); }
+  return true;
+}
 function evaluateFrozen(j: Job, t0: number) {
   const st = j.st; const days = j.spec.expectNewestDays;
   if (days === undefined || !st.newest) return;
   const newest = Date.parse(st.newest);
   if (!Number.isFinite(newest)) return;
   const frozen = t0 - newest > days * DAY;
+  if (frozenUnderOtherRule(j, frozen)) return;
   if (frozen && st.frozenSince === undefined) {
     st.frozenSince = t0;
     queueSource({ state: 'frozen', id: j.spec.id, label: j.spec.label, at: t0, since: t0, sourceIds: j.spec.sourceIds,
@@ -306,11 +328,12 @@ function evaluateAhead(j: Job, t0: number) {
   const last = Date.parse(st.newest.length === 10 ? `${st.newest}T23:59:59Z` : st.newest);
   if (!Number.isFinite(last)) return;
   const frozen = last - t0 < days * DAY;
+  if (frozenUnderOtherRule(j, frozen)) return;
   if (frozen && st.frozenSince === undefined) {
     st.frozenSince = t0;
     queueSource({ state: 'frozen', id: j.spec.id, label: j.spec.label, at: t0, since: t0, sourceIds: j.spec.sourceIds,
       title: `Calendar not extended: ${j.spec.label} lists nothing after ${st.newest.slice(0, 10)}`,
-      detail: `This calendar normally lists dates at least ${days} day${days === 1 ? '' : 's'} ahead. Until it is extended, later dates are placed by the agency’s usual timing and labelled so. Importance 5: new information has stopped arriving.` });
+      detail: `${days < 0 ? `This calendar’s last date passed more than ${-days} day${days === -1 ? '' : 's'} ago and no new calendar is listed.` : `This calendar normally lists dates at least ${days} day${days === 1 ? '' : 's'} ahead.`} Until it is extended, later dates are placed by the agency’s usual timing and labelled so. Importance 5: new information has stopped arriving.` });
   } else if (!frozen && st.frozenSince !== undefined) {
     queueSource({ state: 'frozen-ended', id: j.spec.id, label: j.spec.label, at: t0, since: st.frozenSince, sourceIds: j.spec.sourceIds,
       title: `Calendar extended: ${j.spec.label} now lists dates to ${st.newest.slice(0, 10)}`, detail: `It listed nothing far enough ahead since ${fmtWhen(st.frozenSince)}. Importance 3: a recovery.` });

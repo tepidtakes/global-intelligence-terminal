@@ -259,6 +259,56 @@ job('old-copy', { everyMs: H, firstDelayMs: 0, label: 'Check source old-copy', b
 await tick(T5 + 2 * H + 5000);
 const oc = status('old-copy');
 ok(oc.state === 'ok' && oc.notRefreshed && oc.nextKind === 'regular' && Date.parse(oc.nextAt!) - Date.parse(oc.lastRunAt!) === H, 'an ok run on a copy older than its interval stays "ok", is marked "did not refresh", and is not retried early', oc);
+// The rule a job was judged frozen by is kept beside frozenSince (fixes2 item 8a, F7, correction 6): a
+// job marked frozen under another rule is judged under its current one, silently.
+{
+  const TF = at('2026-12-20T06:00:00Z');
+  const cal = (id: string, o: { ahead?: number; newestDays?: number; newest: () => string }) => SC.registerJob({ id, label: `Check calendar ${id}`, group: 'calendar', everyMs: 6 * H, firstDelayMs: 0, sourceIds: [], expectAheadDays: o.ahead, expectNewestDays: o.newestDays, run: async () => ({ fresh: true, newest: o.newest() }) });
+  const queued = (id: string) => CH.kvGet('sched:pending-source', []).filter((p: any) => p.id === id);
+  /** As if the terminal restarted at `t` with the job registered by `register`; `edit` changes its saved state first. */
+  const restart = async (t: number, id: string, register: () => void, edit?: (st: any) => void) => {
+    SC._test.reset({ keepKv: true });
+    if (edit) { const st = CH.kvGet(`sched:${id}`, null); edit(st); CH.kvSet(`sched:${id}`, st); }
+    SC._test.pin(t); register(); SC.startScheduler(); await tick(t);
+  };
+  // Frozen under 45 days ahead, its alarm still queued, then the rule becomes −40 within the hour.
+  SC._test.reset(); SC._test.pin(TF);
+  cal('rule-q', { ahead: 45, newest: () => '2026-12-31' });
+  SC.startScheduler(); await tick(TF);
+  ok(status('rule-q').state === 'frozen' && queued('rule-q').length === 1 && SC._test.state('rule-q').frozenRule === 'ahead:45', 'a calendar listing 11 days ahead, under a 45-day rule: frozen, its alarm queued for the end of the hour, the rule kept', { state: status('rule-q').state, queued: queued('rule-q').length, rule: SC._test.state('rule-q')?.frozenRule });
+  await restart(TF + 10 * M, 'rule-q', () => cal('rule-q', { ahead: -40, newest: () => '2026-12-31' }));
+  for (let t = TF + 15 * M; t <= TF + 2 * H; t += 15 * M) await tick(t);
+  ok(status('rule-q').state === 'ok' && !queued('rule-q').length && sourceChanges('rule-q').length === 0 && SC._test.state('rule-q').frozenRule === 'ahead:-40', 'its rule changed to −40 (a yearly calendar): cleared on the next fresh run, and nothing is recorded: no "Calendar extended", and the queued "Calendar not extended" is dropped (F7)', { state: status('rule-q').state, queued: queued('rule-q'), changes: sourceChanges('rule-q').map((c: any) => c.title) });
+  // Frozen long ago (its alarm recorded), then the rule changes: cleared silently.
+  SC._test.reset(); SC._test.pin(TF);
+  cal('rule-r', { ahead: 45, newest: () => '2026-12-17' });
+  SC.startScheduler(); for (let t = TF; t <= TF + 2 * H; t += 30 * M) await tick(t);
+  const alarm = sourceChanges('rule-r');
+  await restart(TF + 3 * H, 'rule-r', () => cal('rule-r', { ahead: -40, newest: () => '2026-12-17' }));
+  for (let t = TF + 3 * H + 30 * M; t <= TF + 5 * H; t += 30 * M) await tick(t);
+  ok(alarm.length === 1 && /^Calendar not extended: Check calendar rule-r lists nothing after 2026-12-17$/.test(alarm[0].title) && status('rule-r').state === 'ok' && sourceChanges('rule-r').length === 1, 'frozen under 45 with its alarm recorded, then judged under −40: "ok", with no "Calendar extended"', sourceChanges('rule-r').map((c: any) => c.title));
+  // State saved before the rule was kept (as the main branch saves it), the same rule, still frozen.
+  SC._test.reset(); SC._test.pin(TF);
+  let oldNewest = '2026-12-01';
+  cal('rule-old', { newestDays: 7, newest: () => oldNewest });
+  SC.startScheduler(); for (let t = TF; t <= TF + 2 * H; t += 30 * M) await tick(t);
+  const since = status('rule-old').frozenSince;
+  await restart(TF + 3 * H, 'rule-old', () => cal('rule-old', { newestDays: 7, newest: () => oldNewest }), (st) => { delete st.frozenRule; });
+  for (let t = TF + 3 * H + 30 * M; t <= TF + 5 * H; t += 30 * M) await tick(t);
+  ok(status('rule-old').state === 'frozen' && status('rule-old').frozenSince === since && sourceChanges('rule-old').length === 1 && SC._test.state('rule-old').frozenRule === 'newest:7', 'state saved without the rule, still frozen under the same rule: frozen since the same time, no second alarm, and the rule now kept (correction 6)', { state: status('rule-old').state, since, now: status('rule-old').frozenSince, changes: sourceChanges('rule-old').map((c: any) => c.key) });
+  // State saved without the rule, and no longer frozen: cleared, with no "updating again".
+  oldNewest = '2026-12-20';
+  await restart(TF + 6 * H, 'rule-old', () => cal('rule-old', { newestDays: 7, newest: () => oldNewest }), (st) => { delete st.frozenRule; });
+  for (let t = TF + 6 * H + 30 * M; t <= TF + 8 * H; t += 30 * M) await tick(t);
+  ok(status('rule-old').state === 'ok' && sourceChanges('rule-old').length === 1, 'state saved without the rule, no longer frozen: cleared, with no "updating again" (a recovery in that one run goes unsaid)', sourceChanges('rule-old').map((c: any) => c.title));
+  // A yearly calendar (−40): frozen only once its last date passed more than 40 days ago, and the alarm says so.
+  SC._test.reset(); SC._test.pin(TF);
+  cal('rule-late', { ahead: -40, newest: () => '2026-11-09' }); // 41 days before 20 Dec
+  cal('rule-quiet', { ahead: -40, newest: () => '2026-11-11' }); // 39 days before
+  SC.startScheduler(); for (let t = TF; t <= TF + 2 * H; t += 30 * M) await tick(t);
+  const late = sourceChanges('rule-late');
+  ok(status('rule-late').state === 'frozen' && status('rule-quiet').state === 'ok' && late.length === 1 && /^This calendar’s last date passed more than 40 days ago and no new calendar is listed\. Until it is extended/.test(late[0].detail), 'under −40, a calendar whose last date passed 41 days ago is frozen and says its last date passed more than 40 days ago; one at 39 days is ok', { late: status('rule-late').state, quiet: status('rule-quiet').state, detail: late[0]?.detail });
+}
 
 // ───────────────────────── 8. Never twice at once ─────────────────────────
 console.log('A run longer than its interval');
