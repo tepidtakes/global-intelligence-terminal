@@ -527,6 +527,84 @@ G.setLiveRels('test-fr-odds', [{ from: fr.id, to: 'country:FRA', type: 'affects'
   refuse = undefined;
   ok(partUp.lastOutcome === 'stale' && /catalogue read part-way \(2 pages/.test(partUp.detail) && heldP.status.kalshi.ok && !heldP.status.kalshi.stale && heldP.markets.some((m: any) => m.platform === 'kalshi' && m.id === 'PRESFRANCE-27') && upP.recorded === 0,
     'a first catalogue after the upgrade that Kalshi stops part-way keeps the held list’s markets it has not reached: the French race stays, and no odds change', [partUp.lastOutcome, heldP.status.kalshi, upP.recorded]);
+
+  // The odds job: it waits for the lists job's first run since the start, never compares odds read from
+  // another set of platforms, and matching a long catalogue pauses so the server keeps answering.
+  console.log('Election odds: the lists first, one set of platforms, a long catalogue matched in parts');
+  SC._test.only([]); // nothing starts by itself here: each run is asked for
+  // Made-up prices for the French race (written for this check): Polymarket's, and Kalshi's once it lists the race.
+  const polyFr = { platform: 'polymarket', id: 'fr27-check', title: 'Who will win the 2027 French presidential election?', url: 'https://polymarket.com/event/fr27-check', volume: 900_000, volumeUnit: 'USD',
+    outcomes: [{ name: 'Jordan Bardella', probability: 0.36, volume: 500_000 }, { name: 'Édouard Philippe', probability: 0.30, volume: 400_000 }] };
+  let kalshiPrices: Record<string, number> | null = null; // null: Kalshi has no market for the race
+  const kalFrEvent = () => ({ event_ticker: 'PRESFRANCE-27', title: 'Who will win the 2027 French presidential election?', category: 'Elections',
+    markets: Object.entries(kalshiPrices || {}).map(([name, p]) => ({ yes_sub_title: name, last_price_dollars: String(p), volume_fp: '900000', status: 'active' })) });
+  const oddsRead = async (url: string) => {
+    if (url.startsWith('https://gamma-api.polymarket.com/events?id=')) return [{ id: polyFr.id, title: polyFr.title, slug: polyFr.id, volume: polyFr.volume, markets: polyFr.outcomes.map((o) => ({ outcomes: '["Yes","No"]', outcomePrices: JSON.stringify([String(o.probability), String(+(1 - o.probability).toFixed(2))]), groupItemTitle: o.name, volumeNum: o.volume })) }];
+    if (/^https:\/\/api\.elections\.kalshi\.com\/trade-api\/v2\/events\/PRESFRANCE-27\?/.test(url)) return { event: kalFrEvent() };
+    return undefined;
+  };
+  const oddsStub = async (url: string) => { const r = await oddsRead(url); return r ? json(r) : undefined; };
+  const reseed = async (key: string, payload?: unknown) => { await C._test.forget(key); fs.rmSync(cacheFile(key), { force: true }); if (payload) { seed(key, payload); await C._test.forget(key); } };
+  const setLists = async (withKalshi: boolean) => {
+    await reseed('pm:polymarket:lists:v2', { markets: [polyFr], truncated: false, pages: 1, events: 1 });
+    await reseed(PM.KALSHI_OLD_KEY);
+    await reseed(PM.KALSHI_LIST_KEY, withKalshi ? { markets: PM.normalizeKalshi([kalFrEvent()]), truncated: false, pages: 1, events: 1 } : undefined);
+  };
+  const frOdds = () => CH.kvGet('odds:state', {})[fr.id];
+  const oddsChanges = () => CH.recentChanges({ kinds: ['odds'], limit: 50 }).filter((c: any) => c.entityIds.includes(fr.id)).length;
+  {
+    CH.kvSet('odds:state', {}); const before = oddsChanges();
+    await setLists(false);
+    const d1 = await PM.refreshOdds(undefined, oddsRead); // first sight: Polymarket alone
+    const st1 = frOdds();
+    setClock('2027-01-17T20:00:00Z'); kalshiPrices = { 'Édouard Philippe': 0.6, 'Jordan Bardella': 0.2 }; await setLists(true);
+    const d2 = await PM.refreshOdds(undefined, oddsRead); // a day later Kalshi lists the race: the weighted price shifts
+    const st2 = frOdds();
+    setClock('2027-01-17T21:00:00Z'); kalshiPrices = null; await setLists(false);
+    const d3 = await PM.refreshOdds(undefined, oddsRead); // and its market is gone again
+    const st3 = frOdds();
+    ok(d1.recorded === 0 && d2.recorded === 0 && d3.recorded === 0 && oddsChanges() === before && st1?.platforms?.join() === 'polymarket' && st2?.platforms?.join() === 'kalshi,polymarket' && st2.names[st2.fav] === 'Édouard Philippe' && st3?.platforms?.join() === 'polymarket' && st3.names[st3.fav] === 'Jordan Bardella',
+      'a Kalshi market matched a day after the race was first seen (and gone again later) moves the weighted price but records no odds change: the reference is read again from the new set of platforms', { recorded: [d1.recorded, d2.recorded, d3.recorded], st1, st2, st3 });
+    ok(/Kalshi not compared \(/.test(d1.detail) && !/list unavailable/.test(d1.detail + d2.detail + d3.detail), 'without Kalshi’s list the detail says Kalshi was not compared, and why; never “list unavailable”', d1.detail);
+  }
+  { // After a restart, before the lists job's first run: waiting, nothing seeded; asked again once it has run.
+    PM._test.restart(); CH.kvSet('odds:state', {}); kalshiPrices = { 'Jordan Bardella': 0.34, 'Édouard Philippe': 0.27 }; await setLists(true);
+    stubs = [oddsStub, kalshiStub];
+    const w1 = await SC.runJobNow('prediction-markets');
+    const rest = String(w1.detail).replace('Waiting for Prediction-market lists: ', '');
+    ok(w1.state === 'waiting' && w1.lastOutcome === 'waiting' && w1.waitingOn?.id === 'market-lists' && String(w1.detail).split('Waiting for Prediction-market lists:').length === 2 && String(w1.detail).startsWith('Waiting for Prediction-market lists: ') && !/waiting for/i.test(rest) && !w1.lastError && !frOdds(),
+      'before the lists job’s first run since the start, the odds job is “waiting” (not failed), says so once, and seeds nothing', { state: w1.state, detail: w1.detail, seeded: !!frOdds() });
+    await SC.runJobNow('market-lists');
+    const asked = SC.jobStatus('prediction-markets');
+    const w2 = await SC.runJobNow('prediction-markets');
+    ok(asked.nextKind === 'soon' && Date.parse(asked.nextAt) - Date.now() <= 2000 && w2.lastOutcome === 'fresh' && !w2.waitingOn && frOdds()?.platforms?.join() === 'kalshi,polymarket',
+      'when the lists job’s run ends, the odds job is asked to run within a second, and its run compares both platforms', { asked: [asked.nextKind, asked.nextAt], w2: [w2.lastOutcome, w2.detail], odds: frOdds() });
+  }
+  { // A lists run that could not read Kalshi at all: the odds job does not wait for ever, and compares Polymarket alone.
+    PM._test.restart(); kalReset(); CH.kvSet('odds:state', {}); await setLists(false);
+    stubs = [oddsStub, kalshiStub]; refuse = () => '503 from api.elections.kalshi.com: service unavailable';
+    const lists = await SC.runJobNow('market-lists');
+    const f1 = await SC.runJobNow('prediction-markets');
+    refuse = undefined;
+    ok(/Kalshi unavailable/.test(lists.detail) && f1.lastOutcome === 'fresh' && /Kalshi not compared/.test(f1.detail) && frOdds()?.platforms?.join() === 'polymarket',
+      'after a lists run that could not read Kalshi, the odds job compares Polymarket alone (a Kalshi outage never stops the odds)', { lists: lists.detail, f1: [f1.lastOutcome, f1.detail], odds: frOdds() });
+  }
+  { // What the lists job says when nothing is matched.
+    const cat0 = { at: '2027-01-16T20:00:00Z', pages: 3, read: 353, kept: 152, truncated: false };
+    const said = (followed: number) => PM.kalshiDetail({ catalogue: cat0, step: 'complete', matched: 0, marketsRead: 0, neverRead: 0, followed });
+    ok(/; no election followed yet$/.test(said(0)) && /; none of the 12 elections followed has a Kalshi event$/.test(said(12)) && /; the election followed has no Kalshi event$/.test(said(1)) && ![0, 1, 12].some((n) => /0 of 0/.test(said(n))),
+      'nothing matched: “no election followed yet”, or “none of the N elections followed has a Kalshi event” (never “0 of 0 matched”)', [said(0), said(12)]);
+    kalReset();
+    const noRace = async (url: string) => { const u = new URL(url); if (u.pathname.endsWith('/events')) return { events: [...PAGES[''].events, ...PAGES.p2.events], cursor: '' }; throw new Error('404 from api.elections.kalshi.com: not found'); };
+    const k0 = await readK(noRace); const nf = PM.followedElections().length;
+    ok(k0.kalshi.matched === 0 && k0.kalshi.followed === nf && nf > 1 && detailOf(k0).endsWith(`; none of the ${nf} elections followed has a Kalshi event`), 'a catalogue with no event for the elections followed says so, with their number', detailOf(k0));
+  }
+  { // Matching a long catalogue pauses every 250 events (9,040 events live), and still finds the race.
+    const many = Array.from({ length: 9000 }, (_, i) => ({ t: `KXGAME-${i}`, title: `Who wins game ${i}?`, cat: 'Sports' }));
+    let pauses = 0;
+    const m9 = await PM.kalshiMatches([...many, { t: 'PRESFRANCE-27', title: 'Who will win the 2027 French presidential election?', cat: 'Elections' }], PM.followedElections().map((f: any) => f.input), async () => { pauses++; });
+    ok(pauses >= 36 && m9.join() === 'PRESFRANCE-27', 'matching 9,000 catalogue events pauses at least 36 times (every 250 events), and still finds the race', { pauses, m9 });
+  }
   stubs = []; SC._test.reset({ keepKv: true });
 }
 const cand = (name: string, p: number) => ({ name, combined: p, prices: [{ platform: 'polymarket', url: 'https://polymarket.com/event/x', market: 'm' }] });

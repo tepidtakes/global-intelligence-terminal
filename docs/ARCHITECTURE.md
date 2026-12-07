@@ -294,7 +294,11 @@ cached 15 min, normalised to outcomes with a probability (bid/ask mid when the s
 ≤ 10¢, else last trade). `scoreMarket` requires the election's place (tagger; city by name;
 US-wide House/Senate contests), compatible office class, no conflicting year, and a close
 date from 15 days before to 200 days after the vote; outcomes map to contenders by surname
-or party core name. Per-candidate probabilities are volume-weighted across platforms.
+or party core name. Per-candidate probabilities are volume-weighted across platforms, so an odds
+change compares only odds read from the same platforms (`OddsState.platforms`; another set re-seeds
+the reference silently). The 15-minute odds job returns `waitingOn` the market-lists job until that
+job's first run since the start has ended (whatever it found: without Kalshi's list it compares
+Polymarket alone), and matching Kalshi's catalogue pauses every 250 events (`kalshiMatches`).
 
 **Local politics** (`server/localPolitics.ts`). Wikidata P6 (head of government) of capitals
 (P36), US cities (Q1093829, population ≥ 250k) and curated cities (label + country), with

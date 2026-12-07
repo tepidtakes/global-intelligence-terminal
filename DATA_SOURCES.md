@@ -177,7 +177,10 @@ different office, year or place is never attached. The profile lists every match
 and combines them into one market-implied chance per candidate (weighted by trading volume).
 Markets with less than $25,000 traded are marked **thin**. These prices are what traders pay
 for "this candidate wins" — useful as a live read of expectations, not a poll, and not a
-forecast by the terminal.
+forecast by the terminal. An odds change is recorded only against odds read from the same
+platforms: when Kalshi lists a race later (or a market closes), the combined price shifts with
+the weights, so the reference is taken again without an alert. After a start the odds wait for
+the first reading of the market lists.
 
 **Local politics.** Mayors (or a city's head of government, e.g. the Governor of Tokyo) come
 from Wikidata for every national capital, every US city over 250,000 people and every curated
