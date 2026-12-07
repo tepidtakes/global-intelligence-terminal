@@ -532,7 +532,7 @@ const sentRows = (u: Reader) => DB.all('SELECT local_date, queued_at, late_since
 const ON_TIME = 'Importance 5: the daily brief this reader set up.';
 const onTime = (b: ReturnType<typeof briefOf>) => !!b.row && b.row.late_since === null && b.change?.importance === 5 && !!b.change?.detail?.endsWith(ON_TIME) && !b.body?.head.some((h: string) => h.startsWith('Sent late'));
 const LONG = (i: number) => `long story ${i} ${'x'.repeat(170)}`.slice(0, 181); // with "Made up: ", 190 characters
-const linesIn = (body: any, title: string) => body.sections.find((s: any) => s.title === title)?.lines ?? [];
+const linesIn = (body: any, title: string) => body?.sections?.find((s: any) => s.title === title)?.lines ?? [];
 const ntfyTo = (topic: string) => posts.filter((p) => p.url === 'https://ntfy.sh/' && p.body?.topic === topic);
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -795,14 +795,15 @@ await world();
   // Formats.
   const slack = posts.find((p) => p.url === 'https://hooks.slack.com/services/made-up/r5'), discord = posts.find((p) => p.url === 'https://discord.com/api/webhooks/0/made-up-r5');
   const json = posts.find((p) => p.url === 'https://example.org/made-up-hook/r5'), phone = ntfyTo('made-up-formats')[0];
-  const body5 = briefOf(R5, '2027-03-27').body; const all5 = body5.sections.flatMap((s: any) => s.lines);
-  ok(!!discord && discord.body.content.length <= 1900 && discord.body.content.split('\n').filter((l: string) => l.startsWith('• ')).every((l: string) => / — [^,]+, [^ ]/.test(l)) && discord.body.content.startsWith(`${body5.title} · Global Intelligence Terminal`),
-    'Discord: at most 1,900 characters, every line keeping its source and time', discord && { length: discord.body.content.length });
-  ok(!!slack && all5.length >= 20 && all5.every((l: any) => slack.body.text.includes(`• ${l.text} — ${l.source}, ${l.when}${l.url && !l.url.startsWith('/') ? ` ${l.url}` : ''}`)), 'Slack: every line, with its source, time and link', slack && { lines: all5.length });
+  const body5 = briefOf(R5, '2027-03-27').body; const all5 = body5?.sections.flatMap((s: any) => s.lines) ?? [];
+  const dText: string = typeof discord?.body?.content === 'string' ? discord.body.content : '', sText: string = typeof slack?.body?.text === 'string' ? slack.body.text : '';
+  ok(!!body5 && !!dText && dText.length <= 1900 && dText.split('\n').filter((l: string) => l.startsWith('• ')).every((l: string) => / — [^,]+, [^ ]/.test(l)) && dText.startsWith(`${body5.title} · Global Intelligence Terminal`),
+    'Discord: at most 1,900 characters, every line keeping its source and time', discord && { length: dText.length, body: dText ? undefined : discord.body });
+  ok(!!sText && all5.length >= 20 && all5.every((l: any) => sText.includes(`• ${l.text} — ${l.source}, ${l.when}${l.url && !l.url.startsWith('/') ? ` ${l.url}` : ''}`)), 'Slack: every line, with its source, time and link', slack && { lines: all5.length, body: sText ? undefined : slack.body });
   const jl = json?.body?.brief?.sections?.flatMap((s: any) => s.lines) ?? [];
-  ok(!!json && json.body.rule === 'Brief as JSON' && jl.length === all5.length && jl.every((l: any) => l.source && l.sourceId && l.at && /^https:\/\//.test(l.url) && l.recordedAt) && json.body.brief.open === undefined,
+  ok(!!json && json.body?.rule === 'Brief as JSON' && jl.length && jl.length === all5.length && jl.every((l: any) => l.source && l.sourceId && l.at && /^https:\/\//.test(l.url) && l.recordedAt) && json.body.brief.open === undefined,
     'JSON: brief.sections[].lines[] with source, sourceId, at, recordedAt and link (no terminal link without a public address)', jl.slice(0, 2));
-  ok(!!phone && Buffer.byteLength(phone.body.message) <= 4000, 'ntfy: at most 4,000 bytes', phone && Buffer.byteLength(phone.body.message));
+  ok(typeof phone?.body?.message === 'string' && Buffer.byteLength(phone.body.message) <= 4000, 'ntfy: at most 4,000 bytes', phone && (typeof phone.body?.message === 'string' ? Buffer.byteLength(phone.body.message) : phone.body));
   // A brief sharing a message with another alert, a brief in an over-limit digest, and a brief with no body: ordinary lines, no relative link.
   const shared = ntfyTo('made-up-shared'), dig = ntfyTo('made-up-digest'), lone = ntfyTo('made-up-lone');
   const t6 = briefOf(R6, '2027-03-27').change.title, t7 = briefOf(R7, '2027-03-27').change.title;
@@ -910,8 +911,8 @@ await world();
   calReady = true;
   const sent = await nextRun(); const b = briefOf(B18, '2027-03-27'); const runAt = Date.parse(sent.lastRunAt);
   const note = CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, Date.parse(lastFresh), SC.whyLate(Date.parse(lastFresh), runAt, 5 * MIN)).detail;
-  ok(w.lastReason === 'catch-up' && w.detail.startsWith(WAIT_CAL) && !none && b.row?.queued_at === '2027-03-27T09:01:51.000Z' && b.row.late_since === lastFresh && b.row.late_why === 'not running'
-    && b.change.importance === 4 && b.change.detail.endsWith(`${ON_TIME} ${note}`) && b.body.head.some((h: string) => h.startsWith('Sent late: due Sat 27 Mar 07:00, sent 09:01. The terminal was not running from 26 Mar ') && h.endsWith(` UTC. It then waited for the calendar's first build since the start from 09:00 UTC.`)),
+  ok(w.lastReason === 'catch-up' && !!w.detail?.startsWith(WAIT_CAL) && !none && b.row?.queued_at === '2027-03-27T09:01:51.000Z' && b.row.late_since === lastFresh && b.row.late_why === 'not running'
+    && b.change?.importance === 4 && !!b.change.detail.endsWith(`${ON_TIME} ${note}`) && !!b.body?.head.some((h: string) => h.startsWith('Sent late: due Sat 27 Mar 07:00, sent 09:01. The terminal was not running from 26 Mar ') && h.endsWith(` UTC. It then waited for the calendar's first build since the start from 09:00 UTC.`)),
     'after a long time off the catch-up waits too; once the calendar is built the brief goes, late by the rule (the time off), and says it waited', { detail: w.detail, row: b.row, head: b.body?.head });
 }
 await world();
@@ -926,10 +927,10 @@ await world();
   const b = briefOf(C18, '2027-03-27'); const at0 = Date.parse(b.row?.queued_at);
   ok(waits[0] === '2027-03-27T07:00:03.000Z' && Date.parse(waits.at(-1)!) < Z('2027-03-27T07:08:48') && at0 >= Z('2027-03-27T07:08:48') && at0 < Z('2027-03-27T07:10:30'),
     'if it is never built, the brief goes at the first run 10 minutes after the first wait (06:58:48)', { waits, queued: b.row?.queued_at });
-  ok(dueText(b)[0]?.startsWith('The calendar has not been built since the terminal started at ') && linesIn(b.body, 'Due today and tomorrow')[0].url === '/data' && b.body.sections[0].empty === undefined,
+  ok(dueText(b)[0]?.startsWith('The calendar has not been built since the terminal started at ') && linesIn(b.body, 'Due today and tomorrow')[0]?.url === '/data' && b.body?.sections[0]?.empty === undefined,
     'with the line that says so first in Due, instead of "nothing is due"', dueText(b));
-  ok(b.row?.late_why === 'unread' && b.change.detail.endsWith(`${ON_TIME} Sent late: the daily-brief job could not queue it since 2027-03-27 07:00 UTC. Importance lowered to 4.`)
-    && b.body.head.some((h: string) => h.endsWith(" It waited for the calendar's first build since the start from 07:00 UTC.")), 'having waited more than an interval, it is late by the rule, and says what it waited for', { row: b.row, head: b.body?.head });
+  ok(b.row?.late_why === 'unread' && !!b.change?.detail.endsWith(`${ON_TIME} Sent late: the daily-brief job could not queue it since 2027-03-27 07:00 UTC. Importance lowered to 4.`)
+    && !!b.body?.head.some((h: string) => h.endsWith(" It waited for the calendar's first build since the start from 07:00 UTC.")), 'having waited more than an interval, it is late by the rule, and says what it waited for', { row: b.row, head: b.body?.head });
 }
 await world({ feed: 20_000 });
 {

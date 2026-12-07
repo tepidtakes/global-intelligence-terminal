@@ -700,11 +700,14 @@ export function nextDue(r: Schedule, t: number): number | undefined {
 }
 /** What a due brief waits for, if anything: the calendar's first build since the start (without it Due
  *  would miss every item), then a job that fell due during the latest time off and has not run since
- *  (what it finds belongs in the brief). */
-function waitFor(t: number): string | undefined {
-  if (!calendarReady()) return "the calendar's first build since the start";
+ *  (what it finds belongs in the brief). `id` and `label` name the job waited for; `what` is the words. */
+function waitFor(t: number): { id: string; label: string; what: string } | undefined {
+  if (!calendarReady()) {
+    const cal = jobsStatus().find((j) => j.id === 'calendar');
+    return { id: 'calendar', label: cal?.label ?? 'Economic and IGO calendar', what: "the calendar's first build since the start" };
+  }
   const j = othersCatchingUp(t);
-  return j ? `${j.label} to catch up after the time off` : undefined;
+  return j ? { id: j.id, label: j.label, what: `${j.label} to catch up after the time off` } : undefined;
 }
 
 const andList = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
@@ -828,12 +831,13 @@ async function runDigests(ctx: JobContext): Promise<JobResult> {
     if (isOn) readers.push(r);
   }
   const due = readers.flatMap((r) => { const d = dueNow(r, t); return d ? [{ r, d }] : []; });
-  const what = waitFor(t);
-  if (what) calendarWait.mark(t); else calendarWait.clear();
+  const wait = waitFor(t);
+  if (wait) calendarWait.mark(t); else calendarWait.clear();
   const since = calendarWait.since();
-  if (what && due.length && since !== undefined && t - since < WAIT_MAX) {
-    waited = { what, from: waited?.from ?? t };
-    return { detail: `Waiting for ${what}: ${due.length} brief${s(due.length)} due, sent by ${utcWords(since + WAIT_MAX)} UTC at the latest`,
+  if (wait && due.length && since !== undefined && t - since < WAIT_MAX) {
+    waited = { what: wait.what, from: waited?.from ?? t };
+    // Not fresh, so the Data page does not count this run as a success; looked at again in a minute.
+    return { detail: `Waiting for ${wait.what}: ${due.length} brief${s(due.length)} due, sent by ${utcWords(since + WAIT_MAX)} UTC at the latest`,
       fresh: false, nextInMs: MIN, counts: { readers: readers.length, queued: 0, late: 0, failed: 0, waiting: due.length } };
   }
   const lateSince = lateSinceOf(ctx, EVERY);
