@@ -702,10 +702,7 @@ export function nextDue(r: Schedule, t: number): number | undefined {
  *  would miss every item), then a job that fell due during the latest time off and has not run since
  *  (what it finds belongs in the brief). `id` and `label` name the job waited for; `what` is the words. */
 function waitFor(t: number): { id: string; label: string; what: string } | undefined {
-  if (!calendarReady()) {
-    const cal = jobsStatus().find((j) => j.id === 'calendar');
-    return { id: 'calendar', label: cal?.label ?? 'Economic and IGO calendar', what: "the calendar's first build since the start" };
-  }
+  if (!calendarReady()) return { id: 'calendar', label: 'Economic and IGO calendar', what: "the calendar's first build since the start" };
   const j = othersCatchingUp(t);
   return j ? { id: j.id, label: j.label, what: `${j.label} to catch up after the time off` } : undefined;
 }
