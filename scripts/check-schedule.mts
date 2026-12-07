@@ -597,7 +597,15 @@ ok(n1.baseline && n2.recorded === 1, 'minBaseline 0: "nothing now" is a real fir
 CH.kvSet('seen:chk-legacy', ['x', 'y']);
 ok(CH.emitNew('chk-legacy', ['x', 'y', 'z'].map(item)).recorded === 1, 'a list stored by the earlier version is read too');
 const late = CH.lateChange({ ...item('late'), importance: 6, detail: 'Released' }, '2026-11-29T01:10:00Z');
-ok(late.importance === 5 && /^Released\. Found after the terminal was not running, since 2026-11-29 01:10 UTC\.$/.test(late.detail!), 'lateChange: says so and is one less important', late);
+ok(late.importance === 5 && /^Released\. Found after the terminal was not running, since 2026-11-29 01:10 UTC\. Importance lowered to 5: found late\.$/.test(late.detail!), 'lateChange: says so and is one less important, and says the importance it keeps', late);
+// The importance a late change keeps is the one its text states (fixes2 item 15, F3): no note when it cannot drop.
+const lowest = CH.lateChange({ ...item('lowest'), importance: 1 }, '2026-12-05T00:00:00Z');
+const floored = CH.lateChange({ ...item('floored'), importance: 5, detail: 'Lowered to normal precautions' }, '2026-12-05T00:00:00Z', undefined, 5);
+const under = CH.lateChange({ ...item('under'), importance: 7 }, '2026-12-05T00:00:00Z', undefined, 5);
+const above = CH.lateChange({ ...item('above'), importance: 4 }, '2026-12-05T00:00:00Z', undefined, 5);
+ok(lowest.importance === 1 && lowest.detail === 'Found after the terminal was not running, since 2026-12-05 00:00 UTC.' && floored.importance === 5 && floored.detail === 'Lowered to normal precautions. Found after the terminal was not running, since 2026-12-05 00:00 UTC.',
+  'a late change whose importance cannot drop (importance 1, or held by its floor) keeps it, and its text says nothing about lowering', [lowest, floored]);
+ok(under.importance === 6 && /Importance lowered to 6: found late\.$/.test(under.detail!) && above.importance === 4 && !/lowered/.test(above.detail!), 'a floor below the importance lowers it by one as usual; a floor above it never raises it', [under, above]);
 
 // ───────────────────────── 12. The audit in the feed ─────────────────────────
 console.log('The audit in the change feed');
@@ -623,30 +631,30 @@ const TW = at('2026-12-05T00:00:00Z');
 let whyMode: 'ok' | 'throw' = 'ok'; const said: { behind?: any; detail: string }[] = [];
 const whyJob = () => SC.registerJob({ id: 'why', label: 'Check why', group: 'maintenance', everyMs: H, firstDelayMs: 0, sourceIds: [], run: async (ctx: any) => {
   if (whyMode === 'throw') throw new Error('source down');
-  if (ctx.gapMs > 0) said.push({ behind: ctx.behind, detail: CH.lateChange({ ...item('why'), importance: 5 }, ctx.lastSuccessAt).detail });
+  if (SC.lateSinceOf(ctx, ctx.everyMs) !== undefined) said.push({ behind: ctx.behind, detail: CH.lateChange({ ...item('why'), importance: 5 }, ctx.lastSuccessAt).detail });
   return { fresh: true };
 } });
 const restartAt = async (t: number) => { SC._test.reset({ keepKv: true }); SC._test.pin(t); whyJob(); SC.startScheduler(); await tick(t); };
 SC._test.pin(TW); whyJob(); SC.startScheduler(); await tick(TW);
 await restartAt(TW + 5 * H); // the terminal was stopped for 5 hours
-ok(said.length === 1 && said[0].behind?.why === 'not running' && said[0].detail === 'Found after the terminal was not running, since 2026-12-05 00:00 UTC.', 'after 5 hours not running: “Found after the terminal was not running, since …”, and ctx.behind says so', said[0]);
+ok(said.length === 1 && said[0].behind?.why === 'not running' && said[0].detail === 'Found after the terminal was not running, since 2026-12-05 00:00 UTC. Importance lowered to 4: found late.', 'after 5 hours not running: “Found after the terminal was not running, since …”, and ctx.behind says so', said[0]);
 await tick(TW + 10 * H, SC._test.mono() + M); // asleep: the wall clock moved 5 hours, the process’s own clock a minute
-ok(said.length === 2 && said[1].behind?.why === 'asleep' && said[1].detail === 'Found after the computer was asleep, since 2026-12-05 05:00 UTC.', 'after 5 hours asleep: “Found after the computer was asleep, since …”', said[1]);
+ok(said.length === 2 && said[1].behind?.why === 'asleep' && said[1].detail === 'Found after the computer was asleep, since 2026-12-05 05:00 UTC. Importance lowered to 4: found late.', 'after 5 hours asleep: “Found after the computer was asleep, since …”', said[1]);
 whyMode = 'throw';
 for (let t = TW + 10 * H + 5 * M; t <= TW + 15 * H; t += 5 * M) await tick(t); // five hours of failed runs, the terminal running
 whyMode = 'ok';
 for (let i = 0; i < 6 && said.length === 2; i++) await tick(Math.max(SC._test.now() + 5 * M, Date.parse(status('why').nextAt!)));
-ok(said.length === 3 && said[2].behind?.why === 'unread' && said[2].behind.offMs === 0 && said[2].detail === 'Found late: its source could not be read since 2026-12-05 10:00 UTC.', 'after 5 hours of failed reads with the terminal running: “Found late: its source could not be read since …”', said[2]);
+ok(said.length === 3 && said[2].behind?.why === 'unread' && said[2].behind.offMs === 0 && said[2].detail === 'Found late: its source could not be read since 2026-12-05 10:00 UTC. Importance lowered to 4: found late.', 'after 5 hours of failed reads with the terminal running: “Found late: its source could not be read since …”', said[2]);
 const fresh3 = Date.parse(status('why').lastFreshAt!);
 whyMode = 'throw';
 for (let t = fresh3 + 5 * M; t <= fresh3 + 3 * H; t += 5 * M) await tick(t); // three hours failing…
 whyMode = 'ok';
 await restartAt(fresh3 + 7 * H); // …then four hours not running
-ok(said.length === 4 && said[3].behind?.why === 'unread' && said[3].detail === `Found late: its source could not be read since ${new Date(fresh3).toISOString().slice(0, 16).replace('T', ' ')} UTC (the terminal was also not running for 4 hours of that time).`, 'three hours failing, then four hours not running: “could not be read since … (the terminal was also not running for 4 hours of that time)”', said[3]);
+ok(said.length === 4 && said[3].behind?.why === 'unread' && said[3].detail === `Found late: its source could not be read since ${new Date(fresh3).toISOString().slice(0, 16).replace('T', ' ')} UTC (the terminal was also not running for 4 hours of that time). Importance lowered to 4: found late.`, 'three hours failing, then four hours not running: “could not be read since … (the terminal was also not running for 4 hours of that time)”', said[3]);
 ok(SC.whyLate(fresh3, fresh3 + 7 * H, 6 * H).why === 'not running', 'for a job due every 6 hours, the same time reads as “not running” (its running time is within one interval and 10 minutes)', SC.whyLate(fresh3, fresh3 + 7 * H, 6 * H));
 const direct = CH.lateChange({ ...item('direct'), importance: 5 }, '2026-12-05T00:00:00Z');
 const given = CH.lateChange({ ...item('given'), importance: 5 }, '2026-12-05T00:00:00Z', { why: 'asleep', offMs: 3 * H });
-ok(direct.detail === 'Found after the terminal was not running, since 2026-12-05 00:00 UTC.' && direct.importance === 4 && /^Found after the computer was asleep/.test(given.detail!), 'a direct call outside any run keeps today’s sentence; a reason passed in is used', [direct.detail, given.detail]);
+ok(direct.detail === 'Found after the terminal was not running, since 2026-12-05 00:00 UTC. Importance lowered to 4: found late.' && direct.importance === 4 && /^Found after the computer was asleep/.test(given.detail!), 'a direct call outside any run keeps today’s sentence; a reason passed in is used', [direct.detail, given.detail]);
 
 // ───────────────────────── 12c. Slots: frequent jobs start on time ─────────────────────────
 console.log('Frequent jobs start on time while slow jobs wait for Wikidata');

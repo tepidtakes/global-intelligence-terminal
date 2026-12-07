@@ -130,13 +130,17 @@ export function lateWhy(since: number | string, why?: LateWhy): LateWhy {
 }
 /** A change found late: the detail says why (the terminal was not running, the computer was asleep,
  *  or its source could not be read since `since`) and the importance is one lower, since it is no
- *  longer news as it happens. */
-export function lateChange(c: Change, since: number | string, why?: LateWhy): Change {
+ *  longer news as it happens, but never below `floor` (travel advice keeps 5; a deadline summary its
+ *  own). The text states the importance kept: when it changes, the detail ends "Importance lowered to
+ *  N: found late." (never clamp the importance afterwards: the text would say another number). */
+export function lateChange(c: Change, since: number | string, why?: LateWhy, floor = 1): Change {
   const w = lateWhy(since, why);
   const note = w.why === 'asleep' ? `Found after the computer was asleep, since ${fmtSince(since)}.`
     : w.why === 'unread' ? `Found late: its source could not be read since ${fmtSince(since)}${w.offMs >= 3600_000 ? ` (the terminal was also not running for ${fmtHours(w.offMs)} of that time)` : ''}.`
     : `Found after the terminal was not running, since ${fmtSince(since)}.`;
-  return { ...c, detail: c.detail ? `${c.detail.replace(/\.?\s*$/, '.')} ${note}` : note, importance: Math.max(1, c.importance - 1) };
+  const importance = Math.max(1, Math.min(c.importance, Math.max(floor, c.importance - 1)));
+  const said = importance < c.importance ? `${note} Importance lowered to ${importance}: found late.` : note;
+  return { ...c, detail: c.detail ? `${c.detail.replace(/\.?\s*$/, '.')} ${said}` : said, importance };
 }
 
 // ───────────────────────── Reading ─────────────────────────

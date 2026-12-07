@@ -642,10 +642,10 @@ export function postNew(producer: string, items: Change[], o: { lateSince?: numb
   if (seen === null) { kvSet(k, current); return { baseline: true, recorded: 0 }; }
   const set = new Set(seen); const fresh = items.filter((c) => !set.has(c.key));
   const cap = o.cap ?? 20; let recorded = 0;
-  const late = (c: Change) => (o.lateSince !== undefined ? lateChange(c, o.lateSince) : c);
+  const late = (c: Change, floor?: number) => (o.lateSince !== undefined ? lateChange(c, o.lateSince, undefined, floor) : c);
   for (const c of fresh.slice(0, cap)) if (recordChange(late(c))) recorded++;
   const sum = fresh.length > cap ? o.summary(fresh.slice(cap)) : undefined;
-  if (sum && recordChange({ ...late(sum), importance: sum.importance })) recorded++;
+  if (sum && recordChange(late(sum, sum.importance))) recorded++; // the summary keeps its importance (lateChange's floor): its text says no other
   const cur = new Set(current);
   kvSet(k, [...current, ...seen.filter((x) => !cur.has(x)), ...fresh.map((c) => c.key).filter((x) => !cur.has(x))].slice(0, 20000));
   return { baseline: false, recorded };
