@@ -379,7 +379,7 @@ await at(RealDate.parse('2027-04-16T12:00:00Z'));
   const by = Object.fromEntries(l.groups.map((g: any) => [g.key, [g.lines.length, g.more]]).sort());
   ok(same(by, { 'country:ARG': [3, 1], 'country:BRA': [3, 2], 'country:CHL': [2, 0] }) && l.total === 11 && keysOf({ sections: [l] }).every((x: string) => week.includes(x)) && !keysOf({ sections: [l] }).includes(old),
     'the week’s 11 changes grouped by entity, 3 each with "more"; nothing from before the last visit', { by, total: l.total });
-  ok(l.groups.every((g: any) => g.label === g.entity?.name) && l.groups[0].entity.flag, 'each group is named after its entity, with its flag', l.groups.map((g: any) => g.label));
+  ok(l.groups.length === 3 && l.groups.every((g: any) => g.label === g.entity?.name && !!g.entity?.flag), 'each group is named after its entity, with its flag', l.groups.map((g: any) => g.label));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
