@@ -579,6 +579,11 @@ await world();
   ok(same(got(C8), ['2027-03-27 2027-03-27T01:30:03', '2027-03-28 2027-03-28T01:00:03', '2027-03-29 2027-03-29T00:30:03']),
     'London 01:30: 01:30:03Z on 27 Mar; on 28 Mar, when 01:30 does not exist, at 01:00:03Z (02:00 BST); then 00:30:03Z', got(C8));
   ok(same(got(B8), ['2027-03-27 2027-03-26T23:00:03', '2027-03-28 2027-03-27T23:00:03', '2027-03-29 2027-03-28T23:00:03']), 'Tokyo 08:00: at 23:00:03Z the day before each date', got(B8));
+  // Nothing happened in this world: each brief still goes, and says why each section is empty.
+  const quiet = briefOf(A8, '2027-03-28');
+  ok(quiet.change?.title === 'Daily brief, Sun 28 Mar 2027: nothing new' && quiet.row?.lines === 0 && quiet.body?.sections.length === 5 && quiet.body.sections.every((s: any) => !s.lines.length && !!s.empty)
+    && quiet.change.detail.startsWith('Due today and tomorrow 0 · On your lists 0 · The world 0 · Markets 0 · Data warnings 0. Period 2027-03-27 07:00 to 2027-03-28 06:00 UTC; times in Europe/London.'),
+    'a day with nothing new still has its brief, titled "…: nothing new", with its period and each section saying why it is empty', { title: quiet.change?.title, detail: quiet.change?.detail, sections: quiet.body?.sections });
   // October: each reader's sends start at the window's start (a made-up state, set here), so nothing before it is due.
   DB.run('UPDATE today_readers SET schedule_from = ?', '2027-10-29T00:00:00.000Z');
   await at(Z('2027-10-29T00:00'));
@@ -729,6 +734,20 @@ await world();
   ok(paused.status === 200 && resumed.status === 200 && !briefOf(A13, '2027-03-27').row, 'paused at 06:00Z and resumed at 08:00Z: that day’s 07:00 brief is not sent', sentRows(A13));
   const next = briefOf(A13, '2027-03-28');
   ok(next.row?.queued_at === '2027-03-28T06:00:03.000Z' && onTime(next) && sentRows(A13).length === 1, 'the next day’s goes on time', sentRows(A13));
+  // Paused again, and resumed at 05:58Z on 29 Mar, two minutes before its time (06:00Z, 07:00 BST). The
+  // job looked at 05:57Z and looks next at 06:02Z: the brief is on from when the reader resumed it.
+  await runTo(Z('2027-03-29T05:00'));
+  await call('PUT', `/api/alerts/rules/${back.body.ruleId}`, { cookie: A13.cookie, body: { enabled: false } });
+  await runTo(Z('2027-03-29T05:56'));
+  clock = Z('2027-03-29T05:57'); SC._test.pin(clock); SC.runJobSoon('today-digest', 0);
+  await at(Z('2027-03-29T05:57'));
+  const looked = digestJob(); const wasOff = DB.get('SELECT brief_on FROM today_readers WHERE user_id = ?', A13.id).brief_on;
+  await at(Z('2027-03-29T05:58'));
+  await call('PUT', `/api/alerts/rules/${back.body.ruleId}`, { cookie: A13.cookie, body: { enabled: true } });
+  await runTo(Z('2027-03-29T06:10'));
+  const early = briefOf(A13, '2027-03-29');
+  ok(wasOff === 0 && looked.lastRunAt === '2027-03-29T05:57:00.000Z' && looked.nextAt === '2027-03-29T06:02:00.000Z' && early.row?.queued_at === '2027-03-29T06:02:03.000Z' && onTime(early),
+    'paused again and resumed at 05:58Z, before its 06:00Z: the job sees it at 06:02Z and the brief still goes then, not late', { looked: [looked.lastRunAt, looked.nextAt], wasOff, row: early.row });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -818,6 +837,40 @@ await world();
     'two briefs waiting together: one message, the newest with "+1 earlier brief in the inbox"; a tap opens it on the terminal', two.map((p) => ({ title: p.body?.title, click: p.body?.click })));
   ok(lone2?.body.click === 'https://terminal.example.org/alerts' && lone2.body.message === `🗞 [5/10] ${briefOf(R8, '2027-03-28').change.title} — https://terminal.example.org/today?brief=2027-03-28`,
     'with a public address, an ordinary brief line links to the terminal', lone2?.body);
+  // The fitting, on a made-up brief at its longest: every head line (late, dates not sent, an edition),
+  // five sections of twelve 320-character lines with long links under long group names, long notes, and
+  // the five sources with the longest names in the source list. Each format keeps a line per section,
+  // each with its source and time, and never needs the last resort (an end cut with "…").
+  {
+    const long = (s: string, n: number) => `${s} ${'y'.repeat(n)}`.slice(0, n);
+    const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const shortName = (s: any) => String(s.name).split(/ \(|: /)[0];
+    const five = [...C.SOURCES].sort((a: any, b: any) => shortName(b).length - shortName(a).length || (a.id < b.id ? -1 : 1)).slice(0, 5);
+    const TITLES = ['Due today and tomorrow', 'On your lists', 'The world', 'Markets', 'Data warnings'];
+    const big = {
+      title: 'Daily brief, Sat 27 Mar 2027: 60 lines',
+      head: ['Times in America/Argentina/ComodRivadavia. Changes since Fri 26 Mar 07:00.',
+        'Sent late: due Sat 27 Mar 07:00, sent Sun 28 Mar 00:10. The terminal was not running from 26 Mar 20:00 to 27 Mar 23:59 UTC. It then waited for Made up: a job with a long label to catch up after the time off from 00:00 UTC.',
+        'The briefs due on 1, 2, 3, 4, 5, 6 and 7 Mar 2026, and on 300 more days, were not sent; this one covers everything since Fri 28 Feb 2026 07:00.',
+        `Gulf and Middle East edition: ${long('Made up: about the edition', 150)}`],
+      sections: TITLES.map((title, i) => ({ title, more: 3, lines: Array.from({ length: 12 }, (_, j) => ({
+        text: long(`Made up: line ${i}.${j}`, 320), source: shortName(five[i]), sourceId: five[i].id, at: '2027-03-27T06:00:00Z', when: 'Sat 06:00', recordedAt: '2027-03-27T06:01:00Z',
+        url: `https://example.org/made-up/${i}/${j}/${'z'.repeat(150)}`, group: long(`Made up: a long group name ${i}.${j % 3}`, 70) })) })),
+      notes: [long('Made up: tracked here only since after the period began', 220), long('Made up: not read yet', 200), long('Made up: a section’s note', 90), long('Made up: the change feed keeps 120 days', 100)],
+      sources: five.map((s: any) => ({ id: s.id, name: s.name, ...(s.publisher ? { publisher: s.publisher } : {}), ...(s.license ? { license: s.license } : {}) })),
+      open: '/today?brief=2027-03-27',
+    };
+    DB.run('INSERT INTO alert_bodies (change_key, owner, body, created_at) VALUES (?,?,?,?)', 'made-up:longest', R5.id, JSON.stringify(big), iso(clock));
+    const item = { key: 'made-up:longest', kind: 'brief', entityIds: [], title: big.title, sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(clock), createdAt: iso(clock) };
+    const msgOf = (fmt: string, url: string) => { const b = JSON.parse(AL.webhookRequest(fmt, url, { items: [item], more: 0 }, 'Daily brief').body); return String(b.message ?? b.content); };
+    const nt = msgOf('ntfy', 'https://ntfy.sh/made-up-longest'), dc = msgOf('discord', 'https://discord.com/api/webhooks/0/made-up-longest');
+    // Under each section's title, a whole line of that section ending with its source and time (and maybe its link).
+    const whole = (msg: string) => { const ls = msg.split('\n'); return TITLES.every((t, i) => { const k = ls.indexOf(t); return k >= 0 && ls.slice(k + 1).some((l) => l.startsWith(`• Made up: line ${i}.`) && new RegExp(` — ${esc(shortName(five[i]))}, Sat 06:00( https://\\S+)?$`).test(l)); }); };
+    const foot0 = five[0].publisher || five[0].license ? `Sources: ${five[0].name} (` : `Sources: ${five[0].name}`;
+    ok(Buffer.byteLength(nt) <= 4000 && whole(nt) && nt.split('\n').at(-1)!.startsWith(foot0), 'the longest brief: ntfy keeps a line per section with its source and time, and the foot with publishers and licences', { bytes: Buffer.byteLength(nt), tail: nt.split('\n').slice(-2) });
+    ok(dc.length <= 1900 && whole(dc) && dc.split('\n').at(-1) === '+14 more' && !dc.includes('Sources: ') && !dc.includes('Made up: not read yet'),
+      'Discord keeps a line per section with its source and time too: the foot and the notes go before any end cut', { length: dc.length, tail: dc.split('\n').slice(-3) });
+  }
   ok(requestsInRuns.length === 0, 'no request is made by a run of the brief’s job: every post came from the outbox', requestsInRuns);
 }
 

@@ -230,12 +230,18 @@ function ntfyTarget(url: string) {
   return { root, topic, headers };
 }
 const cutText = (s: string, n: number) => ([...s].length > n ? `${[...s].slice(0, n - 1).join('').trimEnd()}…` : s);
-interface BodyFit { title?: string; earlier: number; open?: string; abs: (u?: string) => string | undefined; cut: number; notesCut: number; links: boolean; foot: boolean }
+interface BodyFit {
+  title?: string; earlier: number; open?: string; abs: (u?: string) => string | undefined;
+  /** Line texts and notes cut to; head lines after the first and group names cut to. */ cut: number; notesCut: number; headCut: number; groupCut: number;
+  /** Each line's link; the sources' publishers and licences at the foot; the foot's list; the notes. */ links: boolean; foot: boolean; list: boolean; notes: boolean;
+}
+/** Everything in full (Slack, and the first try elsewhere). */
+const FULL = { cut: Infinity, notesCut: Infinity, headCut: Infinity, groupCut: Infinity, links: true, foot: true, list: true, notes: true };
 /** A body as text: the head, each section with its lines (a group's name when the group changes, each
  *  line "• text — source, when link") and "+N more", the notes, then the sources of the lines kept. */
 function bodyText(b: MessageBody, sections: MessageBody['sections'], o: BodyFit) {
   const out: string[] = o.title ? [o.title] : [];
-  out.push(...b.head);
+  out.push(...b.head.map((h, i) => (i ? cutText(h, o.headCut) : h)));
   if (o.earlier) out.push(`+${o.earlier} earlier ${o.earlier === 1 ? 'brief' : 'briefs'} in the inbox`);
   const used = new Set<string>();
   for (const s of sections) {
@@ -243,16 +249,16 @@ function bodyText(b: MessageBody, sections: MessageBody['sections'], o: BodyFit)
     if (!s.lines.length && s.empty) out.push(s.empty);
     let group: string | undefined;
     for (const l of s.lines) {
-      if (l.group && l.group !== group) out.push(`${l.group}:`);
+      if (l.group && l.group !== group) out.push(`${cutText(l.group, o.groupCut)}:`);
       group = l.group; used.add(l.sourceId);
       const u = o.links ? o.abs(l.url) : undefined;
       out.push(`• ${cutText(l.text, o.cut)} — ${l.source}, ${l.when}${u ? ` ${u}` : ''}`);
     }
     if (s.more > 0) out.push(`+${s.more} more`);
   }
-  if (b.notes.length) out.push('', ...b.notes.map((n) => cutText(n, o.notesCut)));
+  if (b.notes.length && o.notes) out.push('', ...b.notes.map((n) => cutText(n, o.notesCut)));
   const src = b.sources.filter((x) => used.has(x.id));
-  if (src.length) out.push('', `Sources: ${src.map((x) => (o.foot && (x.publisher || x.license) ? `${x.name} (${[x.publisher, x.license].filter(Boolean).join('; ')})` : x.name)).join(' · ')}`);
+  if (src.length && o.list) out.push('', `Sources: ${src.map((x) => (o.foot && (x.publisher || x.license) ? `${x.name} (${[x.publisher, x.license].filter(Boolean).join('; ')})` : x.name)).join(' · ')}`);
   if (o.open) out.push('', o.open);
   return out.join('\n');
 }
@@ -260,11 +266,14 @@ function bodyText(b: MessageBody, sections: MessageBody['sections'], o: BodyFit)
  *  time until it fits: 1. texts cut to 200 characters; 2. the last line of the section with the most
  *  lines kept dropped (each section keeps one), counted in its "+N more"; 3. the links dropped; 4.
  *  texts and notes cut to 80 characters; 5. the sources' publishers and licences dropped (each line
- *  keeps its source's name); 6. the end cut with "…". Links go late: a reader on a phone wants each
- *  line with its link more than every line. */
+ *  keeps its source's name); 6. the foot's list of sources dropped; 7. the notes dropped, the head's
+ *  later lines cut to 80 characters and group names to 40; 8. the end cut with "…". Links go late: a
+ *  reader on a phone wants each line with its link more than every line. Steps 6 and 7 keep the last
+ *  resort from cutting a section's last line, and its source, when the head is long (a late brief, the
+ *  dates not sent, an edition) and the sources' names are long, within Discord's 1,900 characters. */
 function fitBody(b: MessageBody, base: Pick<BodyFit, 'title' | 'earlier' | 'open' | 'abs'>, fits: (s: string) => boolean, cutToFit: (s: string) => string) {
   const secs = b.sections.map((s) => ({ ...s, lines: [...s.lines] }));
-  const o: BodyFit = { ...base, cut: Infinity, notesCut: Infinity, links: true, foot: true };
+  const o: BodyFit = { ...base, ...FULL };
   let text = bodyText(b, secs, o);
   if (fits(text)) return text;
   o.cut = 200; text = bodyText(b, secs, o);
@@ -277,6 +286,8 @@ function fitBody(b: MessageBody, base: Pick<BodyFit, 'title' | 'earlier' | 'open
   if (!fits(text)) { o.links = false; text = bodyText(b, secs, o); }
   if (!fits(text)) { o.cut = 80; o.notesCut = 80; text = bodyText(b, secs, o); }
   if (!fits(text)) { o.foot = false; text = bodyText(b, secs, o); }
+  if (!fits(text)) { o.list = false; text = bodyText(b, secs, o); }
+  if (!fits(text)) { o.notes = false; o.headCut = 80; o.groupCut = 40; text = bodyText(b, secs, o); }
   return fits(text) ? text : cutToFit(text);
 }
 /** The longest start of `s` that, with "…", is at most `max` bytes. */
@@ -301,7 +312,7 @@ function bodyRequest(format: string, url: string, m: Message, bodies: MessageBod
     return { url: t.root, headers: { ...json, ...t.headers }, body: JSON.stringify({ topic: t.topic, title: b.title, message, ...(open ? { click: open } : {}), priority: 3 }) };
   }
   const title = `${b.title} · Global Intelligence Terminal`;
-  if (format === 'slack') return { url, headers: json, body: JSON.stringify({ text: bodyText(b, b.sections, { title, earlier, open, abs, cut: Infinity, notesCut: Infinity, links: true, foot: true }) }) };
+  if (format === 'slack') return { url, headers: json, body: JSON.stringify({ text: bodyText(b, b.sections, { title, earlier, open, abs, ...FULL }) }) };
   if (format === 'discord') return { url, headers: json, body: JSON.stringify({ content: fitBody(b, { title, earlier, open, abs }, (s) => s.length <= 1900, (s) => `${s.slice(0, /[\uD800-\uDBFF]/.test(s[1898]) ? 1898 : 1899)}…`) }) };
   const lines = (ls: BodyLine[]) => ls.map(({ url: u, ...l }) => (abs(u) ? { ...l, url: abs(u) } : l));
   return { url, headers: json, body: JSON.stringify({ rule: ruleName, brief: { ...b, sections: b.sections.map((s) => ({ ...s, lines: lines(s.lines) })), open }, ...(earlier ? { earlier } : {}), ...(app ? { inbox: `${app}/alerts` } : {}) }) };

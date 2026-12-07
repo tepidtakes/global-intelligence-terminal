@@ -808,15 +808,21 @@ async function runDigests(ctx: JobContext): Promise<JobResult> {
   pruneBriefs(t);
   // Every account has a reader row; a new one is due nothing before now.
   for (const u of all<{ id: string }>('SELECT u.id FROM users u LEFT JOIN today_readers r ON r.user_id = u.id WHERE r.user_id IS NULL')) ensureReader(u.id, t);
-  // On while one of the reader's enabled rules hears the kind 'brief' for anything.
-  const on = new Set(all<{ user_id: string; config: string }>('SELECT user_id, config FROM alert_rules WHERE enabled = 1')
-    .filter((x) => { const c = J<RuleConfig>(x.config, {}); return !!c.anyOfKinds && (c.kinds || []).includes('brief'); }).map((x) => x.user_id));
+  // On while one of the reader's enabled rules hears the kind 'brief' for anything; on since the
+  // latest change to those rules (the Alerts routes stamp a resume or a new rule with updated_at).
+  const onSince = new Map<string, string>();
+  for (const x of all<{ user_id: string; config: string; updated_at: string }>('SELECT user_id, config, updated_at FROM alert_rules WHERE enabled = 1')) {
+    const c = J<RuleConfig>(x.config, {});
+    if (c.anyOfKinds && (c.kinds || []).includes('brief') && !(x.updated_at <= (onSince.get(x.user_id) ?? ''))) onSince.set(x.user_id, x.updated_at);
+  }
   const readers: ReaderRow[] = [];
   for (const r of all<ReaderRow>('SELECT * FROM today_readers ORDER BY user_id')) {
-    const isOn = on.has(r.user_id);
+    const since = onSince.get(r.user_id); const isOn = since !== undefined;
     if (isOn !== !!r.brief_on) {
-      // Turned back on: from now, so a brief whose time passed while it was off is not sent.
-      if (isOn) r.schedule_from = iso(t);
+      // Turned back on: from when the reader turned it on (this job looks every 5 minutes, so not
+      // from its own look), never later than now. A brief whose time passed while it was off is not
+      // sent; one due after the reader resumed it is, late after time off like any other.
+      if (isOn) r.schedule_from = iso(Math.min(t, Date.parse(since) || t));
       run('UPDATE today_readers SET brief_on = ?, schedule_from = ?, updated_at = ? WHERE user_id = ?', isOn ? 1 : 0, r.schedule_from, iso(t), r.user_id);
     }
     if (isOn) readers.push(r);
