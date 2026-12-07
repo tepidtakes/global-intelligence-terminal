@@ -21,7 +21,8 @@ import { USER_AGENT } from './config.js';
 import { loadMayors } from './localPolitics.js';
 import { loadLocalElections, refreshElectionDetails } from './elections.js';
 import { emitNew, recordChange, lateChange, registerChangeKind, type Change } from './changes.js';
-import { registerJob, jobStatus, runJobSoon, type JobContext } from './schedule.js';
+import { registerJob, jobStatus, runJobSoon, lateSinceOf, type JobContext } from './schedule.js';
+import { currentRun } from './runScope.js';
 import { allRels, listByType } from './graph.js';
 import { kvGet, kvSet } from './changes.js';
 import crypto from 'node:crypto';
@@ -54,13 +55,18 @@ const fmtAt = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
 const readOpts = (ctx?: JobContext): CacheOpts => (ctx ? { maxAgeSec: ctx.maxAgeSec, grace: 0 } : {});
 /** A change found on a run that is behind says so, and matters one point less: after the terminal was
  *  off or asleep (the scheduler's catch-up run), or after its sources could not all be read for longer
- *  than the job's interval while the terminal was running (`what`: those sources, in words). */
+ *  than the job's interval while the terminal was running (`what`: those sources, in words). A run a
+ *  few seconds after its due time is on time (lateSinceOf: never "any gap"); with no interval known (a
+ *  call outside a run), only a catch-up run is late. */
 export function lateFound(ctx: JobContext | undefined, c: Change, what = 'its sources'): Change {
   if (!ctx?.lastSuccessAt) return c;
   if (ctx.reason === 'catch-up') return lateChange(c, ctx.lastSuccessAt);
-  if (!(ctx.gapMs > 0)) return c;
-  const note = `Found late: the terminal had not read ${what} in full since ${fmtAt(new Date(ctx.lastSuccessAt).toISOString())}.`;
-  return { ...c, detail: c.detail ? `${c.detail.replace(/\.?\s*$/, '.')} ${note}` : note, importance: Math.max(1, c.importance - 1) };
+  const every = ctx.everyMs ?? currentRun()?.everyMs;
+  const since = every !== undefined ? lateSinceOf(ctx, every) : undefined;
+  if (since === undefined) return c;
+  const importance = Math.max(1, c.importance - 1);
+  const note = `Found late: the terminal had not read ${what} in full since ${fmtAt(new Date(since).toISOString())}.${importance < c.importance ? ` Importance lowered to ${importance}: found late.` : ''}`;
+  return { ...c, detail: c.detail ? `${c.detail.replace(/\.?\s*$/, '.')} ${note}` : note, importance };
 }
 const late = (ctx: JobContext | undefined, c: Change) => lateFound(ctx, c, 'all of its sources (Congress, Wikidata, Wikipedia)');
 

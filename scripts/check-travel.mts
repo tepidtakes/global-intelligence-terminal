@@ -415,7 +415,13 @@ const calmOnes = T.allViews().filter((v: any) => v.advice.US?.tier === 1 && !v.a
   last.US[calm.iso3] = { ...last.US[calm.iso3], code: 'x-before-3', words: 'Level 3: Reconsider Travel', tier: 3, parts: false, partsTier: undefined, partsWords: undefined }; Ch.kvSet('travel:last', last);
   await T.refreshTravelAdvice({ maxAgeSec: 0, lastSuccessAt: Date.now() - 2 * 86400_000, gapMs: 2 * 86400_000 - 3600_000 });
   const low = Ch.recentChanges({ kinds: ['travel'], limit: 500 }).find((c: any) => c.key.startsWith(`travel:US:${calm.iso3}:`) && /lowered/.test(c.title));
-  ok(T.importanceOf(calm.advice.US) === 5 && low && /Found after the terminal was not running/.test(low.detail) && low.importance === 5, 'a lowering to normal precautions found late keeps importance 5 (never below the default alert threshold)', { iso3: calm.iso3, low: low && [low.title, low.importance] }); }
+  ok(T.importanceOf(calm.advice.US) === 5 && low && /Found after the terminal was not running/.test(low.detail) && low.importance === 5 && !/Importance lowered/.test(low.detail), 'a lowering to normal precautions found late keeps importance 5 (never below the default alert threshold), and its text does not say it was lowered', { iso3: calm.iso3, low: low && [low.title, low.importance, low.detail] }); }
+// Found late, a change at 7 (a raise to “reconsider travel”) is one point less, and its text says so.
+{ const last = Ch.kvGet('travel:last', {}); const v = T.allViews().find((x: any) => x.advice.US?.tier === 3 && last.US?.[x.iso3]);
+  last.US[v.iso3] = { ...last.US[v.iso3], code: 'x-before-1', words: 'Level 1: Exercise Normal Precautions', tier: 1, parts: false, partsTier: undefined, partsWords: undefined }; Ch.kvSet('travel:last', last);
+  await T.refreshTravelAdvice({ maxAgeSec: 0, lastSuccessAt: Date.now() - 2 * 86400_000, gapMs: 2 * 86400_000 - 3600_000 });
+  const raised = Ch.recentChanges({ kinds: ['travel'], limit: 500 }).find((c: any) => c.key.startsWith(`travel:US:${v.iso3}:`) && /raised/.test(c.title));
+  ok(T.importanceOf(v.advice.US) === 7 && raised?.importance === 6 && /Found after the terminal was not running, since .*\. Importance lowered to 6: found late\.$/.test(raised.detail), 'a change at 7 found late is recorded at 6, and its text ends “Importance lowered to 6: found late.”', { iso3: v?.iso3, raised: raised && [raised.importance, raised.detail] }); }
 // The job: hourly, with the newest of each government's own dates; a change it records is "last new information".
 { const last = Ch.kvGet('travel:last', {}); const calm = calmOnes.filter((v: any) => last.US?.[v.iso3])[1];
   last.US[calm.iso3] = { ...last.US[calm.iso3], code: 'x-before-2', words: 'Level 2: Exercise Increased Caution', tier: 2, parts: false, partsTier: undefined, partsWords: undefined }; Ch.kvSet('travel:last', last); }

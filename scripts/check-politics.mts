@@ -180,14 +180,19 @@ ok(changes('congress').length === 2, 'the next run records nothing again (keys p
 }
 
 { // Found late: after the terminal was off (a catch-up run), or while it ran but could not read its
-  // sources for longer than an interval; each says which, and matters one point less.
+  // sources for longer than an interval (never "any gap": a run a few seconds after its due time is on
+  // time); each says which, and matters one point less, and says so.
   const c0 = { key: 'k', kind: 'congress', entityIds: ['country:USA'], title: 't', detail: 'From the list.', sourceId: 'congress-legislators', quality: 'official', importance: 5, at: '2026-11-30T12:00:00Z' };
   const since = RealDate.parse('2026-11-30T10:00:00Z');
-  const behind = A.lateFound({ reason: 'retry', gapMs: 3 * HOUR, lastSuccessAt: since, maxAgeSec: 1, now: 0 }, c0, 'the Congress list');
+  const onTime = A.lateFound({ reason: 'regular', gapMs: 3000, everyMs: 30 * 60_000, lastSuccessAt: since, maxAgeSec: 1, now: 0 }, c0, 'the Congress list');
+  const behind = A.lateFound({ reason: 'retry', gapMs: 3 * HOUR, everyMs: 2 * HOUR, lastSuccessAt: since, maxAgeSec: 1, now: 0 }, c0, 'the Congress list');
+  const noEvery = A.lateFound({ reason: 'retry', gapMs: 3 * HOUR, lastSuccessAt: since, maxAgeSec: 1, now: 0 }, c0, 'the Congress list');
   const off = A.lateFound({ reason: 'catch-up', gapMs: 3 * HOUR, lastSuccessAt: since, maxAgeSec: 1, now: 0 }, c0, 'the Congress list');
-  const onTime = A.lateFound({ reason: 'regular', gapMs: 0, lastSuccessAt: since, maxAgeSec: 1, now: 0 }, c0, 'the Congress list');
-  ok(/Found late: the terminal had not read the Congress list in full since 2026-11-30 10:00 UTC/.test(behind.detail) && !/not running/.test(behind.detail) && behind.importance === 4
-    && /not running/.test(off.detail) && off.importance === 4 && onTime === c0, 'a change found late says why: the source unread while the terminal ran, or the terminal not running; one point less either way', [behind.detail, off.detail]);
+  ok(onTime === c0, 'a regular run 3 seconds after its due time (every 30 minutes) is on time: the change is as found', onTime.detail);
+  ok(behind.importance === 4 && behind.detail === 'From the list. Found late: the terminal had not read the Congress list in full since 2026-11-30 10:00 UTC. Importance lowered to 4: found late.',
+    'a retry 3 hours after its last success on a 2-hour interval is late: the source unread while the terminal ran, one point less, and the text says the importance kept', behind.detail);
+  ok(noEvery === c0, 'the same retry with no interval known (outside a run) is not judged late: then only a catch-up run is', noEvery.detail);
+  ok(/Found after the terminal was not running, since 2026-11-30 10:00 UTC\. Importance lowered to 4: found late\.$/.test(off.detail) && off.importance === 4, 'a catch-up run is late: “not running”, one point less', off.detail);
 }
 
 // ───────────────────────── 3. Mayors leaving office ─────────────────────────

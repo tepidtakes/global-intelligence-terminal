@@ -626,8 +626,9 @@ export function refreshTravelAdvice(ctx?: Partial<Pick<JobContext, 'maxAgeSec' |
     // The government's own date for each change (a date alone for the US and Canada's day).
     const dated = new Map(out.observed.map((o) => [o.key, Date.parse(o.at || o.seenAt)]));
     // Found late, a change is one point less important, but never below 5 (see importanceOf): an alert rule
-    // at the default threshold still hears it, a lowering to normal precautions included.
-    const late = (c: Change) => { const l = lateChange(c, lateSince!); return { ...l, importance: Math.max(5, l.importance) }; };
+    // at the default threshold still hears it, a lowering to normal precautions included. The floor is
+    // lateChange's, so the text states the importance kept.
+    const late = (c: Change) => lateChange(c, lateSince!, undefined, 5);
     const found = lateSince === undefined ? out.changes : out.changes.map((c) => ((dated.get(c.key) ?? Date.now()) < Date.now() - 2 * 3600_000 ? late(c) : c));
     const r = emitNew('travel', found, undefined, { minBaseline: 0 }); // the changes found this run (often none): the module keeps its own baseline
     if (out.observed.length) {

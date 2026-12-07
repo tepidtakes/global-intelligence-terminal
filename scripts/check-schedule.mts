@@ -656,6 +656,52 @@ const direct = CH.lateChange({ ...item('direct'), importance: 5 }, '2026-12-05T0
 const given = CH.lateChange({ ...item('given'), importance: 5 }, '2026-12-05T00:00:00Z', { why: 'asleep', offMs: 3 * H });
 ok(direct.detail === 'Found after the terminal was not running, since 2026-12-05 00:00 UTC. Importance lowered to 4: found late.' && direct.importance === 4 && /^Found after the computer was asleep/.test(given.detail!), 'a direct call outside any run keeps today’s sentence; a reason passed in is used', [direct.detail, given.detail]);
 
+// lateFound in a real job every 30 minutes: ticked a few seconds after its due time it marks nothing;
+// its source failing for longer than an interval, then answering, marks the change late (and says the
+// importance kept).
+const AU = await imp('server/augment.ts');
+SC._test.reset();
+const TL = at('2026-12-06T00:00:00Z');
+let lateMode: 'ok' | 'throw' = 'ok'; const lateSaid: any[] = [];
+SC._test.pin(TL);
+SC.registerJob({ id: 'late-found', label: 'Check late found', group: 'maintenance', everyMs: 30 * M, firstDelayMs: 0, sourceIds: [], run: async (ctx: any) => {
+  if (lateMode === 'throw') throw new Error('source down');
+  lateSaid.push(AU.lateFound(ctx, { ...item('late-found'), importance: 5, detail: 'Read.' }, 'the check source'));
+  return { fresh: true };
+} });
+SC.startScheduler(); await tick(TL);
+for (let i = 1; i <= 4; i++) await tick(TL + i * 30 * M + 3000 * i); // each run a few seconds after its due time
+ok(lateSaid.length === 5 && lateSaid.every((c) => c.importance === 5 && c.detail === 'Read.'), 'a job every 30 minutes whose runs start a few seconds after their due time: lateFound marks nothing late', lateSaid.map((c) => [c.importance, c.detail]));
+const freshL = Date.parse(status('late-found').lastFreshAt!);
+lateMode = 'throw';
+for (let t = freshL + 30 * M + 2000; t <= freshL + 80 * M; t += 5 * M) await tick(t); // its source down for 50 minutes, the terminal running
+lateMode = 'ok';
+for (let i = 0; i < 6 && lateSaid.length === 5; i++) await tick(Math.max(SC._test.now() + 5 * M, Date.parse(status('late-found').nextAt!)));
+ok(lateSaid.length === 6 && lateSaid[5].importance === 4 && lateSaid[5].detail === `Read. Found late: the terminal had not read the check source in full since ${new Date(freshL).toISOString().slice(0, 16).replace('T', ' ')} UTC. Importance lowered to 4: found late.`,
+  'the same job after its source failed for longer than an interval: the change found when it answers again is late, one point less, and says so', lateSaid.slice(5).map((c) => [c.importance, c.detail]));
+SC._test.reset();
+
+// The newsroom's gate: ctx.gapMs > 0 only lets it look for time off, which must then exceed 2 hours. A
+// regular run a few seconds after its due time searches nothing.
+{
+  const NRg = await imp('server/newsroom.ts');
+  (await imp('server/net.ts')).setHostPolicy('news.google.com', { minGapMs: 0, concurrency: 6 });
+  const asked: string[] = [];
+  const rss = (url: string) => { const h = crypto.createHash('sha1').update(url).digest('hex').slice(0, 10); return `<?xml version="1.0"?><rss version="2.0"><channel><title>Check feed</title><item><title>Check headline ${h} about the harbour works</title><link>https://example.org/news/${h}</link><pubDate>${new Date(Date.now() - 10 * M).toUTCString()}</pubDate></item></channel></rss>`; };
+  globalThis.fetch = (async (u: any) => { const url = String(u); asked.push(url); return new Response(rss(url), { status: 200, headers: { 'content-type': 'application/rss+xml' } }); }) as typeof fetch;
+  const TN = at('2026-12-06T06:00:00Z');
+  SC._test.pin(TN); SC._test.setSpacing(0); SC._test.only(['news']);
+  NRg.startNews(); SC.startScheduler();
+  await tick(TN + 3000); // the run at start
+  const first = status('news');
+  const searches = () => asked.filter((u) => /after:/.test(decodeURIComponent(u))).length;
+  await tick(Date.parse(first.nextAt!) + 4000); // the regular run, 4 seconds after its due time
+  const second = status('news');
+  ok(first.lastOutcome === 'fresh' && second.runs === 2 && second.lastReason === 'regular' && second.lastOutcome === 'fresh' && searches() === 0 && !NRg.newsStatus().backfill,
+    'news: a regular run 4 seconds after its due time (a gap of seconds) searches no time off', { first: [first.lastOutcome, first.detail], second: [second.runs, second.lastReason, second.lastOutcome], searches: searches() });
+  SC._test.reset(); SC._test.only(null); SC._test.setSpacing(0); globalThis.fetch = offline;
+}
+
 // ───────────────────────── 12c. Slots: frequent jobs start on time ─────────────────────────
 console.log('Frequent jobs start on time while slow jobs wait for Wikidata');
 // Four 6-hour priority-1 jobs, three requests each to query.wikidata.org (one request at a time; the
