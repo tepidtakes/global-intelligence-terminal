@@ -437,10 +437,14 @@ console.log('\n16. Wiring');
     if (c === '/' && d === '/') { while (i < s.length && s[i] !== '\n') i++; continue; }
     if (c === '/' && d === '*') { const e = s.indexOf('*/', i + 2); i = e < 0 ? s.length : e + 2; continue; }
     if (c === '"' || c === "'" || c === '`') q = c; out += c; i++; } return out; };
-  const pagePath = 'src/pages/TodayPage.tsx'; const hasPage = fs.existsSync(pagePath);
-  ok(![src, ...(hasPage ? [fs.readFileSync(pagePath, 'utf8')] : [])].some((s) => /\blost\b/i.test(code(s))), `no word "lost" in server/today.ts${hasPage ? ' or the page' : ''}`, null);
+  const pageSrc = fs.readFileSync('src/pages/TodayPage.tsx', 'utf8');
+  ok(![src, pageSrc].some((s) => /\blost\b/i.test(code(s))), 'no word "lost" in server/today.ts or src/pages/TodayPage.tsx', null);
   const main = fs.readFileSync('src/main.tsx', 'utf8');
-  ok(!hasPage || main.includes('<Route path="/today" element={<TodayPage />} />'), hasPage ? 'src/main.tsx has the /today route' : 'src/main.tsx: the /today route comes with the page (not built yet)', null);
+  ok(main.includes("const TodayPage = page(() => import('./pages/TodayPage'), 'TodayPage');") && main.includes('<Route path="/today" element={<TodayPage />} />'), 'src/main.tsx loads the page and has the /today route', null);
+  const state = fs.readFileSync('src/state.tsx', 'utf8').split('\n');
+  const pi = state.findIndex((x) => x.startsWith("    api('/prefs').then((p) =>"));
+  ok(pi > 0 && state[pi + 1].includes("api<{ changed?: boolean }>('/today/zone', { method: 'POST', body: { zone } })") && state[pi + 1].includes('git.today.zone.${user.id}'),
+    'src/state.tsx reports the browser’s zone after sign-in, once per browser, account and zone, on the line after the prefs pull', state[pi + 1]);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

@@ -1,0 +1,109 @@
+/* Today (page /today): one page of what is due, what changed and what needs attention, every line with
+   its source, time and link. Existing colour tokens only: the importance badge is the shared `imp`
+   class, a warning line carries var(--warn) beside its words, and nothing is told by colour alone. */
+
+.tdyPage { display: block; }
+.tdyHead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; margin-bottom: 4px; }
+.tdyHead h1 { margin-right: 2px; }
+.tdyDate { font-size: 15px; font-weight: 600; color: var(--text-2); }
+.tdyZone { font-size: 12.5px; color: var(--muted); }
+.tdyIntro { max-width: 920px; margin: 2px 0 10px; line-height: 1.5; }
+.tdyControls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 8px; }
+.tdyControls .lbl { font-size: 12px; color: var(--text-2); margin: 0; }
+.tdyControl { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.tdyControl select.input { width: auto; max-width: 100%; }
+.tdyPlace { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.tdyPeriod { margin: 0 0 6px; font-size: 13px; color: var(--text-2); }
+.tdyEdition { margin: 0 0 10px; max-width: 920px; line-height: 1.45; overflow-wrap: anywhere; }
+.tdyNotes { border-left: 3px solid var(--border-strong); background: var(--surface-2); border-radius: 0 6px 6px 0; padding: 6px 10px; margin: 0 0 14px; max-width: 920px; }
+.tdyNotes ul { margin: 0; padding-left: 16px; }
+.tdyNotes li { margin: 2px 0; line-height: 1.45; overflow-wrap: anywhere; }
+
+/* Two columns from 1100 px: On your lists and The world on the left; Due, Markets, Data warnings and
+   the daily brief on the right. One column below, in the order of the page's reading. */
+.tdyGrid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.tdyCol, .tdyOne { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; align-content: start; }
+.tdyCard { min-width: 0; }
+.tdyCard > .bd { container-type: inline-size; }
+.tdyCard .hd .tiny { white-space: nowrap; }
+.tdySecNote { margin: 6px 0 0; line-height: 1.45; overflow-wrap: anywhere; }
+.tdyEmpty { line-height: 1.5; overflow-wrap: anywhere; }
+.tdySecMore { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+
+/* The lines: When, Line, Source, About, Importance. A group is a tbody headed by its label. */
+table.data.tdyTable td { line-height: 1.4; }
+table.data.tdyTable td.tdyWhen { white-space: nowrap; width: 1%; color: var(--text-2); }
+table.data.tdyTable td.tdyText { min-width: 12em; overflow-wrap: anywhere; }
+table.data.tdyTable td.tdySrc { width: 17%; min-width: 7em; overflow-wrap: anywhere; font-size: 12px; }
+table.data.tdyTable td.tdyAbout { width: 22%; min-width: 8em; }
+table.data.tdyTable td.tdyImp { width: 1%; white-space: nowrap; }
+.tdyDetail { margin-top: 2px; font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.tdyKind { color: var(--muted); }
+.tdySrcPage { font-size: 12px; white-space: nowrap; }
+.tdyChips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+.tdyChips .chip { font-size: 12px; }
+.tdyPlain { font-size: 12px; color: var(--text-2); }
+table.data.tdyTable tr.tdyGroup th { text-transform: none; letter-spacing: 0; font-size: 12.5px; font-weight: 600; color: var(--text); background: var(--surface-2); white-space: normal; overflow-wrap: anywhere; }
+table.data.tdyTable tr.tdyGroup:hover th { background: var(--surface-2); }
+.tdyGroupLabel { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; max-width: 100%; }
+table.data.tdyTable tr.tdyMore td { font-size: 12px; padding-top: 3px; padding-bottom: 8px; }
+table.data.tdyTable tr.tdyMore:hover td { background: transparent; }
+/* A line that says something is missing (the calendar not built yet): a mark and the warning colour,
+   beside words that say it. */
+table.data.tdyTable tr.tdyWarn td:first-child { box-shadow: inset 3px 0 0 var(--warn); }
+.tdyWarnMark { color: var(--warn); font-weight: 700; margin-right: 4px; }
+
+/* A narrow card (a phone, or the right column): each line becomes a block, the line first, then its
+   time, source and importance on one labelled row, then what it is about. */
+@container (max-width: 560px) {
+  .card .bd > table.data.tdyTable { display: block; width: 100%; overflow: visible; }
+  table.data.tdyTable thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  table.data.tdyTable tbody { display: block; width: 100%; }
+  table.data.tdyTable tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; padding: 7px 0; border-bottom: 1px solid var(--border); }
+  table.data.tdyTable td, table.data.tdyTable th { display: block; border: 0; padding: 0; width: auto; min-width: 0; }
+  table.data.tdyTable td.tdyText { order: -1; flex: 1 1 100%; }
+  table.data.tdyTable td.tdyWhen, table.data.tdyTable td.tdySrc, table.data.tdyTable td.tdyImp { width: auto; min-width: 0; }
+  table.data.tdyTable td.tdyAbout { flex: 1 1 100%; width: auto; min-width: 0; }
+  table.data.tdyTable td.tdyAbout:empty, table.data.tdyTable td.tdyImp:empty { display: none; }
+  table.data.tdyTable td[data-label]:not(.tdyText)::before { content: attr(data-label); font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); margin-right: 5px; }
+  table.data.tdyTable td.tdyAbout::before { display: inline-block; vertical-align: 3px; }
+  table.data.tdyTable td.tdyAbout .tdyChips { display: inline-flex; }
+  table.data.tdyTable tr.tdyGroup { display: block; padding: 8px 0 0; border-bottom: 0; }
+  table.data.tdyTable tr.tdyGroup th { display: block; padding: 4px 6px; border-radius: 4px; }
+  table.data.tdyTable tr.tdyMore { display: block; padding: 4px 0 8px; }
+  table.data.tdyTable tr.tdyMore td { padding: 0; }
+  table.data.tdyTable tr.tdyWarn { box-shadow: inset 3px 0 0 var(--warn); padding-left: 8px; }
+  table.data.tdyTable tr.tdyWarn td:first-child { box-shadow: none; }
+  table.data.tdyTable tr:hover td { background: transparent; }
+}
+
+/* Your daily brief */
+.tdyBriefState { margin: 0 0 8px; line-height: 1.5; overflow-wrap: anywhere; }
+.tdyBriefState .tdyOn { font-weight: 650; color: var(--good); }
+.tdyBriefState .tdyOff { font-weight: 650; color: var(--text-2); }
+.tdyNext { margin: 0 0 8px; font-size: 13px; }
+.tdyDest { margin: 0 0 8px; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.tdyDest .tdyFail { color: var(--bad); }
+.tdyForm { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 10px; align-items: end; margin: 4px 0 6px; }
+.tdyForm label.field { min-width: 0; }
+.tdyForm .input { min-width: 0; }
+.tdyFormFoot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 10px; }
+.tdyBriefs { margin-top: 4px; }
+.tdyBriefs h3 { margin: 10px 0 4px; }
+@container (max-width: 560px) {
+  .tdyForm { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* A stored brief, opened from the list or from a delivered message */
+.tdyStoredHead { margin: 0; padding-left: 18px; line-height: 1.5; }
+.tdyStoredHead li { margin: 2px 0; overflow-wrap: anywhere; }
+.tdyStoredHead li.tdyLate { color: var(--text); }
+.tdySources { margin: 0; padding-left: 18px; }
+.tdySources li { margin: 2px 0; line-height: 1.45; overflow-wrap: anywhere; }
+
+@media (max-width: 760px) {
+  .tdyHead { gap: 2px 10px; }
+  .tdyControls { gap: 6px 10px; }
+  .tdyControl { width: 100%; }
+  .tdyControl select.input { flex: 1 1 auto; }
+}

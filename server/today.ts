@@ -894,7 +894,7 @@ export function registerTodayRoutes(api: Router, priv: Router) {
       const settings = settingsOf(userId, t);
       const last = get<any>('SELECT local_date, due_at, queued_at, late_since, lines FROM today_digests WHERE user_id = ? ORDER BY local_date DESC LIMIT 1', userId);
       brief = {
-        on: settings.on, rules: rules.map((r) => ({ id: r.id, name: r.name, enabled: r.enabled, ...(r.config.webhook?.url && hostOf(r.config.webhook.url) ? { dest: hostOf(r.config.webhook.url) } : {}) })),
+        on: settings.on, rules: rules.map((r) => ({ id: r.id, name: r.name, enabled: r.enabled, browser: r.config.browser !== false, ...(r.config.webhook?.url && hostOf(r.config.webhook.url) ? { dest: hostOf(r.config.webhook.url) } : {}) })),
         time: settings.time, zone: settings.zone, edition: settings.edition, ...(settings.nextAt ? { nextAt: settings.nextAt } : {}),
         ...(last ? { last: { date: last.local_date, dueAt: last.due_at, queuedAt: last.queued_at, late: !!last.late_since, lines: last.lines } } : {}),
       };
