@@ -468,8 +468,9 @@ its premise, and the order in which they are being closed, is in
   actions and duty jumps. Rules watch entities, watchlists, the entities in your notes, your
   positions, or places picked on the map (and everything inside them), with a minimum
   importance (1–10) and move thresholds; alerts arrive in the inbox, as browser
-  notifications or by webhook (Slack, Discord, ntfy; "@everyone" or "@here" in a title never
-  pings a Discord channel). "Alert me" on every profile and map
+  notifications or by webhook (Slack, Discord, ntfy; a title's "@everyone", "@here" or
+  "<!channel>" never pings anyone: Slack messages show such text as written, and the
+  terminal's own links stay links). "Alert me" on every profile and map
   preview; **My alerts** map layer; add any alert to today's note or a chosen note; notes show
   what changed for the entities they mention.
 - **Economic & IGO calendar** (`/calendar`, and on every country and organisation profile):

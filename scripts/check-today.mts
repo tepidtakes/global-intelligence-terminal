@@ -691,6 +691,19 @@ const onTime = (b: ReturnType<typeof briefOf>) => !!b.row && b.row.late_since ==
 const LONG = (i: number) => `long story ${i} ${'x'.repeat(170)}`.slice(0, 181); // with "Made up: ", 190 characters
 const linesIn = (body: any, title: string) => body?.sections?.find((s: any) => s.title === title)?.lines ?? [];
 const ntfyTo = (topic: string) => posts.filter((p) => p.url === 'https://ntfy.sh/' && p.body?.topic === topic);
+// Slack's form, written here apart from alerts.ts (api.slack.com/reference/surfaces/formatting): &, < and >
+// escaped in text; a link <address|label> with & as &amp; and |, <, > and spaces percent-encoded in the
+// address; a label with "|" stays text, followed by <address|link>.
+const sEsc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const sAddr = (u: string) => u.replace(/&/g, '&amp;').replace(/\|/g, '%7C').replace(/</g, '%3C').replace(/>/g, '%3E').replace(/ /g, '%20');
+/** A brief's line as Slack gets it: `• <url|text> — source, when`, or `• text — source, when` without a link. */
+const slackLine = (l: { text: string; source: string; when: string }, url?: string) =>
+  `• ${!url ? sEsc(l.text) : l.text.includes('|') ? `${sEsc(l.text)} <${sAddr(url)}|link>` : `<${sAddr(url)}|${sEsc(l.text)}>`} — ${sEsc(l.source)}, ${sEsc(l.when)}`;
+/** Every Slack text these checks build or post; at the end each passes slackClean. */
+const slackTexts: string[] = [];
+const slackText = (body: string) => { const t = String(JSON.parse(body).text); slackTexts.push(t); return t; };
+/** With each of the terminal's own links (<https://…|…>) taken out, no < or > is left, and every & begins &amp;, &lt; or &gt;. */
+const slackClean = (t: string) => !/[<>]/.test(t.replace(/<https?:\/\/[^\s|<>]+\|[^<>]+>/g, '')) && !/&(?!amp;|lt;|gt;)/.test(t);
 
 // ─────────────────────────────────────────────────────────────────────────────
 console.log('\n0a. Story 1: "My daily brief reaches my phone at 07:00 my time, each line with its source and link."');
@@ -709,7 +722,7 @@ await world();
   const b = briefOf(A0, '2027-03-27'); const delivery = SC.jobStatus('alert-delivery');
   ok(b.row?.queued_at === '2027-03-27T07:00:03.000Z' && b.events === 1 && b.outbox === 1 && sentRows(A0).length === 1, 'at 07:00:03Z on 27 Mar one brief is queued: in A’s inbox and outbox once', { row: b.row, events: b.events, outbox: b.outbox });
   ok(delivery.nextAt === '2027-03-27T07:00:04.000Z' && delivery.nextKind === 'soon', 'and the delivery job is asked to run within a second', [delivery.nextAt, delivery.nextKind]);
-  const slack: string = b.change ? JSON.parse(AL.webhookRequest('slack', 'https://hooks.slack.com/services/made-up', { items: [b.change], more: 0 }, 'Daily brief').body).text : '';
+  const slack: string = b.change ? slackText(AL.webhookRequest('slack', 'https://hooks.slack.com/services/made-up', { items: [b.change], more: 0 }, 'Daily brief').body) : '';
   ok(Buffer.byteLength(slack) > 4000, 'its full text (the Slack format) is over 4,000 bytes', Buffer.byteLength(slack));
   posts.length = 0;
   await AL.flushOutbox(Z('2027-03-27T07:00:05'));
@@ -1130,7 +1143,13 @@ await world();
   const dText: string = typeof discord?.body?.content === 'string' ? discord.body.content : '', sText: string = typeof slack?.body?.text === 'string' ? slack.body.text : '';
   ok(!!body5 && !!dText && dText.length <= 1900 && dText.split('\n').filter((l: string) => l.startsWith('• ')).every((l: string) => / — [^,]+, [^ ]/.test(l)) && dText.startsWith(`${body5.title} · Global Intelligence Terminal`),
     'Discord: at most 1,900 characters, every line keeping its source and time', discord && { length: dText.length, body: dText ? undefined : discord.body });
-  ok(!!sText && all5.length >= 20 && all5.every((l: any) => sText.includes(`• ${l.text} — ${l.source}, ${l.when}${l.url && !l.url.startsWith('/') ? ` ${l.url}` : ''}`)), 'Slack: every line, with its source, time and link', slack && { lines: all5.length, body: sText ? undefined : slack.body });
+  const sLines = sText.split('\n');
+  ok(!!sText && all5.length >= 20 && all5.every((l: any) => sLines.includes(slackLine(l, l.url && !l.url.startsWith('/') ? l.url : undefined))),
+    'Slack: every line, with its source, time and link, in Slack’s form: escaped, the link as <url|text>', slack && { lines: all5.length, missing: all5.filter((l: any) => !sLines.includes(slackLine(l, l.url && !l.url.startsWith('/') ? l.url : undefined))).slice(0, 2).map((l: any) => slackLine(l, l.url)), body: sText ? undefined : slack.body });
+  process.env.TERMINAL_PUBLIC_URL = 'https://terminal.example.org';
+  const sOpen = briefOf(R5, '2027-03-27').change ? slackText(AL.webhookRequest('slack', 'https://hooks.slack.com/services/made-up/r5', { items: [briefOf(R5, '2027-03-27').change], more: 0 }, 'Daily brief').body) : '';
+  delete process.env.TERMINAL_PUBLIC_URL;
+  ok(sOpen.split('\n').at(-1) === '<https://terminal.example.org/today?brief=2027-03-27|Open this brief in the terminal>', 'Slack, with a public address: the brief’s own address as <…|Open this brief in the terminal>', sOpen.split('\n').slice(-2));
   const jl = json?.body?.brief?.sections?.flatMap((s: any) => s.lines) ?? [];
   ok(!!json && json.body?.rule === 'Brief as JSON' && jl.length && jl.length === all5.length && jl.every((l: any) => l.source && l.sourceId && l.at && /^https:\/\//.test(l.url) && l.recordedAt) && json.body.brief.open === undefined,
     'JSON: brief.sections[].lines[] with source, sourceId, at, recordedAt and link (no terminal link without a public address)', jl.slice(0, 2));
@@ -1216,6 +1235,8 @@ await world();
   const story = made({ kind: 'conflict', ids: ['country:SDN'], imp: 7, title: 'a story', when: Z('2027-03-27T06:40') });
   // A source's own words that Discord would read as mentions of the whole channel.
   const ping = made({ kind: 'conflict', ids: ['country:SDN'], imp: 7, title: 'a call to @everyone and @here', when: Z('2027-03-27T06:45') });
+  // And the words Slack would read as a call to the whole channel, with an "&".
+  made({ kind: 'conflict', ids: ['country:SDN'], imp: 7, title: 'a call to <!channel> & <!here>', when: Z('2027-03-27T06:50') });
   await runTo(Z('2027-03-27T07:00:30'));
   const b = briefOf(R14, '2027-03-27');
   const notice = linesIn(b.body, 'Data warnings').find((l: any) => l.text === 'Made up: a source stopped');
@@ -1224,19 +1245,28 @@ await world();
   const texts = () => ({ ntfy: String(send('ntfy', 'https://ntfy.sh/made-up-links').message), slack: String(send('slack', 'https://hooks.slack.com/services/made-up/links').text),
     discord: String(send('discord', 'https://discord.com/api/webhooks/0/made-up-links').content) });
   const jsonLines = () => (send('json', 'https://example.org/made-up-hook/links').brief?.sections ?? []).flatMap((s: any) => s.lines);
-  const lineOf = (text: string) => text.split('\n').find((l) => l.startsWith('• Made up: a source stopped — '));
-  const plain = notice ? `• ${notice.text} — ${notice.source}, ${notice.when}` : '-';
-  const storyLine = (text: string) => text.split('\n').some((l) => l.startsWith('• Made up: a story — ') && l.endsWith(` ${CH.getChange(story).url}`));
-  const without = texts(), jsonWithout = jsonLines();
-  ok(Object.values(without).every((x) => lineOf(x) === plain && storyLine(x) && x.split('\n').every((l) => !/ \/\S*$/.test(l))),
-    'without TERMINAL_PUBLIC_URL, ntfy, Slack and Discord print the notice with its source and time and no link, the story with its own; no line ends with a relative path', { plain, lines: Object.values(without).map(lineOf) });
+  // ntfy and Discord: "• text — source, when link"; Slack: its own form (slackLine), the link as <url|text>.
+  const lineOf = (fmt: string, text: string) => text.split('\n').find((l) => l.startsWith(fmt === 'slack' ? '• ' : '• Made up: a source stopped — ') && l.includes('Made up: a source stopped'));
+  const plain = (fmt: string, url?: string) => (!notice ? '-' : fmt === 'slack' ? slackLine(notice, url) : `• ${notice.text} — ${notice.source}, ${notice.when}${url ? ` ${url}` : ''}`);
+  const storyOf = linesIn(b.body, 'The world').find((l: any) => l.text === 'Made up: a story');
+  const storyLine = (fmt: string, text: string) => !!storyOf && text.split('\n').includes(fmt === 'slack' ? slackLine(storyOf, CH.getChange(story).url) : `• ${storyOf.text} — ${storyOf.source}, ${storyOf.when} ${CH.getChange(story).url}`);
+  const without = texts(), jsonWithout = jsonLines(); slackTexts.push(without.slack);
+  ok(Object.entries(without).every(([fmt, x]) => lineOf(fmt, x) === plain(fmt) && storyLine(fmt, x) && x.split('\n').every((l) => !/ \/\S*$/.test(l))),
+    'without TERMINAL_PUBLIC_URL, ntfy, Slack and Discord print the notice with its source and time and no link, the story with its own; no line ends with a relative path', { plain: plain('ntfy'), lines: Object.entries(without).map(([fmt, x]) => lineOf(fmt, x)) });
   ok(jsonWithout.length >= 2 && jsonWithout.every((l: any) => !String(l.url ?? '').startsWith('/')) && jsonWithout.some((l: any) => l.text === 'Made up: a source stopped' && l.url === undefined && l.recordedAt),
     'JSON: the notice has no link, and no line has a relative one', jsonWithout.map((l: any) => [l.text, l.url]));
   process.env.TERMINAL_PUBLIC_URL = 'https://terminal.example.org';
-  const withUrl = texts(), jsonWith = jsonLines();
+  const withUrl = texts(), jsonWith = jsonLines(); slackTexts.push(withUrl.slack);
   delete process.env.TERMINAL_PUBLIC_URL;
-  ok(Object.values(withUrl).every((x) => lineOf(x) === `${plain} https://terminal.example.org/data` && storyLine(x)) && jsonWith.some((l: any) => l.text === 'Made up: a source stopped' && l.url === 'https://terminal.example.org/data'),
-    'with a public address, every format links the notice to the terminal’s Data page', { lines: Object.values(withUrl).map(lineOf), json: jsonWith.map((l: any) => [l.text, l.url]) });
+  ok(Object.entries(withUrl).every(([fmt, x]) => lineOf(fmt, x) === plain(fmt, 'https://terminal.example.org/data') && storyLine(fmt, x)) && jsonWith.some((l: any) => l.text === 'Made up: a source stopped' && l.url === 'https://terminal.example.org/data'),
+    'with a public address, every format links the notice to the terminal’s Data page (Slack: • <https://terminal.example.org/data|Made up: a source stopped> — …)', { lines: Object.entries(withUrl).map(([fmt, x]) => lineOf(fmt, x)), json: jsonWith.map((l: any) => [l.text, l.url]) });
+  // Slack reads "<!channel>" and "<!here>" as calls to the whole channel: in Slack the line is escaped; in
+  // Discord (where they are no mentions, and allowed_mentions pings no one) it is as written.
+  const callOf = linesIn(b.body, 'The world').find((l: any) => l.text === 'Made up: a call to <!channel> & <!here>');
+  const sCall = callOf && `• <${callOf.url}|Made up: a call to &lt;!channel&gt; &amp; &lt;!here&gt;> — ${sEsc(callOf.source)}, ${callOf.when}`;
+  const dCall = callOf && `• Made up: a call to <!channel> & <!here> — ${callOf.source}, ${callOf.when} ${callOf.url}`;
+  ok(!!callOf && without.slack.split('\n').includes(sCall) && without.discord.split('\n').includes(dCall) && !without.slack.includes('<!'),
+    'a brief line "Made up: a call to <!channel> & <!here>": escaped in Slack (it calls no one), as written in Discord', { slack: without.slack.split('\n').find((l) => l.includes('a call to')), discord: without.discord.split('\n').find((l) => l.includes('a call to <')) });
   // Discord pings the whole channel for "@everyone" or "@here" in a message unless allowed_mentions says otherwise.
   const dBrief = send('discord', 'https://discord.com/api/webhooks/0/made-up-pings');
   ok(JSON.stringify(dBrief.allowed_mentions) === '{"parse":[]}' && String(dBrief.content).split('\n').some((l) => l.startsWith('• Made up: a call to @everyone and @here — ')),
@@ -1245,6 +1275,12 @@ await world();
   const dAlert = pinged ? JSON.parse(AL.webhookRequest('discord', 'https://discord.com/api/webhooks/0/made-up-pings', { items: [pinged], more: 0 }, 'Made-up rule').body) : {};
   ok(JSON.stringify(dAlert.allowed_mentions) === '{"parse":[]}' && String(dAlert.content).includes('Made up: a call to @everyone and @here'),
     'Discord: an ordinary alert with @everyone or @here in its title pings no one either', { allowed_mentions: dAlert.allowed_mentions });
+  // "Send test" on the Alerts page, to Slack, for a rule whose name has Slack's controls in it.
+  const test = await call('POST', '/api/alerts/rules/test-webhook', { cookie: R14.cookie, body: { url: 'https://hooks.slack.com/services/made-up/send-test', format: 'slack', name: 'Made up <!here> & co' } });
+  const tests = posts.filter((x) => x.url === 'https://hooks.slack.com/services/made-up/send-test');
+  ok(test.status === 200 && test.body.ok === true && tests.length === 1
+    && tests[0].text === '{"text":"Made up &lt;!here&gt; &amp; co · Global Intelligence Terminal\\n📡 [5/10] Test message from the Global Intelligence Terminal"}',
+  '"Send test" to Slack for the rule "Made up <!here> & co" posts exactly {"text":"Made up &lt;!here&gt; &amp; co · Global Intelligence Terminal\\n📡 [5/10] Test message …"}', { status: test.status, body: test.body, posted: tests.map((x) => x.text) });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1525,6 +1561,8 @@ await world({ feed: 20_000, never: 7 * HOUR + 30 * MIN });
 // ─────────────────────────────────────────────────────────────────────────────
 console.log('\n15. No request on a page view or a run (the daily brief)');
 ok(requestsInRuns.length === 0 && calls.length === 0, 'no run of the brief’s job made a request, and nothing here asked for any address but the made-up destinations', { requestsInRuns, calls });
+const allSlack = [...slackTexts, ...posts.filter((x) => x.url.startsWith('https://hooks.slack.com/')).map((x) => String(x.body?.text ?? x.text))];
+ok(allSlack.length >= 7 && allSlack.every(slackClean), `Slack: every text these checks built or posted (${allSlack.length}) escapes what the terminal did not write (no < or > outside its own links, every & an entity)`, allSlack.filter((t) => !slackClean(t)).map((t) => t.slice(0, 300)));
 
 server.close();
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });

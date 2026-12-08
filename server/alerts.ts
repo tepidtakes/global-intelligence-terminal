@@ -230,36 +230,46 @@ function ntfyTarget(url: string) {
   return { root, topic, headers };
 }
 const cutText = (s: string, n: number) => ([...s].length > n ? `${[...s].slice(0, n - 1).join('').trimEnd()}…` : s);
+/** Slack's escaping (api.slack.com/reference/surfaces/formatting): only &, < and >. Applied to all text
+ *  the terminal did not write (titles, rule names, a brief's lines), so "<!channel>", "<@U…>" or
+ *  "<https://…|…>" in a source's headline is shown as written and neither notifies nor links. */
+const slackText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+/** An address inside <…|…>: & as &amp; (Slack decodes it), and |, <, > and spaces percent-encoded. */
+const slackAddr = (u: string) => u.replace(/&/g, '&amp;').replace(/\|/g, '%7C').replace(/</g, '%3C').replace(/>/g, '%3E').replace(/ /g, '%20');
+/** The terminal's own link: <url|label>; a label with "|" stays outside as text, followed by <url|link>. */
+const slackLink = (text: string, url: string) => (text.includes('|') ? `${slackText(text)} <${slackAddr(url)}|link>` : `<${slackAddr(url)}|${slackText(text)}>`);
 interface BodyFit {
   title?: string; earlier: number; open?: string; abs: (u?: string) => string | undefined;
   /** Line texts and notes cut to; head lines after the first and group names cut to. */ cut: number; notesCut: number; headCut: number; groupCut: number;
   /** Each line's link; the sources' publishers and licences at the foot; the foot's list; the notes. */ links: boolean; foot: boolean; list: boolean; notes: boolean;
+  /** Slack's form: every text escaped (slackText), links as <url|label> (set only by bodyRequest's Slack branch). */ slack?: boolean;
 }
 /** Everything in full (Slack, and the first try elsewhere). */
 const FULL = { cut: Infinity, notesCut: Infinity, headCut: Infinity, groupCut: Infinity, links: true, foot: true, list: true, notes: true };
 /** A body as text: the head, each section with its lines (a group's name when the group changes, each
  *  line "• text — source, when link") and "+N more", the notes, then the sources of the lines kept. */
 function bodyText(b: MessageBody, sections: MessageBody['sections'], o: BodyFit) {
-  const out: string[] = o.title ? [o.title] : [];
-  out.push(...b.head.map((h, i) => (i ? cutText(h, o.headCut) : h)));
+  const t = o.slack ? slackText : (s: string) => s; // cuts first, then Slack's escaping
+  const out: string[] = o.title ? [t(o.title)] : [];
+  out.push(...b.head.map((h, i) => t(i ? cutText(h, o.headCut) : h)));
   if (o.earlier) out.push(`+${o.earlier} earlier ${o.earlier === 1 ? 'brief' : 'briefs'} in the inbox`);
   const used = new Set<string>();
   for (const s of sections) {
-    out.push('', s.title);
-    if (!s.lines.length && s.empty) out.push(s.empty);
+    out.push('', t(s.title));
+    if (!s.lines.length && s.empty) out.push(t(s.empty));
     let group: string | undefined;
     for (const l of s.lines) {
-      if (l.group && l.group !== group) out.push(`${cutText(l.group, o.groupCut)}:`);
+      if (l.group && l.group !== group) out.push(`${t(cutText(l.group, o.groupCut))}:`);
       group = l.group; used.add(l.sourceId);
-      const u = o.links ? o.abs(l.url) : undefined;
-      out.push(`• ${cutText(l.text, o.cut)} — ${l.source}, ${l.when}${u ? ` ${u}` : ''}`);
+      const u = o.links ? o.abs(l.url) : undefined; const text = cutText(l.text, o.cut);
+      out.push(o.slack ? `• ${u ? slackLink(text, u) : slackText(text)} — ${slackText(l.source)}, ${slackText(l.when)}` : `• ${text} — ${l.source}, ${l.when}${u ? ` ${u}` : ''}`);
     }
     if (s.more > 0) out.push(`+${s.more} more`);
   }
-  if (b.notes.length && o.notes) out.push('', ...b.notes.map((n) => cutText(n, o.notesCut)));
+  if (b.notes.length && o.notes) out.push('', ...b.notes.map((n) => t(cutText(n, o.notesCut))));
   const src = b.sources.filter((x) => used.has(x.id));
-  if (src.length && o.list) out.push('', `Sources: ${src.map((x) => (o.foot && (x.publisher || x.license) ? `${x.name} (${[x.publisher, x.license].filter(Boolean).join('; ')})` : x.name)).join(' · ')}`);
-  if (o.open) out.push('', o.open);
+  if (src.length && o.list) out.push('', t(`Sources: ${src.map((x) => (o.foot && (x.publisher || x.license) ? `${x.name} (${[x.publisher, x.license].filter(Boolean).join('; ')})` : x.name)).join(' · ')}`));
+  if (o.open) out.push('', o.slack ? `<${slackAddr(o.open)}|Open this brief in the terminal>` : o.open);
   return out.join('\n');
 }
 /** Fit a body to a destination's limit (ntfy's 4,000 bytes, Discord's 1,900 characters), one step at a
@@ -315,7 +325,7 @@ function bodyRequest(format: string, url: string, m: Message, bodies: MessageBod
     return { url: t.root, headers: { ...json, ...t.headers }, body: JSON.stringify({ topic: t.topic, title: b.title, message, ...(open ? { click: open } : {}), priority: 3 }) };
   }
   const title = `${b.title} · Global Intelligence Terminal`;
-  if (format === 'slack') return { url, headers: json, body: JSON.stringify({ text: bodyText(b, b.sections, { title, earlier, open, abs, ...FULL }) }) };
+  if (format === 'slack') return { url, headers: json, body: JSON.stringify({ text: bodyText(b, b.sections, { title, earlier, open, abs, ...FULL, slack: true }) }) };
   if (format === 'discord') return { url, headers: json, body: JSON.stringify({ content: fitBody(b, { title, earlier, open, abs }, (s) => s.length <= 1900, (s) => `${s.slice(0, /[\uD800-\uDBFF]/.test(s[1898]) ? 1898 : 1899)}…`), allowed_mentions: NO_PINGS }) };
   const lines = (ls: BodyLine[]) => ls.map(({ url: u, ...l }) => (abs(u) ? { ...l, url: abs(u) } : l));
   return { url, headers: json, body: JSON.stringify({ rule: ruleName, brief: { ...b, sections: b.sections.map((s) => ({ ...s, lines: lines(s.lines) })), open }, ...(earlier ? { earlier } : {}), ...(app ? { inbox: `${app}/alerts` } : {}) }) };
@@ -330,10 +340,11 @@ export function webhookRequest(format: string, url: string, m: Message, ruleName
   const head = (c: StoredChange) => `${CHANGE_KINDS[c.kind]?.icon || '•'} [${c.importance}/10]`;
   const line = (c: StoredChange) => `${head(c)} ${c.title}${c.url ? ` — ${c.url}` : ''}`;
   const app = publicUrl();
+  const digestLine = m.digest && `${m.digest.total} alerts since ${hhmm(Date.parse(m.digest.since))}: this destination's daily limit was reached, so they come together. The most important:`;
   const build = (fmt: (c: StoredChange) => string) => {
     const ls = m.items.map(fmt);
     if (m.more > 0) ls.push(`+${m.more} more in the inbox${app ? `: ${app}/alerts` : ''}`);
-    if (m.digest) ls.unshift(`${m.digest.total} alerts since ${hhmm(Date.parse(m.digest.since))}: this destination's daily limit was reached, so they come together. The most important:`);
+    if (digestLine) ls.unshift(digestLine);
     return ls;
   };
   const lines = build(line);
@@ -356,8 +367,15 @@ export function webhookRequest(format: string, url: string, m: Message, ruleName
     for (let n = 200; !fits(message) && n >= 40; n -= 40) message = build((c) => `${head(c)} ${[...c.title].length > n ? `${[...c.title].slice(0, n).join('').trimEnd()}…` : c.title}`).join('\n');
     return { url: root, headers, body: JSON.stringify({ topic, title, message, ...(click ? { click } : {}), priority: m.items.some((c) => c.importance >= 8) ? 4 : 3 }) };
   }
+  if (format === 'slack') {
+    // Slack's form: every title escaped (the rule's name is the reader's text), each alert's own link as
+    // <url|title>, the inbox as <url|label>. No link_names or parse: a plain "@here" is no mention either.
+    const ls = m.items.map((c) => `${head(c)} ${c.url ? slackLink(c.title, c.url) : slackText(c.title)}`);
+    if (m.more > 0) ls.push(`+${m.more} more in the inbox${app ? `: <${slackAddr(`${app}/alerts`)}|open the inbox>` : ''}`);
+    if (digestLine) ls.unshift(slackText(digestLine));
+    return { url, headers: json, body: JSON.stringify({ text: `${slackText(title)} · Global Intelligence Terminal\n${ls.join('\n')}${app && !m.more ? `\n<${slackAddr(`${app}/alerts`)}|Open the inbox>` : ''}` }) };
+  }
   const text = `${title} · Global Intelligence Terminal\n${lines.join('\n')}${app && !m.more ? `\n${app}/alerts` : ''}`;
-  if (format === 'slack') return { url, headers: json, body: JSON.stringify({ text }) };
   if (format === 'discord') return { url, headers: json, body: JSON.stringify({ content: text.length > 1900 ? `${text.slice(0, 1890)}…` : text, allowed_mentions: NO_PINGS }) };
   return { url, headers: json, body: JSON.stringify({ rule: ruleName, items: m.items.map((c) => ({ title: c.title, kind: c.kind, importance: c.importance, url: c.url, at: c.at, entities: c.entityIds, sourceId: c.sourceId })), more: m.more, ...(m.digest ? { digest: m.digest } : {}), ...(app ? { inbox: `${app}/alerts` } : {}) }) };
 }

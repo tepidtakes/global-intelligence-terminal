@@ -20,10 +20,13 @@ delete process.env.TERMINAL_PUBLIC_URL;
 // Nothing here may reach the network: requests go to `answer`, which a check sets; unset, they fail loudly.
 type Call = { url: string; method: string; headers: Record<string, string>; body: string };
 const calls: Call[] = [];
+/** Every Slack text this suite posts or builds: the invariant at the end holds for each. */
+const slackTexts: string[] = [];
 let answer: ((c: Call) => Response) | null = null;
 globalThis.fetch = (async (u: any, init: any = {}) => {
   const headers: Record<string, string> = {}; new Headers(init.headers).forEach((v, k) => { headers[k] = v; }); // a header fetch would refuse throws here too
   const c = { url: String(u), method: init.method || 'GET', headers, body: String(init.body ?? '') }; calls.push(c);
+  if (c.url.startsWith('https://hooks.slack.com/')) { try { slackTexts.push(String(JSON.parse(c.body).text)); } catch { slackTexts.push(c.body); } }
   if (!answer) throw new Error(`offline check: no network (${u})`);
   return answer(c);
 }) as typeof fetch;
@@ -203,6 +206,41 @@ const longOnes = Array.from({ length: 10 }, (_, i) => ({ ...CH.getChange('confli
 const big = JSON.parse(AL.webhookRequest('ntfy', 'https://ntfy.sh/t', { items: longOnes, more: 15 }, named).body);
 ok(Buffer.byteLength(big.message) <= 4096 && longOnes.every((_c, i) => big.message.includes(`Long headline ${i}`)) && /\+15 more in the inbox/.test(big.message), 'ten long alerts fit one ntfy message under 4,096 bytes (a larger one arrives as a file): every headline is there, shortened if need be', Buffer.byteLength(big.message));
 ok(JSON.parse(AL.webhookRequest('ntfy', 'https://ntfy.sh/t', { items: [CH.getChange('conflict:ua:1')], more: 0 }, named).body).message.includes('https://example.org/story'), 'a message that fits keeps each alert’s link');
+
+console.log('\nSlack: what the terminal did not write is escaped; its own links stay links');
+{
+  // Slack reads "<…>" as a control ("<!channel>" notifies the whole channel, "<@U…>" a person,
+  // "<https://…|…>" is a link) and "&" as the start of an entity: only &, < and > are escaped
+  // (api.slack.com/reference/surfaces/formatting). Three made-up headlines and a made-up rule name.
+  const ruleName = 'Made up <!here> & co';
+  const t0 = clock;
+  const items = [
+    change({ key: 'slack:1', kind: 'news', entityIds: ['country:ISL'], title: 'Made up: Q&A <!channel> <@U012AB3CD> 3 < 4 > 2 | pipe', url: 'https://example.org/a?b=1&c=<2>|3', importance: 6, at: iso(t0 + 1000) }),
+    change({ key: 'slack:2', kind: 'news', entityIds: ['country:ISL'], title: 'Made up: <!everyone> wins & loses', url: 'https://example.org/b?x=1&y=2 z', importance: 6, at: iso(t0 + 2000) }),
+    change({ key: 'slack:3', kind: 'news', entityIds: ['country:ISL'], title: 'Made up: <https://evil.example|click me>', importance: 6, at: iso(t0 + 3000) }),
+  ];
+  const SLACK = '{"text":"Made up &lt;!here&gt; &amp; co (3 alerts) · Global Intelligence Terminal\n📰 [6/10] Made up: Q&amp;A &lt;!channel&gt; &lt;@U012AB3CD&gt; 3 &lt; 4 &gt; 2 | pipe <https://example.org/a?b=1&amp;c=%3C2%3E%7C3|link>\n📰 [6/10] <https://example.org/b?x=1&amp;y=2%20z|Made up: &lt;!everyone&gt; wins &amp; loses>\n📰 [6/10] Made up: &lt;https://evil.example|click me&gt;"}'.replace(/\n/g, '\\n');
+  const slackBody = (more: number) => { const b = AL.webhookRequest('slack', 'https://hooks.slack.com/services/made-up/escape', { items, more }, ruleName).body; slackTexts.push(String(JSON.parse(b).text)); return b; };
+  const plain = slackBody(0);
+  ok(plain === SLACK, 'the exact Slack body: the rule’s name and every title escaped, so no "<!channel>", "<!here>", "<!everyone>", "<@U…>" or link from a title works; each alert’s own link as <url|title> (a title with "|" stays text, then <url|link>), the address with &, |, <, > and spaces encoded', plain);
+  process.env.TERMINAL_PUBLIC_URL = 'https://terminal.example.org';
+  const more2: string = JSON.parse(slackBody(2)).text, more0: string = JSON.parse(slackBody(0)).text;
+  delete process.env.TERMINAL_PUBLIC_URL;
+  ok(more2.endsWith('\n+2 more in the inbox: <https://terminal.example.org/alerts|open the inbox>') && more0.endsWith('\n<https://terminal.example.org/alerts|Open the inbox>'),
+    'with a public address the inbox is a link too: "+2 more in the inbox: <…/alerts|open the inbox>", or "<…/alerts|Open the inbox>"', [more2.split('\n').at(-1), more0.split('\n').at(-1)]);
+  addUser('u9');
+  DB.run('INSERT INTO alert_rules (id, user_id, name, config, enabled, created_at, updated_at) VALUES (?,?,?,?,1,?,?)', 'slackEsc', 'u9', ruleName, JSON.stringify({ entities: ['country:ISL'], minImportance: 1, webhook: { url: 'https://hooks.slack.com/services/made-up/escape', format: 'slack' } }), iso(clock), iso(clock));
+  AL.invalidateRules();
+  calls.length = 0; answer = () => new Response('ok', { status: 200 });
+  for (const c of items) { CH.recordChange(c); clock += 1000; } // one second apart: the outbox keeps their order
+  await AL.flushOutbox();
+  const posted = calls.filter((c) => c.url === 'https://hooks.slack.com/services/made-up/escape');
+  ok(posted.length === 1 && posted[0].body === SLACK, 'through the outbox, a Slack rule with that name hearing the three changes posts exactly that body', posted.map((c) => c.body));
+  const d = JSON.parse(AL.webhookRequest('discord', 'https://discord.com/api/webhooks/0/made-up-escape', { items, more: 0 }, ruleName).body);
+  ok(d.content === `${ruleName} (3 alerts) · Global Intelligence Terminal\n📰 [6/10] ${items[0].title} — ${items[0].url}\n📰 [6/10] ${items[1].title} — ${items[1].url}\n📰 [6/10] ${items[2].title}` && JSON.stringify(d.allowed_mentions) === '{"parse":[]}',
+    'Discord: the same message as written, unescaped, with allowed_mentions that ping no one', d);
+  DB.run("UPDATE alert_rules SET enabled = 0 WHERE id = 'slackEsc'"); AL.invalidateRules();
+}
 
 console.log('\nRetries until the destination accepts');
 const row = (key: string) => DB.get('SELECT * FROM alert_outbox WHERE change_key = ?', key);
@@ -417,6 +455,11 @@ ok(kept && kept.events >= 1 && !DB.get("SELECT 1 AS x FROM alert_events WHERE ch
 ok(AL._test.housekeeping() === null, 'once a day');
 
 ok(!C.SOURCES.some((s: any) => s.id === undefined) && C.SOURCES.some((s: any) => s.id === 'terminal-audit'), 'delivery changes name a registered source (terminal-audit)');
+
+// Every Slack text this suite produced (built or posted, the 25 alerts and the digest included): with each
+// of the terminal's own links (<https://…|…>) taken out, no < or > is left, and every & begins &amp;, &lt; or &gt;.
+const slackClean = (t: string) => !/[<>]/.test(t.replace(/<https?:\/\/[^\s|<>]+\|[^<>]+>/g, '')) && !/&(?!amp;|lt;|gt;)/.test(t);
+ok(slackTexts.length >= 9 && slackTexts.every(slackClean), `Slack: every text this suite produced (${slackTexts.length}) escapes what the terminal did not write`, slackTexts.filter((t) => !slackClean(t)));
 
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll alert checks passed');
