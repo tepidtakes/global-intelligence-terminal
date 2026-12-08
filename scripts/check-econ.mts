@@ -246,6 +246,11 @@ ok(st('cal-nbs').state === 'ok' && /; its last date passed 1 day ago$/.test(st('
 at('2026-12-20T06:00:05Z');
 await SC.runJobNow('cal-nbs');
 ok(st('cal-nbs').state === 'ok' && /; its last date passed 5 days ago$/.test(st('cal-nbs').detail) && !pendingOf('cal-nbs').length, 'on 20 December, next year’s NBS calendar not out yet: not frozen (a yearly calendar is frozen only 40 days after its last date), “its last date passed 5 days ago”, nothing queued', [st('cal-nbs').state, st('cal-nbs').detail, pendingOf('cal-nbs')]);
+// The BLS iCalendar and the Parliament's sittings both end on 17 December 2026.
+SC._test.only(['cal-bls', 'cal-ep']);
+await SC.runJobNow('cal-bls'); await SC.runJobNow('cal-ep');
+ok(['cal-bls', 'cal-ep'].every((id) => st(id).state === 'ok' && /; its last date passed 3 days ago$/.test(st(id).detail) && !pendingOf(id).length), 'on 20 December the BLS iCalendar and the Parliament’s sittings (both last on 17 December, next year’s not loaded) are ok: “its last date passed 3 days ago”, nothing queued', ['cal-bls', 'cal-ep'].map((id) => [st(id).state, st(id).detail]));
+SC._test.only(['cal-nbs']);
 // Next year's calendar is linked at the end of December. In January both years are read (this year's
 // and last year's): the job reaches to next December. It was never frozen, so nothing is announced.
 // (A made-up 2027 calendar: CPI on the 9th and activity data on the 16th, weekdays right.)
