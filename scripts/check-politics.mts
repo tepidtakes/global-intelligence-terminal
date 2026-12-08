@@ -348,6 +348,19 @@ C._test.forget(CONFLICTS_KEY); moveClock(13 * HOUR); seed(CONFLICTS_KEY, { ...CO
 const c4 = await A.loadConflicts(ctxOf(12 * HOUR));
 ok(c4.stale && changes('conflict').filter((c: any) => c.key.includes(':delisted:')).length === 1, 'a list far shorter than the last (a page being rewritten) marks nothing as ended and is reported as not fresh', c4.detail);
 
+// The war job (server/wars.ts) gives a row its sides between two reads of the list: a reload in the same
+// process keeps them, because upsertEntity merges a profile's attributes (server/graph.ts).
+{
+  const id = `event:conflict-${CONF.rows[0].slug}`, now = new Date().toISOString();
+  const side = (index: number, letter: string, cid: string, name: string) => ({ index, letter, participants: [{ id: cid, name, role: 'main', depth: 1, former: false }] });
+  const e0 = G.getEntity(id);
+  e0.attrs = { ...e0.attrs, sides: [side(1, 'A', 'country:TCD', 'Chad'), side(2, 'B', 'country:NER', 'Niger')], sidesFrom: { title: 'Invented war (check)', url: 'https://en.wikipedia.org/w/index.php?title=Invented_war_(check)&oldid=1', revid: 1, revisedAt: now, readAt: now, checkedAt: now } };
+  await C._test.forget(CONFLICTS_KEY); moveClock(13 * HOUR); seed(CONFLICTS_KEY, { ...CONF, rows: CONF.rows.slice(0, 10) });
+  await A.loadConflicts(ctxOf(12 * HOUR));
+  const e = G.getEntity(id);
+  ok(e?.attrs.sides?.length === 2 && e.attrs.sidesFrom?.revid === 1 && e.attrs.status === 'ongoing', 'a reload of the list keeps the sides the war job gave a row (its attributes are merged, not replaced)', e?.attrs && { sides: e.attrs.sides?.length, from: e.attrs.sidesFrom, status: e.attrs.status });
+}
+
 // ───────────────────────── 6. Elections across New Year ─────────────────────────
 console.log('Elections: the calendars survive New Year');
 ok(A.calendarYears('2027-01-02').join() === '2026,2027,2028' && A.calendarYears('2027-07-01').join() === '2027,2028', 'last year’s calendar is read until its elections are 150 days past; this year’s and next year’s always', [A.calendarYears('2027-01-02'), A.calendarYears('2027-07-01')]);

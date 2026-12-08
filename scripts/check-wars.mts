@@ -31,6 +31,8 @@ const seed = (key: string, payload: unknown, fetchedAt = new Date().toISOString(
 };
 let failures = 0;
 const ok = (cond: unknown, label: string, detail?: unknown) => { console.log(`${cond ? '  ✓' : '  ✗'} ${label}${!cond && detail !== undefined ? ` — got ${JSON.stringify(detail).slice(0, 900)}` : ''}`); if (!cond) failures++; };
+/** One scenario: an exception fails it (with its message), and the scenarios after it still run. */
+const step = async (fn: () => Promise<void>) => { try { await fn(); } catch (e: any) { ok(false, 'the scenario ran to its end', String(e?.stack || e).split('\n').slice(0, 2).join(' ')); } };
 const iso = (ms: number) => new Date(ms).toISOString();
 const fmtAt = (ms: number | string) => `${iso(typeof ms === 'string' ? Date.parse(ms) : ms).slice(0, 16).replace('T', ' ')} UTC`;
 const dayMonthYear = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
@@ -208,15 +210,15 @@ const reloadList = async (list: any) => { LIST = list; const t = SC._test.now() 
 console.log('The war job');
 A.startLiveData(); W.startWarSides(); SC._test.only(['war-sides', 'live-data']);
 SC._test.pin(T0); SC.startScheduler();
-{
+await step(async () => {
   const s = job();
   ok(s && s.group === 'world' && s.everyMs === 3 * HOUR && s.sourceIds.join() === 'wikipedia-war-sides' && /every 3 hours/.test(s.rhythm) && s.expectNewestDays === 7,
     'W1 the job is registered: war-sides, group world, every 3 hours, source wikipedia-war-sides, a rhythm, expectNewestDays 7', s && { group: s.group, everyMs: s.everyMs, sourceIds: s.sourceIds, rhythm: s.rhythm, expectNewestDays: s.expectNewestDays });
-}
+});
 
 // ───────────────────────── W29. Upgrade from the development branch (F1) ─────────────────────────
 console.log('Upgrade from a data folder of the development branch, with Wikipedia refusing');
-{
+await step(async () => {
   // The folder holds the list only under its old key, rows without links to the wars inside them.
   const { theatreLinks: _l, ...oldRow } = rowA();
   seed('wp:conflicts', { rows: [oldRow], revid: 1, url: LIST_URL, sourceId: 'wikipedia-conflicts' }, iso(T0 - 2 * DAY));
@@ -229,7 +231,7 @@ console.log('Upgrade from a data folder of the development branch, with Wikipedi
     && !CH.recentChanges({ kinds: ['conflict'], limit: 50 }).length && G.getEntity('event:conflict-check-conflict-check'),
   'W29 the old copy of the list is used (detail says so), the war job waits with the reason, nothing is recorded, no error', { st, job: job().detail, state: job().state });
   setRefuse(null); N.resetHosts();
-}
+});
 
 // ───────────────────────── W30, W2, W4, W7. Upgrade from GitHub main (F2): the first reading ─────────────────────────
 console.log('Upgrade from a data folder of GitHub main: the first reading of the wars');
@@ -246,19 +248,19 @@ edit('First war (check)', inline({ side2: '{{flag|Niger}}' }), OLD, 101);
 edit('Second war (check)', invoked(), OLD, 102);
 edit('Third war (check)', viaTemplate, OLD, 103);
 edit('Template:Third war (check) infobox', thirdBox(), OLD, 104);
-{
+await step(async () => {
   // Main's batch of the same three wars, read a day earlier, with sides that differ from today's.
   const titles = ROW_A_LINKS.map(([t]) => t).sort();
   const infos = Object.fromEntries(titles.map((t) => [t, { ...WE.parseWarInfo(t, WE.findInfobox(t === 'Third war (check)' ? thirdBox() : PAGES.get(t)!.text)!), sides: [] }]));
   seed(`wp:wars:v11:${crypto.createHash('sha1').update(titles.join('|')).digest('hex')}`, { infos, notFound: [], errors: [] }, iso(TM - DAY));
-}
+});
 LIST = listOf([rowA()]);
 CLOCK.setClock(TM); SC._test.pin(TM);
 A.startLiveData(); W.startWarSides(); SC._test.only(['war-sides', 'live-data']); SC.startScheduler();
 await at(TM + 1000); // live-data: the list from its version-2 copy
 let h0 = mark();
 await at(TM + 65_000); // the war job's run at start
-{
+await step(async () => {
   const r = requests(h0);
   const byKind = (k: Kind) => r.filter((x) => x.kind === k);
   const first = view(FIRST);
@@ -276,14 +278,14 @@ await at(TM + 65_000); // the war job's run at start
     'W30 upgrade from main: no error; the list is read from its version-2 copy; the first war reading records nothing; no conflict change at all (main’s batch is never read)', { list: A.liveStatus.conflicts, changes: CH.recentChanges({ kinds: ['conflict'], limit: 50 }).map((c: any) => c.title) });
   ok(job().detail === '3 wars with sides (3 inside 1 listed conflicts); 2 armed groups; 3 articles checked, 3 edited since the last check and read again; first reading: nothing recorded',
     'the run’s detail counts the wars, the armed groups, the articles checked and read', job().detail);
-}
+});
 SC._test.only(['war-sides']); // from here the list changes only when a check reloads it
 
 // ───────────────────────── W5. Only edited articles are read ─────────────────────────
 console.log('Only the articles edited since are read again');
 h0 = mark();
 let tRun = await next();
-{
+await step(async () => {
   const r = requests(h0);
   ok(r.length === 1 && r[0].kind === 'revisions' && r[0].titles.length === 4 && job().state === 'ok' && /3 articles checked, 0 edited since the last check and read again; 0 changes recorded$/.test(job().detail),
     'W5 an unchanged article is not downloaded again: the run 3 hours later makes one revision request (its three articles and the infobox template) and no download', { requests: r.map((x) => [x.kind, x.titles]), detail: job().detail });
@@ -291,11 +293,11 @@ let tRun = await next();
   const rec = PAGES.get('Second war (check)')!;
   ok(sf && sf.url === permalink('Second war (check)', rec.revid) && /oldid=\d+$/.test(sf.url) && sf.revisedAt === rec.ts && sf.checkedAt === iso(tRun) && sf.readAt === iso(TM + 65_000) && !sf.stale,
     'W28 a war’s sides say where they come from: the revision’s permanent link (oldid), its time, when it was read and when last found current', sf);
-}
+});
 
 // ───────────────────────── W3. After a restart: waiting for the list ─────────────────────────
 console.log('After a restart the war job waits for the list, then follows it within seconds');
-{
+await step(async () => {
   // The process forgets the list it loaded; the key-value store keeps the job's state.
   const t3 = SC._test.now() + 30_000;
   delete A.liveStatus.conflicts;
@@ -330,12 +332,12 @@ console.log('After a restart the war job waits for the list, then follows it wit
   release(); await SC._test.idle();
   A._liveTest.steps([['conflicts', 'wikipedia-conflicts', conflictsStep]]);
   SC._test.only(['war-sides']);
-}
+});
 
 // ───────────────────────── W8-W16. What becomes a change ─────────────────────────
 console.log('A state newly listed as fighting: recorded once Wikipedia has shown it for 2 hours');
 let since = newSince();
-{
+await step(async () => {
   const t = dueAt(), fromAt = facts().p102.rev.at;
   const bfa = edit('Second war (check)', invoked({ side2: '{{flag|Ghana}}<br />{{flag|Burkina Faso}}' }), t - 20 * MIN);
   await at(t);
@@ -348,10 +350,10 @@ let since = newSince();
     && c.url === permalink('Second war (check)', bfa.revid) && c.importance === 7 && c.at === iso(t - 20 * MIN) && c.sourceId === 'wikipedia-war-sides' && c.quality === 'community'
     && ['country:BFA', SECOND, UMBRELLA_A].every((id) => c.entityIds.includes(id)) && !Object.keys(facts().p102.pending).length,
   'W8 at the next check (3 hours later) one change: its title, detail, the revision’s permanent link, importance 7 (major war), key war:p<id>:joined:<state>:<revid>, dated by the revision', c);
-}
+});
 console.log('A reverted edit records nothing');
 since = newSince();
-{
+await step(async () => {
   const t = dueAt();
   edit('First war (check)', inline({ side2: '{{flag|Niger}}', side1: '<br />{{flag|Senegal}}' }), t - 20 * MIN);
   await at(t);
@@ -359,10 +361,10 @@ since = newSince();
   edit('First war (check)', inline({ side2: '{{flag|Niger}}' }), t + 40 * MIN); // reverted an hour after it was made
   await at(dueAt());
   ok(seen && !since().length && !Object.keys(facts().p101.pending).length, 'W9 an addition reverted within 2 hours records nothing and leaves nothing pending', { seen, changes: since().map((c: any) => c.title), pending: facts().p101.pending });
-}
+});
 console.log('A quiet revision confirms at once; a supporter matters less');
 since = newSince();
-{
+await step(async () => {
   const t = dueAt(), fromAt = facts().p101.rev.at;
   const cmr = edit('First war (check)', inline({ side2: '{{flag|Niger}}', support: '<br />{{flag|Cameroon}}' }), t - 150 * MIN);
   await at(t);
@@ -371,10 +373,10 @@ since = newSince();
   ok(c && c.title === 'First war (check): Cameroon now listed as supporting Chad, Check Militia (check)' && c.importance === 4
     && c.detail === `Wikipedia’s article “First war (check)” lists Cameroon under “Supported by” on the side of Chad, Check Militia (check): not in its revision of ${fmtAt(fromAt)}, listed in the revision of ${fmtAt(t - 150 * MIN)}, still listed at the check of ${fmtAt(t)}.`,
   'W12 a supporter added gives importance rank (4 for a major war), below the default alert level', c);
-}
+});
 console.log('A fighting state marked former');
 since = newSince();
-{
+await step(async () => {
   const t = dueAt(), fromAt = facts().p102.rev.at;
   const fmr = edit('Second war (check)', invoked({ side2: '{{flag|Ghana}}<br />{{flag|Burkina Faso}} {{small|(until 2032)}}' }), t - 150 * MIN);
   await at(t);
@@ -382,10 +384,10 @@ since = newSince();
   ok(c && since().length === 1 && c.title === 'Second war (check): Burkina Faso now marked as a former belligerent' && c.importance === 6
     && c.detail === `Wikipedia’s article “Second war (check)” now marks it as a former participant: changed between its revisions of ${fmtAt(fromAt)} and ${fmtAt(t - 150 * MIN)}, still so at the check of ${fmtAt(t)}. An editor’s correction looks the same; the revision is linked.`,
   'W11 “(until 2032)” added to a fighting state gives “now marked as a former belligerent”, importance rank + 2', { c, all: since().map((x: any) => x.title) });
-}
+});
 console.log('An infobox kept in its own template; a war that becomes one between states');
 since = newSince();
-{
+await step(async () => {
   const t = dueAt(); const h = mark();
   const tpl = edit('Template:Third war (check) infobox', thirdBox({ side2: '<br />{{flag|Senegal}}' }), t - 20 * MIN);
   await at(t);
@@ -399,11 +401,11 @@ since = newSince();
     && c.detail === `Wikipedia’s article “Third war (check)” now lists states fighting on at least two sides: Mauritania against Senegal (newly listed: Senegal). Revision of ${fmtAt(t - 20 * MIN)}, still so at the check of ${fmtAt(t2)}.`
     && c.url === permalink('Template:Third war (check) infobox', tpl.revid) && !CH.getChange(`war:p103:joined:country:SEN:${tpl.revid}`) && ['country:MRT', 'country:SEN', THIRD].every((id) => c.entityIds.includes(id)),
   'W13 a war whose second side gains a state becomes “now a war between states”; the per-state change for that revision is not also recorded', { c, all: since().map((x: any) => x.key) });
-}
+});
 console.log('A box rewritten at once');
 since = newSince();
 const SIX = ['Algeria', 'Morocco', 'Tunisia', 'Libya', 'Egypt', 'Sudan'].map((n) => `<br />{{flag|${n}}}`).join('');
-{
+await step(async () => {
   const t = dueAt(), fromAt = facts().p101.rev.at;
   const rw = edit('First war (check)', inline({ side2: '{{flag|Niger}}', support: `<br />{{flag|Cameroon}}${SIX}` }), t - 150 * MIN);
   await at(t);
@@ -411,10 +413,10 @@ const SIX = ['Algeria', 'Morocco', 'Tunisia', 'Libya', 'Egypt', 'Sudan'].map((n)
   ok(all.length === 1 && all[0].key === `war:p101:rewritten:${rw.revid}` && all[0].title === 'First war (check): its list of sides was rewritten on Wikipedia' && all[0].importance === 5
     && all[0].detail === `6 states added and 0 removed or marked former in the infobox of “First war (check)” between its revisions of ${fmtAt(fromAt)} and ${fmtAt(t - 150 * MIN)}: too many at once to list one by one (usually a reorganisation of the box). Still so at the check of ${fmtAt(t)}.`,
   'W16 six states changed in one edit give one “list of sides was rewritten” change', all.map((c: any) => [c.key, c.title, c.importance, c.detail]));
-}
+});
 console.log('A war between states that its article no longer calls ongoing');
 since = newSince();
-{
+await step(async () => {
   const ceasefire = inline({ side2: '{{flag|Niger}}', status: 'Ceasefire', end: true, support: `<br />{{flag|Cameroon}}${SIX}` });
   ok(WE.parseWarInfo('First war (check)', WE.findInfobox(ceasefire)).ongoing === false, 'the invented ceasefire: neither its status nor its date says “ongoing” or “present”');
   const t = dueAt();
@@ -425,11 +427,11 @@ since = newSince();
     && c.detail === `The infobox of “First war (check)” now gives its status as “Ceasefire” (revision of ${fmtAt(t - 150 * MIN)}, still so at the check of ${fmtAt(t)}). It was a war between states: Chad against Niger. The List of ongoing armed conflicts may list it until its editors catch up.`
     && G.getEntity(FIRST).attrs.status === 'ended' && G.getEntity(FIRST).attrs.statusText === 'Ceasefire',
   'W14 a war between states whose status becomes “Ceasefire” gives “its Wikipedia article no longer calls it ongoing”; the war’s status is ended, not “no longer listed”', { c, status: G.getEntity(FIRST)?.attrs.status, all: since().map((x: any) => x.key) });
-}
+});
 console.log('New wars linked from the list');
 since = newSince();
 const FIVE_SIX: [string, number][] = [['Fifth war (check)', 2], ['Sixth war (check)', 2]];
-{
+await step(async () => {
   const now = SC._test.now();
   const fifth = edit('Fifth war (check)', simple('Fifth war (check)', now - 10 * DAY, '{{flag|Benin}}', '{{flag|Nigeria}}'), now - 9 * DAY);
   const sixth = edit('Sixth war (check)', simple('Sixth war (check)', now - 400 * DAY, '{{flag|Cameroon}}', '{{flag|Gabon}}'), now - 9 * DAY);
@@ -439,13 +441,13 @@ const FIVE_SIX: [string, number][] = [['Fifth war (check)', 2], ['Sixth war (che
     && c.detail === `Linked from “Check conflict (check)” in Wikipedia’s List of ongoing armed conflicts. Its article “Fifth war (check)” gives its start as ${dayMonthYear(now - 10 * DAY)} and lists states on two sides: Benin against Nigeria (revision of ${fmtAt(now - 9 * DAY)}).`
     && facts()[`p${sixth.pageid}`] && view('event:conflict-sixth-war-check')?.interstate,
   'W15 a new war between states linked after the first reading, started 10 days before, is recorded; one started 400 days before is only baselined', { c, all: since().map((x: any) => x.key), reason: job().lastReason });
-}
+});
 
 // ───────────────────────── W17, W21, W28. Forty wars; Wikipedia refusing the second download ─────────────────────────
 console.log('Forty wars, and Wikipedia refusing the second download');
 since = newSince();
 const ALL_ROWS = () => [rowA(FIVE_SIX), genRow(1), genRow(21)];
-{
+await step(async () => {
   const now = SC._test.now();
   for (let i = 1; i <= 40; i++) edit(`War ${i} (check)`, generated(i), now - 30 * DAY);
   await reloadList(listOf(ALL_ROWS()));
@@ -471,12 +473,12 @@ const ALL_ROWS = () => [rowA(FIVE_SIX), genRow(1), genRow(21)];
   setRefuse(null); N.resetHosts();
   const t2 = await next();
   ok(job().state === 'ok' && job().counts.read === 20 && !view(WAR30).sidesFrom.stale && view(WAR30).sidesFrom.checkedAt === iso(t2) && !since().length, 'the retry 5 minutes later reads the twenty; still nothing to record', { detail: job().detail });
-}
+});
 
 // ───────────────────────── W18-W20. Readings without sides, refusals, a restart ─────────────────────────
 console.log('A revision without a conflict infobox');
 since = newSince();
-{
+await step(async () => {
   const t = dueAt(), kept = records()['Second war (check)'];
   edit('Second war (check)', invoked({ box: false }), t - 150 * MIN);
   await at(t);
@@ -490,10 +492,10 @@ since = newSince();
   edit('Second war (check)', invoked({ side2: '{{flag|Ghana}}<br />{{flag|Burkina Faso}} {{small|(until 2032)}}' }), t2 - 150 * MIN);
   await at(t2);
   ok(!view(SECOND).sidesFrom.partial && !since().length, 'the box back as it was: the partial flag goes, nothing is recorded', { from: view(SECOND).sidesFrom, changes: since().map((c: any) => c.title) });
-}
+});
 console.log('Wikipedia refusing the revision check');
 since = newSince();
-{
+await step(async () => {
   const t = dueAt();
   setRefuse({ kind: 'revisions', nth: 1 });
   await at(t);
@@ -501,9 +503,9 @@ since = newSince();
     && view(SECOND).sides.length === 2 && links(SECOND) >= 2 && view(WAR30).sides.length === 2 && links(WAR30) >= 2 && view(SECOND).sidesFrom.stale?.includes(REFUSED) && !since().length,
   'W19 the revision check refused: every war keeps its sides from its last reading, state “stale copy”, detail “Could not check the war articles for edits (…)”', { state: job().state, detail: job().detail });
   N.resetHosts();
-}
+});
 console.log('After a restart that emptied the graph, with Wikipedia refusing');
-{
+await step(async () => {
   // The graph forgets the wars inside the rows, the rows' sides and every war link; the store keeps the readings.
   // (A war is taken out of the graph's index by type before it is deleted: a new process has no trace of it.)
   for (const e of G.listByType('event')) {
@@ -519,12 +521,12 @@ console.log('After a restart that emptied the graph, with Wikipedia refusing');
   setRefuse(null); N.resetHosts();
   await next();
   ok(job().state === 'ok' && !view(SECOND).sidesFrom.stale, 'once Wikipedia answers, the next try is fresh again', job().detail);
-}
+});
 
 // ───────────────────────── W22. Late: after two days off; on time: 5 s after the due time ─────────────────────────
 console.log('After two days off');
 since = newSince();
-{
+await step(async () => {
   const lastFresh = job().lastFreshAt;
   const r = SC._test.now() + 2 * DAY;
   const SIDE2 = '{{flag|Ghana}}<br />{{flag|Burkina Faso}} {{small|(until 2032)}}';
@@ -547,12 +549,12 @@ since = newSince();
   await at(t);
   const c2 = CH.getChange(`war:p102:joined:country:BEN:${ben.revid}`);
   ok(job().lastReason === 'regular' && c2 && c2.importance === 7 && !/Found|late/.test(c2.detail), 'W22 a regular run 5 s after its due time is not late', c2);
-}
+});
 
 // ───────────────────────── W23. At most 12 changes a run ─────────────────────────
 console.log('Fifteen changes found in one catch-up');
 since = newSince();
-{
+await step(async () => {
   const r = SC._test.now() + DAY;
   for (let i = 1; i <= 15; i++) edit(`War ${i} (check)`, generated(i, { side1: '<br />{{flag|Niger}}', note: ' Its prose was edited.' }), r - 12 * HOUR);
   restart(r, ['war-sides']); // the list stays loaded in this process: the catch-up run reads at once
@@ -564,12 +566,12 @@ since = newSince();
     && more.detail.startsWith('War 13 (check); War 14 (check); War 15 (check): more than the 12 changes one run reports one by one. The Conflicts page shows their current sides.')
     && ['event:conflict-war-13-check', 'event:conflict-war-15-check'].every((id) => more.entityIds.includes(id)) && /^\d+ wars with sides .*; 13 changes recorded$/.test(job().detail),
   'W23 15 differences in one catch-up give 12 changes and one “Sides of 3 more wars changed on Wikipedia”', { reason: job().lastReason, n: all.length, titles: all.map((c: any) => c.title), more, detail: job().detail });
-}
+});
 
 // ───────────────────────── W24, W25. A new reader version; a renamed article ─────────────────────────
 console.log('A new reader version');
 since = newSince();
-{
+await step(async () => {
   // As if the stored readings came from the reader before this one. Compared with what is read now, one of
   // them would be a change (Togo missing from the Second war's facts): taken afresh instead.
   const recs = records(); for (const r of Object.values<any>(recs)) r.reader = W.WAR_READER - 1; CH.kvSet('wars:articles', recs);
@@ -578,33 +580,33 @@ since = newSince();
   ok(job().counts.read === job().counts.checked && job().counts.read >= 45 && /; read again with an updated reader: nothing recorded for this reading$/.test(job().detail) && !since().length
     && Object.values<any>(facts()).every((f) => f.reader === W.WAR_READER) && facts().p102.states['country:TGO'],
   'W24 a new reader version re-reads every article once and records nothing; the detail says so', { counts: job().counts, detail: job().detail, changes: since().map((c: any) => c.title) });
-}
+});
 console.log('A renamed article');
 since = newSince();
-{
+await step(async () => {
   const t = dueAt(); const old = PAGES.get('Second war (check)')!;
   PAGES.delete('Second war (check)'); REDIRECTS.set('Second war (check)', 'Second war of the check (check)');
   edit('Second war of the check (check)', old.text, t - 150 * MIN, old.pageid);
   await at(t);
   ok(view(SECOND)?.sidesFrom.title === 'Second war of the check (check)' && view(SECOND).sides.length === 2 && !G.getEntity('event:conflict-second-war-of-the-check-check') && !since().length && facts().p102.title === 'Second war of the check (check)',
     'W25 an article renamed (same page id, a redirect from its old title) keeps its entity id and records nothing', { from: view(SECOND)?.sidesFrom, changes: since().map((c: any) => c.title) });
-}
+});
 
 // ───────────────────────── W26. A partial list ─────────────────────────
 console.log('A partial list');
 since = newSince();
-{
+await step(async () => {
   await reloadList(listOf([genRow(1)])); // one row of three: a page being rewritten
   ok(A.liveStatus.conflicts.partial === true && G.getEntity(SECOND).attrs.status === 'ongoing' && G.getEntity(THIRD).attrs.status === 'ongoing' && G.getEntity(WAR30).attrs.status === 'ongoing'
     && links(SECOND) >= 2 && links(WAR30) >= 2 && !since().length,
   'W26 wars missing from a partial list stay ongoing, with their links', { partial: A.liveStatus.conflicts.partial, second: G.getEntity(SECOND)?.attrs.status, war30: G.getEntity(WAR30)?.attrs.status });
   await reloadList(listOf(ALL_ROWS()));
-}
+});
 
 // ───────────────────────── W31. Empty answers and titles without an article ─────────────────────────
 console.log('An empty answer, and a title without an article');
 since = newSince();
-{
+await step(async () => {
   const t = dueAt();
   emptyNext = 'revisions';
   await at(t);
@@ -616,11 +618,11 @@ since = newSince();
   await reloadList(listOf([rowA([...FIVE_SIX, ['Seventh war (check)', 2]]), genRow(1), genRow(21)])); // a red link: no article under this title
   ok(job().state === 'ok' && job().lastOutcome === 'fresh' && records()['Seventh war (check)']?.why === 'Wikipedia has no article under this title' && job().counts.checked === 46 && / 46 articles checked, /.test(job().detail) && !since().length,
     'W31 a title with no article counts as checked: the run is fresh and its detail counts it', { detail: job().detail, rec: records()['Seventh war (check)'] });
-}
+});
 
 // ───────────────────────── W32. Frozen ─────────────────────────
 console.log('No war article edited for 8 days');
-{
+await step(async () => {
   const newest = Math.max(...[...PAGES.values()].map((p) => Date.parse(p.ts)));
   let guard = 0;
   while (SC._test.now() - newest <= 8 * DAY && guard++ < 200) await next();
@@ -629,7 +631,7 @@ console.log('No war article edited for 8 days');
   edit('Sixth war (check)', PAGES.get('Sixth war (check)')!.text, t - DAY);
   await at(t);
   ok(job().state === 'ok', 'W32 a later revision 1 day old clears it', job().state);
-}
+});
 
 // ───────────────────────── W27. Identity ─────────────────────────
 ok(hits.length > 100 && hits.every((x) => x.ua.startsWith('GlobalIntelligenceTerminal/') && !x.cookie), 'W27 every request carries the terminal’s User-Agent and no cookie', hits.filter((x) => !x.ua.startsWith('GlobalIntelligenceTerminal/') || x.cookie).slice(0, 3).map((x) => [x.ua, x.cookie, x.url.slice(0, 100)]));
