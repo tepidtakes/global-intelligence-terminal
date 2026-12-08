@@ -336,9 +336,14 @@ function LineRow({ l, zone, src, kindOnLine }: { l: Line; zone: string; src?: So
 }
 
 /** A source by the short name a line shows, linked to its home page; its full name, publisher and terms on hover. */
+/** A source's name as a link to its page. A long name that runs on after " — " ("Federal Register documents
+ *  API — proclamations, executive orders, …") shows its head; the rest stays in the cell, hidden, so the
+ *  tooltip and Export keep the whole name. */
 function SourceName({ name, src }: { name: string; src?: SourceInfo | { id: string; name: string; publisher?: string; license?: string; url?: string } }) {
-  const title = src ? `${src.publisher ? `${src.publisher} — ` : ''}${src.name}${src.license ? ` · ${src.license}` : ''}` : undefined;
-  return src?.url ? <a href={src.url} target="_blank" rel="noopener noreferrer" title={title}>{name}</a> : <span title={title}>{name}</span>;
+  const title = src ? `${src.publisher ? `${src.publisher} — ` : ''}${src.name}${src.license ? ` · ${src.license}` : ''}` : name;
+  const cut = name.length > 40 ? name.indexOf(' — ') : -1;
+  const shown = cut > 0 ? <>{name.slice(0, cut)}<span hidden>{name.slice(cut)}</span></> : name;
+  return src?.url ? <a href={src.url} target="_blank" rel="noopener noreferrer" title={title}>{shown}</a> : <span title={title}>{shown}</span>;
 }
 
 /** Every source the lines shown come from, with its publisher and terms, as each asks to be credited. */
@@ -399,12 +404,14 @@ function BriefPanel({ data, b }: { data: TodayData; b: BriefState }) {
   const on = b.rules.filter((r) => r.enabled);
   const paused = b.rules.filter((r) => !r.enabled);
   const names = (rs: BriefRule[]) => rs.map((r) => `“${r.name}”`).join(' and ');
-  /** Where the rules deliver it: "put it in your inbox, show a desktop notification … and send it to ntfy.sh". */
+  /** Where the rules deliver it: "puts it in your inbox, shows a desktop notification … and sends it to ntfy.sh"
+   *  (one rule), "put …, show … and send …" (several). */
   const ways = (rs: BriefRule[]) => {
-    const w = ['put it in your inbox'];
-    if (rs.some((r) => r.browser !== false)) w.push('show a desktop notification while the terminal is open in a tab');
+    const v = (verb: string) => (rs.length > 1 ? verb : `${verb}s`);
+    const w = [`${v('put')} it in your inbox`];
+    if (rs.some((r) => r.browser !== false)) w.push(`${v('show')} a desktop notification while the terminal is open in a tab`);
     const dests = [...new Set(rs.map((r) => r.dest).filter(Boolean))] as string[];
-    if (dests.length) w.push(`send it to ${dests.join(' and ')}`);
+    if (dests.length) w.push(`${v('send')} it to ${dests.join(' and ')}`);
     return w.length > 1 ? `${w.slice(0, -1).join(', ')} and ${w.at(-1)}` : w[0];
   };
   const due = b.nextAt && Date.parse(b.nextAt) <= Date.now();
@@ -414,7 +421,7 @@ function BriefPanel({ data, b }: { data: TodayData; b: BriefState }) {
     <Card id="brief" title="Your daily brief" className="tdyCard">
       <p className="small tdyBriefState">
         {b.on ? <><span className="tdyOn">On.</span> Every day at {b.time}, {b.zone ? b.zone : 'UTC (your time zone is not known yet)'}, the rule{on.length > 1 ? 's' : ''} {names(on)} {ways(on)}. <Link to="/alerts?tab=rules">Change {on.length > 1 ? 'them' : 'it'}, or add a phone or chat destination, on the Alerts page</Link>.</>
-          : paused.length ? <><span className="tdyOff">Off.</span> The rule{paused.length > 1 ? 's' : ''} {names(paused)} {paused.length > 1 ? 'are' : 'is'} paused, so no brief is sent. <Link to="/alerts?tab=rules">Resume it on the Alerts page</Link>.</>
+          : paused.length ? <><span className="tdyOff">Off.</span> The rule{paused.length > 1 ? 's' : ''} {names(paused)} {paused.length > 1 ? 'are' : 'is'} paused, so no brief is sent. <Link to="/alerts?tab=rules">Resume {paused.length > 1 ? 'them' : 'it'} on the Alerts page</Link>.</>
           : <><span className="tdyOff">Off.</span> No rule delivers the brief: the rule “Daily brief” was deleted. <button type="button" className="btn sm primary" disabled={busy} onClick={() => void turnOn()}>Turn the daily brief back on</button></>}
       </p>
       {b.on && b.nextAt && (

@@ -544,7 +544,10 @@ function periodNotes(cx: Ctx): string[] {
   const at = (s: string) => periodWords(Date.parse(s), cx.zone, cx.today);
   const later = jobs.filter((j) => j.trackedSince && j.trackedSince > cx.period.from)
     .sort((a, b) => a.trackedSince!.localeCompare(b.trackedSince!) || a.label.localeCompare(b.label));
-  if (later.length >= 5) notes.push(`Tracked here only since after ${cx.fromWords}: ${later.length} sources, between ${at(later[0].trackedSince!)} and ${at(later.at(-1)!.trackedSince!)}; each source records changes from its first good reading.`);
+  if (later.length >= 5) {
+    const first = at(later[0].trackedSince!), last = at(later.at(-1)!.trackedSince!);
+    notes.push(`Tracked here only since after ${cx.fromWords}: ${later.length} sources, ${first === last ? `all from ${first}` : `between ${first} and ${last}`}; each source records changes from its first good reading.`);
+  }
   else if (later.length) notes.push(`Tracked here only since after ${cx.fromWords}: ${later.map((j) => `${j.label} from ${at(j.trackedSince!)}`).join(', ')}; each source records changes from its first good reading.`);
   const unread = jobs.filter((j) => !j.lastOkAt).sort((a, b) => a.label.localeCompare(b.label));
   if (unread.length) notes.push(`Not read yet: ${unread.slice(0, 5).map((j) => j.label).join(', ')}${unread.length > 5 ? ` and ${unread.length - 5} more` : ''}. Their changes are recorded from their first good reading.`);

@@ -464,7 +464,16 @@ await at(base17 + 3 * HOUR);
   const cutWords = `${WD[cut.getUTCDay()]} ${cut.getUTCDate()} ${MON[cut.getUTCMonth()]} ${cut.getUTCFullYear()}`;
   ok(long.notes.includes(`The change feed keeps 120 days: changes before ${cutWords} are no longer held.`), 'a period that starts 121 days back says the feed keeps 120 days', long.notes);
   ok(![...notes, ...long.notes].some((x) => /\blost\b/i.test(x)), 'neither note says "lost"', null);
-  SC.removeJob('late-feed');
+  const feed = (n: number) => SC.registerJob({ id: `late-feed-${n}`, label: `Made up: late feed ${n}`, group: 'world', everyMs: HOUR, sourceIds: ['who-don'], run: async () => ({ detail: 'made up' }) });
+  for (const n of [1, 2, 3, 4]) feed(n);
+  const many: string[] = (await page(A, 'period=24h')).body.notes;
+  ok(many.includes('Tracked here only since after Fri 16 Apr 16:00: 5 sources, between Sat 17 Apr 15:00 and Sat 17 Apr 16:00; each source records changes from its first good reading.'),
+    'five or more such sources are counted, with the first and the last time', many);
+  SC.removeJob('late-feed'); feed(5);
+  const same: string[] = (await page(A, 'period=24h')).body.notes;
+  ok(same.includes('Tracked here only since after Fri 16 Apr 16:00: 5 sources, all from Sat 17 Apr 16:00; each source records changes from its first good reading.'),
+    'five such sources first tracked in the same minute give that minute once', same);
+  for (const n of [1, 2, 3, 4, 5]) SC.removeJob(`late-feed-${n}`);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
