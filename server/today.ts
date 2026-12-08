@@ -354,12 +354,15 @@ interface Ctx { t: number; zone: string; today: string; tomorrow: string; userId
 /** The terminal's own notices (its sources' states, its consistency audit, a reader's deliveries) have no
  *  page outside the terminal: with no link of their own they lead to the page that lists them. */
 const ownPage = (key: string) => (key.startsWith('source:delivery-') ? '/alerts?tab=rules' : '/data');
+/** A date its source gave with no time, which the loaders keep as midnight UTC (`${date}T00:00:00Z`): the
+ *  date itself, so it is shown as that day in every zone, not as the evening before west of UTC. */
+const dateOnly = (at: string) => /^(\d{4}-\d{2}-\d{2})T00:00:00(?:\.0+)?Z$/.exec(at)?.[1];
 function changeLine(r: FeedRow, ids: string[], cx: Ctx): TodayLine {
   const sourceId = r.source_id || '';
   const link = !r.url && sourceId === 'terminal-audit' ? { url: ownPage(r.key), urlIs: 'item' as const } : linkOf(r.url, sourceId);
   return {
     key: r.key, text: r.title, ...(r.detail ? { detail: r.detail } : {}), kind: r.kind, kindLabel: kindLabel(r.kind), importance: r.importance,
-    at: r.at, recordedAt: r.created_at, when: whenText(r.at, cx.zone, cx.today), sourceId, source: sourceName(sourceId), ...link,
+    at: r.at, recordedAt: r.created_at, when: whenText(dateOnly(r.at) ?? r.at, cx.zone, cx.today), sourceId, source: sourceName(sourceId), ...link,
     entities: ids.slice(0, MAX_LINE_ENTITIES).map(entityRef),
   };
 }

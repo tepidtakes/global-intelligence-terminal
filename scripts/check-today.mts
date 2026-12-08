@@ -510,6 +510,28 @@ await at(base17 + 3 * HOUR);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+console.log('\n17b. A date with no time is shown as that day in every zone');
+{
+  // Many loaders keep a date their source gave with no time as midnight UTC (a leader in office since
+  // 7 February 2022 is at 2022-02-07T00:00:00Z): west of UTC that instant falls on the evening before.
+  clock = RealDate.parse('2027-04-21T12:00:00Z'); // Wed 21 Apr
+  const rec = (key: string, title: string, when: string) => CH.recordChange({ key, kind: 'conflict', entityIds: ['country:SDN'], title: `Made up: ${title}`, url: `https://example.org/${key}`,
+    sourceId: 'eu-fsf', quality: 'official', importance: 7, at: when });
+  rec('made-up/dated', 'a report dated Mon 19 Apr', '2027-04-19T00:00:00Z');
+  rec('made-up/dated-ms', 'a report dated Thu 1 Apr', '2027-04-01T00:00:00.000Z');
+  rec('made-up/timed', 'a report at 03:00 UTC on Mon 19 Apr', '2027-04-19T03:00:00Z');
+  const whenIn = async (zone: string) => {
+    const b = (await page(null, `period=24h&all=world&zone=${encodeURIComponent(zone)}`)).body; const w: Record<string, string> = {};
+    for (const l of linesOf(sec(b, 'world'))) if (l.key.startsWith('made-up/')) w[l.key] = l.when;
+    return w;
+  };
+  const ny = await whenIn('America/New_York'), tokyo = await whenIn('Asia/Tokyo');
+  ok(ny['made-up/dated'] === 'Mon' && ny['made-up/dated-ms'] === '1 Apr' && tokyo['made-up/dated'] === 'Mon' && tokyo['made-up/dated-ms'] === '1 Apr',
+    'a date its source gave with no time is that day in New York and in Tokyo, not the evening before', { ny, tokyo });
+  ok(ny['made-up/timed'] === 'Sun 23:00' && tokyo['made-up/timed'] === 'Mon 12:00', 'a time is still shown in the reader’s zone', { ny: ny['made-up/timed'], tokyo: tokyo['made-up/timed'] });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // The daily brief. Each check below starts a world of its own (world()): no reader, no change, no
 // stored state of the scheduler, the clock at Fri 26 Mar 2027 12:00 UTC (London keeps GMT until 28 Mar
 // 01:00 UTC), the brief's job, a stand-in for 'alert-delivery' (light, every minute, first after 30 s

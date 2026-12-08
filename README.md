@@ -434,7 +434,8 @@ its premise, and the order in which they are being closed, is in
   delivery notices; a notice of the terminal's own links to the Data page, a delivery notice to
   your rules on the Alerts page. Every line is its source's own words or
   this terminal's record, with its source, its time (in your time zone, taken from the browser
-  or chosen) and a link: nothing is summarised or written by the terminal. An edition (World,
+  or chosen; a date its source gave with no time stays that date) and a link: nothing is
+  summarised or written by the terminal. An edition (World,
   Africa, Americas, Asia-Pacific, Europe, Gulf and Middle East) keeps the lines about places in
   that region; data warnings show in every edition. Signed in, a **daily brief** of the same
   lines (fewer per section) comes every day at a time you choose, in your time zone and
