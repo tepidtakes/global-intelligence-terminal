@@ -307,7 +307,7 @@ ok(!CH.recentChanges({ kinds: ['market'], limit: 500 }).some((c: any) => c.key.s
   (globalThis as any).Date = PinnedDate;
   try {
     setClock('2026-12-07T18:30:00Z'); clearKey('curve:GBR:v2'); clearKey('curve:GBR:recent');
-    boeFull = () => fxMk('boe.csv'); boeRecent = () => ({ status: 200, body: fxMk('boe-iudmnpy-14d.csv'), type: 'application/csv' });
+    boeFull = () => fxMk('boe.csv'); boeRecent = () => ({ status: 200, body: fxMk('boe-iudmnpy-14d.csv').replace(/\r?\n/g, '\r\n'), type: 'application/csv' }); // CRLF as the database writes it (the repository keeps LF)
     await M.tenYearRecent('GBR', { maxAgeSec: 3300, grace: 0 });
     // An hour on: the whole curve is held for its 6 hours; the round asks the 14-day file alone.
     setClock('2026-12-07T19:31:00Z'); boeAsked.length = 0;
