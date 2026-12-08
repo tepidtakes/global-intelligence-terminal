@@ -351,11 +351,15 @@ const idsOf = (r: FeedRow) => (r.ents ? r.ents.split('\x1f') : []);
 const tOf = (at: string, recorded?: string) => { const t = Date.parse(at); return Number.isFinite(t) ? t : Date.parse(recorded || '') || 0; };
 
 interface Ctx { t: number; zone: string; today: string; tomorrow: string; userId?: string; period: { from: string; to: string }; edition: Edition; place?: string; keep: (ids: string[]) => boolean; scope: string; fromWords: string }
+/** The terminal's own notices (its sources' states, its consistency audit, a reader's deliveries) have no
+ *  page outside the terminal: with no link of their own they lead to the page that lists them. */
+const ownPage = (key: string) => (key.startsWith('source:delivery-') ? '/alerts?tab=rules' : '/data');
 function changeLine(r: FeedRow, ids: string[], cx: Ctx): TodayLine {
   const sourceId = r.source_id || '';
+  const link = !r.url && sourceId === 'terminal-audit' ? { url: ownPage(r.key), urlIs: 'item' as const } : linkOf(r.url, sourceId);
   return {
     key: r.key, text: r.title, ...(r.detail ? { detail: r.detail } : {}), kind: r.kind, kindLabel: kindLabel(r.kind), importance: r.importance,
-    at: r.at, recordedAt: r.created_at, when: whenText(r.at, cx.zone, cx.today), sourceId, source: sourceName(sourceId), ...linkOf(r.url, sourceId),
+    at: r.at, recordedAt: r.created_at, when: whenText(r.at, cx.zone, cx.today), sourceId, source: sourceName(sourceId), ...link,
     entities: ids.slice(0, MAX_LINE_ENTITIES).map(entityRef),
   };
 }

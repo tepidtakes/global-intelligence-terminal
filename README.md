@@ -430,7 +430,9 @@ its premise, and the order in which they are being closed, is in
   more, five per kind. **Markets**: the price, currency, 10-year-yield and policy-rate moves the
   market loaders recorded past their thresholds (a page view reads no board or quote). **Data
   warnings**: sources overdue, failing, frozen, retrying or serving a cached copy, the
-  terminal's own time off and your delivery notices. Every line is its source's own words or
+  terminal's own time off, its notices graded 5 or more (a source that stopped, say) and your
+  delivery notices; a notice of the terminal's own links to the Data page, a delivery notice to
+  your rules on the Alerts page. Every line is its source's own words or
   this terminal's record, with its source, its time (in your time zone, taken from the browser
   or chosen) and a link: nothing is summarised or written by the terminal. An edition (World,
   Africa, Americas, Asia-Pacific, Europe, Gulf and Middle East) keeps the lines about places in

@@ -249,7 +249,9 @@ watch(A, ['country:FRA', 'igo:eu']); watch(B, ['country:JPN', 'country:KOR']);
   ok(lw?.source === 'List of ongoing armed conflicts' && lw.urlIs === 'item' && lw.url.startsWith('https://example.org/made-up/') && lw.when === '12:00' && lw.recordedAt === iso(t) && lw.kindLabel === 'Conflict changes',
     'a line keeps its source, link, time (BST) and the time it was recorded', lw);
   const ls = linesOf(sec(pa, 'data')).find((l: any) => l.key === src);
-  ok(!C.SOURCES.find((s: any) => s.id === 'terminal-audit')?.url && ls?.urlIs === 'none' && ls.url === undefined, 'with no link of its own and a source with no page, a line says it has no link', ls);
+  ok(!C.SOURCES.find((s: any) => s.id === 'terminal-audit')?.url && ls?.urlIs === 'item' && ls.url === '/data', 'a notice of the terminal’s own, with no link of its own, leads to the Data page that lists it', ls);
+  const lc = linesOf(sec(pa, 'world')).concat(linesOf(sec(pa, 'lists'))).find((l: any) => !l.url);
+  ok(!lc, 'no other line here is without a link', lc);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -347,6 +349,9 @@ await at(RealDate.parse('2027-04-04T12:00:00Z'));
   ok(same(keysOf(pa, 'data'), ['job:test-feed', `gap:${g.from}`, own, other]), 'exactly: the failed job, the gap, the reader’s own delivery notice, then another public notice; nothing about jobs in a good state (alert delivery, not run yet)', keysOf(pa, 'data'));
   ok(same(keysOf(pb, 'data'), ['job:test-feed', `gap:${g.from}`, other]) && same(keysOf(po, 'data'), ['job:test-feed', `gap:${g.from}`, other]), 'another reader and a signed-out page do not see A’s notice', [keysOf(pb, 'data'), keysOf(po, 'data')]);
   ok(!keysOf(pa).includes(twice), 'the public "test feed is overdue" notice is not listed twice beside its job', keysOf(pa));
+  const ownLine = linesOf(sec(pa, 'data')).find((l: any) => l.key === own), otherLine = linesOf(sec(pa, 'data')).find((l: any) => l.key === other);
+  ok(ownLine?.url === '/alerts?tab=rules' && ownLine.urlIs === 'item' && otherLine?.url === '/data' && otherLine.urlIs === 'item',
+    'the reader’s delivery notice leads to the rules on the Alerts page, a public source notice to the Data page', [ownLine?.url, otherLine?.url]);
   SC.removeJob('test-feed');
 }
 
