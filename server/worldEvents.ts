@@ -3,7 +3,7 @@
 // figures), "<year> national electoral calendar" and, for a year whose calendar page does not exist
 // yet, "List of next general elections". Parsing is defensive: a row we cannot read is skipped,
 // never guessed at.
-import { cached, fetchJson, requireRows, type CacheOpts } from './cache.js';
+import { cached, fetchJson, heldCopy, requireRows, type CacheOpts, type Cached } from './cache.js';
 import { countryIdByName, getEntity } from './graph.js';
 import { USER_AGENT } from './config.js';
 import { createHash } from 'node:crypto';
@@ -117,13 +117,35 @@ export function parseConflicts(text: string): ConflictRow[] {
 /** The list's cache key. Version 2: its rows carry `theatreLinks` (the wars inside each conflict),
  *  which a copy under the old key 'wp:conflicts' does not have. */
 export const CONFLICTS_KEY = 'wp:conflicts:v2';
-/** `opts`: the live-data job's age limit and no grace, so each 12-hour run reads the list afresh. */
-export async function conflicts(opts: CacheOpts = {}) {
-  return cached(CONFLICTS_KEY, 12 * 3600, async () => {
-    const page = await wikitext('List of ongoing armed conflicts');
-    const rows = requireRows(parseConflicts(page.text), 10, 'List of ongoing armed conflicts');
-    return { rows, revid: page.revid, url: 'https://en.wikipedia.org/wiki/List_of_ongoing_armed_conflicts', sourceId: 'wikipedia-conflicts' };
-  }, opts);
+export interface ConflictList { rows: ConflictRow[]; revid: number; url: string; sourceId: string }
+/** `opts`: the live-data job's age limit and no grace, so each 12-hour run reads the list afresh.
+ *  A data folder from before version 2 holds the list only under the old key: while Wikipedia cannot
+ *  be read, that copy is used (rows without links to the wars inside them, `stale` and `oldKey`)
+ *  rather than nothing; the wars inside each conflict are read once the list is read again. */
+export async function conflicts(opts: CacheOpts = {}): Promise<Cached<ConflictList> & { oldKey?: true }> {
+  try {
+    return await cached(CONFLICTS_KEY, 12 * 3600, async () => {
+      const page = await wikitext('List of ongoing armed conflicts');
+      const rows = requireRows(parseConflicts(page.text), 10, 'List of ongoing armed conflicts');
+      return { rows, revid: page.revid, url: 'https://en.wikipedia.org/wiki/List_of_ongoing_armed_conflicts', sourceId: 'wikipedia-conflicts' };
+    }, opts);
+  } catch (e) {
+    const old = await heldCopy<Omit<ConflictList, 'rows'> & { rows: Omit<ConflictRow, 'theatreLinks'>[] }>('wp:conflicts');
+    if (!old?.data?.rows?.length) throw e;
+    return { data: { ...old.data, rows: old.data.rows.map((r): ConflictRow => ({ ...r, theatreLinks: [] })) }, fetchedAt: old.fetchedAt, stale: true, oldKey: true };
+  }
+}
+
+/** The war articles the terminal reads (server/wars.ts), each with the row it belongs to: rows deadliest
+ *  first; each row's links of depth 4 or less, shallowest first ("** 2026 Iran war" before "***** a
+ *  raid within it"), at most 30; a war linked from several rows belongs to the deadliest. */
+export function selection(rows: ConflictRow[]): Map<string, ConflictRow> {
+  const want = new Map<string, ConflictRow>();
+  for (const row of [...rows].sort((a, b) => INTENSITY[b.intensity].rank - INTENSITY[a.intensity].rank)) {
+    const links = (row.theatreLinks || []).filter((l) => l.depth <= 4).sort((a, b) => a.depth - b.depth).slice(0, 30);
+    for (const l of links) if (!want.has(l.article)) want.set(l.article, row);
+  }
+  return want;
 }
 
 // ───────────────────────── War sides (belligerents) ─────────────────────────

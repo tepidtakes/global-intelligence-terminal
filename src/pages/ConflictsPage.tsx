@@ -27,7 +27,12 @@ export function ConflictsPage() {
   if (error) return <div className="page"><Unavailable>Conflict list unavailable ({error.message}).</Unavailable></div>;
   const list: any[] = data.conflicts || [];
   const interstate: any[] = (data.interstate || []).filter((c: any) => matches(c, q));
-  const sidesLoading = !data.sidesStatus;
+  // The war job (server/wars.ts): its state, when its sides were last checked, and why not.
+  const ss = data.sidesStatus;
+  const sidesLine = !ss || ss.state === 'waiting' ? 'Sides: waiting for the conflict list; they follow within a minute of it.'
+    : ss.state === 'running' && !ss.lastOkAt ? 'Sides: being read from each war’s Wikipedia article…'
+      : ss.state === 'ok' || ss.state === 'running' ? `Sides checked against each war’s Wikipedia article ${ago(ss.fetchedAt || ss.lastOkAt)} (every 3 hours; only edited articles are read again).`
+        : `Sides could not all be checked (${ss.detail}). Each war shows its last reading, with its date.`;
   return (
     <div className="page wide">
       <div className="row wrap" style={{ alignItems: 'baseline', gap: 10, marginBottom: 6 }}>
@@ -39,7 +44,7 @@ export function ConflictsPage() {
       </div>
       <p className="small muted" style={{ maxWidth: 880, marginTop: 0 }}>
         {list.length} conflicts from Wikipedia’s continuously edited list (deaths cite ACLED, UCDP and others), plus the wars inside them —
-        each with its sides as given in its own Wikipedia article. {data.status?.ok ? `List loaded ${ago(data.status.at)}.` : ''} {sidesLoading ? 'Sides are still loading (about a minute after start-up)…' : data.sidesStatus?.ok ? `Sides loaded ${ago(data.sidesStatus.at)}.` : `Sides could not be loaded: ${data.sidesStatus?.detail}`}
+        each with its sides as given in its own Wikipedia article. {data.status?.ok ? `List loaded ${ago(data.status.at)}.` : ''} {sidesLine}
       </p>
 
       {interstate.length > 0 && (

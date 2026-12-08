@@ -15,8 +15,7 @@
 import { cached, fetchJson, fetchConditional, invalidate, requireRows, heldCopy, oneLine, type CacheOpts } from './cache.js';
 import { entities, getEntity, upsertEntity, setLiveRels, findPerson, relsOfType, normName } from './graph.js';
 import { AS_OF_TEXT, VERIFIED_THROUGH } from './data/curated.js';
-import { conflicts, electionCalendar, nextElections, wikitext, INTENSITY, NEXT_URL, calendarUrl, type ElectionRow, type ConflictRow, type Intensity } from './worldEvents.js';
-import { loadWarSides } from './wars.js';
+import { conflicts, selection, electionCalendar, nextElections, wikitext, INTENSITY, NEXT_URL, calendarUrl, type ElectionRow, type ConflictRow, type Intensity } from './worldEvents.js';
 import type { Entity, Fact, Relationship } from '../shared/types.js';
 import { USER_AGENT } from './config.js';
 import { loadMayors } from './localPolitics.js';
@@ -35,9 +34,12 @@ registerChangeKind('congress', 'Members of Congress arriving or leaving', '🏛'
 type NewRel = Omit<Relationship, 'id' | 'origin'>;
 /** Each background loader's last run. `fetchedAt` is when its source data was downloaded; `stale`
  *  means the source failed and the previous copy was used (so "ok" never hides an outage); `waiting`
- *  marks a connector whose last run waited for another job (ok is then false: it loaded nothing). */
-export const liveStatus: Record<string, { ok: boolean; at: string; detail: string; fetchedAt?: string; stale?: boolean; sourceId?: string; waiting?: boolean }> = {};
-type LoadResult = { detail: string; fetchedAt: string; stale: boolean };
+ *  marks a connector whose last run waited for another job (ok is then false: it loaded nothing).
+ *  The conflict list's step also says whether the list read was `partial` (far fewer conflicts than
+ *  the last: none is taken as ended) and whether it was an `oldCopy` from before version 2 (no links to
+ *  the wars inside each conflict); the war job (server/wars.ts) reads both. */
+export const liveStatus: Record<string, { ok: boolean; at: string; detail: string; fetchedAt?: string; stale?: boolean; sourceId?: string; waiting?: boolean; partial?: boolean; oldCopy?: boolean }> = {};
+type LoadResult = { detail: string; fetchedAt: string; stale: boolean; partial?: boolean; oldCopy?: boolean };
 /** A step of the chain: `ctx` is the live-data job's (its age limit); absent when called on its own. */
 type Step = (ctx?: JobContext) => Promise<LoadResult>;
 const listeners: ((r: { ok: number; failed: number }) => void)[] = [];
@@ -511,6 +513,8 @@ export async function leadersWatch(ctx?: JobContext) {
 // "no longer listed" (also across restarts), and its profile stays, marked so, for 180 days.
 const LISTED_KV = 'conflicts:listed';
 const DELISTED_KV = 'conflicts:delisted';
+/** A fingerprint of the war articles the list links to (worldEvents.ts selection()): it tells when they changed. */
+const LINKS_KV = 'conflicts:links';
 interface ListedConflict { name: string; article?: string; intensity: Intensity; start?: string; continent?: string; locations: { name: string; id?: string }[]; url: string; }
 interface DelistedConflict extends ListedConflict { delistedAt: string; lastListed: string; }
 const conflictUrl = (c: { article?: string }, list: string) => (c.article ? `https://en.wikipedia.org/wiki/${encodeURIComponent(c.article.replace(/ /g, '_'))}` : list);
@@ -579,7 +583,14 @@ export async function loadConflicts(ctx?: JobContext): Promise<LoadResult> {
     url: c.url, sourceId: 'wikipedia-conflicts', quality: 'community', importance: INTENSITY[c.intensity].rank + 2, at: `${c.delistedAt}T00:00:00Z`,
   })), 5000, { minBaseline: 0 });
   const nDel = Object.keys(delisted).length;
-  return { detail: `${seen.size} conflicts${nDel ? `; ${nDel} no longer listed (kept 180 days)` : ''}${gone.recorded ? `, ${gone.recorded} newly` : ''}${partial ? `; the list read had far fewer conflicts than the last (${Object.keys(listed).length} against ${Object.keys(prev!).length}), so none was marked as no longer listed` : ''}`, fetchedAt: r.fetchedAt, stale: r.stale || partial };
+  // The war job (server/wars.ts) reads the wars these rows link to. When the links changed, or while it
+  // waits for this list, it runs within seconds of this step rather than after the whole chain.
+  const links = digest([...selection(r.data.rows).keys()].sort());
+  const linksBefore = kvGet<string | null>(LINKS_KV, null);
+  if (links !== linksBefore) kvSet(LINKS_KV, links);
+  if ((linksBefore !== null && links !== linksBefore) || jobStatus('war-sides')?.state === 'waiting') runJobSoon('war-sides');
+  return { detail: `${seen.size} conflicts${nDel ? `; ${nDel} no longer listed (kept 180 days)` : ''}${gone.recorded ? `, ${gone.recorded} newly` : ''}${partial ? `; the list read had far fewer conflicts than the last (${Object.keys(listed).length} against ${Object.keys(prev!).length}), so none was marked as no longer listed` : ''}${r.oldKey ? ' (an older copy of the list, from before this version: the wars inside each conflict are read once the list is read again)' : ''}`,
+    fetchedAt: r.fetchedAt, stale: r.stale || partial, partial, ...(r.oldKey ? { oldCopy: true } : {}) };
 }
 
 // ───────────────────────── Elections ─────────────────────────
@@ -734,19 +745,16 @@ export interface LiveRun { ok: number; failed: number; stale: number; fetchedAt?
 /** When the live-data chain will be tried again after a failed or stale run (undefined if not): the
  *  scheduler's retry time for the 'live-data' job. */
 export const liveRetryAt = () => jobStatus('live-data')?.retryAt;
-/** One pass of the chain: Congress, leaders, mayors, conflicts, elections, local elections, election
- *  results and the war sides, in that order (which loader creates a person first decides the person's id).
+/** One pass of the chain: Congress, leaders, mayors, conflicts, elections, local elections and election
+ *  results, in that order (which loader creates a person first decides the person's id).
  *  Run by the 'live-data' job; a run already under way is joined. Each step reads its source at most
  *  the job's age limit old (`ctx.maxAgeSec`), so every 12-hourly run fetches what is due. */
 export function refreshLiveData(ctx?: JobContext): Promise<LiveRun> {
   if (running) return running;
   running = (async () => {
     const details: Step = async (c) => { const d = await refreshElectionDetails(c); return { detail: d.detail, fetchedAt: d.fetchedAt ?? d.at, stale: d.stale }; };
-    // War sides run after the conflict list (they attach to its rows) and last overall: they read
-    // ~200 Wikipedia articles and must not delay the quicker sources.
     const steps: [string, string, Step][] = stepsOverride || [['congress', 'congress-legislators', loadCongress], ['leaders', 'wikidata', loadLeaders], ['mayors', 'wikidata-local', loadMayors],
-      ['conflicts', 'wikipedia-conflicts', loadConflicts], ['elections', 'wikipedia-elections', loadElections], ['local-elections', 'wikipedia-election-results', loadLocalElections], ['election-results', 'wikipedia-election-results', details],
-      ['war-sides', 'wikipedia-conflicts', loadWarSides]];
+      ['conflicts', 'wikipedia-conflicts', loadConflicts], ['elections', 'wikipedia-elections', loadElections], ['local-elections', 'wikipedia-election-results', loadLocalElections], ['election-results', 'wikipedia-election-results', details]];
     let ok = 0, failed = 0, stale = 0; let oldest: string | undefined; const copies: Record<string, string> = {};
     for (const [name, sourceId, fn] of steps) {
       retrieved = '';

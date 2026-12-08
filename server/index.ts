@@ -16,7 +16,7 @@ import {
   fedOutlook, analystConsensus, spark, windowChanges, currencyUsers, EURO_AREA, isStale, imfSeries,
 } from './markets.js';
 import { startLiveData, liveStatus, onLiveRefresh } from './augment.js';
-import { conflictsPayload, conflictViewOf, conflictsFor } from './wars.js';
+import { conflictsPayload, conflictViewOf, conflictsFor, startWarSides } from './wars.js';
 import { startNews, retagAll, newsFor, latestStories, allSignals, newsStatus, countryAttention, FEEDS } from './newsroom.js';
 import { audit, summarize, coverage, entityProvenance, CATEGORY_LABEL } from './consistency.js';
 import { startScheduler, registerJob, runJobNow, runJobSoon, jobsStatus, jobIds, gaps, onViewList, registerOnView, schedulerStatus } from './schedule.js';
@@ -988,6 +988,7 @@ if (process.env.NODE_ENV === 'production') {
 }
 app.listen(PORT, HOST, () => console.log(`Global Intelligence Terminal → http://localhost:${PORT}${HOST === '127.0.0.1' || HOST === 'localhost' ? ' (this computer only)' : ` — listening on ${HOST}: see SECURITY.md`}`));
 startLiveData();
+startWarSides();
 startNews();
 startElectionDetails();
 startPredictionMarkets();
