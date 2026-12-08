@@ -8,7 +8,7 @@
 //   • central banks and their governors
 //   • capitals and cities of a million people or more
 //   • listed companies: tickers (→ live quotes), executives, parent companies, industries, head office
-import { cached, requireRows } from '../cache.js';
+import { cached, requireRows, oneLine } from '../cache.js';
 import { USER_AGENT } from '../config.js';
 import { netFetch } from '../net.js';
 import { getEntity, upsertEntity, setLiveRels, entityByQid, byIso3, normName, listByType, relsOfType, addCountryNames, countryOf } from '../graph.js';
@@ -394,6 +394,27 @@ async function citiesData(ctx?: JobContext) {
     ...requireRows(await sparql(BIG_CITIES_QUERY), 300, 'Cities of a million people or more on Wikidata'),
   ]), { maxAgeSec: ctx?.maxAgeSec, grace: 0 });
 }
+// The date of each figure chosen: the point in time (P585) of the population statement that holds it,
+// asked for 200 cities at a time (on 1 Dec 2026: Tokyo 2022, Paris 2023, Berlin 2025-12-31). A city
+// whose statement has no date is answered without one: its year is not stated.
+export const POP_DATES_QUERY = (list: { qid: string; pop: number }[]) => `SELECT ?city (MAX(?when) AS ?at) WHERE { VALUES (?city ?want) { ${list.map((c) => `(wd:${c.qid} ${c.pop})`).join(' ')} } ?city p:P1082 ?st . ?st ps:P1082 ?p . FILTER(?p = ?want) OPTIONAL { ?st pq:P585 ?when } } GROUP BY ?city`;
+/** City QID → the date of its figure (null: the statement gives none). A city missing from the answer was not matched. */
+export function parsePopDates(rows: any[]) {
+  const out: Record<string, string | null> = {};
+  for (const r of rows) { const q = qidOf(val(r, 'city')); if (q) out[q] = val(r, 'at') || null; }
+  return out;
+}
+async function popDatesData(cities: CityInfo[], ctx?: JobContext) {
+  const list = cities.filter(keepCity).filter((c): c is CityInfo & { pop: number } => !!c.pop);
+  return cached('wd:cities:pop-dates:v1', 7 * 86400, async () => {
+    const out: Record<string, string | null> = {};
+    for (let i = 0; i < list.length; i += 200) {
+      const part = list.slice(i, i + 200);
+      Object.assign(out, parsePopDates(requireRows(await sparql(POP_DATES_QUERY(part)), Math.ceil(part.length / 2), 'Dates of the cities’ population figures on Wikidata')));
+    }
+    return out;
+  }, { maxAgeSec: ctx?.maxAgeSec, grace: 0 });
+}
 const tierFor = (c: CityInfo) => (c.pop && c.pop >= 10e6 ? 1 : c.capitalOf.length || (c.pop && c.pop >= 3e6) ? 2 : 3);
 /** Wikidata also files metropolitan and urban areas ("Phoenix–Mesa–Scottsdale urban area", "Moscow
  *  metropolitan area") under human settlements. Such items have few Wikipedia articles (of 935 places
@@ -401,7 +422,13 @@ const tierFor = (c: CityInfo) => (c.pop && c.pop >= 10e6 ? 1 : c.capitalOf.lengt
  *  a capital is kept when known in 20 Wikipedias or more. */
 export const CITY_MIN_SITELINKS = 20;
 export const keepCity = (c: CityInfo) => c.capitalOf.length > 0 || c.sitelinks >= CITY_MIN_SITELINKS;
-export function applyCities(all: CityInfo[], retrievedAt: string) {
+/** A city's population fact: the figure with its date, or why it has none. */
+function popFact(c: CityInfo, retrievedAt: string, dates?: Record<string, string | null>) {
+  const at = dates?.[c.qid]; const base = 'The largest population figure Wikidata records for the city';
+  return fact('Population', c.pop!, 'wikidata-cities', retrievedAt, at ? { asOf: wdDate(at), note: `${base}.` }
+    : { note: `${base}; ${dates && c.qid in dates ? 'year not stated' : 'the year of that figure was not read'}.` });
+}
+export function applyCities(all: CityInfo[], retrievedAt: string, dates?: Record<string, string | null>) {
   let created = 0, matched = 0; const rels: NewRel[] = [];
   const cities = all.filter(keepCity);
   // Existing cities by country and name (US cities sit under their state, so the country is looked up).
@@ -415,7 +442,7 @@ export function applyCities(all: CityInfo[], retrievedAt: string) {
     else {
       upsertEntity({ id: `city:wd-${c.qid.toLowerCase()}`, type: 'city', name: c.label, depth: 'baseline', parentId: country, coords: c.coord,
         summary: `${c.capitalOf.length ? `Capital of ${c.capitalOf.map((i) => getEntity(byIso3.get(i) || '')?.name).filter(Boolean).join(' and ')}` : `City in ${getEntity(country)?.name}`}${c.pop ? `; population ${c.pop.toLocaleString('en-US')} (Wikidata)` : ''}.`,
-        facts: c.pop ? [fact('Population', c.pop, 'wikidata-cities', retrievedAt, { note: 'The largest population figure Wikidata records for the city; the year of that figure is not read.' })] : [], attrs: { ...attrs, tier: tierFor(c), origin: 'wikidata' }, sources: ['wikidata-cities'] } as Entity);
+        facts: c.pop ? [popFact(c, retrievedAt, dates)] : [], attrs: { ...attrs, tier: tierFor(c), origin: 'wikidata' }, sources: ['wikidata-cities'] } as Entity);
       created++;
     }
     const id = existing || `city:wd-${c.qid.toLowerCase()}`;
@@ -428,7 +455,17 @@ export function applyCities(all: CityInfo[], retrievedAt: string) {
 registerConnector({
   id: 'wikidata-cities', label: 'Wikidata — capitals & big cities', sourceIds: ['wikidata-cities'], everyHours: 168, delaySec: 25,
   provides: 'Every national capital and every city of a million people or more, with population and location, added to the map',
-  run: async (ctx) => { const r = await citiesData(ctx); const a = applyCities(r.data, r.fetchedAt); return { detail: `${a.cities} cities (${a.created} new, ${a.matched} matched)${a.areas ? `; ${a.areas} places known in fewer than ${CITY_MIN_SITELINKS} Wikipedias left out (mostly metropolitan and urban areas)` : ''}`, fetchedAt: r.fetchedAt, stale: r.stale, counts: { cities: a.cities, created: a.created, matched: a.matched } }; },
+  run: async (ctx) => {
+    const r = await citiesData(ctx);
+    // The dates of the figures come second: without them the cities are still added, their figures
+    // "not read" for the year, and the run is not fresh, so it is tried again.
+    const d = await popDatesData(r.data, ctx).catch((e: any) => ({ error: oneLine(String(e?.message || e), 200) }));
+    const dates = 'data' in d ? d.data : undefined;
+    const a = applyCities(r.data, r.fetchedAt, dates);
+    const dated = dates ? Object.values(dates).filter(Boolean).length : 0;
+    return { detail: `${a.cities} cities (${a.created} new, ${a.matched} matched)${a.areas ? `; ${a.areas} places known in fewer than ${CITY_MIN_SITELINKS} Wikipedias left out (mostly metropolitan and urban areas)` : ''}; ${'data' in d ? `${dated} of ${Object.keys(d.data).length} population figures dated${d.stale ? ' (an older copy)' : ''}` : `the dates of the population figures were not read: ${d.error}`}`,
+      fetchedAt: 'data' in d && d.fetchedAt < r.fetchedAt ? d.fetchedAt : r.fetchedAt, stale: r.stale || !('data' in d) || !!d.stale, counts: { cities: a.cities, created: a.created, matched: a.matched, dated } };
+  },
 });
 
 // ───────────────────────── Listed companies ─────────────────────────

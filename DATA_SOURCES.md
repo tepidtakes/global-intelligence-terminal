@@ -200,7 +200,7 @@ code. Each **connector** (listed on the Data page with what it adds and when it 
 | Countries | Wikidata | Wikidata ids, names in 11 languages (so other sources' spellings match), currency, form of government | 3 days |
 | Organizations & memberships | Wikidata | Every organization 3+ countries belong to: members with join/leave dates, seat, leader | 2 days |
 | Central banks | Wikidata | Each country's central bank (the ECB for the euro area) and its governor | 3 days |
-| Capitals & big cities | Wikidata | Every capital and city of 1M+ people, with population and location | 7 days |
+| Capitals & big cities | Wikidata | Every capital and city of 1M+ people, with population (the largest figure recorded, with its date, or "year not stated") and location | 7 days |
 | Listed companies | Wikidata | Companies known in 25+ Wikipedia languages: tickers → live quotes, head office, industry, parent, CEO and chair | 3 days |
 | Trade web | UN Comtrade | Goods trade between the 40 largest economies (by IMF GDP) and their top 30 partners, as each reports it | checked weekly (see *Sources*) |
 | Sanctions web | OFAC, EU, UK, UN lists | Imposer → country, for programmes aimed at the country | with the lists |

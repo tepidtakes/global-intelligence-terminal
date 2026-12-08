@@ -73,6 +73,9 @@ const banks = W.parseBanks(rows('banks'));
 const coMap = new Map(cos.map((c: any) => [c.qid, c])); W.parseCompanyDetails(rows('companyDetails'), coMap);
 seed('wd:countries:v2', { names, details: det });
 seed('wd:cities:v1', cities);
+// The dates of the population figures, as a made-up answer: Lagos's figure dated 2022, Munich's undated.
+const popDates = { Q8673: '2022-01-01T00:00:00Z', Q1726: null };
+seed('wd:cities:pop-dates:v1', popDates);
 seed('wd:organizations:v2', { memberships: mem.filter((m: any) => orgIds.includes(m.org)), orgs, leaders: W.parseHolders(rows('orgLeaders'), 'org') });
 seed('wd:central-banks:v2', { banks, heads: W.parseHolders(rows('bankHeads'), 'bank') });
 seed('wd:companies:25:v2', [...coMap.values()]);
@@ -137,6 +140,24 @@ ok(G.relsOfType('igo:eu', 'central_bank_of', 'in')[0]?.from === 'institution:wd-
 ok(G.relsOfType('institution:wd-q8901', 'leads', 'in').some((r: any) => G.getEntity(r.from).name === 'Christine Lagarde') && G.geoAnchor('institution:wd-q53536') === 'country:USA', 'governors linked; a central bank sits in its country on the map');
 ok(G.getEntity('city:berlin').attrs.wikidata === 'Q64' && !G.getEntity('city:wd-q64') && G.getEntity('city:wd-q8673')?.attrs.tier === 1, 'cities: Berlin matched, Lagos added (tier 1: over 10 million)');
 ok(rel('city:berlin', 'country:DEU', 'capital_of')[0]?.alsoIn?.includes('wikidata-cities'), 'capital confirmed by a second source');
+{
+  const pop = (id: string) => G.getEntity(id)?.facts?.find((f: any) => f.label === 'Population');
+  const base = 'The largest population figure Wikidata records for the city';
+  const q = W.POP_DATES_QUERY([{ qid: 'Q8673', pop: 15388000 }, { qid: 'Q999201', pop: 2000000 }]);
+  const ans = W.parsePopDates([{ city: { value: 'http://www.wikidata.org/entity/Q8673' }, at: { value: '2022-01-01T00:00:00Z' } }, { city: { value: 'http://www.wikidata.org/entity/Q999201' } }]);
+  ok(/VALUES \(\?city \?want\) \{ \(wd:Q8673 15388000\) \(wd:Q999201 2000000\) \}/.test(q) && /\?st ps:P1082 \?p \. FILTER\(\?p = \?want\) OPTIONAL \{ \?st pq:P585 \?when \}/.test(q) && ans.Q8673 === '2022-01-01T00:00:00Z' && ans.Q999201 === null,
+    'the date of each figure chosen is asked for that figure (its statement’s point in time, P585); a statement without one is answered undated', { q, ans });
+  const lagos = pop('city:wd-q8673');
+  ok(lagos?.value === 15388000 && lagos.asOf === '2022' && lagos.note === `${base}.` && /; 1 of 2 population figures dated$/.test(SC.jobStatus('wikidata-cities')?.detail || ''),
+    'a city added from Wikidata shows its population figure as of the figure’s date (Lagos: 2022, in a made-up answer); the connector says how many figures are dated', { lagos, detail: SC.jobStatus('wikidata-cities')?.detail });
+  // Made-up cities: one whose figure has no date in Wikidata, one added while the dates could not be read.
+  const made = (qid: string, label: string, lon: number) => ({ qid, label, iso3: 'NGA', pop: 2000000, coord: [lon, 6.6], capitalOf: [], sitelinks: 40 });
+  W.applyCities([...cities, made('Q999201', 'Made-up City', 3.5)], new Date().toISOString(), { ...popDates, Q999201: null });
+  W.applyCities([...cities, made('Q999201', 'Made-up City', 3.5), made('Q999202', 'Made-up Town', 3.6)], new Date().toISOString(), undefined);
+  ok(pop('city:wd-q999201')?.note === `${base}; year not stated.` && !pop('city:wd-q999201')?.asOf && pop('city:wd-q999202')?.note === `${base}; the year of that figure was not read.` && !pop('city:wd-q999202')?.asOf,
+    'a figure Wikidata gives no date for says “year not stated”; one whose date could not be read says so', [pop('city:wd-q999201'), pop('city:wd-q999202')]);
+  W.applyCities(cities, new Date().toISOString(), popDates); // the links back to the sample's cities
+}
 ok(G.getEntity('company:apple').attrs.wikidata === 'Q312' && !G.getEntity('company:wd-q312'), 'Apple matched to the hand-checked company by its ticker');
 ok((G.getEntity('company:apple').attrs.leaderNotes || []).some((n: string) => /John Ternus/.test(n) && /Tim Cook/.test(n)) && !G.relsOfType('company:apple', 'leads', 'in').some((r: any) => r.origin), 'a different CEO on Wikidata is flagged for checking, not added beside the hand-checked one');
 ok(G.getEntity('company:siemens').attrs.wikidata === 'Q81230' && G.getEntity('company:hsbc').attrs.wikidata === 'Q190464' && G.getEntity('company:siemens').attrs.quoteSymbol === 'SIE.DE', 'hand-checked companies matched by their quote symbols (Siemens, HSBC), their data kept');
@@ -480,6 +501,16 @@ const usaOnly = [G.getEntity('country:USA')];
 const later = CP.staleRatings(usaOnly, new Date('2027-08-01T00:00:00Z'));
 ok(!CP.staleRatings(usaOnly, new Date('2026-11-30T00:00:00Z')).length && later.length === 3 && later.some((i: any) => /S&P Global rating AA\+ \(rating action of 2011-08\) was last checked in June 2026, more than 12 months ago/.test(i.message)),
   'hand-kept credit ratings: none flagged while the June 2026 check is under a year old (an action of 2011 confirmed then is not stale); all flagged once it is', later.map((i: any) => i.message));
+{
+  // No copy of the dates of the cities' population figures, and Wikidata not answering (the fetch stub):
+  // the cities are still read, and the run is not fresh, so it is tried again. Last, as its failed
+  // request counts against Wikidata's host.
+  await CACHE._test.forget('wd:cities:pop-dates:v1');
+  fs.rmSync(path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update('wd:cities:pop-dates:v1').digest('hex') + '.json'), { force: true });
+  const noDates = await CON.runConnector('wikidata-cities');
+  ok(noDates?.ok && noDates.stale === true && /^6 cities \(0 new, 6 matched\); the dates of the population figures were not read: query\.wikidata\.org: network call in an offline check: https:\/\/query\.wikidata\.org\//.test(noDates.detail) && SC.jobStatus('wikidata-cities')?.lastOutcome === 'stale',
+    'when the dates of the population figures cannot be read, the cities are still read and the run is not fresh, so it is tried again', noDates);
+}
 globalThis.fetch = realFetch;
 }
 
