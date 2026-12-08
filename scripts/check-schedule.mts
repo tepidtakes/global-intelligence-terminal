@@ -281,6 +281,20 @@ ok(oc.state === 'ok' && oc.notRefreshed && oc.nextKind === 'regular' && Date.par
   await restart(TF + 10 * M, 'rule-q', () => cal('rule-q', { ahead: -40, newest: () => '2026-12-31' }));
   for (let t = TF + 15 * M; t <= TF + 2 * H; t += 15 * M) await tick(t);
   ok(status('rule-q').state === 'ok' && !queued('rule-q').length && sourceChanges('rule-q').length === 0 && SC._test.state('rule-q').frozenRule === 'ahead:-40', 'its rule changed to −40 (a yearly calendar): cleared on the next fresh run, and nothing is recorded: no "Calendar extended", and the queued "Calendar not extended" is dropped (F7)', { state: status('rule-q').state, queued: queued('rule-q'), changes: sourceChanges('rule-q').map((c: any) => c.title) });
+  // The same alarm queued, the terminal stopped within that hour, and the new version started after the
+  // hour ended (from a state with the old rule kept, or with none kept, as the main branch saves it): the
+  // first tick does not record it; the job's first run drops it.
+  for (const edit of [undefined, (st: any) => { delete st.frozenRule; }]) {
+    SC._test.reset(); SC._test.pin(TF);
+    cal('rule-h', { ahead: 45, newest: () => '2026-12-31' });
+    SC.startScheduler(); await tick(TF);
+    const was = queued('rule-h').length;
+    await restart(TF + 70 * M, 'rule-h', () => SC.registerJob({ id: 'rule-h', label: 'Check calendar rule-h', group: 'calendar', everyMs: 6 * H, firstDelayMs: 30_000, sourceIds: [], expectAheadDays: -40, run: async () => ({ fresh: true, newest: '2026-12-31' }) }), edit);
+    const atStart = { recorded: sourceChanges('rule-h').length, queued: queued('rule-h').length };
+    for (let t = TF + 70 * M + 35_000; t <= TF + 3 * H; t += 15 * M) await tick(t);
+    ok(was === 1 && atStart.recorded === 0 && atStart.queued === 1 && sourceChanges('rule-h').length === 0 && !queued('rule-h').length && status('rule-h').state === 'ok',
+      `an alarm queued under the old rule by a version stopped within the hour (${edit ? 'no rule kept' : 'its rule kept'}), the new version started after the hour: not recorded at the first tick, dropped by the job’s first run`, { was, atStart, after: sourceChanges('rule-h').map((c: any) => c.title), queued: queued('rule-h').length, state: status('rule-h').state });
+  }
   // Frozen long ago (its alarm recorded), then the rule changes: cleared silently.
   SC._test.reset(); SC._test.pin(TF);
   cal('rule-r', { ahead: 45, newest: () => '2026-12-17' });

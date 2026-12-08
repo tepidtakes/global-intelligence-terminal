@@ -302,6 +302,13 @@ function frozenUnderOtherRule(j: Job, frozen: boolean) {
   if (!frozen) { st.frozenSince = undefined; dropQueued(j.spec.id, 'frozen'); }
   return true;
 }
+/** A "frozen" alarm still queued for a job last judged by another rule than its current one (by an
+ *  earlier version, stopped within that hour) waits for the job's next fresh run, which keeps or drops it
+ *  (F7): the first tick after an upgrade does not record it. */
+function heldForRule(p: PendingSource) {
+  const j = p.state === 'frozen' ? jobs.get(p.id) : undefined;
+  return !!j && j.st.frozenRule !== frozenRuleOf(j.spec);
+}
 function evaluateFrozen(j: Job, t0: number) {
   const st = j.st; const days = j.spec.expectNewestDays;
   if (days === undefined || !st.newest) return;
@@ -352,7 +359,7 @@ function flushSource(now: number) {
   const hourOf = (t: number) => Math.floor(t / HOUR);
   const keep: PendingSource[] = []; const groups = new Map<string, PendingSource[]>();
   for (const p of pending) {
-    if (hourOf(p.at) >= hourOf(now)) { keep.push(p); continue; }
+    if (hourOf(p.at) >= hourOf(now) || heldForRule(p)) { keep.push(p); continue; }
     const k = `${p.state}|${hourOf(p.at)}`; (groups.get(k) || groups.set(k, []).get(k)!).push(p);
   }
   if (keep.length === pending.length) return;
