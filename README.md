@@ -139,7 +139,9 @@ offline) · `npm run check:map` (points on the map: the registry, the earthquake
 colours and sizes; offline).
 Every offline suite gives the same answer whatever day it runs (its clock is pinned to its
 fixtures' dates); `DATE_SHIFT_DAYS=400 NODE_OPTIONS="--require ./scripts/shift-date.cjs" npm run
-check:<name>` runs one with the clock moved 400 days ahead, to find a check tied to the day.
+check:<name>` runs one with the clock moved 400 days ahead, to find a check tied to the day, and
+`NODE_OPTIONS="--require ./scripts/slow-disk.cjs" npm run check:<name>` on a slow disk (each write
+starts 50 ms late, each read 100 ms late), to find one that races the cache's writes.
 
 ## Working like a terminal
 
