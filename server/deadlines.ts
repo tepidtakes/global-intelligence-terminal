@@ -4,8 +4,11 @@
 //        expiry date, its full name, the measures it imposes and its Council Decision on EUR-Lex. The
 //        API's timestamps are midnight Brussels time, so they are read in Europe/Brussels: Venezuela's
 //        1799535600 is 10 January 2027 ("applies until 10 January 2027"), not 9 January. A date more
-//        than 18 months away is flagged "to verify" against the Council decision. Regimes the UN
-//        adopted have no EU expiry: "set by the UN".
+//        than 18 months away is flagged "to verify" against the Council decision, and looked up in the
+//        Official Journal through the Publications Office's Cellar: the same date in the newest act that
+//        sets one confirms it. Regimes the UN adopted have no EU expiry: "set by the UN". A regime whose
+//        programme code another regime shares (Iran's, Ukraine's) is graded by the asset-freeze entries
+//        of its own record on the Map, not by the EU list's count for the code.
 //   US — the national emergencies behind US sanctions (and some tariff) programmes, from the Federal
 //        Register (public domain): the "Continuation of the National Emergency" (or "Emergencies")
 //        notices, and the executive orders and proclamations that declare an emergency, so a new one is
@@ -21,13 +24,14 @@
 //        computed date, flagged "to verify": the months counted from the vote, or from the end of the
 //        mandate it extends. A title with neither, or a record with no vote date, is listed with no date.
 // Each source is a job of its own, read daily (none sends validators, so a conditional request would
-// download the same answer). A reading is compared with the one before: a new deadline, a renewal
+// download the same answer; only the Official Journal's act texts are read conditionally). A reading is compared with the one before: a new deadline, a renewal
 // ("renewed until …", dated by the source), a regime no longer listed and a mandate the Council called
 // final are recorded as 'deadline' changes; the first reading of a source is a silent baseline. A past
 // deadline with no new date reads "no new date read yet" — never "lapsed" unless the source says so.
 // The light job 'deadline-warnings' records one warning when a deadline enters its last seven days.
 import type { Router } from 'express';
-import { cached, fetchJson, fetchText, requireRows, nameProvider, whatCameInstead, whatItSaid, oneLine } from './cache.js';
+import { cached, fetchJson, fetchText, fetchConditional, headInfo, NOT_MODIFIED, requireRows, nameProvider, whatCameInstead, whatItSaid, oneLine, type Conditional } from './cache.js';
+import { setHostPolicy } from './net.js';
 import { registerJob, runJobSoon, onJobRun, gaps, jobStatus, type JobContext, type JobResult } from './schedule.js';
 import { registerChangeKind, recordChange, kvGet, kvSet, lateChange, type Change } from './changes.js';
 import { countryIdByName, getEntity, stub } from './graph.js';
@@ -50,7 +54,7 @@ export const DUE_SOURCES: Record<DueSource, { label: string; sourceId: string; i
     rule: 'A Security Council mandate or sanctions measure runs until the date its resolution sets, unless the Council adopts a new resolution before then (any permanent member can veto it).' },
 };
 /** Every source a deadline can cite (the data audit checks each is in the source list). */
-export const DEADLINE_SOURCE_IDS = ['eu-sanctions-map', 'federal-register-emergencies', 'un-digital-library'];
+export const DEADLINE_SOURCE_IDS = ['eu-sanctions-map', 'eu-publications-office', 'federal-register-emergencies', 'un-digital-library'];
 export const EU_MAP_DISCLAIMER = 'The EU Sanctions Map is for information: only the Official Journal of the European Union contains the legally binding acts (linked on EUR-Lex).';
 
 // ───────────────────────── Dates ─────────────────────────
@@ -117,7 +121,10 @@ export interface Deadline {
   /** US: the day the emergency was declared. */ declared?: string;
   /** US: the declaring order or proclamation as the Federal Register published it, for an emergency read from its declaration. */ declaredIn?: { date: string; url?: string };
   /** UN: how a computed date was counted ("12 months from the adoption on 12 February 2026"). */ computed?: string;
-  /** 'far': more than 18 months ahead when read (EU); 'computed': counted from a period of months (UN); 'date-differs' (US). */ flags: string[];
+  /** EU: the act in the Official Journal that confirms a far date ('confirmed' in place of 'far' in the flags). */ confirmed?: { act: string; url?: string; readAt: string; text: string };
+  /** EU: why a far date is still to verify: another date in the Official Journal, or nothing to ask it for. */ verify?: string;
+  /** 'far': more than 18 months ahead when read, to verify (EU); 'confirmed': a far date the Official Journal confirms (EU);
+   *  'computed': counted from a period of months (UN); 'date-differs' (US). */ flags: string[];
   /** The usual outcome: 'renewal', or 'end' when the Council called an extension final. */ expected: 'renewal' | 'end';
   outcome?: Outcome;
   /** The day the terminal first read this date. */ firstSeen: string;
@@ -266,6 +273,189 @@ async function readEu(ctx: Pick<JobContext, 'maxAgeSec'>) {
     return regimes;
   });
 }
+
+// ───────────────────────── EU: a regime's own list, when its programme code is shared ─────────────────────────
+// The EU consolidated list counts entries by programme code, and some codes are shared: IRN by the regimes on
+// human rights in Iran, on non-proliferation and on Iran's drones, UKR by misappropriated state funds of
+// Ukraine (a few entries) and by its territorial integrity (thousands). A regime with an expiry date whose
+// code another regime shares is graded by the asset-freeze entries of its own record on the Map instead,
+// read again only when the regime's amendment date changes (the records send no validators).
+const EU_LISTINGS_KV = 'due:eu:listings';
+/** A regime's own count, kept by regime id: the count and when it was read, with the amendment date it was
+ *  read at; `why` alone when no read has worked yet. */
+type OwnList = { count?: number; readAt?: string; amended?: string; why?: string };
+export const euRecordUrl = (id: number) => `${EU_MAP_URL}/${id}`;
+const ASSET_FREEZE = 'Asset freeze and prohibition to make funds available';
+/** The asset-freeze entries a regime's record lists: the members of each list under its asset-freeze
+ *  measure, each counted once (by its FSD_ID). The record's has_members says false even then: never read it. */
+export function assetFreezeCount(j: any): number {
+  const measures = j?.data?.measures?.data;
+  if (!Array.isArray(measures)) throw new Error(`EU Sanctions Map record: ${whatItSaid(JSON.stringify(j ?? null), 'application/json')}, not a regime record; the last count stays in use`);
+  const seen = new Set<string>(); let n = 0;
+  for (const m of measures) {
+    if (String(m?.type?.data?.title || '').replace(/\s+/g, ' ').trim() !== ASSET_FREEZE) continue;
+    for (const l of m?.lists?.data || []) for (const x of l?.members?.data || []) {
+      const id = x?.data?.FSD_ID ?? x?.data?.name;
+      if (id === undefined || id === null) n++; else if (!seen.has(String(id))) { seen.add(String(id)); n++; }
+    }
+  }
+  return n;
+}
+/** The regimes with an expiry date whose programme code another regime of the reading shares. */
+export function sharedCodeRegimes(regimes: EuRegime[]) {
+  const n = new Map<string, number>();
+  for (const r of regimes) for (const c of new Set(r.codes)) n.set(c, (n.get(c) || 0) + 1);
+  return regimes.filter((r) => r.until && r.codes.some((c) => (n.get(c) || 0) > 1)).sort((a, b) => a.id - b.id);
+}
+/** Reads the records of the regimes that need their own count (never read, or amended since), one after
+ *  the other. A failed read keeps the last count with its date. */
+async function readOwnLists(regimes: EuRegime[]) {
+  const want = sharedCodeRegimes(regimes);
+  const prev = kvGet<Record<string, OwnList>>(EU_LISTINGS_KV, {});
+  const next: Record<string, OwnList> = {};
+  const read: { r: EuRegime; count: number; at: string }[] = [], failed: { r: EuRegime; why: string; kept?: OwnList }[] = [];
+  for (const r of want) {
+    const had = prev[r.id];
+    if (had?.count !== undefined && had.amended === r.amended) { next[r.id] = had; continue; }
+    try {
+      const count = assetFreezeCount(await fetchJson(euRecordUrl(r.id), { Accept: 'application/json' }, 45000));
+      const at = new Date().toISOString();
+      next[r.id] = { count, readAt: at, amended: r.amended }; read.push({ r, count, at });
+    } catch (e: any) {
+      const why = oneLine(String(e?.message || e), 200);
+      const kept = had?.count !== undefined ? had : undefined;
+      next[r.id] = kept || { why }; failed.push({ r, why, kept });
+    }
+  }
+  kvSet(EU_LISTINGS_KV, next);
+  return { want, read, failed };
+}
+
+// ───────────────────────── EU: far dates confirmed in the Official Journal, through Cellar ─────────────────────────
+// A date more than 18 months ahead is checked in the Official Journal through the Publications Office's Cellar
+// (never EUR-Lex, which answers robots with a challenge): one SPARQL query lists the acts amending the regime's
+// Council Decision, newest first, and their texts are read, at most 10, until one says "shall apply until
+// <day>". The Map's date confirmed there replaces 'far' by 'confirmed'; another date leaves it to verify,
+// naming both. Each answer is kept by deadline and date (due:eu:confirmed) and applied on every run, whatever
+// copy of the Map built the deadlines; a date with no answer is asked, and a date the Journal did not confirm
+// is asked again once the regime is amended.
+const CELLAR = 'https://publications.europa.eu';
+setHostPolicy('publications.europa.eu', { concurrency: 1, minGapMs: 1000 });
+const EU_CONFIRMED_KV = 'due:eu:confirmed';
+/** Each act text read, by CELEX number: where it was read, its validators and what it says (for a 304). */
+const EU_OJ_ACTS_KV = 'due:eu:oj-acts';
+type OjAct = { url: string; etag?: string; lastModified?: string; until?: string; title?: string; readAt: string };
+/** What the Official Journal said of a far date: the act that gives an end date (the same date, or another),
+ *  or none among the acts read. `amended`: the regime's amendment date when asked. */
+export type Confirmation = { kind: 'confirmed' | 'differs' | 'none'; act?: string; url?: string; until?: string; acts: number; readAt: string; amended?: string };
+/** The CELEX number of a regime's base Council Decision, from the act link the Map gives (its `uri` parameter
+ *  decoded first: the Map writes CELEX%3A…): a consolidated text (CELEX:0YYYYDNNNN-<date>) is the decision
+ *  3YYYYDNNNN, and an ELI link (eli/dec/YYYY/N) gives 3YYYYD and N in four digits. A link to an issue of the
+ *  Official Journal (OJ:L_…), or an ELI number with a suffix ("119(1)": a second act with that number), gives none. */
+export function baseCelex(url?: string): { celex: string } | { why: string } {
+  if (!url) return { why: 'the Map links no Council Decision' };
+  let u: URL; try { u = new URL(url); } catch { return { why: 'the Map\'s act link is not an address' }; }
+  const uri = u.searchParams.get('uri')?.trim();
+  if (uri) {
+    const m = /^CELEX:[03](\d{4})D(\d{4})(?:-\d{8})?$/i.exec(uri);
+    if (m) return { celex: `3${m[1]}D${m[2]}` };
+    return { why: /^OJ:/i.test(uri) ? `the Map links an issue of the Official Journal (${uri}), not the decision's CELEX number` : `the Map's act link (${uri}) gives no CELEX number of a Council Decision` };
+  }
+  const e = /\/eli\/dec\/(\d{4})\/([^/]+)/i.exec(u.pathname);
+  if (e) return /^\d{1,4}$/.test(e[2]) ? { celex: `3${e[1]}D${e[2].padStart(4, '0')}` } : { why: `the Map links the decision by an ELI number with a suffix (${e[1]}/${e[2]}, a second act with that number), which gives no CELEX number` };
+  return { why: 'the Map\'s act link gives no CELEX number' };
+}
+export const cellarQuery = (celex: string) => [
+  'PREFIX cdm: <http://publications.europa.eu/ontology/cdm#>',
+  'PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>',
+  `SELECT DISTINCT ?celex ?date WHERE { ?base cdm:resource_legal_id_celex "${celex}"^^xsd:string . ?act cdm:resource_legal_amends_resource_legal ?base . ?act cdm:resource_legal_id_celex ?celex . ?act cdm:work_date_document ?date . } ORDER BY DESC(?date) LIMIT 20`,
+].join('\n');
+export const cellarSparqlUrl = (celex: string) => `${CELLAR}/webapi/rdf/sparql?query=${encodeURIComponent(cellarQuery(celex))}`;
+export const celexUrl = (celex: string) => `${CELLAR}/resource/celex/${celex}`;
+/** The SPARQL answer: the amending decisions (CELEX 3YYYYDNNNN, not corrigenda), newest first. */
+export function parseAmendingActs(j: any): { celex: string; date: string }[] {
+  const rows = j?.results?.bindings;
+  if (!Array.isArray(rows)) throw new Error(`Publications Office SPARQL: ${whatItSaid(JSON.stringify(j ?? null), 'application/json')}, not a list of results`);
+  const out: { celex: string; date: string }[] = [];
+  for (const b of rows) {
+    const celex = String(b?.celex?.value || ''), date = String(b?.date?.value || '').slice(0, 10);
+    if (/^3\d{4}D\d{4}$/.test(celex) && /^\d{4}-\d{2}-\d{2}$/.test(date) && !out.some((x) => x.celex === celex)) out.push({ celex, date });
+  }
+  return out.sort((a, b) => b.date.localeCompare(a.date) || b.celex.localeCompare(a.celex));
+}
+const MONTHS_RE = 'January|February|March|April|May|June|July|August|September|October|November|December';
+/** The end date an act's text sets: "This Decision shall apply until 30 October 2031" (the space before the
+ *  month is a no-break space in the Journal's XHTML: \s covers it), else any "shall apply until <day>". */
+export function appliesUntil(text: string): string | undefined {
+  const t = text.replace(/&(?:#160|#xa0|nbsp);/gi, ' ').replace(/<[^>]+>/g, ' ');
+  for (const re of [new RegExp(`This\\s+Decision\\s+shall\\s+apply\\s+until\\s+(\\d{1,2})\\s+(${MONTHS_RE})\\s+(\\d{4})`, 'i'), new RegExp(`shall\\s+apply\\s+until\\s+(\\d{1,2})\\s+(${MONTHS_RE})\\s+(\\d{4})`, 'i')]) {
+    const m = re.exec(t); if (m) return dmyDate(m[1], m[2], m[3]);
+  }
+  return undefined;
+}
+/** The act's title as its text gives it ("COUNCIL DECISION (CFSP) 2026/2286" → "Council Decision (CFSP) 2026/2286"). */
+export function actTitle(text: string): string | undefined {
+  const m = /<p\b[^>]*class="[^"]*\boj-doc-ti\b[^"]*"[^>]*>\s*(COUNCIL\s+(?:IMPLEMENTING\s+)?DECISION\b[^<]*?)\s*<\/p>/i.exec(text);
+  return m ? m[1].replace(/\s+/g, ' ').trim().replace(/^COUNCIL (IMPLEMENTING )?DECISION/i, (x) => x.toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())) : undefined;
+}
+const celexLabel = (celex: string) => `Council Decision ${celex.slice(1, 5)}/${Number(celex.slice(6))}`;
+const OJ_HEADERS = { Accept: 'application/xhtml+xml', 'Accept-Language': 'eng' };
+/** An act's text. The celex address answers 303 to the document over plain http: it is asked without following
+ *  the redirect, and the same path is read over https, never http, conditionally (a text read before costs a 304).
+ *  A 2xx at the celex address is the text itself; a redirect to another host, or without an address, is a failure. */
+async function readOjAct(celex: string, held?: OjAct): Promise<OjAct> {
+  const at = celexUrl(celex);
+  const h = await headInfo(at, { method: 'GET', redirect: 'manual', headers: OJ_HEADERS });
+  let url = at;
+  if (h.status >= 300 && h.status < 400) {
+    if (!h.location) throw new Error(`Publications Office: a ${h.status} for ${celex} with no address to follow`);
+    const loc = new URL(h.location, at);
+    if (loc.host !== 'publications.europa.eu') throw new Error(`Publications Office: ${celex} points to another host (${loc.host})`);
+    loc.protocol = 'https:'; url = loc.href;
+  } else if (!h.ok) throw new Error(`${h.status} from publications.europa.eu for ${celex}`);
+  const cond: Conditional = held?.url === url ? { etag: held.etag, lastModified: held.lastModified } : {};
+  const got = await fetchConditional(url, cond, OJ_HEADERS, 45000);
+  const readAt = new Date().toISOString();
+  if (got === NOT_MODIFIED) { if (!held || held.url !== url) throw new Error(`Publications Office: a 304 for ${celex} with no copy held`); return { ...held, readAt }; }
+  return { url, etag: cond.next?.etag, lastModified: cond.next?.lastModified, until: appliesUntil(got), title: actTitle(got), readAt };
+}
+/** Asks the Official Journal about one far date: the acts amending its base decision, newest first, at most 10,
+ *  until one sets an end date. */
+async function confirmInJournal(d: Deadline, celex: string, acts: Record<string, OjAct>): Promise<Confirmation> {
+  const list = parseAmendingActs(await fetchJson(cellarSparqlUrl(celex), { Accept: 'application/sparql-results+json' }, 45000));
+  let n = 0;
+  for (const a of list.slice(0, 10)) {
+    const t = (acts[a.celex] = await readOjAct(a.celex, acts[a.celex])); n++;
+    if (!t.until) continue;
+    return { kind: t.until === d.date ? 'confirmed' : 'differs', act: `${t.title || celexLabel(a.celex)} of ${longDay(a.date)}`, url: `https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:${a.celex}`, until: t.until, acts: n, readAt: t.readAt, amended: d.last?.date };
+  }
+  return { kind: 'none', acts: n, readAt: new Date().toISOString(), amended: d.last?.date };
+}
+const journalRead = (c: Pick<Confirmation, 'acts' | 'readAt'>) => `Official Journal text${c.acts === 1 ? '' : 's'} from the Publications Office, read ${longDay(c.readAt)}`;
+/** Why a far date is still to verify, in words. */
+function verifyText(d: Deadline, a?: Confirmation) {
+  if (!a) { const b = baseCelex(d.act?.url); return 'why' in b ? `Not checked in the Official Journal: ${b.why}` : undefined; }
+  if (a.kind === 'differs') return `The Official Journal gives another date: ${a.act} says it applies until ${longDay(a.until!)}, not ${longDay(d.date)} as the Map shows (${journalRead({ acts: 1, readAt: a.readAt })})`;
+  if (a.kind === 'none') return a.acts ? `None of the ${a.acts} newest acts amending the Council Decision says until when it applies (${journalRead(a)})` : `No act amending the Council Decision is listed in the Publications Office's Cellar (read ${longDay(a.readAt)})`;
+  return undefined;
+}
+/** Each kept answer on the open EU deadlines it answers: a confirmed date loses 'far' for 'confirmed'. */
+function applyConfirmations(list: Deadline[], answers: Record<string, Confirmation>) {
+  for (const d of list) {
+    if (d.src !== 'eu' || d.outcome) continue;
+    const a = answers[`${d.item}:${d.date}`];
+    if (a?.kind === 'confirmed') {
+      d.flags = [...d.flags.filter((f) => f !== 'far' && f !== 'confirmed'), 'confirmed']; d.verify = undefined;
+      d.confirmed = { act: a.act!, url: a.url, readAt: a.readAt, text: `Confirmed in ${a.act} (${journalRead({ acts: 1, readAt: a.readAt })})` };
+    } else if (d.flags.includes('far')) d.verify = verifyText(d, a);
+  }
+}
+/** The open far dates the kept answers do not settle: never asked, or not confirmed and the regime amended since. */
+const toAsk = (list: Deadline[], answers: Record<string, Confirmation>) => list.filter((d) => {
+  if (d.src !== 'eu' || d.outcome || !d.flags.includes('far') || 'why' in baseCelex(d.act?.url)) return false;
+  const a = answers[`${d.item}:${d.date}`];
+  return !a || (a.kind !== 'confirmed' && a.amended !== d.last?.date);
+});
 
 // ───────────────────────── US: declarations and continuation notices in the Federal Register ─────────────────────────
 const FR_API = 'https://www.federalregister.gov/api/v1/documents.json';
@@ -714,12 +904,21 @@ function baseOf(d: Pick<Deadline, 'src' | 'kind'>): [number, string] {
   if (d.kind === 'authorization') return [3, 'Security Council authorization: ends unless renewed'];
   return [2, d.kind === 'panel' ? 'Mandate of a UN panel of experts' : 'Security Council reporting request'];
 }
-type Listings = { n: number; what: string } | null | undefined;
+/** The listings under a deadline; `notCounted` says why there is no count to grade by (never a fallback to
+ *  a count that is not the regime's own); null when the sanctions lists have not been read since the start. */
+type Listings = { n: number; what: string } | { notCounted: string } | null | undefined;
+type Graded = Pick<Deadline, 'src' | 'kind' | 'codes' | 'targets' | 'item' | 'name'>;
 /** Offline checks: listings as the sanctions lists would give them. */
-let listingsStub: ((d: Pick<Deadline, 'src' | 'kind' | 'codes' | 'targets'>) => Listings) | null = null;
-function listingsOf(d: Pick<Deadline, 'src' | 'kind' | 'codes' | 'targets'>): Listings {
+let listingsStub: ((d: Graded) => Listings) | null = null;
+function listingsOf(d: Graded): Listings {
   // A UN mission, authorization or reporting request has no listings under it: only sanctions and their panels do.
   if (d.src === 'un' && d.kind !== 'sanctions' && d.kind !== 'panel') return undefined;
+  // A regime whose programme code another shares: its own record's asset-freeze entries, never the code's total.
+  if (d.src === 'eu') {
+    const own = kvGet<Record<string, OwnList>>(EU_LISTINGS_KV, {})[d.item.slice(3)];
+    if (own?.count !== undefined) return own.count ? { n: own.count, what: `asset-freeze entries in the Sanctions Map's record of ${d.name}, read ${longDay(own.readAt!)}` } : undefined;
+    if (own) return { notCounted: `Listings not counted: the Sanctions Map's record of this regime could not be read (${own.why}), and the EU list's count by programme code would include another regime's` };
+  }
   if (listingsStub) return listingsStub(d);
   if (!sanctionsStatus()) return null; // the lists have not been read since the start
   if (d.src === 'eu') {
@@ -731,16 +930,16 @@ function listingsOf(d: Pick<Deadline, 'src' | 'kind' | 'codes' | 'targets'>): Li
   const list = d.src === 'us' ? 'US' : 'UN'; const n = sanctionsFor(iso)?.listings?.[list] || 0;
   return n ? { n, what: `${list === 'US' ? 'OFAC' : 'UN'} listings connected to ${getEntity(d.targets[0])?.name || iso}` } : undefined;
 }
-export function gradeDeadline(d: Pick<Deadline, 'src' | 'kind' | 'codes' | 'targets' | 'measures'>) {
+export function gradeDeadline(d: Graded & Pick<Deadline, 'measures'>) {
   const [base, why] = baseOf(d);
   const reach: [number, string][] = [];
   const other = otherMeasures(d.measures).length;
   if (other >= 10) reach.push([2, `Broad trade, finance and energy measures (${other} kinds)`]); else if (other >= 3) reach.push([1, `Trade or finance measures (${other} kinds)`]);
   const l = listingsOf(d);
-  if (l) { if (l.n >= 1000) reach.push([2, `${l.n.toLocaleString('en-US')} ${l.what}`]); else if (l.n >= 100) reach.push([1, `${l.n.toLocaleString('en-US')} ${l.what}`]); }
+  if (l && 'n' in l) { if (l.n >= 1000) reach.push([2, `${l.n.toLocaleString('en-US')} ${l.what}`]); else if (l.n >= 100) reach.push([1, `${l.n.toLocaleString('en-US')} ${l.what}`]); }
   if ((d.src === 'eu' && d.kind === 'thematic') || (d.src === 'us' && !d.targets.length)) reach.push([1, 'Applies worldwide (thematic, aimed at no one country)']);
   const best = reach.sort((a, b) => b[0] - a[0])[0];
-  const extra: [number, string][] = best ? [best] : l === null && d.targets.length ? [[0, 'Listings not counted: the sanctions lists have not been read since the terminal started']] : [];
+  const extra: [number, string][] = best ? [best] : l === null && d.targets.length ? [[0, 'Listings not counted: the sanctions lists have not been read since the terminal started']] : l && 'notCounted' in l ? [[0, l.notCounted]] : [];
   return grade(base, why, d.targets, extra);
 }
 
@@ -776,6 +975,7 @@ export function deadlineEvents(nowMs = Date.now()): CalEvent[] {
       const note = [
         d.flags.includes('computed') ? computedNote(d) : undefined,
         d.flags.includes('far') ? `More than ${FAR_MONTHS} months ahead when read: check the date against the Council decision` : undefined,
+        d.flags.includes('far') ? d.verify : d.flags.includes('confirmed') ? d.confirmed?.text : undefined,
         d.measures?.length ? `Measures: ${d.measures.slice(0, 8).join(', ')}${d.measures.length > 8 ? `, and ${d.measures.length - 8} more` : ''}` : undefined,
         d.act ? d.act.label : undefined,
         d.src === 'us' && !d.outcome ? `A continuation notice can be published from ${longDay(addDays(d.date, -90))}` : undefined,
@@ -865,6 +1065,8 @@ export const lateSince = (ctx: Pick<JobContext, 'lastSuccessAt'>, everyMs = DAY)
  *  declaring orders) could not be read. Either way the run is not fresh and is tried again soon. */
 type Reading = { state: SourceState; fetchedAt: string; stale: boolean; why?: string; incomplete?: boolean; newest?: string; detail: string; counts: Record<string, number>;
   /** An upgrade's first runs: keys added to what this producer has posted, silently, before the new ones are recorded. */ silent?: string[] };
+/** The Data page's line is at most 600 characters: a longer detail is cut at a word, never in the middle of one. */
+const cutDetail = (t: string, max = 600) => { if (t.length <= max) return t; const cut = t.slice(0, max - 1), sp = cut.lastIndexOf(' '); return `${(sp >= max / 2 ? cut.slice(0, sp) : cut).replace(/[\s,;:–-]+$/, '')}…`; };
 async function finishRead(src: DueSource, ctx: JobContext, r: Reading): Promise<JobResult> {
   const prev = dueState(src);
   const changes = outcomeChanges(src, r.state.deadlines);
@@ -876,7 +1078,7 @@ async function finishRead(src: DueSource, ctx: JobContext, r: Reading): Promise<
   const sig = (x: SourceState | null) => JSON.stringify((x?.deadlines || []).map((d) => [d.item, d.date, d.outcome?.kind, d.outcome?.newDate, d.name, d.measures?.length, d.flags.join()]));
   const changed = sig(prev) !== sig(s) || posted.recorded > 0;
   if (changed) { runJobSoon('calendar', 30_000); runJobSoon('deadline-warnings', 60_000); publish('deadlines'); }
-  return { detail: `${r.detail}${posted.baseline ? '; first reading on this database: recorded silently' : posted.recorded ? `; ${posted.recorded} change${posted.recorded === 1 ? '' : 's'} recorded${late !== undefined ? ' (late)' : ''}` : ''}`.slice(0, 600),
+  return { detail: cutDetail(`${r.detail}${posted.baseline ? '; first reading on this database: recorded silently' : posted.recorded ? `; ${posted.recorded} change${posted.recorded === 1 ? '' : 's'} recorded${late !== undefined ? ' (late)' : ''}` : ''}`),
     fresh: !r.stale && !r.incomplete, fetchedAt: r.fetchedAt, newest: r.newest, recorded: posted.recorded, changed: posted.recorded > 0, counts: r.counts };
 }
 function failed(src: DueSource, e: unknown): never {
@@ -894,14 +1096,44 @@ export async function runEu(ctx: JobContext): Promise<JobResult> {
   const sameCopy = !!prev?.deadlines.length && prev.fetchedAt === r.fetchedAt;
   const state = (r.stale || sameCopy) && prev?.deadlines.length ? { ...prev } : mergeEu(prev, r.data, today);
   kvSet(EU_REGIMES_KV, { fetchedAt: r.fetchedAt, regimes: r.data });
+  // Each other part (the regimes' own lists) is part of the reading: when one fails the run is not fresh and is
+  // tried again soon, and what earlier readings kept stands meanwhile. An older copy of the Map asks for nothing more.
+  // A problem in the Data page's detail names the regime by its number (the line is short); the DUE view's note by its name.
+  const problems: string[] = [], problemNotes: string[] = []; let own = '';
+  const problem = (short: string, long: string) => { problems.push(short); problemNotes.push(long); };
+  if (!r.stale) {
+    const o = await readOwnLists(r.data);
+    if (o.read.length) own = `; records read at ${o.read[0].at.slice(11, 16)} UTC for the own asset-freeze lists of regimes sharing a programme code: ${o.read.map((x) => `${x.r.id} (${x.count.toLocaleString('en-US')}${x === o.read[0] ? ` entr${x.count === 1 ? 'y' : 'ies'}` : ''})`).join(', ')}`;
+    else if (o.want.length && !o.failed.length) own = `; ${o.want.length} regime${o.want.length === 1 ? '' : 's'} sharing a programme code graded by ${o.want.length === 1 ? 'its' : 'their'} own asset-freeze list${o.want.length === 1 ? '' : 's'}, none amended since read`;
+    for (const x of o.failed) {
+      const then = x.kept ? `its count of ${x.kept.count!.toLocaleString('en-US')}, read ${longDay(x.kept.readAt!)}, stays in use` : 'not graded by its listings until it is read';
+      problem(`the Map's record of regime ${x.r.id} not read (${x.why}): ${then}`, `The Sanctions Map's record of ${x.r.name} could not be read (${x.why}): ${then}`);
+    }
+  }
+  // The Official Journal's answers kept, on whichever deadlines this run built (a new copy merged, or the stored
+  // ones), then the far dates with no answer asked, one after the other.
+  const answers = kvGet<Record<string, Confirmation>>(EU_CONFIRMED_KV, {});
+  applyConfirmations(state.deadlines, answers);
+  const ojActs = kvGet<Record<string, OjAct>>(EU_OJ_ACTS_KV, {});
+  let asked = 0;
+  for (const d of toAsk(state.deadlines, answers)) {
+    const key = `${d.item}:${d.date}`;
+    try { answers[key] = await confirmInJournal(d, (baseCelex(d.act?.url) as { celex: string }).celex, ojActs); asked++; applyConfirmations([d], { [key]: answers[key] }); }
+    catch (e: any) { const why = oneLine(String(e?.message || e), 200); problem(`regime ${d.item.slice(3)}'s ${longDay(d.date)} not checked in the Official Journal (${why})`, `${d.name} (${longDay(d.date)}) not checked in the Official Journal: ${why}`); }
+  }
+  const openKeys = new Set(state.deadlines.filter((d) => !d.outcome).map((d) => `${d.item}:${d.date}`));
+  kvSet(EU_CONFIRMED_KV, Object.fromEntries(Object.entries(answers).filter(([k]) => openKeys.has(k))));
+  kvSet(EU_OJ_ACTS_KV, Object.fromEntries(Object.entries(ojActs).filter(([, a]) => a.readAt >= new Date(ctx.now - KEEP_DAYS * DAY).toISOString())));
   const withDate = r.data.filter((x) => x.until);
   const newest = r.data.map((x) => x.amended).filter((x): x is string => !!x).sort().at(-1);
   const far = state.deadlines.filter((d) => !d.outcome && d.flags.includes('far'));
+  const confirmed = state.deadlines.filter((d) => !d.outcome && d.flags.includes('confirmed'));
+  const ownN = Object.values(kvGet<Record<string, OwnList>>(EU_LISTINGS_KV, {})).filter((x) => x.count !== undefined).length;
   const passed = state.deadlines.filter((d) => !d.outcome && d.date < today);
-  state.notes = [EU_MAP_DISCLAIMER, ...(far.length ? [`More than ${FAR_MONTHS} months ahead, to verify against the Council decision: ${far.map((d) => `${d.name} (${longDay(d.date)})`).join('; ')}`] : [])];
-  return finishRead('eu', ctx, { state, fetchedAt: r.fetchedAt, stale: r.stale, why: r.why, newest,
-    detail: `${r.data.length} regimes, ${withDate.length} with an expiry date${passed.length ? `; ${passed.length} past with no new date read yet` : ''}${far.length ? `; ${far.length} more than ${FAR_MONTHS} months ahead, to verify` : ''}${newest ? `; last amendment ${newest}` : ''}${r.stale ? `; older copy of ${r.fetchedAt.slice(0, 10)} (${r.why})` : ''}`,
-    counts: { regimes: r.data.length, withExpiry: withDate.length, pastNoNewDate: passed.length, toVerify: far.length } });
+  state.notes = [EU_MAP_DISCLAIMER, ...(far.length ? [`More than ${FAR_MONTHS} months ahead, to verify against the Council decision: ${far.map((d) => `${d.name} (${longDay(d.date)}${d.verify ? `: ${d.verify}` : ''})`).join('; ')}`] : []), ...problemNotes];
+  return finishRead('eu', ctx, { state, fetchedAt: r.fetchedAt, stale: r.stale, why: r.why, newest, incomplete: problems.length > 0,
+    detail: `${r.data.length} regimes, ${withDate.length} with an expiry date${passed.length ? `; ${passed.length} past with no new date read yet` : ''}${confirmed.length ? `; ${confirmed.length} date${confirmed.length === 1 ? '' : 's'} confirmed in the Official Journal` : ''}${far.length ? `; ${far.length} more than ${FAR_MONTHS} months ahead, to verify` : ''}${newest ? `; last amendment ${newest}` : ''}${own}${r.stale ? `; older copy of ${r.fetchedAt.slice(0, 10)} (${r.why})` : ''}${problems.length ? `; ${problems.join('; ')}` : ''}`,
+    counts: { regimes: r.data.length, withExpiry: withDate.length, pastNoNewDate: passed.length, toVerify: far.length, confirmed: confirmed.length, journalAsked: asked, ownLists: ownN } });
 }
 
 export async function runUs(ctx: JobContext): Promise<JobResult> {
@@ -1056,11 +1288,11 @@ export function startDeadlines() {
   // deadline keeps "Listings not counted" (and a lower grade) until the calendar's next round, 6 hours on.
   if (!listening) { listening = true; onJobRun((s) => { if (listsIn || s.id !== 'sanctions' || !sanctionsStatus()) return; listsIn = true; runJobSoon('calendar', 30_000); }); }
   // The Council amends regimes several times a month; an expiry date moves when a regime is renewed.
-  registerJob({ id: 'due-eu', label: 'Policy deadlines: EU sanctions regimes (EU Sanctions Map)', group: 'calendar', everyMs: 24 * HOUR, firstDelayMs: 2 * 60_000, sourceIds: ['eu-sanctions-map'],
-    rhythm: 'the Council amends regimes several times a month and renews each every 6 or 12 months; read daily (the API sends no validators)', expectNewestDays: 90, run: runEu });
+  registerJob({ id: 'due-eu', label: 'Policy deadlines: EU sanctions regimes (EU Sanctions Map)', group: 'calendar', everyMs: 24 * HOUR, firstDelayMs: 2 * 60_000, sourceIds: ['eu-sanctions-map', 'eu-publications-office'],
+    rhythm: 'the Council amends regimes several times a month and renews each every 6 or 12 months; read daily: the Map (about 392 KB, no validators), a regime\'s own record when it is amended and its programme code is shared (up to 2.2 MB), and Cellar once per date more than 18 months ahead (a 3 KB query and 8 to 545 KB per act, a 304 when unchanged)', expectNewestDays: 90, run: runEu });
   // 34 to 42 continuation notices a year since 2020, never more than 55 days apart.
   registerJob({ id: 'due-us', label: 'Policy deadlines: US national emergencies (Federal Register declarations and continuation notices)', group: 'calendar', everyMs: 24 * HOUR, firstDelayMs: 3 * 60_000, sourceIds: ['federal-register-emergencies'],
-    rhythm: '34 to 42 continuation notices a year, each published in the 90 days before its anniversary; read daily', expectNewestDays: 75, run: runUs });
+    rhythm: '34 to 42 continuation notices a year, each published in the 90 days before its anniversary; read daily, with no validators: the continuations search (about 15.6 KB gzipped), the declarations search (about 4.2 KB), the search by act (under 1 KB, only near anniversaries), and a proclamation\'s link once per new proclamation', expectNewestDays: 75, run: runUs });
   // About 45 resolutions a year; the library catalogues each within days to weeks.
   registerJob({ id: 'due-un', label: 'Policy deadlines: UN mandates and sanctions renewals (UN Digital Library)', group: 'calendar', everyMs: 24 * HOUR, firstDelayMs: 4 * 60_000, sourceIds: ['un-digital-library'],
     rhythm: 'about 45 Security Council resolutions a year, catalogued within days to weeks; read daily', expectNewestDays: 75, run: runUn });
@@ -1112,4 +1344,4 @@ export function registerDeadlineRoutes(api: Router) {
   api.get('/deadlines/status', (req, res) => res.json(deadlinesStatus(req.query.place ? String(req.query.place) : undefined)));
 }
 
-export const _test = { reset: () => { started = false; listsIn = false; }, FAR_MONTHS, LOOK_BACK_DAYS, setListings: (fn: typeof listingsStub) => { listingsStub = fn; }, summaryOf };
+export const _test = { reset: () => { started = false; listsIn = false; }, FAR_MONTHS, LOOK_BACK_DAYS, setListings: (fn: typeof listingsStub) => { listingsStub = fn; }, summaryOf, listingsOf };

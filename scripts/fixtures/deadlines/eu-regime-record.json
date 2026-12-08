@@ -1,0 +1,248 @@
+{
+ "data": {
+  "id": 35,
+  "type": 0,
+  "specification": "Misappropriation of state funds of Ukraine",
+  "acronym": "MSF",
+  "notes": "Made up for the offline checks: the Sanctions Map's record format, with invented names, identifiers and texts.",
+  "special": 0,
+  "expiration": 1804374000,
+  "amendment": 1772492400,
+  "programme": [
+   "UKR"
+  ],
+  "has_lists": true,
+  "has_members": false,
+  "has_fsd_members": true,
+  "under_construction": false,
+  "adopted_by": {
+   "data": {
+    "id": 1,
+    "title": "EU"
+   }
+  },
+  "country": {
+   "data": {
+    "code": "UA",
+    "title": "Ukraine"
+   }
+  },
+  "category": {
+   "data": []
+  },
+  "court_rulings": {
+   "data": []
+  },
+  "legal_acts": {
+   "data": [
+    {
+     "id": 560,
+     "title": "Council Decision concerning restrictive measures directed against certain persons, entities and bodies in view of the situation in Ukraine",
+     "number": "03.03.2026 consolidated basic legal act - 2014/119/CFSP",
+     "url": "http://data.europa.eu/eli/dec/2014/119(1)/2026-03-03",
+     "type": {
+      "data": {
+       "id": 1,
+       "title": "EU Council Decision"
+      }
+     }
+    },
+    {
+     "id": 561,
+     "title": "Council Regulation concerning restrictive measures directed against certain persons, entities and bodies in view of the situation in Ukraine",
+     "number": "03.03.2026 consolidated basic legal act - (EU) No 208/2014",
+     "url": "http://data.europa.eu/eli/reg/2014/208/2026-03-03",
+     "type": {
+      "data": {
+       "id": 2,
+       "title": "EU Council Regulation"
+      }
+     }
+    }
+   ]
+  },
+  "measures": {
+   "data": [
+    {
+     "id": 23,
+     "description": "Made up: all assets of the listed persons and entities are frozen.",
+     "suspend": false,
+     "type": {
+      "data": {
+       "id": 6,
+       "icon": "https://www.sanctionsmap.eu/storage/icons/made-up.svg",
+       "title": "Asset freeze and prohibition to make funds available"
+      }
+     },
+     "lists": {
+      "data": [
+       {
+        "id": 24,
+        "structure_type": 0,
+        "description": null,
+        "changed_at": null,
+        "type": {
+         "data": {
+          "id": 1,
+          "title": "List of  persons and/or entities subject to asset freeze and prohibition to make funds available",
+          "attachments": {
+           "data": []
+          }
+         }
+        },
+        "attachments": {
+         "data": []
+        },
+        "members": {
+         "data": [
+          {
+           "data": {
+            "order_by": 0,
+            "type": "P",
+            "FSD_ID": 990001,
+            "name": "MADE-UP PERSON ONE",
+            "id_code": null,
+            "reason": null,
+            "creation_date": null,
+            "programme": "UKR"
+           }
+          },
+          {
+           "data": {
+            "order_by": 0,
+            "type": "P",
+            "FSD_ID": 990002,
+            "name": "MADE-UP PERSON TWO",
+            "id_code": null,
+            "reason": null,
+            "creation_date": null,
+            "programme": "UKR"
+           }
+          },
+          {
+           "data": {
+            "order_by": 0,
+            "type": "P",
+            "FSD_ID": 990003,
+            "name": "MADE-UP PERSON THREE",
+            "id_code": null,
+            "reason": null,
+            "creation_date": null,
+            "programme": "UKR"
+           }
+          }
+         ]
+        }
+       },
+       {
+        "id": 9024,
+        "structure_type": 0,
+        "description": "Made up: a second list under the same measure, repeating one entry",
+        "changed_at": null,
+        "type": {
+         "data": {
+          "id": 1,
+          "title": "List of  persons and/or entities subject to asset freeze and prohibition to make funds available",
+          "attachments": {
+           "data": []
+          }
+         }
+        },
+        "attachments": {
+         "data": []
+        },
+        "members": {
+         "data": [
+          {
+           "data": {
+            "order_by": 0,
+            "type": "P",
+            "FSD_ID": 990002,
+            "name": "MADE-UP PERSON TWO",
+            "id_code": null,
+            "reason": null,
+            "creation_date": null,
+            "programme": "UKR"
+           }
+          }
+         ]
+        }
+       }
+      ]
+     }
+    },
+    {
+     "id": 9025,
+     "description": "Made up: a travel ban on two other invented names, not counted as asset-freeze entries.",
+     "suspend": false,
+     "type": {
+      "data": {
+       "id": 7,
+       "icon": "https://www.sanctionsmap.eu/storage/icons/made-up.svg",
+       "title": "Restrictions on admission"
+      }
+     },
+     "lists": {
+      "data": [
+       {
+        "id": 9026,
+        "structure_type": 0,
+        "description": null,
+        "changed_at": null,
+        "type": {
+         "data": {
+          "id": 2,
+          "title": "List of persons subject to restrictions on admission",
+          "attachments": {
+           "data": []
+          }
+         }
+        },
+        "attachments": {
+         "data": []
+        },
+        "members": {
+         "data": [
+          {
+           "data": {
+            "order_by": 0,
+            "type": "P",
+            "FSD_ID": 990004,
+            "name": "MADE-UP PERSON FOUR",
+            "id_code": null,
+            "reason": null,
+            "creation_date": null,
+            "programme": "UKR"
+           }
+          },
+          {
+           "data": {
+            "order_by": 0,
+            "type": "P",
+            "FSD_ID": 990005,
+            "name": "MADE-UP PERSON FIVE",
+            "id_code": null,
+            "reason": null,
+            "creation_date": null,
+            "programme": "UKR"
+           }
+          }
+         ]
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "guidances": {
+   "data": []
+  },
+  "general_guidances": {
+   "data": []
+  }
+ },
+ "meta": {
+  "version": "1"
+ }
+}

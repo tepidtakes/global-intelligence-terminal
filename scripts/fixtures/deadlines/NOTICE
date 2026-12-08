@@ -6,3 +6,15 @@ whole answer of the declarations search since 2024 (15 documents); fr-notices-pl
 fr-per-act.json is the whole answer of a search by act (2 documents). check-deadlines.mts also makes up, in the
 Register's format, a proclamations answer, a declaration (Executive Order 14460) and a joint notice of 2027:
 their document numbers and addresses are invented and say so ("made-up-for-the-offline-check").
+
+eu-regime-record.json: made up for the offline checks in the EU Sanctions Map's record format (the nesting of
+regime 35's record, www.sanctionsmap.eu/api/v1/regime/35, read on 7 Dec 2026): the regime's name, dates and
+legal-act links are those of eu-regime.json; its members, their identifiers and the texts are invented
+("MADE-UP PERSON ONE"), and the second list and the travel ban are added to test the count.
+
+cellar-amends-32018D1544.json and cellar-32026D2286.excerpt.xhtml: Official Journal of the European Union (Council
+Decision (CFSP) 2026/2286) and Cellar metadata, © European Union, reuse authorised with acknowledgement of the
+source (Commission Decision 2011/833/EU); read from publications.europa.eu on 7 Dec 2026. The SPARQL answer
+lists the acts amending Decision (CFSP) 2018/1544, newest first; the XHTML keeps only the title paragraphs and
+the sentence that sets the date (with its no-break space). check-deadlines.mts also makes up, in the same
+formats, the answers for Decision 2014/145/CFSP: the acts 2026/9901 to 2026/9903 and their texts are invented.
