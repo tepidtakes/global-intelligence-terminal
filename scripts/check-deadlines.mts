@@ -302,6 +302,15 @@ const e14157 = usT.deadlines.filter((d: any) => d.item === 'us:EO-14157');
 ok(tied === 1 && e14157.length === 2 && e14157[0].date === '2026-01-20' && e14157[0].outcome?.kind === 'renewed' && e14157[0].outcome.url === JOINT.html_url && e14157[0].outcome.newDate === '2027-01-20' && e14157[1].date === '2027-01-20' && !e14157[1].outcome
   && e14157.every((d: any) => d.name === 'Designating Cartels and Other Organizations as Foreign Terrorist Organizations and Specially Designated Global Terrorists') && !usT.noDeadline.some((x: any) => x.item === 'us:EO-14157') && usD.noDeadline.some((x: any) => x.item === 'us:EO-14157'),
   'EO 14157’s 2026 anniversary is resolved by 2026-00731 (it highlights the act); its name stays its declaration’s title; the other notice found (“Notice on Declaring…”, 4 August 2025) is no continuation', e14157.map((d: any) => [d.date, d.outcome?.text, d.name]));
+{ // Made-up rows (invented document numbers): a notice found by act is tied only to the anniversary it continues,
+  // published in the 90 days before it or within 30 days after; one from months before, or a later year's, is not.
+  const actRow = (doc: string, published: string) => ({ doc, title: 'Continuation of the National Emergency With Respect to Somewhere (made up)', published, url: `https://www.federalregister.gov/d/${doc}`, acts: ['EO-14157'] });
+  const tiesW: any = {};
+  const nW = D.tieNotices([{ item: 'us:EO-14157', act: 'Executive Order 14157', date: '2026-01-20', declared: '2025-01-20', once: true }],
+    [actRow('2025-99905', '2025-09-01'), actRow('2026-99906', '2026-02-25'), actRow('2026-99907', '2026-01-10'), actRow('2026-99908', '2026-02-05')], tiesW);
+  ok(nW === 2 && tiesW['EO-14157']?.notices.map((x: any) => x.doc).join() === '2026-99907,2026-99908',
+    'a notice found by act is tied to the anniversary it continues (10 January, or 5 February: late, within 30 days), not one from 1 September before (more than 90 days ahead) nor 25 February (it continues 2027)', { nW, notices: tiesW['EO-14157']?.notices.map((x: any) => [x.doc, x.published]) });
+}
 ok(D.usDeadlines(notices, TODAY, { 'Proc-6867': { url: 'https://example.org/p6867' }, 6867: { url: 'https://example.org/wrong' } }).deadlines.find((d: any) => d.item === 'us:Proc-6867' && !d.outcome)?.act.url === 'https://example.org/p6867',
   'a proclamation’s link is looked up under its key (Proc-6867), never under the bare number an executive order uses');
 
@@ -903,6 +912,32 @@ ok(e6.fresh && toRecords(n6).map((x) => x.url.split('/').pop()).join() === '35' 
   && cellar6.some((x) => x.url === D.cellarSparqlUrl('32014D0145')) && !cellar6.some((x) => x.url === D.cellarSparqlUrl('32018D1544'))
   && cellar6.filter((x) => /made-up-32026d990[23]/.test(x.url)).every((x) => x.inm === `"made-up-${x.url.match(/32026d990\d/)![0].toUpperCase()}"`) && cellar6.filter((x) => /made-up-32026d990[23]/.test(x.url)).length === 2 && euItem(36).verify === DIFFERS_36.replace('read 2 December', 'read 5 December'),
   'the retry reads regime 35’s record again and asks Cellar only for the date it did not confirm (regime 36, amended since), its act texts read again with their ETags (304), never 46’s', { records: toRecords(n6).map((x) => x.url), cellar: cellar6.map((x) => [x.url.slice(0, 100), x.inm]) });
+
+// (C2) The first run after the upgrade is a same-copy run (readDaily serves the day's copy): main's code left the
+// dates flagged 'far' and no answer, no act and no own list kept. That run asks Cellar and reads the records.
+for (const k of ['due:eu:confirmed', 'due:eu:oj-acts', 'due:eu:listings']) dbRun('DELETE FROM kv WHERE k = ?', k);
+CH.kvSet('due:state:eu', mainEu());
+const n7 = reqLog.length;
+const up7 = await euAt(RealDate.parse('2026-12-05T10:00:00Z'), 86400);
+const cellar7 = toCellar(n7).map((x) => x.url);
+ok(up7.fresh && D.dueState('eu').fetchedAt.startsWith('2026-12-05T09:05') && cellar7.includes(D.cellarSparqlUrl('32018D1544')) && cellar7.includes(D.cellarSparqlUrl('32014D0145')) && up7.counts.journalAsked === 2
+  && JSON.stringify(euItem(46).flags) === '["confirmed"]' && euItem(36).verify === DIFFERS_36.replace('read 2 December', 'read 5 December') && toRecords(n7).map((x) => x.url.split('/').pop()).sort().join() === '17,35,36,56',
+  'the first run after the upgrade, on the same copy of the Map, asks Cellar for both far dates (46 confirmed, 36 differs) and reads the four regimes’ own records, without waiting for the next day’s copy', { fetchedAt: D.dueState('eu').fetchedAt, cellar: cellar7, records: toRecords(n7).map((x) => x.url), flags46: euItem(46)?.flags, detail: up7.detail });
+// A confirmed date is settled: regime 46 amended again with the same end date is not asked about again.
+serve(D.EU_MAP_URL, JSON.stringify(euWith({ 35: { amendment: amended5 }, 36: { amendment: amended5 }, 46: { amendment: brusselsMidnight('2026-12-05') } })));
+const n8 = reqLog.length;
+const e8 = await euAt(RealDate.parse('2026-12-06T09:00:00Z'));
+ok(e8.fresh && euItem(46).last?.date === '2026-12-05' && JSON.stringify(euItem(46).flags) === '["confirmed"]' && euItem(46).confirmed?.text === CONFIRMED_46.replace('read 2 December', 'read 5 December') && !toCellar(n8).some((x) => x.url === D.cellarSparqlUrl('32018D1544')),
+  'regime 46 amended again (5 December, the same 30 October 2031): its confirmed date stays confirmed and Cellar is not asked about it again', { last: euItem(46)?.last, flags: euItem(46)?.flags, cellar: toCellar(n8).map((x) => x.url) });
+// Cellar's 303 pointing to another host (here EUR-Lex, which no job reads) is a failed read: nothing is asked there.
+const answers9 = CH.kvGet('due:eu:confirmed', {} as any); delete answers9['eu:36:2029-09-22']; CH.kvSet('due:eu:confirmed', answers9);
+serve(D.celexUrl('32026D9903'), '', 303, XHTML, { location: 'https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32026D9903' });
+const n9 = reqLog.length;
+const e9 = await euAt(RealDate.parse('2026-12-06T10:00:00Z'), 86400);
+ok(!e9.fresh && /; regime 36's 22 September 2029 not checked in the Official Journal \(Publications Office: 32026D9903 points to another host \(eur-lex\.europa\.eu\)\)$/.test(e9.detail)
+  && !reqLog.slice(n9).some((x) => new URL(x.url).host !== 'publications.europa.eu' && !/sanctionsmap\.eu$/.test(new URL(x.url).host)) && JSON.stringify(euItem(46).flags) === '["confirmed"]',
+  'a 303 from Cellar to another host (EUR-Lex) is not followed: the date is not checked, the run is not fresh, and nothing is asked of that host', { detail: e9.detail, hosts: [...new Set(reqLog.slice(n9).map((x) => new URL(x.url).host))] });
+serveCellar();
 
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
 if (failures) { console.log(`\n${failures} deadline check${failures === 1 ? '' : 's'} failed`); process.exit(1); }
