@@ -768,9 +768,12 @@ function assembleBrief(r: ReaderRow, d: DueBrief, t: number, period: { from: str
   };
   // Late after time off: the shared note (lateChange). Late because the job could not queue it: no
   // source went unread, so TODAY says what happened, and lowers the importance by one as lateChange does.
-  const change = !late ? base : late.why.why === 'unread'
-    ? { ...base, detail: `${base.detail} Sent late: the daily-brief job could not queue it since ${utcMinute(d.at)}. Importance lowered to ${base.importance - 1}.`, importance: base.importance - 1 }
-    : lateChange(base, late.since, late.why);
+  // Either way the detail ends by saying so, since it began with "Importance 5".
+  const lowered = `Importance lowered to ${base.importance - 1}.`;
+  const offLate = late && late.why.why !== 'unread' ? lateChange(base, late.since, late.why) : undefined;
+  const change = !late ? base : offLate
+    ? { ...offLate, detail: `${offLate.detail} ${lowered}` }
+    : { ...base, detail: `${base.detail} Sent late: the daily-brief job could not queue it since ${utcMinute(d.at)}. ${lowered}`, importance: base.importance - 1 };
   return { body, change, lines };
 }
 /** Queue one reader's brief, in one transaction: the row that says it was sent, its message and its

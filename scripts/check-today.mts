@@ -686,7 +686,7 @@ await world({ feed: 20_000 });
     'its head names the dates not sent; its period starts where the 27 Mar brief’s ended', { head: b.body?.head, from: b.row?.period_from, prev: first.row?.period_to });
   const lateSince = Date.parse(lastFresh);
   const note = CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, lateSince, SC.whyLate(lateSince, runAt, 5 * MIN)).detail;
-  ok(!!b.change?.detail.endsWith(`${ON_TIME} ${note}`) && b.change.importance === 4, 'its detail ends with the note lateChange gives for that time off; its importance is 4', { detail: b.change?.detail, note });
+  ok(!!b.change?.detail.endsWith(`${ON_TIME} ${note} Importance lowered to 4.`) && b.change.importance === 4, 'its detail ends with the note lateChange gives for that time off and says the importance was lowered; its importance is 4', { detail: b.change?.detail, note });
   ok(!!b.body?.head.some((h: string) => h.startsWith('Sent late: due Tue 30 Mar 07:00, sent 10:00. The terminal was not running from 27 Mar ') && h.endsWith(' to 30 Mar 09:00 UTC.')), 'its head says when it was due and sent, and the time off', b.body?.head);
   await runTo(Z('2027-03-31T06:10'));
   const next = briefOf(A11, '2027-03-31');
@@ -932,7 +932,7 @@ await world();
   const sent = await nextRun(); const b = briefOf(B18, '2027-03-27'); const runAt = Date.parse(sent.lastRunAt);
   const note = CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, Date.parse(lastFresh), SC.whyLate(Date.parse(lastFresh), runAt, 5 * MIN)).detail;
   ok(w.lastReason === 'catch-up' && !!w.detail?.startsWith(WAIT_CAL) && !none && b.row?.queued_at === '2027-03-27T09:01:51.000Z' && b.row.late_since === lastFresh && b.row.late_why === 'not running'
-    && b.change?.importance === 4 && !!b.change.detail.endsWith(`${ON_TIME} ${note}`) && !!b.body?.head.some((h: string) => h.startsWith('Sent late: due Sat 27 Mar 07:00, sent 09:01. The terminal was not running from 26 Mar ') && h.endsWith(` UTC. It then waited for the calendar's first build since the start from 09:00 UTC.`)),
+    && b.change?.importance === 4 && !!b.change.detail.endsWith(`${ON_TIME} ${note} Importance lowered to 4.`) && !!b.body?.head.some((h: string) => h.startsWith('Sent late: due Sat 27 Mar 07:00, sent 09:01. The terminal was not running from 26 Mar ') && h.endsWith(` UTC. It then waited for the calendar's first build since the start from 09:00 UTC.`)),
     'after a long time off the catch-up waits too; once the calendar is built the brief goes, late by the rule (the time off), and says it waited', { detail: w.detail, row: b.row, head: b.body?.head });
 }
 await world();
