@@ -6,7 +6,6 @@
 import { cached, fetchJson, heldCopy, requireRows, type CacheOpts, type Cached } from './cache.js';
 import { countryIdByName, getEntity } from './graph.js';
 import { USER_AGENT } from './config.js';
-import { createHash } from 'node:crypto';
 
 const WP_UA = { 'User-Agent': USER_AGENT };
 
@@ -344,66 +343,6 @@ export function parseWarInfo(title: string, box: string): WarInfo {
     url: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`,
   };
 }
-
-/** A Wikipedia API request through the terminal's per-host gate (server/net.ts), which paces
- *  en.wikipedia.org, honours Retry-After and backs the host off after a 429. */
-const wpJson = (url: string, timeoutMs = 60000): Promise<any> => fetchJson(url, WP_UA, timeoutMs);
-
-/** Current wikitext of many pages, 20 per request (Wikipedia counts requests, not pages).
- *  Returns requested title → { final title after redirects, text }. */
-async function pagesContent(titles: string[], errors: string[] = []) {
-  const out = new Map<string, { title: string; text: string }>();
-  for (let i = 0; i < titles.length; i += 20) {
-    const chunk = titles.slice(i, i + 20);
-    let cont = '';
-    for (let page = 0; page < 10; page++) {
-      let json: any;
-      try { json = await wpJson(`https://en.wikipedia.org/w/api.php?action=query&prop=revisions&rvprop=content&rvslots=main&format=json&formatversion=2&redirects=1&titles=${encodeURIComponent(chunk.join('|'))}${cont}`); }
-      catch (e: any) { errors.push(`${chunk.length} articles skipped: ${e.message}`.slice(0, 200)); break; } // skip this batch, keep the rest
-      const alias = new Map<string, string>();
-      for (const n of [...(json?.query?.normalized || []), ...(json?.query?.redirects || [])]) alias.set(n.from, n.to);
-      const final = (t: string) => { let x = t; for (let k = 0; k < 4 && alias.has(x); k++) x = alias.get(x)!; return x; };
-      const byTitle = new Map<string, string>();
-      for (const p of json?.query?.pages || []) { const c = p.revisions?.[0]?.slots?.main?.content; if (c) byTitle.set(p.title, c); }
-      for (const t of chunk) { const f = final(t); const c = byTitle.get(f); if (c && !out.has(t)) out.set(t, { title: f, text: c }); }
-      if (!json?.continue) break;
-      cont = Object.entries(json.continue).map(([k, v]) => `&${k}=${encodeURIComponent(String(v))}`).join('');
-    }
-  }
-  return out;
-}
-const leadOf = (text: string) => { const i = text.search(/\n==[^=]/); return i < 0 ? text : text.slice(0, i); };
-
-/** Sides, status and dates of many wars from their Wikipedia infoboxes. Cached as one batch
- *  for 24 hours; `opts`: the live-data job's age limit and no grace, so each 12-hour run reads them
- *  afresh. Articles without a conflict infobox are simply absent (never guessed). */
-export async function warInfos(articles: string[], opts: CacheOpts = {}) {
-  const titles = [...new Set(articles)].sort();
-  const key = `wp:wars:v11:${createHash('sha1').update(titles.join('|')).digest('hex')}`;
-  const r = await cached(key, 24 * 3600, async () => {
-    const errors: string[] = [];
-    const pages = await pagesContent(titles, errors);
-    // Nothing at all came back: fail, so the last good copy (if any) is used instead of an empty one.
-    if (!pages.size) throw new Error(errors[0] || 'Wikipedia returned no pages');
-    const infos: Record<string, WarInfo> = {};
-    const viaTemplate = new Map<string, string>();
-    for (const [a, p] of pages) {
-      const lead = leadOf(p.text);
-      const box = findInfobox(lead);
-      if (box) infos[a] = parseWarInfo(p.title, box);
-      else { const tpl = infoboxTemplateName(lead); if (tpl) viaTemplate.set(a, `Template:${tpl}`); }
-    }
-    if (viaTemplate.size) {
-      const tpls = await pagesContent([...new Set(viaTemplate.values())]);
-      for (const [a, tpl] of viaTemplate) { const t = tpls.get(tpl); const box = t && findInfobox(t.text); if (box) infos[a] = parseWarInfo(pages.get(a)!.title, box); }
-    }
-    return { infos, notFound: titles.filter((t) => !pages.has(t)), errors };
-  }, opts);
-  return { infos: new Map(Object.entries(r.data.infos)), failed: r.data.notFound.length, errors: (r.data.errors || []).concat(r.data.notFound.slice(0, 3).map((t) => `${t}: not loaded`)), stale: r.stale, fetchedAt: r.fetchedAt };
-}
-
-/** One war (used by checks). */
-export async function warInfo(article: string) { return (await warInfos([article])).infos.get(article) || null; }
 
 // ───────────────────────── National elections ─────────────────────────
 export interface ElectionRow { date: string; endDate?: string; country: string; countryId?: string; office: string; article?: string; nonSovereign: boolean; year: string; }

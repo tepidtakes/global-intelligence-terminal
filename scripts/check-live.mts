@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 process.env.TERMINAL_DATA_DIR ||= fs.mkdtempSync(path.join(os.tmpdir(), 'git-live-check-')); // never the real data folder
 const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
-const { parseConflicts, parseElectionCalendar, warInfos, INTENSITY } = await imp('server/worldEvents.ts');
+const { parseConflicts, parseElectionCalendar, INTENSITY, selection, findInfobox, infoboxTemplateName, parseWarInfo } = await imp('server/worldEvents.ts');
 const { fetchJson } = await imp('server/cache.ts');
 
 // Through the terminal's own network gate, so a host that cannot be reached gets a readable reason.
@@ -34,19 +34,42 @@ await section('Wikipedia: ongoing armed conflicts', async () => {
   if (conflicts.some((c: any) => !c.locations.length)) { problems++; console.log('  ✗ conflicts without locations:', conflicts.filter((c: any) => !c.locations.length).map((c: any) => c.name)); }
 });
 
-// War sides: read the infoboxes of the wars inside the major wars (same selection as the app).
+// War sides: the app's own reader (server/wars.ts) over the wars inside the major wars, chosen as the app
+// chooses them (selection()): the revision each article is at, then its opening section and the infobox
+// there, or in the template the section names for it.
 await section('Wikipedia: sides of the wars inside major wars', async () => {
   if (!listed.length) throw new Error('the conflict list was not read above, so there are no wars to read');
   const majors = listed.filter((c: any) => c.intensity === 'major-war');
-  const links = [...new Set(majors.flatMap((c: any) => c.theatreLinks.filter((l: any) => l.depth <= 2).map((l: any) => l.article)))] as string[];
-  const { infos, failed } = await warInfos(links);
-  const withSides = [...infos.values()].filter((w: any) => w.ongoing && w.sides.length >= 2);
-  console.log(`  ${links.length} articles inside major wars → ${infos.size} infoboxes, ${withSides.length} ongoing with ≥2 sides${failed ? `, ${failed} not loaded` : ''}`);
-  const lead = (s: any) => s.participants.filter((p: any) => p.role === 'main' && !p.former && p.depth === 1).slice(0, 3).map((p: any) => p.name).join(', ');
-  for (const w of withSides.slice(0, 8)) console.log(`    • ${w.name}: ${w.sides.slice(0, 3).map(lead).join('  vs  ')}`);
+  const { latestRevisions } = await imp('server/elections.ts');
+  const { readLeads } = await imp('server/wars.ts');
+  const links = [...selection(majors).keys()] as string[];
+  const revs: Map<string, any> = await latestRevisions(links);
+  const noArticle = links.filter((t) => revs.get(t)?.missing);
+  const { leads, failed, stop } = await readLeads(links.filter((t) => !revs.get(t)?.missing));
+  const read = [...leads].filter(([, l]) => l) as [string, any][];
+  const viaTemplate = new Map<string, string>();
+  for (const [t, l] of read) if (!findInfobox(l.text)) { const tpl = infoboxTemplateName(l.text); if (tpl) viaTemplate.set(t, `Template:${tpl}`); }
+  const tpls: Map<string, any> = viaTemplate.size && !stop ? (await readLeads([...new Set(viaTemplate.values())])).leads : new Map();
+  const wars: { lead: any; template?: any; info: any }[] = []; const noBox: string[] = [];
+  for (const [t, l] of read) {
+    const template = viaTemplate.has(t) ? tpls.get(viaTemplate.get(t)!) || undefined : undefined;
+    const box = findInfobox(l.text) || (template ? findInfobox(template.text) : undefined);
+    if (box) wars.push({ lead: l, template, info: parseWarInfo(l.title, box) }); else noBox.push(t);
+  }
+  const withSides = wars.filter((w) => w.info.ongoing && w.info.sides.length >= 2).map((w) => w.info);
+  console.log(`  ${links.length} articles inside major wars${noArticle.length ? ` (${noArticle.length} without an article)` : ''} → ${read.length} opening sections read, ${wars.length} infoboxes (${[...viaTemplate.keys()].filter((t) => tpls.get(viaTemplate.get(t)!)).length} in a template of their own), ${withSides.length} ongoing with ≥2 sides${failed.size ? `, ${failed.size} not read (${[...new Set(failed.values())][0]})` : ''}`);
+  const differ = read.filter(([t, l]) => revs.get(t)?.revid !== l.revid).length;
+  if (differ) console.log(`  ${differ} articles were edited between the revision check and the download (their newer revision was read)`);
+  const lead = (s: any) => s.participants.filter((p: any) => p.role === 'main' && !p.former && p.depth === 1).slice(0, 3).map((p: any) => p.name).join(', ') || s.participants[0]?.name || '—';
+  for (const w of wars) console.log(`    • ${w.info.name} — revision ${w.lead.revid} of ${w.lead.revisedAt}${w.template ? `, infobox in “${w.template.title}” (revision ${w.template.revid} of ${w.template.revisedAt})` : ''}${w.info.ongoing ? '' : ', not ongoing'}: ${w.info.sides.map((s: any) => `${s.index}. ${lead(s)}`).join('  vs  ') || 'no sides'}`);
+  const unstamped = read.filter(([, l]) => !(l.revid > 0) || !Number.isFinite(Date.parse(l.revisedAt))).map(([t]) => t);
+  if (unstamped.length) { problems++; console.log(`  ✗ articles read without a revision id and time: ${unstamped.join(' | ')}`); }
+  console.log(`  Opening sections with no Infobox military conflict (${noBox.length}): ${noBox.join(' | ') || '—'}`);
+  if (noBox.length * 3 > read.length) { problems++; console.log('  ✗ more than a third of the opening sections read have no conflict infobox: Wikipedia moved its infoboxes, and the reader must change'); }
   const junk = withSides.flatMap((w: any) => w.sides.flatMap((s: any) => s.participants)).filter((p: any) => /\{\{|\}\}|\[\[|^\W+$|^(military|diplomatic)? ?support$/i.test(p.name));
   if (junk.length) { problems++; console.log(`  ✗ unparsed participant names: ${junk.slice(0, 5).map((p: any) => p.name).join(' | ')}`); }
   if (withSides.length < 5) { problems++; console.log('  ✗ suspiciously few wars with sides'); }
+  if (stop) { problems++; console.log(`  ✗ Wikipedia refused part of the reading: ${stop}`); }
 });
 
 const y = new Date().getFullYear();
