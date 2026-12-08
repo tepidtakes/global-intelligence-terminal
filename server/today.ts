@@ -76,10 +76,24 @@ function formatter(zone: string) {
   }
   return f;
 }
-/** The zone's canonical name, or undefined when Intl does not know it. */
-export function validZone(zone: unknown): string | undefined {
+/** The name Intl gives a zone, or undefined when it does not know it. */
+function zoneIdOf(zone: unknown): string | undefined {
   if (typeof zone !== 'string' || !zone || zone.length > 64) return undefined;
   try { return new Intl.DateTimeFormat('en', { timeZone: zone }).resolvedOptions().timeZone; } catch { return undefined; }
+}
+/** The zone as the reader or their browser named it, or undefined when Intl does not know it. Intl
+ *  answers some zones by an older name (Europe/Kyiv as Europe/Kiev, Asia/Kolkata as Asia/Calcutta),
+ *  so a name it knows is kept as given; only a name that differs from Intl's in letter case alone
+ *  takes Intl's ('europe/london' is Europe/London). */
+export function validZone(zone: unknown): string | undefined {
+  const id = zoneIdOf(zone);
+  return id === undefined ? undefined : id.toLowerCase() === String(zone).toLowerCase() ? id : String(zone);
+}
+/** Two names for one zone (Europe/Kyiv and Europe/Kiev) are the same zone: neither moves a brief. */
+export function sameZone(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (a === b) return true;
+  const id = zoneIdOf(a);
+  return id !== undefined && id === zoneIdOf(b);
 }
 /** The wall-clock time at instant `t` in `zone`: 'YYYY-MM-DD HH:MM'. */
 export function wall(t: number, zone: string): string {
@@ -915,8 +929,9 @@ export function registerTodayRoutes(api: Router, priv: Router) {
     const zone = validZone(req.body?.zone);
     if (!zone) return res.status(400).json({ error: 'Unknown time zone' });
     const t = Date.now(); const userId = req.userId!; const r = ensureReader(userId, t);
-    // A zone the reader chose stays until they choose another; the browser's report never replaces it.
-    if (r.zone_from === 'chosen' || r.zone === zone) return res.json({ zone: r.zone, zoneFrom: r.zone_from, changed: false });
+    // A zone the reader chose stays until they choose another; the browser's report never replaces it,
+    // and another name for the zone already held (Europe/Kyiv for Europe/Kiev) is no change.
+    if (r.zone_from === 'chosen' || sameZone(r.zone, zone)) return res.json({ zone: r.zone, zoneFrom: r.zone_from, changed: false });
     run("UPDATE today_readers SET zone = ?, zone_from = 'browser', schedule_from = ?, updated_at = ? WHERE user_id = ?", zone, iso(t), iso(t), userId);
     rescheduled();
     res.json({ zone, zoneFrom: 'browser', changed: true });
@@ -933,8 +948,8 @@ export function registerTodayRoutes(api: Router, priv: Router) {
     ensureBriefRules(userId, t); // as GET gives it: a new reader's first PUT answers with the brief on and its next time
     const time: string = b.time ?? r.time, z = zone ?? r.zone, edition: string = b.edition ?? r.edition;
     // A new time or zone starts the schedule afresh (no brief whose time has passed is sent); a new
-    // edition does not, so it never cancels a brief that is due.
-    const moved = time !== r.time || z !== r.zone;
+    // edition, or another name for the same zone, does not, so it never cancels a brief that is due.
+    const moved = time !== r.time || !sameZone(z, r.zone);
     run('UPDATE today_readers SET time = ?, zone = ?, zone_from = ?, edition = ?, schedule_from = ?, updated_at = ? WHERE user_id = ?',
       time, z, zone ? 'chosen' : r.zone_from, edition, moved ? iso(t) : r.schedule_from, iso(t), userId);
     rescheduled();

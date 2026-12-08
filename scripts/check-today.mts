@@ -148,6 +148,23 @@ ok(T.localDate(RealDate.parse('2027-03-26T14:59:00Z'), 'Asia/Tokyo') === '2027-0
   const out = await page(null, 'zone=Asia/Tokyo'); const none = await page(null, 'zone=Mars/Olympus_Mons');
   ok(out.body.zone === 'Asia/Tokyo' && out.body.zoneKnown && !out.body.notes.some((x: string) => x.startsWith('Times in UTC')), 'signed out, the page’s zone is used', out.body.zone);
   ok(none.body.zone === 'UTC' && !none.body.zoneKnown && none.body.notes[0] === 'Times in UTC: your time zone is not known yet. It is taken from this browser when you sign in, or choose one below.', 'an unknown zone falls back to UTC, and the page says so', none.body.notes);
+  // Intl answers some zones by an older name (Europe/Kyiv as Europe/Kiev): the name a browser or
+  // reader gives is kept, and another name for the same zone is no change.
+  ok(T.validZone('Europe/Kyiv') === 'Europe/Kyiv' && T.validZone('Asia/Kolkata') === 'Asia/Kolkata' && T.validZone('europe/london') === 'Europe/London' && T.validZone('Mars/Olympus_Mons') === undefined,
+    'a zone keeps the name it was given (Europe/Kyiv, Asia/Kolkata), in Intl’s letter case when only the case differs', ['Europe/Kyiv', 'Asia/Kolkata', 'europe/london'].map(T.validZone));
+  const Z = await reader('z'); const t0 = clock;
+  const kyiv = await call('POST', '/api/today/zone', { cookie: Z.cookie, body: { zone: 'Europe/Kyiv' } });
+  const shown = (await page(Z, 'period=24h')).body.zone;
+  clock = t0 + HOUR;
+  const kiev = await call('POST', '/api/today/zone', { cookie: Z.cookie, body: { zone: 'Europe/Kiev' } });
+  const rowZ = DB.get('SELECT zone, zone_from, schedule_from FROM today_readers WHERE user_id = ?', Z.id);
+  ok(kyiv.body.changed && kyiv.body.zone === 'Europe/Kyiv' && shown === 'Europe/Kyiv' && !kiev.body.changed && rowZ.zone === 'Europe/Kyiv' && rowZ.schedule_from === iso(t0),
+    'a browser’s Europe/Kyiv is kept and the page says Europe/Kyiv; the same zone reported later as Europe/Kiev changes nothing', { kyiv: kyiv.body, shown, kiev: kiev.body, rowZ });
+  const pick = await call('PUT', '/api/today/settings', { cookie: Z.cookie, body: { zone: 'Europe/Kiev' } });
+  const rowZ2 = DB.get('SELECT zone, zone_from, schedule_from FROM today_readers WHERE user_id = ?', Z.id);
+  ok(pick.body.zone === 'Europe/Kiev' && rowZ2.zone_from === 'chosen' && rowZ2.schedule_from === iso(t0),
+    'choosing another name for the same zone keeps that name as chosen and does not start the schedule afresh', rowZ2);
+  clock = t0;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
