@@ -135,6 +135,9 @@ a.chip:hover { border-color: var(--accent); text-decoration: none; background: v
 .chip .ico { font-size: 12px; opacity: .8; }
 .chip .x { cursor: pointer; color: var(--muted); margin-left: 2px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* The consistency audit's category buttons (Data page): a label longer than the row wraps inside its button
+   instead of pushing the page sideways on a phone. Before the touch-screen rule, which keeps its taller buttons. */
+.auditChips > .btn { max-width: 100%; height: auto; min-height: 26px; padding-top: 2px; padding-bottom: 2px; white-space: normal; text-align: left; }
 
 /* ───────── Search ───────── */
 .search { position: relative; flex: 1 1 300px; max-width: 480px; min-width: 180px; margin: 0 8px; }

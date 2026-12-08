@@ -133,7 +133,7 @@ function AuditCard({ q }: { q: ReturnType<typeof useApi<any>> }) {
       <div className="tiny muted" style={{ marginBottom: 6 }}>Checks every profile for values without a known source, unknown quality labels, broken links, terms that end before they start, conflicting values, duplicate people, events past their date, competing officeholders and trusted news that contradicts a record. It reports; it never changes data.</div>
       {!cats.length ? <div className="small good">✓ No issues found.</div> : (
         <>
-          <div className="chips" style={{ marginBottom: 8 }}>
+          <div className="chips auditChips" style={{ marginBottom: 8 }}>
             <button className={`btn sm${!cat ? ' primary' : ''}`} onClick={() => setCat('')}>All</button>
             {cats.map(([k, v]) => <button key={k} className={`btn sm${cat === k ? ' primary' : ''}`} onClick={() => setCat(k)} title={v.label}><span className={`issue ${v.severity}`}>●</span> {v.label} ({v.count})</button>)}
           </div>

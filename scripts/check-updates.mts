@@ -408,6 +408,16 @@ ok(curRun.recorded === 1 && brics.length === 1 && brics[0].importance === 5 && !
     && /@media \(max-width: 760px\) \{\n  \.calTable, \.calTable tbody \{ display: block; \}\n  \.calTable tr \{ display: grid;[^\n]*\n[\s\S]*?\.calTable td\.calResult \{ grid-column: 3; min-width: 0;/.test(css),
   'the calendar’s columns take their widths from classes, and on phones the result goes under the event (no sideways scroll)');
 }
+
+{ // The Data page on phones: the audit's category buttons carry labels such as 'Hand-entered schedule ends soon, has a gap or disagrees
+  // with its source' (wider than a 390 px screen on one line). A button is never wider than its row: the label wraps inside it. The rule
+  // comes before the touch-screen rule of the same weight, so touch screens keep their taller buttons.
+  const dataTsx = fs.readFileSync('src/pages/DataPage.tsx', 'utf8'), css = fs.readFileSync('src/styles.css', 'utf8');
+  const rule = /\n\.auditChips > \.btn \{ ([^}]*)\}/.exec(css), touch = css.indexOf('@media (pointer: coarse)');
+  ok(/<div className="chips auditChips"[^>]*>\s*<button className=\{`btn sm\$\{!cat/.test(dataTsx) && !!rule && /max-width: 100%;/.test(rule[1]) && /white-space: normal;/.test(rule[1]) && /height: auto;/.test(rule[1])
+    && /min-height: 26px;/.test(rule[1]) && touch > 0 && rule.index < touch,
+  'the Data page’s audit category buttons wrap a long label inside the button on phones (no sideways scroll), touch screens keeping their taller buttons', rule?.[0] ?? 'no .auditChips rule');
+}
 // ───────────────────────── Wikidata meetings ─────────────────────────
 console.log('Meetings of the web’s organizations, from Wikidata');
 const EV = await imp('server/web/events.ts');
