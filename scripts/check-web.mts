@@ -77,9 +77,10 @@ const banks = W.parseBanks(rows('banks'));
 const coMap = new Map(cos.map((c: any) => [c.qid, c])); W.parseCompanyDetails(rows('companyDetails'), coMap);
 seed('wd:countries:v2', { names, details: det });
 seed('wd:cities:v1', cities);
-// The dates of the population figures, as a made-up answer: Lagos's figure dated 2022, Munich's undated.
-const popDates = { Q8673: '2022-01-01T00:00:00Z', Q1726: null };
-seed('wd:cities:pop-dates:v1', popDates);
+// The dates of the population figures, as a made-up answer: Lagos's figure dated 2022, Munich's undated
+// (each kept with the figure it dates).
+const popDates = { Q8673: { pop: 15388000, at: '2022-01-01T00:00:00Z' }, Q1726: { pop: 1512491, at: null } };
+seed('wd:cities:pop-dates:v2', popDates);
 seed('wd:organizations:v2', { memberships: mem.filter((m: any) => orgIds.includes(m.org)), orgs, leaders: W.parseHolders(rows('orgLeaders'), 'org') });
 seed('wd:central-banks:v2', { banks, heads: W.parseHolders(rows('bankHeads'), 'bank') });
 seed('wd:companies:25:v2', [...coMap.values()]);
@@ -155,11 +156,21 @@ ok(rel('city:berlin', 'country:DEU', 'capital_of')[0]?.alsoIn?.includes('wikidat
   ok(lagos?.value === 15388000 && lagos.asOf === '2022' && lagos.note === `${base}.` && /; 1 of 2 population figures dated$/.test(SC.jobStatus('wikidata-cities')?.detail || ''),
     'a city added from Wikidata shows its population figure as of the figure’s date (Lagos: 2022, in a made-up answer); the connector says how many figures are dated', { lagos, detail: SC.jobStatus('wikidata-cities')?.detail });
   // Made-up cities: one whose figure has no date in Wikidata, one added while the dates could not be read.
-  const made = (qid: string, label: string, lon: number) => ({ qid, label, iso3: 'NGA', pop: 2000000, coord: [lon, 6.6], capitalOf: [], sitelinks: 40 });
-  W.applyCities([...cities, made('Q999201', 'Made-up City', 3.5)], new Date().toISOString(), { ...popDates, Q999201: null });
+  const made = (qid: string, label: string, lon: number, n = 2000000) => ({ qid, label, iso3: 'NGA', pop: n, coord: [lon, 6.6], capitalOf: [], sitelinks: 40 });
+  W.applyCities([...cities, made('Q999201', 'Made-up City', 3.5)], new Date().toISOString(), { ...popDates, Q999201: { pop: 2000000, at: null } });
+  const undated = pop('city:wd-q999201');
   W.applyCities([...cities, made('Q999201', 'Made-up City', 3.5), made('Q999202', 'Made-up Town', 3.6)], new Date().toISOString(), undefined);
-  ok(pop('city:wd-q999201')?.note === `${base}; year not stated.` && !pop('city:wd-q999201')?.asOf && pop('city:wd-q999202')?.note === `${base}; the year of that figure was not read.` && !pop('city:wd-q999202')?.asOf,
-    'a figure Wikidata gives no date for says “year not stated”; one whose date could not be read says so', [pop('city:wd-q999201'), pop('city:wd-q999202')]);
+  ok(undated?.note === `${base}; year not stated.` && !undated?.asOf && pop('city:wd-q999202')?.note === `${base}; the year of that figure was not read.` && !pop('city:wd-q999202')?.asOf,
+    'a figure Wikidata gives no date for says “year not stated”; one whose date could not be read says so', [undated, pop('city:wd-q999202')]);
+  // A later run restates the cities the connector added. The retry reads the dates: the town added without them
+  // gets its figure's year. The city's new figure (2,100,000) is not dated by the year kept for its old one (a
+  // copy of the dates older than the figures, as one kept after a failed read is).
+  W.applyCities([...cities, made('Q999201', 'Made-up City', 3.5, 2100000), made('Q999202', 'Made-up Town', 3.6)], new Date().toISOString(),
+    { ...popDates, Q999201: { pop: 2000000, at: '2021-01-01T00:00:00Z' }, Q999202: { pop: 2000000, at: '2024-01-01T00:00:00Z' } });
+  const city201 = G.getEntity('city:wd-q999201');
+  ok(pop('city:wd-q999202')?.asOf === '2024' && pop('city:wd-q999202')?.note === `${base}.` && pop('city:wd-q999201')?.value === 2100000 && !pop('city:wd-q999201')?.asOf
+    && pop('city:wd-q999201')?.note === `${base}; the year of that figure was not read.` && /; population 2,100,000 \(Wikidata\)\.$/.test(city201?.summary || ''),
+    'a later run restates a city the connector added: the town added while the dates could not be read gets its figure’s year (2024) from the retry; the city’s new figure shows in its fact and summary, not dated by the year read for its old one', [pop('city:wd-q999201'), pop('city:wd-q999202'), city201?.summary]);
   W.applyCities(cities, new Date().toISOString(), popDates); // the links back to the sample's cities
 }
 ok(G.getEntity('company:apple').attrs.wikidata === 'Q312' && !G.getEntity('company:wd-q312'), 'Apple matched to the hand-checked company by its ticker');
@@ -507,8 +518,16 @@ ok(!CP.staleRatings(usaOnly, new Date('2026-11-30T00:00:00Z')).length && later.l
   // No copy of the dates of the cities' population figures, and Wikidata not answering (the fetch stub):
   // the cities are still read, and the run is not fresh, so it is tried again. Last, as its failed
   // request counts against Wikidata's host.
-  await CACHE._test.forget('wd:cities:pop-dates:v1');
-  fs.rmSync(path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update('wd:cities:pop-dates:v1').digest('hex') + '.json'), { force: true });
+  // First a copy of the dates older than the figures (it dates another figure for Lagos): the run restates
+  // Lagos without that figure's year, and counts only the figures it dates.
+  await CACHE._test.forget('wd:cities:pop-dates:v2');
+  seed('wd:cities:pop-dates:v2', { ...popDates, Q8673: { pop: 15000000, at: '2020-01-01T00:00:00Z' } });
+  const older = await CON.runConnector('wikidata-cities');
+  const lagosNow = G.getEntity('city:wd-q8673')?.facts?.find((f: any) => f.label === 'Population');
+  ok(older?.ok && /^6 cities \(0 new, 6 matched\); 0 of 2 population figures dated$/.test(older.detail) && lagosNow?.value === 15388000 && !lagosNow.asOf && lagosNow.note === 'The largest population figure Wikidata records for the city; the year of that figure was not read.',
+    'a copy of the dates read for older figures dates none of today’s: Lagos (15,388,000) is not shown as of the 2020 read for 15,000,000, and the run counts 0 figures dated', { detail: older?.detail, lagosNow });
+  await CACHE._test.forget('wd:cities:pop-dates:v2');
+  fs.rmSync(path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update('wd:cities:pop-dates:v2').digest('hex') + '.json'), { force: true });
   const noDates = await CON.runConnector('wikidata-cities');
   ok(noDates?.ok && noDates.stale === true && /^6 cities \(0 new, 6 matched\); the dates of the population figures were not read: query\.wikidata\.org: network call in an offline check: https:\/\/query\.wikidata\.org\//.test(noDates.detail) && SC.jobStatus('wikidata-cities')?.lastOutcome === 'stale',
     'when the dates of the population figures cannot be read, the cities are still read and the run is not fresh, so it is tried again', noDates);

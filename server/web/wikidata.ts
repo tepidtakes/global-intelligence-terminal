@@ -404,13 +404,18 @@ export function parsePopDates(rows: any[]) {
   for (const r of rows) { const q = qidOf(val(r, 'city')); if (q) out[q] = val(r, 'at') || null; }
   return out;
 }
+/** City QID → the figure asked about and its statement's date (null: the statement gives none). */
+export type PopDates = Record<string, { pop: number; at: string | null }>;
 async function popDatesData(cities: CityInfo[], ctx?: JobContext) {
   const list = cities.filter(keepCity).filter((c): c is CityInfo & { pop: number } => !!c.pop);
-  return cached('wd:cities:pop-dates:v1', 7 * 86400, async () => {
-    const out: Record<string, string | null> = {};
+  // v2: each date is kept with the figure it dates. A copy kept after a failed read may be older than the
+  // cities' figures: a date is used only for the figure it was read for.
+  return cached('wd:cities:pop-dates:v2', 7 * 86400, async () => {
+    const out: PopDates = {};
     for (let i = 0; i < list.length; i += 200) {
       const part = list.slice(i, i + 200);
-      Object.assign(out, parsePopDates(requireRows(await sparql(POP_DATES_QUERY(part)), Math.ceil(part.length / 2), 'Dates of the cities’ population figures on Wikidata')));
+      const got = parsePopDates(requireRows(await sparql(POP_DATES_QUERY(part)), Math.ceil(part.length / 2), 'Dates of the cities’ population figures on Wikidata'));
+      for (const c of part) if (c.qid in got) out[c.qid] = { pop: c.pop, at: got[c.qid] };
     }
     return out;
   }, { maxAgeSec: ctx?.maxAgeSec, grace: 0 });
@@ -422,13 +427,14 @@ const tierFor = (c: CityInfo) => (c.pop && c.pop >= 10e6 ? 1 : c.capitalOf.lengt
  *  a capital is kept when known in 20 Wikipedias or more. */
 export const CITY_MIN_SITELINKS = 20;
 export const keepCity = (c: CityInfo) => c.capitalOf.length > 0 || c.sitelinks >= CITY_MIN_SITELINKS;
-/** A city's population fact: the figure with its date, or why it has none. */
-function popFact(c: CityInfo, retrievedAt: string, dates?: Record<string, string | null>) {
-  const at = dates?.[c.qid]; const base = 'The largest population figure Wikidata records for the city';
-  return fact('Population', c.pop!, 'wikidata-cities', retrievedAt, at ? { asOf: wdDate(at), note: `${base}.` }
-    : { note: `${base}; ${dates && c.qid in dates ? 'year not stated' : 'the year of that figure was not read'}.` });
+/** A city's population fact: the figure with its date, or why it has none (a date read for another figure is not its date). */
+function popFact(c: CityInfo, retrievedAt: string, dates?: PopDates) {
+  const d = dates?.[c.qid]?.pop === c.pop ? dates?.[c.qid] : undefined; const base = 'The largest population figure Wikidata records for the city';
+  return fact('Population', c.pop!, 'wikidata-cities', retrievedAt, d?.at ? { asOf: wdDate(d.at), note: `${base}.` }
+    : { note: `${base}; ${d ? 'year not stated' : 'the year of that figure was not read'}.` });
 }
-export function applyCities(all: CityInfo[], retrievedAt: string, dates?: Record<string, string | null>) {
+const citySummary = (c: CityInfo, country: string) => `${c.capitalOf.length ? `Capital of ${c.capitalOf.map((i) => getEntity(byIso3.get(i) || '')?.name).filter(Boolean).join(' and ')}` : `City in ${getEntity(country)?.name}`}${c.pop ? `; population ${c.pop.toLocaleString('en-US')} (Wikidata)` : ''}.`;
+export function applyCities(all: CityInfo[], retrievedAt: string, dates?: PopDates) {
   let created = 0, matched = 0; const rels: NewRel[] = [];
   const cities = all.filter(keepCity);
   // Existing cities by country and name (US cities sit under their state, so the country is looked up).
@@ -438,10 +444,15 @@ export function applyCities(all: CityInfo[], retrievedAt: string, dates?: Record
     const country = byIso3.get(c.iso3); if (!country) continue;
     const existing = entityByQid(c.qid) || byName.get(`${country}|${normName(c.label)}`);
     const attrs = { wikidata: c.qid, sitelinks: c.sitelinks, ...(c.pop ? { population: c.pop } : {}), ...(c.capitalOf.length ? { capital: true } : {}) };
-    if (existing) { const e = getEntity(existing)!; enrich(existing, { ...attrs, tier: e.attrs?.tier ?? tierFor(c) }, e.coords ? {} : { coords: c.coord }); matched++; }
-    else {
+    if (existing) {
+      const e = getEntity(existing)!;
+      // A city this connector added is restated on every run (the retry once the dates are read, the weekly
+      // read): its figure, the figure's year and its summary stay current. A hand-checked city keeps its own.
+      const own = existing === `city:wd-${c.qid.toLowerCase()}` && c.pop ? { summary: citySummary(c, country), facts: [popFact(c, retrievedAt, dates)] } : {};
+      enrich(existing, { ...attrs, tier: e.attrs?.tier ?? tierFor(c) }, { ...(e.coords ? {} : { coords: c.coord }), ...own }); matched++;
+    } else {
       upsertEntity({ id: `city:wd-${c.qid.toLowerCase()}`, type: 'city', name: c.label, depth: 'baseline', parentId: country, coords: c.coord,
-        summary: `${c.capitalOf.length ? `Capital of ${c.capitalOf.map((i) => getEntity(byIso3.get(i) || '')?.name).filter(Boolean).join(' and ')}` : `City in ${getEntity(country)?.name}`}${c.pop ? `; population ${c.pop.toLocaleString('en-US')} (Wikidata)` : ''}.`,
+        summary: citySummary(c, country),
         facts: c.pop ? [popFact(c, retrievedAt, dates)] : [], attrs: { ...attrs, tier: tierFor(c), origin: 'wikidata' }, sources: ['wikidata-cities'] } as Entity);
       created++;
     }
@@ -458,11 +469,12 @@ registerConnector({
   run: async (ctx) => {
     const r = await citiesData(ctx);
     // The dates of the figures come second: without them the cities are still added, their figures
-    // "not read" for the year, and the run is not fresh, so it is tried again.
+    // "not read" for the year, and the run is not fresh, so it is tried again (and restates them).
     const d = await popDatesData(r.data, ctx).catch((e: any) => ({ error: oneLine(String(e?.message || e), 200) }));
     const dates = 'data' in d ? d.data : undefined;
     const a = applyCities(r.data, r.fetchedAt, dates);
-    const dated = dates ? Object.values(dates).filter(Boolean).length : 0;
+    const figure = new Map(r.data.map((c) => [c.qid, c.pop]));
+    const dated = dates ? Object.entries(dates).filter(([q, x]) => x.at && figure.get(q) === x.pop).length : 0;
     return { detail: `${a.cities} cities (${a.created} new, ${a.matched} matched)${a.areas ? `; ${a.areas} places known in fewer than ${CITY_MIN_SITELINKS} Wikipedias left out (mostly metropolitan and urban areas)` : ''}; ${'data' in d ? `${dated} of ${Object.keys(d.data).length} population figures dated${d.stale ? ' (an older copy)' : ''}` : `the dates of the population figures were not read: ${d.error}`}`,
       fetchedAt: 'data' in d && d.fetchedAt < r.fetchedAt ? d.fetchedAt : r.fetchedAt, stale: r.stale || !('data' in d) || !!d.stale, counts: { cities: a.cities, created: a.created, matched: a.matched, dated } };
   },
