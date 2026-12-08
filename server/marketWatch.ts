@@ -17,7 +17,7 @@
 import crypto from 'node:crypto';
 import { getEntity, listByType, geoChain, entities, relsOfType } from './graph.js';
 import { getQuote } from './providers.js';
-import { fxFor, tenYearRecent, policyRates, tenYearBoard, EURO_AREA, mapLimit, currencyUsers, spark, tradingDay, isStale, OFFICIAL_RATES, officialRates, rateKeyValue, type SparkSeries, type OfficialRateSource, type OfficialRates, type RateStep } from './markets.js';
+import { fxFor, tenYearRecent, policyRates, tenYearBoard, EURO_AREA, mapLimit, currencyUsers, spark, tradingDay, isStale, OFFICIAL_RATES, officialRates, rateKeyValue, rateMovesTold, type SparkSeries, type OfficialRateSource, type OfficialRates, type RateStep } from './markets.js';
 import { recordChange, kvGet, kvSet, lateChange, type Change } from './changes.js';
 import { run as dbRun } from './db.js';
 import { allWatchedEntities, BUCKETS } from './alerts.js';
@@ -387,9 +387,11 @@ function bankEntities(src: OfficialRateSource) {
   return [...(src.area === 'XM' ? ['igo:eu', ...EURO_AREA.map((x) => `country:${x}`)] : [place]), ...(inst ? [inst] : [])];
 }
 const SOURCE_NAME: Record<string, string> = { fred: 'FRED, the St. Louis Fed’s database (series DFEDTARU and DFEDTARL)', 'ecb-key-rates': 'the ECB’s Data API (series FM.D.U2.EUR.4F.KR.DFR.LEV)', 'boe-bank-rate': 'the Bank of England’s database (series IUDBEDR)', 'boc-policy-rate': 'the Bank of Canada’s Valet API (series V39079)', 'rba-cash-rate': 'the RBA’s statistical table F1' };
+/** The key the central-bank job gives the BIS's reading of the same move: rate:<ISO3 or XM>:<the day
+ *  the new rate applies>:<rate>. */
+const officialMoveKey = (src: OfficialRateSource, st: RateStep) => `rate:${src.code}:${st.t}:${rateKeyValue(st.v)}`;
 /** One move read from a bank's own series: the key and group the central-bank job gives the BIS's
- *  later reading of the same move (rate:<ISO3 or XM>:<the day the new rate applies>:<rate>), so it is
- *  announced once, whichever source reads it first. */
+ *  later reading of the same move, so it is announced once, whichever source reads it first. */
 export function officialMoveChange(src: OfficialRateSource, st: RateStep, read: OfficialRates, fetchedAt: string, now = Date.now()): Change {
   const bp = Math.round((st.v - st.from) * 100);
   const verb = bp > 0 ? 'raised' : bp < 0 ? 'cut' : 'changed';
@@ -398,7 +400,7 @@ export function officialMoveChange(src: OfficialRateSource, st: RateStep, read: 
   const range = src.area === 'US' && latest && read.upper != null && read.lower != null ? `${fmtRate(read.lower)}–${fmtRate(read.upper)}%` : undefined;
   const ahead = st.t > new Date(now).toISOString().slice(0, 10);
   return {
-    key: `rate:${src.code}:${st.t}:${rateKeyValue(st.v)}`, grp: `rate:${src.code}:${st.t}`, kind: 'rate', entityIds: bankEntities(src),
+    key: officialMoveKey(src, st), grp: `rate:${src.code}:${st.t}`, kind: 'rate', entityIds: bankEntities(src),
     title: src.area === 'US' ? `The Federal Reserve ${verb} its target range by ${Math.abs(bp)} bp${range ? ` to ${range}` : ''} (mid-point ${fmtRate(st.v)}%)` : `${src.area === 'XM' ? 'The ECB' : src.bank.startsWith('Bank') || src.bank.startsWith('Reserve') ? `The ${src.bank}` : src.bank} ${verb} its ${src.basis} by ${Math.abs(bp)} bp to ${fmtRate(st.v)}%`,
     detail: `From ${fmtRate(st.from)}% to ${fmtRate(st.v)}%, ${ahead ? 'taking effect' : 'in effect'} from ${dateWords(st.t)}${ahead ? ' (announced ahead)' : ''}. Read from ${SOURCE_NAME[src.sourceId] || src.sourceId}, ${src.lag}, on ${dateWords(fetchedAt.slice(0, 10))}; the BIS’s policy rates, which the terminal also reads, give the same move days later, and it is not announced again. Importance ${big ? 9 : 7}: ${big ? 'the Fed, the ECB and the Bank of England rank highest' : 'a central bank’s policy-rate move'}.`,
     url: src.url, sourceId: src.sourceId, quality: 'official', importance: big ? 9 : 7, magnitude: Math.abs(bp), at: `${st.t}T12:00:00Z`,
@@ -406,8 +408,9 @@ export function officialMoveChange(src: OfficialRateSource, st: RateStep, read: 
 }
 
 /** Moves beyond the 12 newest, found together after a long absence: one change naming them (as the
- *  central-bank job's moreChange does for the BIS's). */
-export function officialMoreChange(rest: { src: OfficialRateSource; st: RateStep; read: OfficialRates; fetchedAt: string }[], since: number | undefined, now: number): Change {
+ *  central-bank job's moreChange does for the BIS's). `told`: how many more found with them had
+ *  already been announced, so are not in it. */
+export function officialMoreChange(rest: { src: OfficialRateSource; st: RateStep; read: OfficialRates; fetchedAt: string }[], since: number | undefined, now: number, told = 0): Change {
   const each = rest.map((f) => officialMoveChange(f.src, f.st, f.read, f.fetchedAt, now));
   const days = rest.map((f) => f.st.t).sort(); const oldest = days[0], newest = days.at(-1)!;
   const items = rest.map((f, i) => `${each[i].title.replace(/^The /, '')} (from ${dateWords(f.st.t)})`);
@@ -416,7 +419,7 @@ export function officialMoreChange(rest: { src: OfficialRateSource; st: RateStep
   return {
     key: `rate:official-more:${hash(rest.map((f) => `${f.src.code}:${f.st.t}:${rateKeyValue(f.st.v)}`).sort().join('|'))}`, kind: 'rate', entityIds: [...new Set(each.flatMap((c) => c.entityIds))],
     title: `${rest.length} more policy-rate move${rest.length === 1 ? '' : 's'}, ${oldest === newest ? `on ${dateWords(newest)}` : `from ${dateWords(oldest)} to ${dateWords(newest)}`}, from the banks’ own series`,
-    detail: `Found together after the banks’ own series had not been read since ${since ? utc(new Date(since).toISOString()) : 'the last check'}: the 12 newest moves are recorded one by one, these in one change: ${shown.join('; ')}${shown.length < items.length ? `; and ${items.length - shown.length} more` : ''}. Each took effect on the day given, as the bank’s own series dates it. Importance 5: older moves, summarised.`,
+    detail: `Found together after the banks’ own series had not been read since ${since ? utc(new Date(since).toISOString()) : 'the last check'}: the 12 newest moves are recorded one by one, these in one change: ${shown.join('; ')}${shown.length < items.length ? `; and ${items.length - shown.length} more` : ''}. Each took effect on the day given, as the bank’s own series dates it.${told ? ` ${told} more found with them had already been announced, so ${told === 1 ? 'it is' : 'they are'} not repeated.` : ''} Importance 5: older moves, summarised.`,
     url: rest[0].src.url, sourceId: rest[0].src.sourceId, quality: 'official', importance: 5, at: `${newest}T12:00:00Z`,
   };
 }
@@ -444,12 +447,22 @@ export async function checkOfficialRates(ctx: Partial<JobContext> = {}) {
   const late = ctx.lastSuccessAt != null && now - ctx.lastSuccessAt > 2 * HOUR;
   let recorded = 0;
   const newestFirst = found.sort((a, b) => b.st.t.localeCompare(a.st.t));
+  // What the central-bank job has told already (from the BIS's series), read and acted on with no await
+  // in between: a move inside its summary is not recorded again on its own; one it recorded on its own
+  // is in the feed, and recordChange keeps it once.
+  const told = rateMovesTold(now);
   for (const f of newestFirst.slice(0, 12)) {
     const c = officialMoveChange(f.src, f.st, f.read, f.fetchedAt, now);
+    if (told.summarised(c.key)) continue;
     if (recordChange(late ? lateChange(c, ctx.lastSuccessAt!) : c)) recorded++;
   }
-  // More than 12 (a long absence): the older ones in one change, none dropped unsaid.
-  if (newestFirst.length > 12 && recordChange(officialMoreChange(newestFirst.slice(12), ctx.lastSuccessAt, now))) recorded++;
+  // More than 12 (a long absence): the older ones in one change, none dropped unsaid, leaving out what
+  // either job has told already.
+  const older = newestFirst.slice(12), untold = older.filter((f) => told.untold(officialMoveKey(f.src, f.st)));
+  if (untold.length) {
+    if (recordChange(officialMoreChange(untold, ctx.lastSuccessAt, now, older.length - untold.length))) recorded++;
+    told.add(untold.map((f) => officialMoveKey(f.src, f.st)));
+  }
   kvSet(OFFICIAL_SEEN_KV, { ...seen, ...nextSeen });
   await checkPolicyRates();
   if (bisLatestFailed) problems.push('BIS latest policy rates not read');

@@ -14,7 +14,7 @@
 import { netFetch } from './net.js';
 import { cached, cachedWhy, fetchJson, fetchText, fetchConditional, nameProvider, requireRows, whatCameInstead, oneLine, NOT_MODIFIED, type Cached, type Conditional, type NotModified } from './cache.js';
 import { USER_AGENT } from './config.js';
-import { kvGet, kvSet } from './changes.js';
+import { kvGet, kvSet, getChange } from './changes.js';
 import { entities, getEntity } from './graph.js';
 import { usTreasuryCurve, minorUnitFactor } from './providers.js';
 import { gdpRanking } from './web/weights.js';
@@ -455,6 +455,27 @@ export const OFFICIAL_RATES: OfficialRateSource[] = [
 const dateOk = (t: string) => /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(t);
 /** A rate written as the BIS writes it: a plain number, without float noise (3.875, 2.5, 4). */
 export const rateKeyValue = (v: number) => Number(v.toFixed(6));
+/** Policy-rate moves told only inside a summary ("N more policy-rate moves", after a long time without
+ *  a reading), as { key: when }. The central-bank job (the BIS's daily series) and the 'policy-rates'
+ *  job (the banks' own series) give a move the same key, rate:<ISO3 or XM>:<day>:<rate>, and each
+ *  records its newest moves one by one and the rest in one summary: neither tells a move again that
+ *  the other has told, on its own (it is in the feed) or in a summary (it is here). Kept 400 days. */
+export const RATE_SUMMARISED_KV = 'rate:summarised';
+const RATE_SUMMARISED_KEEP_MS = 400 * 86400_000;
+/** What either job has told of the moves it finds. A job reads it, records and adds in one synchronous
+ *  step, with no await in between: the two jobs can run at the same time. */
+export function rateMovesTold(now: number) {
+  const held: Record<string, string> = Object.fromEntries(Object.entries(kvGet<Record<string, string> | null>(RATE_SUMMARISED_KV, {}) ?? {}).filter(([, at]) => Date.parse(at) >= now - RATE_SUMMARISED_KEEP_MS));
+  const summarised = (key: string) => Object.hasOwn(held, key);
+  return {
+    /** Told inside a summary: not recorded again on its own. */
+    summarised,
+    /** Told nowhere yet, neither on its own nor in a summary: a summary lists only these. */
+    untold: (key: string) => !summarised(key) && !getChange(key),
+    /** These were just told in a summary. */
+    add(keys: string[]) { const at = new Date(now).toISOString(); for (const k of keys) held[k] = at; kvSet(RATE_SUMMARISED_KV, held); },
+  };
+}
 /** FRED's fredgraph.csv (observation_date, value; "." where there is none) → [day, value]. */
 export function parseFredCsv(csv: string): [string, number][] {
   return parseCsv(csv).slice(1).map((r) => [r[0]?.trim(), r[1]?.trim()] as const).filter(([t, v]) => dateOk(t || '') && isNumber(v)).map(([t, v]) => [t!, Number(v)]);

@@ -583,6 +583,85 @@ ok(officialAsked.some((u) => /cosd=\d{4}-01-01/.test(u)) && officialAsked.every(
   fedU = fxm('fred-dfedtaru.csv'); fedL = fxm('fred-dfedtarl.csv'); freshOfficial();
 }
 
+// A year away: the banks' own series hold 15 moves of the Fed's range, the BIS's daily series 30 (the same 15
+// and 15 of three banks the policy-rates job does not read). Each job records its newest moves one by one (the
+// central-bank job 20, policy-rates 12) and the rest in one summary. Whichever job runs first, every move is
+// told exactly once: on its own (in the feed), or in exactly one summary (kv rate:summarised). Two layouts: 3 of
+// the other banks' moves before the Fed's and 12 after (the BIS's summary then holds Fed moves among the 12
+// newest of the Fed's own series), or all 15 before (policy-rates' summary then holds Fed moves among the BIS's
+// 20 newest). A clock pinned to 21 Dec 2026; each run has days, so keys, of its own.
+console.log('A year away: each policy-rate move told once, on its own or in one summary, whichever job runs first');
+{
+  const RealDate = Date; let offset = 0;
+  class PinnedDate extends RealDate {
+    constructor(...a: any[]) { if (a.length) super(...(a as [any])); else super(RealDate.now() + offset); }
+    static now() { return RealDate.now() + offset; }
+  }
+  const NOWY = RealDate.parse('2026-12-21T12:00:00Z'), SEEN = '2025-12-21';
+  const dayAfter = (from: string, n: number) => new RealDate(RealDate.parse(`${from}T00:00:00Z`) + n * DAYMS).toISOString().slice(0, 10);
+  const OTHERS: [string, string, number][] = [['CH', 'CHE', 0.5], ['JP', 'JPN', 0.75], ['SE', 'SWE', 2]];
+  const captured: any[] = []; let capturing = false;
+  CH.onChange((c: any) => { if (capturing) captured.push(c); });
+  const kept = { official: CH.kvGet(MW.OFFICIAL_SEEN_KV, {}), cbank: CH.kvGet('cbank:rates', null), told: CH.kvGet(M.RATE_SUMMARISED_KV, {}) };
+  // Kept 400 days: an entry 401 days old goes with the next summary, one 399 days old stays.
+  CH.kvSet(M.RATE_SUMMARISED_KV, { ...kept.told, 'rate:TEST:old': new RealDate(NOWY - 401 * DAYMS).toISOString(), 'rate:TEST:kept': new RealDate(NOWY - 399 * DAYMS).toISOString() });
+  (globalThis as any).Date = PinnedDate; offset = NOWY - RealDate.now(); NET.resetHosts();
+  try {
+    const yearAway = async (shift: number, nBefore: number, bisFirst: boolean) => {
+      const start = dayAfter(SEEN, 7 + shift);
+      const fedDays = Array.from({ length: 15 }, (_, i) => dayAfter(start, 105 + 10 * i));
+      const otherDays = Array.from({ length: 15 }, (_, j) => dayAfter(start, j < nBefore ? 7 * j : 252 + 7 * (j - nBefore)));
+      // The Fed's mid-point after its move i, 3.375 before the first: not the values of the moves above, so no key is shared with them.
+      const fedMid = (i: number) => (i % 2 ? 3.375 : 3.625);
+      const midOn = (d: string) => { const k = fedDays.filter((x) => x <= d).length; return k ? fedMid(k - 1) : 3.375; };
+      const otherVal = (j: number) => OTHERS[j % 3][2] + (Math.floor(j / 3) % 2 ? 0 : 0.25);
+      const fedKeys = fedDays.map((d, i) => `rate:USA:${d}:${fedMid(i)}`);
+      const keys = [...fedKeys, ...otherDays.map((d, j) => `rate:${OTHERS[j % 3][1]}:${d}:${otherVal(j)}`)];
+      const fred = (u: boolean) => { const out: string[] = []; for (let t = RealDate.parse('2025-01-01T00:00:00Z'); t <= RealDate.parse('2026-12-20T00:00:00Z'); t += DAYMS) { const d = new RealDate(t).toISOString().slice(0, 10); out.push(`${d},${(midOn(d) + (u ? 0.125 : -0.125)).toFixed(3)}`); } return out.join('\n'); };
+      fedU = `observation_date,DFEDTARU\n${fred(true)}\n`; fedL = `observation_date,DFEDTARL\n${fred(false)}\n`;
+      const bis = M.parseBisDaily(['REF_AREA,TIME_PERIOD,OBS_VALUE', `US,${dayAfter(SEEN, -5)},3.375`, ...fedDays.map((d, i) => `US,${d},${fedMid(i)}`), `US,2026-12-18,${fedMid(14)}`,
+        ...OTHERS.map(([a, , v]) => `${a},${dayAfter(SEEN, -5)},${v}`), ...otherDays.map((d, j) => `${OTHERS[j % 3][0]},${d},${otherVal(j)}`), ...OTHERS.map(([a], n) => `${a},2026-12-18,${otherVal(12 + n)}`)].join('\n') + '\n');
+      CH.kvSet(MW.OFFICIAL_SEEN_KV, { ...CH.kvGet(MW.OFFICIAL_SEEN_KV, {}), US: SEEN });
+      CH.kvSet('cbank:rates', { at: `${SEEN}T12:00:00.000Z`, days: { US: SEEN, CH: SEEN, JP: SEEN, SE: SEEN }, first: {}, steps: {} });
+      freshOfficial(); captured.length = 0; capturing = true;
+      const viaBis = () => CB.recordRateMoves(bis, {}, NOWY);
+      const viaOwn = () => MW.checkOfficialRates({ now: NOWY, maxAgeSec: 3300, lastSuccessAt: RealDate.parse(`${SEEN}T12:00:00Z`) });
+      let b: any, o: any;
+      if (bisFirst) { b = viaBis(); o = await viaOwn(); } else { o = await viaOwn(); b = viaBis(); }
+      capturing = false;
+      const told = CH.kvGet(M.RATE_SUMMARISED_KV, {});
+      const summaries = captured.filter((c) => /^rate:(official-)?more:/.test(c.key));
+      return {
+        b, o, fedKeys, told, summaries, alone: keys.filter((k) => CH.getChange(k)).length,
+        inSummaries: summaries.reduce((n, c) => n + Number(/^(\d+) more policy-rate move/.exec(c.title)?.[1] ?? NaN), 0),
+        once: keys.every((k) => (CH.getChange(k) ? 1 : 0) + (k in told ? 1 : 0) === 1),
+        stray: captured.filter((c) => !keys.includes(c.key) && !summaries.includes(c)).map((c) => c.key),
+      };
+    };
+    const show = (r: any) => ({ bis: { found: r.b.found, recorded: r.b.recorded, summarised: r.b.summarised }, own: { found: r.o.found, recorded: r.o.recorded }, alone: r.alone, inSummaries: r.inSummaries, once: r.once, stray: r.stray, summaries: r.summaries.map((c: any) => c.title) });
+    const a = await yearAway(0, 3, true);
+    ok(a.b.found === 30 && a.b.recorded === 21 && a.b.summarised === 10 && a.o.found === 15 && a.o.recorded === 0 && a.alone === 20 && a.inSummaries === 10 && a.once && !a.stray.length,
+      'a year away, the BIS first: the central-bank job records 20 moves on their own and 10 in one summary; policy-rates then records nothing; every move told once', show(a));
+    ok(!CH.getChange(a.fedKeys[6]) && !!a.told[a.fedKeys[6]] && !CH.getChange(a.fedKeys[3]),
+      '(F4) a Fed move inside the BIS’s summary, among the 12 newest of the Fed’s own series, is skipped by policy-rates: not recorded again on its own', { key: a.fedKeys[6], inFeed: !!CH.getChange(a.fedKeys[6]) });
+    ok(!('rate:TEST:old' in a.told) && 'rate:TEST:kept' in a.told, 'rate:summarised keeps a move 400 days: one summarised 401 days ago is dropped at the next summary, one 399 days ago kept');
+    const b = await yearAway(1, 3, false);
+    const bisMore = b.summaries.find((c: any) => c.key.startsWith('rate:more:'));
+    ok(b.o.recorded === 13 && b.b.recorded === 13 && b.b.summarised === 3 && b.alone === 24 && b.inSummaries === 6 && b.once && !b.stray.length && /7 more found with them had already been announced, so they are not repeated\./.test(bisMore?.detail || ''),
+      'policy-rates first: it records 12 on their own and 3 in one summary; the central-bank job’s summary then holds only the 3 moves told nowhere yet and says 7 more were announced already; every move told once', { ...show(b), detail: bisMore?.detail });
+    const c = await yearAway(2, 15, true);
+    ok(c.b.recorded === 21 && c.b.summarised === 10 && c.o.recorded === 0 && c.alone === 20 && c.inSummaries === 10 && c.once && !c.stray.length,
+      'the other banks’ moves all before the Fed’s, the BIS first: the Fed’s 3 oldest are already in the feed, so policy-rates records no summary; every move told once', show(c));
+    const d = await yearAway(3, 15, false);
+    ok(d.o.recorded === 13 && d.b.recorded === 6 && d.b.summarised === 10 && d.alone === 17 && d.inSummaries === 13 && d.once && !d.stray.length && !CH.getChange(d.fedKeys[0]) && !!d.told[d.fedKeys[0]],
+      'and policy-rates first: the Fed moves inside its summary, among the BIS’s 20 newest, are skipped by the central-bank job; every move told once', show(d));
+  } finally {
+    capturing = false; (globalThis as any).Date = RealDate; NET.resetHosts();
+    CH.kvSet(MW.OFFICIAL_SEEN_KV, kept.official); CH.kvSet('cbank:rates', kept.cbank); CH.kvSet(M.RATE_SUMMARISED_KV, kept.told);
+    fedU = fxm('fred-dfedtaru.csv'); fedL = fxm('fred-dfedtarl.csv'); freshOfficial();
+  }
+}
+
 // Holiday weeks: the Bank of Canada's series and the Bank of England's and Bank of Canada's curves run two
 // business days behind, so on 30 Dec 2026 their newest day is 23 Dec. Through the scheduler's own rule, the
 // two jobs' limits leave no false "frozen" each Christmas.

@@ -23,7 +23,7 @@ import { publish, publishRun } from './live.js';
 import { kvGet, kvSet, recordChange, type Change } from './changes.js';
 import { get } from './db.js';
 import { byIso3, getEntity, relsOfType, stub } from './graph.js';
-import { policyRates, policyRateDaily, imfCpi, bisCpi, periodEnd, lastFailure, RATE_KEYS, EURO_AREA, type DailyRates, type InflationSeries, type InflationPoint, type PolicyRate } from './markets.js';
+import { policyRates, policyRateDaily, imfCpi, bisCpi, periodEnd, lastFailure, rateMovesTold, RATE_KEYS, EURO_AREA, type DailyRates, type InflationSeries, type InflationPoint, type PolicyRate } from './markets.js';
 import { calendarFor, calendarStatus, USUAL, BANK_SCHEDULES } from './econCalendar.js';
 import { gdpShare } from './web/weights.js';
 import { registerJob, jobStatus, schedulerStarted, raceTimeout } from './schedule.js';
@@ -335,14 +335,15 @@ function moveChange(mv: P.FoundMove, info: BankInfo, readAt: number): Change {
     url: b.url, sourceId: 'bis-policy', quality: 'official', importance: b.big ? 9 : 7, magnitude: Math.abs(mv.bp), at: `${mv.date}T12:00:00Z`,
   };
 }
-/** The moves beyond the cap, found together after a long time without a reading: one change naming them all. */
-function moreChange(rest: P.FoundMove[], info: BankInfo, since: number, readAt: number): Change {
+/** The moves beyond the cap, found together after a long time without a reading: one change naming them
+ *  all. `told`: how many more found with them had already been announced, so are not in it. */
+function moreChange(rest: P.FoundMove[], info: BankInfo, since: number, readAt: number, told = 0): Change {
   const each = rest.map((m) => moveChange(m, info, readAt));
   const oldest = rest.at(-1)!.date, newest = rest[0].date;
   return {
     key: `rate:more:${hash(rest.map((m) => `${m.area}:${m.date}:${m.to}`).sort().join('|'))}`, kind: 'rate', entityIds: [...new Set(each.flatMap((c) => c.entityIds))],
     title: `${rest.length} more policy-rate move${rest.length === 1 ? '' : 's'}, ${oldest === newest ? `on ${P.dateWords(newest)}` : `from ${P.dateWords(oldest)} to ${P.dateWords(newest)}`}`,
-    detail: `Found together after the terminal had not read the BIS since ${P.dateWords(P.isoDay(since))}, so listed in one change: ${fitList(each.map((c, i) => `${c.title.replace(' its policy rate', '')} (${P.dateWords(rest[i].date)})`), 560)}. Each took effect on the day given, as the BIS dates it. ${READ(readAt)} Importance 5: older moves, summarised.`,
+    detail: `Found together after the terminal had not read the BIS since ${P.dateWords(P.isoDay(since))}, so listed in one change: ${fitList(each.map((c, i) => `${c.title.replace(' its policy rate', '')} (${P.dateWords(rest[i].date)})`), 560)}. Each took effect on the day given, as the BIS dates it.${told ? ` ${told} more found with them had already been announced, so ${told === 1 ? 'it is' : 'they are'} not repeated.` : ''} ${READ(readAt)} Importance 5: older moves, summarised.`,
     url: 'https://data.bis.org/topics/CBPOL', sourceId: 'bis-policy', quality: 'official', importance: 5, at: `${newest}T12:00:00Z`,
   };
 }
@@ -390,13 +391,22 @@ export function recordRateMoves(series: Record<string, DailyRates>, info: BankIn
   const since = Date.parse(seen.at);
   const late = now - since > P.LATE_AFTER_MS;
   const moves = found.slice(0, P.CAPS.moves), rest = found.slice(P.CAPS.moves);
+  // What the policy-rates job has told already (from the banks' own series), read and acted on with no
+  // await in between: a move inside its summary is not recorded again on its own; one it recorded on its
+  // own is in the feed, and recordChange keeps it once. This job's summary leaves out both.
+  const told = rateMovesTold(now);
+  const keyOf = (mv: P.FoundMove) => moveChange(mv, info, now).key;
   let recorded = 0;
-  for (const mv of moves) { const c = moveChange(mv, info, now); if (recordChange(late ? P.lateChange(c, since, 'the BIS’s daily policy rates') : c)) recorded++; }
-  if (rest.length && recordChange(moreChange(rest, info, since, now))) recorded++;
+  for (const mv of moves) { const c = moveChange(mv, info, now); if (told.summarised(c.key)) continue; if (recordChange(late ? P.lateChange(c, since, 'the BIS’s daily policy rates') : c)) recorded++; }
+  const untold = rest.filter((mv) => told.untold(keyOf(mv)));
+  if (untold.length) {
+    if (recordChange(moreChange(untold, info, since, now, rest.length - untold.length))) recorded++;
+    told.add(untold.map(keyOf));
+  }
   for (const r of revisions.slice(0, P.CAPS.revisions)) if (recordChange(revisionChange(r, info, now))) recorded++;
   if (revisions.length > P.CAPS.revisions && recordChange(moreRevisionsChange(revisions.slice(P.CAPS.revisions), info, now))) recorded++;
   kvSet(RATES_KV, { at: isoAt(now), days: { ...seen.days, ...held.days }, first: { ...seen.first, ...held.first }, steps: { ...seen.steps, ...held.steps } });
-  return { baseline: false, found: found.length, recorded, late, summarised: rest.length, revised: revisions.length, moves };
+  return { baseline: false, found: found.length, recorded, late, summarised: untold.length, revised: revisions.length, moves };
 }
 
 /** What the scheduler passes: the job's last fresh run, the oldest copy each read accepts, why it runs.

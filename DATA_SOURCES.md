@@ -808,7 +808,10 @@ a same-day official reading of the same move is never repeated). What is new is 
 copy held at the last successful check, not from a fixed window: the BIS publishes days after the
 decisions, so a move can take effect before the last check and still be news. After time off, the
 first check catches up once: up to 20 moves one by one, marked "found late" with the day of the
-last check, and any older ones in one alert. A change to days the BIS had already published (a
+last check, and any older ones in one alert. The largest banks' own series (read hourly, so a move
+is announced the day it applies) catch up the same way, 12 moves one by one. Whichever of the two
+reads a move first, it is announced once: on its own, or inside one catch-up alert, never both
+(the moves told inside a catch-up alert are kept 400 days for this). A change to days the BIS had already published (a
 move re-dated, a gap filled in) is one correction per bank, up to five, the rest in one. The
 calendar posts each decision's result separately. (Before this, the market watch recorded these
 moves by the day it first saw them; it now only keeps the readings the calendar compares.)
