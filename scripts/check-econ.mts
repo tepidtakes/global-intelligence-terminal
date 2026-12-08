@@ -682,6 +682,7 @@ const gdp2 = ev('rel:us-gdp:2026-11-25');
 ok(gdp2?.result?.headline?.startsWith('real GDP +4.3%') && gdpLate.recorded === 0 && gdpLate.seededSilently === 1 && changesOf("key = 'econ:rel:us-gdp:2026-11-25'").length === 0 && CH.kvGet('econ:results-seeded', []).includes('fred'),
   'once the BEA calendar is read, the six-day-old second estimate is filled in silently, not announced; FRED now counts as read', [gdp2?.result?.headline, gdpLate.recorded, gdpLate.seededSilently, CH.kvGet('econ:results-seeded', [])]);
 
-fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
+// Windows keeps the SQLite file locked until exit, so cleanup may fail there; a leftover temp folder is harmless.
+try { fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true }); } catch { /* ignore */ }
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll econ checks passed');
 process.exit(failures ? 1 : 0);

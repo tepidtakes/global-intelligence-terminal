@@ -535,6 +535,7 @@ ok(!CP.staleRatings(usaOnly, new Date('2026-11-30T00:00:00Z')).length && later.l
 globalThis.fetch = realFetch;
 }
 
-fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
+// Windows keeps the SQLite file locked until exit, so cleanup may fail there; a leftover temp folder is harmless.
+try { fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true }); } catch { /* ignore */ }
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll web checks passed');
 process.exitCode = failures ? 1 : 0;

@@ -6,7 +6,7 @@ import { REL_LABELS, type EntityStub, type RelType, type RelView } from '../../s
 import { gdpShare } from './weights.js';
 
 const ORDER: RelType[] = ['head_of_state', 'head_of_government', 'leads', 'holds_office', 'central_bank_of', 'member_of', 'capital_of', 'headquartered_in', 'located_in', 'subsidiary_of', 'shareholder_of',
-  'in_industry', 'belongs_to_party', 'party_in', 'governing_party', 'candidate_in', 'trades_with', 'sanctions', 'mentioned_with', 'borders', 'produces', 'exports', 'imports', 'operates_in', 'supplies', 'uses',
+  'in_industry', 'belongs_to_party', 'party_in', 'governing_party', 'candidate_in', 'fights_in', 'trades_with', 'sanctions', 'mentioned_with', 'borders', 'produces', 'exports', 'imports', 'operates_in', 'supplies', 'uses',
   'consumes', 'competitor_of', 'trade_partner', 'affects', 'in_region'];
 const SYMMETRIC = new Set<RelType>(['borders', 'mentioned_with', 'trades_with', 'competitor_of']);
 const today = () => new Date().toISOString().slice(0, 10);

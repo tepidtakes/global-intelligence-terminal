@@ -59,8 +59,13 @@ export const LAYERS: LayerDef[] = [
     color: { kind: 'magnitude', hue: 'rose' } },
   { id: 'igo', label: 'Organization membership', group: 'politics', hint: 'NATO, EU, OPEC, BRICS, G7… — up to three at once, by year.', keywords: 'nato eu opec brics g20 alliance', color: { kind: 'auto' } },
   // Security
-  { id: 'conflicts', label: 'Armed conflicts', group: 'security', live: true, hint: 'Where fighting is taking place, shaded by the deadliest conflict on each country’s territory.', keywords: 'war fighting military',
-    color: { kind: 'categories', colors: { 'major-war': ['#7a1410', '#ff6a55'], 'minor-war': ['#c8312d', '#b23a28'], conflict: ['#ec835a', '#7a3a24'], skirmish: ['#f6c39f', '#4a2f26'] } } },
+  { id: 'conflicts', label: 'Wars & armed conflicts', group: 'security', live: true, hint: '“Where”: countries where fighting takes place. “Who”: countries fighting in a war, wherever it is fought. Shaded by the deadliest war.', keywords: 'war fighting military belligerents',
+    variants: [{ id: 'conflicts', label: 'Where fighting is' }, { id: 'conflicts:parties', label: 'Who is fighting' }],
+    color: { kind: 'categories', colors: { 'major-war': ['#7a1410', '#ff6a55'], 'minor-war': ['#c8312d', '#b23a28'], conflict: ['#ec835a', '#7a3a24'], skirmish: ['#f6c39f', '#4a2f26'], supporter: ['#e9c46a', '#8a6a1c'] } } },
+  { id: 'war', label: 'Sides in one war', group: 'security', live: true, hint: 'Pick a war to see which countries fight on each side (e.g. United States & Israel vs Iran). Lighter shades = supporting.', keywords: 'belligerents factions alliance iran israel ukraine russia sudan',
+    color: { kind: 'categories', colors: {
+      s1: ['#2a78d6', '#5598e7'], 's1-support': ['#a9cbf3', '#1f4a7c'], s2: ['#e0621f', '#f08a4b'], 's2-support': ['#f6c3a1', '#7a3a18'],
+      s3: ['#6250d6', '#9085e9'], 's3-support': ['#c9c1f3', '#3b3280'], s4: ['#1b8a6b', '#3fbf8e'], 's4-support': ['#a8dcc8', '#1d5a46'], location: ['#d8d2bf', '#4a4840'] } } },
   { id: 'hazards', label: 'Disaster alerts by country (GDACS)', group: 'security', live: true, hint: 'The highest alert level GDACS gave an earthquake, cyclone, flood, volcano, drought or forest fire that touched each country in the past 30 days. Automated estimates of impact, not damage reports.', keywords: 'disaster disasters hazard hazards gdacs alert alerts cyclone hurricane typhoon flood drought volcano earthquake wildfire emergency humanitarian',
     color: { kind: 'categories', colors: { red: ['#c0392b', '#ff7b66'], orange: ['#f08c00', '#b5651d'], green: ['#86c796', '#2a5e36'], none: ['#ebe8df', '#34342f'] } } },
   { id: 'outbreaks', label: 'Outbreak notices (WHO, 90 days)', group: 'security', live: true, hint: 'Countries named in a WHO Disease Outbreak News notice of the past 90 days, coloured by the terminal’s own grouping of diseases. WHO publishes after verifying an event with the country, often days or weeks after the first reports: never live.', keywords: 'outbreak outbreaks disease diseases epidemic epidemics pandemic who world health organization don ebola marburg cholera polio mpox monkeypox influenza avian flu bird flu h5n1 dengue chikungunya yellow fever measles mers coronavirus pheic health emergency',
@@ -190,6 +195,7 @@ export function layerDefFor(fill: string) {
   if (fill.startsWith('tradewith:')) return LAYERS.find((l) => l.id === (fill.endsWith(':balance') ? 'tradewith-balance' : 'tradewith'))!;
   if (fill.startsWith('fx:')) return LAYERS.find((l) => l.id === 'fx')!;
   if (fill.startsWith('imf:')) return LAYERS.find((l) => l.id === fill.split(':').slice(0, 2).join(':')) || catalogDef(fill);
+  if (fill === 'war' || fill.startsWith('war:')) return LAYERS.find((l) => l.id === 'war')!;
   return LAYERS.find((l) => l.id === fill || l.variants?.some((v) => v.id === fill)) || (fill.startsWith('wb:') ? catalogDef(fill) : undefined);
 }
 /** The concrete layer id to load when a layer is picked from the list. */
@@ -275,7 +281,7 @@ export function colorize(data: LayerData | undefined, pal: Palette, classify: 'q
   if (!data) return { colors: {} };
   const colors: Record<string, string> = {};
   const rule: ColorRule = def?.color || (data.scale === 'diverging' ? { kind: 'signed', good: 'positive' } : { kind: 'magnitude', hue: 'blue' });
-  const noData = { color: pal.nodata, label: data.kind === 'numeric' ? 'No data (not zero)' : /Government/.test(data.label) ? 'Not yet classified' : /membership/.test(data.label) ? 'Not a member' : /exposure/.test(data.label) ? 'No exposure' : /conflict/i.test(data.label) ? 'No conflict listed' : /election/i.test(data.label) ? 'None scheduled / not listed' : 'No data / not listed' };
+  const noData = { color: pal.nodata, label: data.kind === 'numeric' ? 'No data (not zero)' : def?.id === 'war' ? 'Not a listed party' : fill === 'conflicts:parties' ? 'Not fighting in a listed war' : /Government/.test(data.label) ? 'Not yet classified' : /membership/.test(data.label) ? 'Not a member' : /exposure/.test(data.label) ? 'No exposure' : /conflict/i.test(data.label) ? 'No conflict listed' : /election/i.test(data.label) ? 'None scheduled / not listed' : 'No data / not listed' };
 
   if (data.kind === 'numeric') {
     const entries = Object.entries(data.values as Record<string, { value: number; period: string }>);
@@ -338,7 +344,7 @@ export function colorize(data: LayerData | undefined, pal: Palette, classify: 'q
   for (const [iso, k] of Object.entries(data.values as Record<string, string>)) if (map[k]) colors[iso] = map[k];
   const rows = cats.filter((c) => Object.values(data.values).includes(c.key) || data.kind === 'ordinal').map((c) => ({ color: map[c.key], label: c.label }));
   const more = pal.dark ? 'Brighter' : 'Darker';
-  const hint = def?.id === 'conflicts' ? `${more} red = deadlier` : def?.id === 'income' ? 'Green = higher income · red = lower' : def?.id === 'elections' ? 'Amber = election coming up' : def?.id === 'commodity' ? `${more} = bigger producer` : undefined;
+  const hint = def?.id === 'war' ? 'Each colour is one side · lighter = supporting · neutral = fighting here only' : def?.id === 'conflicts' ? `${more} red = deadlier` : def?.id === 'income' ? 'Green = higher income · red = lower' : def?.id === 'elections' ? 'Amber = election coming up' : def?.id === 'commodity' ? `${more} = bigger producer` : undefined;
   return { colors, legend: { title: data.label, hint, rows: [...rows, noData], note: data.note, sourceIds: data.sourceIds } };
 }
 

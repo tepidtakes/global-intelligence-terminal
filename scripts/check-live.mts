@@ -1,8 +1,8 @@
 // Reads the real sources and reports what could not be parsed or matched, so drift in a page or an
-// API is caught early: the Wikipedia conflict list and election calendars, the central banks'
-// schedule pages, the agencies' release calendars and the calendar's result sources, Wikidata's
-// meetings of the web's organizations, and the World Bank vs IMF cross-checks. Needs internet
-// access. Run: npm run check:live
+// API is caught early: the Wikipedia conflict list, the sides of the wars inside its major wars and
+// the election calendars, the central banks' schedule pages, the agencies' release calendars and the
+// calendar's result sources, Wikidata's meetings of the web's organizations, and the World Bank vs
+// IMF cross-checks. Needs internet access. Run: npm run check:live
 // (behind a proxy: NODE_USE_ENV_PROXY=1 npm run check:live)
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 process.env.TERMINAL_DATA_DIR ||= fs.mkdtempSync(path.join(os.tmpdir(), 'git-live-check-')); // never the real data folder
 const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
-const { parseConflicts, parseElectionCalendar, INTENSITY } = await imp('server/worldEvents.ts');
+const { parseConflicts, parseElectionCalendar, warInfos, INTENSITY } = await imp('server/worldEvents.ts');
 const { fetchJson } = await imp('server/cache.ts');
 
 // Through the terminal's own network gate, so a host that cannot be reached gets a readable reason.
@@ -22,8 +22,9 @@ async function section(title: string, run: () => Promise<void>) {
   try { await run(); } catch (e: any) { problems++; console.log(`  ✗ ${e.message}`); }
 }
 
+let listed: any[] = []; // the conflict list as read above, for the war sides below
 await section('Wikipedia: ongoing armed conflicts', async () => {
-  const conflicts = parseConflicts(await wt('List of ongoing armed conflicts'));
+  const conflicts = listed = parseConflicts(await wt('List of ongoing armed conflicts'));
   console.log(`  Conflicts parsed: ${conflicts.length}`);
   for (const k of Object.keys(INTENSITY)) console.log(`    ${k}: ${conflicts.filter((c: any) => c.intensity === k).length}`);
   for (const c of conflicts.slice(0, 6)) console.log(`    • [${c.intensity}] ${c.name} — since ${c.start} — ${c.locations.map((l: any) => l.name).join(', ')} — ${c.yearly.map((y: any) => `${y.year}: ${y.deaths}`).join(', ')}`);
@@ -31,6 +32,21 @@ await section('Wikipedia: ongoing armed conflicts', async () => {
   console.log(`  Locations not matched to a country (${unresolved.length}): ${unresolved.join(', ') || '—'}`);
   if (conflicts.length < 30) { problems++; console.log('  ✗ suspiciously few conflicts'); }
   if (conflicts.some((c: any) => !c.locations.length)) { problems++; console.log('  ✗ conflicts without locations:', conflicts.filter((c: any) => !c.locations.length).map((c: any) => c.name)); }
+});
+
+// War sides: read the infoboxes of the wars inside the major wars (same selection as the app).
+await section('Wikipedia: sides of the wars inside major wars', async () => {
+  if (!listed.length) throw new Error('the conflict list was not read above, so there are no wars to read');
+  const majors = listed.filter((c: any) => c.intensity === 'major-war');
+  const links = [...new Set(majors.flatMap((c: any) => c.theatreLinks.filter((l: any) => l.depth <= 2).map((l: any) => l.article)))] as string[];
+  const { infos, failed } = await warInfos(links);
+  const withSides = [...infos.values()].filter((w: any) => w.ongoing && w.sides.length >= 2);
+  console.log(`  ${links.length} articles inside major wars → ${infos.size} infoboxes, ${withSides.length} ongoing with ≥2 sides${failed ? `, ${failed} not loaded` : ''}`);
+  const lead = (s: any) => s.participants.filter((p: any) => p.role === 'main' && !p.former && p.depth === 1).slice(0, 3).map((p: any) => p.name).join(', ');
+  for (const w of withSides.slice(0, 8)) console.log(`    • ${w.name}: ${w.sides.slice(0, 3).map(lead).join('  vs  ')}`);
+  const junk = withSides.flatMap((w: any) => w.sides.flatMap((s: any) => s.participants)).filter((p: any) => /\{\{|\}\}|\[\[|^\W+$|^(military|diplomatic)? ?support$/i.test(p.name));
+  if (junk.length) { problems++; console.log(`  ✗ unparsed participant names: ${junk.slice(0, 5).map((p: any) => p.name).join(' | ')}`); }
+  if (withSides.length < 5) { problems++; console.log('  ✗ suspiciously few wars with sides'); }
 });
 
 const y = new Date().getFullYear();

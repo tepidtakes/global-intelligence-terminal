@@ -656,6 +656,7 @@ ok(!unexpected.length, 'no request went anywhere but the feeds, searches and fix
 
 function addUser(id: string) { DB.run('INSERT OR IGNORE INTO users (id, email, password_hash, created_at) VALUES (?,?,?,?)', id, `${id}@example.org`, 'x', iso(clock)); }
 
-fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
+// Windows keeps the SQLite file locked until exit, so cleanup may fail there; a leftover temp folder is harmless.
+try { fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true }); } catch { /* ignore */ }
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll news checks passed');
 process.exitCode = failures ? 1 : 0;

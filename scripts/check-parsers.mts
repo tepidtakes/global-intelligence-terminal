@@ -139,6 +139,7 @@ ok(strict.data === 'new copy' && Date.now() - t0 >= 140, 'background-loader data
 const failing = await C.cached('wb:test:swr2', 60, async () => { throw new Error('down'); }).catch((e: Error) => e.message);
 ok(failing === 'down', 'no copy and provider down: error, never a made-up value');
 
-fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
+// Windows keeps the SQLite file locked until exit, so cleanup may fail there; a leftover temp folder is harmless.
+try { fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true }); } catch { /* ignore */ }
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll parser checks passed');
 process.exitCode = failures ? 1 : 0;

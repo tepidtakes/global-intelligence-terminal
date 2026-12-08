@@ -3,12 +3,12 @@
 
 export type EntityType =
   | 'region' | 'country' | 'state' | 'county' | 'city'
-  | 'igo' | 'institution' | 'person' | 'party' | 'company' | 'commodity' | 'industry' | 'event';
+  | 'igo' | 'institution' | 'person' | 'party' | 'company' | 'commodity' | 'industry' | 'event' | 'group';
 
 export const ENTITY_TYPE_LABEL: Record<EntityType, string> = {
   region: 'Region', country: 'Country', state: 'State / province', county: 'County', city: 'City',
   igo: 'Organization', institution: 'Institution', person: 'Person', party: 'Political party', company: 'Company',
-  commodity: 'Commodity / product', industry: 'Industry', event: 'Event',
+  commodity: 'Commodity / product', industry: 'Industry', event: 'Event', group: 'Armed group / force',
 };
 
 /** How trustworthy / fresh a value is. Shown next to every number. */
@@ -66,7 +66,7 @@ export type RelType =
   | 'belongs_to_party' | 'party_in' | 'governing_party' | 'located_in' | 'capital_of'
   | 'headquartered_in' | 'operates_in' | 'produces' | 'exports' | 'imports' | 'consumes'
   | 'trade_partner' | 'subsidiary_of' | 'competitor_of' | 'in_industry' | 'affects' | 'uses'
-  | 'in_region' | 'shareholder_of' | 'borders' | 'supplies' | 'candidate_in'
+  | 'in_region' | 'shareholder_of' | 'borders' | 'supplies' | 'fights_in' | 'candidate_in'
   // Links computed from live data: trade flows, sanctions programmes, news co-mentions, central banks.
   | 'trades_with' | 'sanctions' | 'mentioned_with' | 'central_bank_of';
 
@@ -121,6 +121,7 @@ export const REL_LABELS: Record<RelType, { fwd: string; inv: string }> = {
   shareholder_of: { fwd: 'Shareholder of', inv: 'Significant shareholders' },
   borders: { fwd: 'Neighbors', inv: 'Neighbors' },
   supplies: { fwd: 'Supplies', inv: 'Key suppliers' },
+  fights_in: { fwd: 'Fighting in', inv: 'Belligerents' },
   candidate_in: { fwd: 'Candidate in', inv: 'Candidates' },
   trades_with: { fwd: 'Trade partners (as it reports)', inv: 'Trade partners (as they report)' },
   sanctions: { fwd: 'Sanctions programmes against', inv: 'Under sanctions programmes of' },
