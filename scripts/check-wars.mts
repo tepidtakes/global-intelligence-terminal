@@ -325,10 +325,10 @@ await step(async () => {
   const s1: string[] = await SC._test.tick(t3b + 68_500);
   for (let i = 0; i < 400 && !A.liveStatus.conflicts; i++) await new Promise((r) => setTimeout(r, 5)); // the conflicts step is done
   CLOCK.setClock(t3b + 72_000);
-  const s2: string[] = await SC._test.tick(t3b + 72_000);
-  if (s2.includes('war-sides')) await SC.runJobNow('war-sides'); // joins the run under way
-  ok(s1.includes('live-data') && s2.includes('war-sides') && SC.jobStatus('live-data').running && job().lastReason === 'soon' && job().state === 'ok' && job().lastRunAt === iso(t3b + 72_000),
-    'W3 the war job runs within seconds of the chain’s conflicts step, while the rest of the chain is still running', { s1, s2, liveRunning: SC.jobStatus('live-data').running, job: [job().lastRunAt, job().lastReason, job().state] });
+  await SC._test.tick(t3b + 72_000); // the war job, asked by the conflicts step (it may end before the tick returns)
+  for (let i = 0; i < 400 && job().running; i++) await new Promise((r) => setTimeout(r, 5));
+  ok(s1.includes('live-data') && SC.jobStatus('live-data').running && job().lastReason === 'soon' && job().state === 'ok' && job().lastRunAt === iso(t3b + 72_000),
+    'W3 the war job runs within seconds of the chain’s conflicts step, while the rest of the chain is still running', { s1, liveRunning: SC.jobStatus('live-data').running, job: [job().lastRunAt, job().lastReason, job().state] });
   release(); await SC._test.idle();
   A._liveTest.steps([['conflicts', 'wikipedia-conflicts', conflictsStep]]);
   SC._test.only(['war-sides']);
