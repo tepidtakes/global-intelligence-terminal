@@ -1011,13 +1011,15 @@ await world();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-console.log('\n14b. A line that links to one of the terminal’s own pages: absolute with a public address, else sent without a link');
+console.log('\n14b. A line that links to one of the terminal’s own pages: absolute with a public address, else sent without a link; a title’s @everyone pings no one');
 await world();
 {
   const R14 = await briefReader('r14b', 'Europe/London', '07:00');
   // A notice of the terminal's own (no link of its own: it leads to the Data page) and a story with its link.
   made({ kind: 'source', ids: [], imp: 6, source: 'terminal-audit', url: null, title: 'a source stopped', key: 'source:overdue:made-up-job:2027-03-27T06:30:00.000Z', when: Z('2027-03-27T06:30') });
   const story = made({ kind: 'conflict', ids: ['country:SDN'], imp: 7, title: 'a story', when: Z('2027-03-27T06:40') });
+  // A source's own words that Discord would read as mentions of the whole channel.
+  const ping = made({ kind: 'conflict', ids: ['country:SDN'], imp: 7, title: 'a call to @everyone and @here', when: Z('2027-03-27T06:45') });
   await runTo(Z('2027-03-27T07:00:30'));
   const b = briefOf(R14, '2027-03-27');
   const notice = linesIn(b.body, 'Data warnings').find((l: any) => l.text === 'Made up: a source stopped');
@@ -1039,6 +1041,14 @@ await world();
   delete process.env.TERMINAL_PUBLIC_URL;
   ok(Object.values(withUrl).every((x) => lineOf(x) === `${plain} https://terminal.example.org/data` && storyLine(x)) && jsonWith.some((l: any) => l.text === 'Made up: a source stopped' && l.url === 'https://terminal.example.org/data'),
     'with a public address, every format links the notice to the terminal’s Data page', { lines: Object.values(withUrl).map(lineOf), json: jsonWith.map((l: any) => [l.text, l.url]) });
+  // Discord pings the whole channel for "@everyone" or "@here" in a message unless allowed_mentions says otherwise.
+  const dBrief = send('discord', 'https://discord.com/api/webhooks/0/made-up-pings');
+  ok(JSON.stringify(dBrief.allowed_mentions) === '{"parse":[]}' && String(dBrief.content).split('\n').some((l) => l.startsWith('• Made up: a call to @everyone and @here — ')),
+    'Discord: a brief line with @everyone or @here is shown as written and pings no one (allowed_mentions with no types)', { allowed_mentions: dBrief.allowed_mentions });
+  const pinged = CH.getChange(ping);
+  const dAlert = pinged ? JSON.parse(AL.webhookRequest('discord', 'https://discord.com/api/webhooks/0/made-up-pings', { items: [pinged], more: 0 }, 'Made-up rule').body) : {};
+  ok(JSON.stringify(dAlert.allowed_mentions) === '{"parse":[]}' && String(dAlert.content).includes('Made up: a call to @everyone and @here'),
+    'Discord: an ordinary alert with @everyone or @here in its title pings no one either', { allowed_mentions: dAlert.allowed_mentions });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

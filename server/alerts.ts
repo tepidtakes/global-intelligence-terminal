@@ -296,6 +296,9 @@ function cutBytes(s: string, max: number) {
   while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); if (Buffer.byteLength(`${cps.slice(0, mid).join('')}…`) <= max) lo = mid; else hi = mid - 1; }
   return `${cps.slice(0, lo).join('')}…`;
 }
+/** Discord's allowed_mentions with no types: an "@everyone", "@here" or user mention in a title from any
+ *  source is shown as text and pings no one in the channel (discord.com/developers/docs/resources/message). */
+const NO_PINGS = { parse: [] as string[] };
 /** The request for a message whose every item has a body (one reader's briefs that waited together):
  *  the newest in full, fitted to the destination, and how many earlier ones the inbox holds. */
 function bodyRequest(format: string, url: string, m: Message, bodies: MessageBody[], ruleName: string): { url: string; headers: Record<string, string>; body: string } {
@@ -313,7 +316,7 @@ function bodyRequest(format: string, url: string, m: Message, bodies: MessageBod
   }
   const title = `${b.title} · Global Intelligence Terminal`;
   if (format === 'slack') return { url, headers: json, body: JSON.stringify({ text: bodyText(b, b.sections, { title, earlier, open, abs, ...FULL }) }) };
-  if (format === 'discord') return { url, headers: json, body: JSON.stringify({ content: fitBody(b, { title, earlier, open, abs }, (s) => s.length <= 1900, (s) => `${s.slice(0, /[\uD800-\uDBFF]/.test(s[1898]) ? 1898 : 1899)}…`) }) };
+  if (format === 'discord') return { url, headers: json, body: JSON.stringify({ content: fitBody(b, { title, earlier, open, abs }, (s) => s.length <= 1900, (s) => `${s.slice(0, /[\uD800-\uDBFF]/.test(s[1898]) ? 1898 : 1899)}…`), allowed_mentions: NO_PINGS }) };
   const lines = (ls: BodyLine[]) => ls.map(({ url: u, ...l }) => (abs(u) ? { ...l, url: abs(u) } : l));
   return { url, headers: json, body: JSON.stringify({ rule: ruleName, brief: { ...b, sections: b.sections.map((s) => ({ ...s, lines: lines(s.lines) })), open }, ...(earlier ? { earlier } : {}), ...(app ? { inbox: `${app}/alerts` } : {}) }) };
 }
@@ -355,7 +358,7 @@ export function webhookRequest(format: string, url: string, m: Message, ruleName
   }
   const text = `${title} · Global Intelligence Terminal\n${lines.join('\n')}${app && !m.more ? `\n${app}/alerts` : ''}`;
   if (format === 'slack') return { url, headers: json, body: JSON.stringify({ text }) };
-  if (format === 'discord') return { url, headers: json, body: JSON.stringify({ content: text.length > 1900 ? `${text.slice(0, 1890)}…` : text }) };
+  if (format === 'discord') return { url, headers: json, body: JSON.stringify({ content: text.length > 1900 ? `${text.slice(0, 1890)}…` : text, allowed_mentions: NO_PINGS }) };
   return { url, headers: json, body: JSON.stringify({ rule: ruleName, items: m.items.map((c) => ({ title: c.title, kind: c.kind, importance: c.importance, url: c.url, at: c.at, entities: c.entityIds, sourceId: c.sourceId })), more: m.more, ...(m.digest ? { digest: m.digest } : {}), ...(app ? { inbox: `${app}/alerts` } : {}) }) };
 }
 /** Kept for callers of the earlier helper: one message of up to ten changes. */
