@@ -10,6 +10,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api, invalidate, useApi } from '../api';
 import { useApp, useAuth } from '../state';
 import { Card, EntityChip, Loading, SourceRef, Unavailable, useSources } from '../components/common';
+import { isRealDay } from '../../shared/days';
 import '../styles/today.css';
 
 type SectionId = 'due' | 'lists' | 'world' | 'markets' | 'data';
@@ -494,13 +495,15 @@ function BriefPanel({ data, b }: { data: TodayData; b: BriefState }) {
 
 // ───────── A brief as it was sent ─────────
 function StoredBriefView({ date, signedIn, authKnown, onBack }: { date: string; signedIn: boolean; authKnown: boolean; onBack: () => void }) {
-  const valid = /^\d{4}-\d{2}-\d{2}$/.test(date);
+  // A date that does not exist (2026-13-45, 2026-02-30) is said to be one, signed in or out; every
+  // later line names only a real day.
+  const valid = isRealDay(date);
   const { data, error } = useApi<StoredBrief>(signedIn && valid ? `/today/briefs/${date}` : null, 300_000);
   const sources = useSources();
   const back = <p className="small"><button type="button" className="linkish" onClick={onBack}>← Back to today</button></p>;
+  if (!valid) return <>{back}<Unavailable>“{date}” is not a date: a brief’s address ends with its date, as in ?brief=2027-03-27.</Unavailable></>;
   if (!authKnown) return <Loading lines={6} />;
   if (!signedIn) return <>{back}<Card title="Daily brief"><p className="small tdyEmpty">Briefs are private to the account they were sent to. <Link to="/login">Sign in</Link> to read this one.</p></Card></>;
-  if (!valid) return <>{back}<Unavailable>“{date}” is not a date: a brief’s address ends with its date, as in ?brief=2027-03-27.</Unavailable></>;
   if (error && !data) return <>{back}<Unavailable>{error.status === 404 ? `You have no brief for ${dayWords(date, true)}.` : `The brief could not be loaded: ${error.message}`}</Unavailable></>;
   if (!data) return <Loading lines={8} />;
   const body = data.body;

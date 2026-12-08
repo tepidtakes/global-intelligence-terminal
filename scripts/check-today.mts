@@ -147,7 +147,14 @@ ok(T.localDate(RealDate.parse('2027-03-26T14:59:00Z'), 'Asia/Tokyo') === '2027-0
   await call('PUT', '/api/today/settings', { cookie: B.cookie, body: { zone: 'Asia/Tokyo', time: '08:00' } });
   const out = await page(null, 'zone=Asia/Tokyo'); const none = await page(null, 'zone=Mars/Olympus_Mons');
   ok(out.body.zone === 'Asia/Tokyo' && out.body.zoneKnown && !out.body.notes.some((x: string) => x.startsWith('Times in UTC')), 'signed out, the page’s zone is used', out.body.zone);
-  ok(none.body.zone === 'UTC' && !none.body.zoneKnown && none.body.notes[0] === 'Times in UTC: your time zone is not known yet. It is taken from this browser when you sign in, or choose one below.', 'an unknown zone falls back to UTC, and the page says so', none.body.notes);
+  // Signed out there is no zone picker on the page: the note does not promise one. Signed in, the
+  // brief's settings below the sections hold the picker.
+  const SIGNED_OUT_NOTE = 'Times in UTC: the time zone of this browser is not known. Sign in to choose one.';
+  const noZone = await page(null, 'period=24h'); const N1 = await reader('n1'); const inNoZone = await page(N1, 'period=24h');
+  ok(none.body.zone === 'UTC' && !none.body.zoneKnown && none.body.notes[0] === SIGNED_OUT_NOTE && noZone.body.zone === 'UTC' && !noZone.body.zoneKnown && noZone.body.notes[0] === SIGNED_OUT_NOTE,
+    'signed out, an unknown zone or none falls back to UTC, and the page says so without promising a picker: "Times in UTC: the time zone of this browser is not known. Sign in to choose one."', [none.body.notes, noZone.body.notes]);
+  ok(inNoZone.body.signedIn === true && inNoZone.body.zone === 'UTC' && !inNoZone.body.zoneKnown && inNoZone.body.notes[0] === 'Times in UTC: your time zone is not known yet. It is taken from this browser when you sign in, or choose one below.'
+    && !inNoZone.body.notes.includes(SIGNED_OUT_NOTE), 'signed in with no zone known yet, the note points to the picker below', inNoZone.body.notes);
   // Intl answers some zones by an older name (Europe/Kyiv as Europe/Kiev): the name a browser or
   // reader gives is kept, and another name for the same zone is no change.
   ok(T.validZone('Europe/Kyiv') === 'Europe/Kyiv' && T.validZone('Asia/Kolkata') === 'Asia/Kolkata' && T.validZone('europe/london') === 'Europe/London' && T.validZone('Mars/Olympus_Mons') === undefined,
@@ -225,6 +232,11 @@ console.log('\n3. Each change in one section only');
 await at(RealDate.parse('2027-03-29T12:00:00Z'));
 watch(A, ['country:FRA', 'igo:eu']); watch(B, ['country:JPN', 'country:KOR']);
 {
+  // Empty, The world says what it would have shown: every conflict change, sanctions and tariff actions
+  // from 5, anything else from 6 (not "No change graded 6 or more", which a conflict change graded 4 belies).
+  const quiet = sec((await page(null, 'zone=UTC&period=24h')).body, 'world');
+  ok(quiet.total === 0 && quiet.empty === 'Nothing since Sun 28 Mar 12:00: no conflict change, no sanctions or tariff action graded 5 or more, and nothing else graded 6 or more.',
+    'The world, empty, names its three thresholds', quiet.empty);
   const t = clock - HOUR;
   const move = made({ kind: 'market', ids: ['country:JPN'], imp: 6, magnitude: 5, grp: 'made-up-move', source: 'yahoo-finance', title: 'index moved 5 %', when: t });
   const mine = made({ kind: 'market', ids: ['country:FRA'], imp: 4, magnitude: 2, grp: 'made-up-move-fra', source: 'yahoo-finance', title: 'index moved 2 %', when: t });
@@ -252,6 +264,18 @@ watch(A, ['country:FRA', 'igo:eu']); watch(B, ['country:JPN', 'country:KOR']);
   ok(!C.SOURCES.find((s: any) => s.id === 'terminal-audit')?.url && ls?.urlIs === 'item' && ls.url === '/data', 'a notice of the terminal’s own, with no link of its own, leads to the Data page that lists it', ls);
   const lc = linesOf(sec(pa, 'world')).concat(linesOf(sec(pa, 'lists'))).find((l: any) => !l.url);
   ok(!lc, 'no other line here is without a link', lc);
+  // The thresholds, place by place: a sanctions action graded 5 is listed, an election result graded 5
+  // is not (the place's World then names the thresholds), one graded 6 is.
+  const isl = made({ kind: 'sanctions', ids: ['country:ISL'], imp: 5, title: 'a sanctions action graded 5', when: t });
+  const mlt = made({ kind: 'election', ids: ['country:MLT'], imp: 5, title: 'an election result graded 5', when: t });
+  const cyp = made({ kind: 'election', ids: ['country:CYP'], imp: 6, title: 'an election result graded 6', when: t });
+  const at3 = async (place: string) => sec((await page(null, `zone=UTC&period=24h&place=${place}`)).body, 'world');
+  const [wi, wm, wc] = [await at3('country:ISL'), await at3('country:MLT'), await at3('country:CYP')];
+  ok(keysOf({ sections: [wi] }).includes(isl) && !wi.empty, 'Iceland: the sanctions action graded 5 is in The world', keysOf({ sections: [wi] }));
+  ok(!keysOf({ sections: [wm] }).includes(mlt) && wm.total === 0
+    && wm.empty === 'Nothing about Malta since Sun 28 Mar 12:00: no conflict change, no sanctions or tariff action graded 5 or more, and nothing else graded 6 or more.',
+    'Malta: an election result graded 5 is not, and the place’s World names the thresholds', wm.empty ?? keysOf({ sections: [wm] }));
+  ok(keysOf({ sections: [wc] }).includes(cyp), 'Cyprus: an election result graded 6 is', keysOf({ sections: [wc] }));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -381,7 +405,7 @@ await at(RealDate.parse('2027-04-06T12:00:00Z'));
   const mineA = await call('GET', '/api/today/briefs/2027-04-06', { cookie: A.cookie }), theirs = await call('GET', '/api/today/briefs/2027-04-06', { cookie: B.cookie });
   const listA = await call('GET', '/api/today/briefs', { cookie: A.cookie }), listB = await call('GET', '/api/today/briefs', { cookie: B.cookie });
   const odd = await call('GET', '/api/today/briefs/latest', { cookie: A.cookie });
-  ok(mineA.status === 200 && mineA.body.lines === 2 && theirs.status === 404 && listA.body.length === 1 && listB.body.length === 0 && odd.status === 404, 'B gets 404 for A’s brief of 6 Apr, and lists none; A gets it', [mineA.status, theirs.status, listA.body.length, listB.body.length, odd.status]);
+  ok(mineA.status === 200 && mineA.body.lines === 2 && theirs.status === 404 && listA.body.length === 1 && listB.body.length === 0 && odd.status === 400, 'B gets 404 for A’s brief of 6 Apr, and lists none; A gets it ("latest" is not a date: 400, check 16b)', [mineA.status, theirs.status, listA.body.length, listB.body.length, odd.status]);
   ok(po.signedIn === false && !('brief' in po) && linesOf(sec(po, 'lists')).length === 0 && sec(po, 'lists').empty === 'Sign in to see what changed on your watchlists, notes and positions.'
     && ![ownA, ownB, briefA].some((k) => keysOf(po).includes(k)), 'signed out: no lists, no brief settings and neither reader’s own rows', { brief: po.brief, keys: keysOf(po) });
   ok(keysOf(pa, 'data').includes(ownA) && !keysOf(pa).includes(ownB) && keysOf(pb, 'data').includes(ownB) && !keysOf(pb).includes(ownA), 'each reader sees their own delivery notice and not the other’s', [keysOf(pa, 'data'), keysOf(pb, 'data')]);
@@ -478,6 +502,34 @@ console.log('\n16. Wiring');
   const pi = state.findIndex((x) => x.startsWith("    api('/prefs').then((p) =>"));
   ok(pi > 0 && state[pi + 1].includes("api<{ changed?: boolean }>('/today/zone', { method: 'POST', body: { zone } })") && state[pi + 1].includes('git.today.zone.${user.id}'),
     'src/state.tsx reports the browser’s zone after sign-in, once per browser, account and zone, on the line after the prefs pull', state[pi + 1]);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n16b. A brief asked for by a date that does not exist');
+{
+  const DAYS = await imp('shared/days.ts');
+  const real = ['2028-02-29', '2026-02-28', '2026-12-31', '2027-03-27'];
+  const notReal = ['2026-13-45', '2026-02-30', '2027-02-29', '2026-04-31', '2026-00-10', '2026-12-00', '2026-1-01', '', 'abc'];
+  ok(real.every((d) => DAYS.isRealDay(d)) && !notReal.some((d) => DAYS.isRealDay(d)),
+    'shared/days.ts: 29 Feb 2028 and 31 Dec are days; 2026-13-45, 30 Feb, 29 Feb 2027, 31 Apr, month 0, day 0, a one-digit month, "" and "abc" are not', { real: real.map((d) => DAYS.isRealDay(d)), notReal: notReal.map((d) => DAYS.isRealDay(d)) });
+  const notADate = (d: string) => `Not a date: “${d}”. A brief is asked for by its date, as in /api/today/briefs/2027-03-27.`;
+  for (const d of ['2026-13-45', '2026-02-30', '2027-02-29', 'abc']) {
+    const r = await call('GET', `/api/today/briefs/${d}`, { cookie: A.cookie });
+    ok(r.status === 400 && r.body.error === notADate(d), `GET /api/today/briefs/${d}: 400 "${notADate(d)}"`, [r.status, r.body]);
+  }
+  const leap = await call('GET', '/api/today/briefs/2028-02-29', { cookie: A.cookie }), feb = await call('GET', '/api/today/briefs/2026-02-28', { cookie: A.cookie });
+  const mine = await call('GET', '/api/today/briefs/2027-04-06', { cookie: A.cookie }), out = await call('GET', '/api/today/briefs/2026-13-45');
+  ok(leap.status === 404 && leap.body.error === 'No brief for that date' && feb.status === 404 && mine.status === 200 && mine.body.date === '2027-04-06' && out.status === 401,
+    'a real day with no brief is not found (29 Feb 2028, 28 Feb 2026), A’s brief of 6 Apr is found, and signed out the address asks to sign in', [leap.status, feb.status, mine.status, out.status]);
+  // The page: a date that does not exist is said to be one, signed in or out, before anything is asked
+  // of the server; the server and the page test it with the same function.
+  const pageSrc = fs.readFileSync('src/pages/TodayPage.tsx', 'utf8'); const vi = pageSrc.indexOf('function StoredBriefView(');
+  const view = pageSrc.slice(vi, pageSrc.indexOf('\n}\n', vi));
+  ok(pageSrc.includes("import { isRealDay } from '../../shared/days';") && view.includes('const valid = isRealDay(date);') && view.includes('signedIn && valid ? `/today/briefs/${date}` : null')
+    && view.indexOf('if (!valid) return') > 0 && view.indexOf('if (!valid) return') < view.indexOf('if (!authKnown) return') && view.indexOf('if (!authKnown) return') < view.indexOf('if (!signedIn) return'),
+    'src/pages/TodayPage.tsx: the stored brief’s view tests the date with shared/days.ts and says it is not a date before waiting for the sign-in or asking for it', null);
+  const srv = fs.readFileSync('server/today.ts', 'utf8');
+  ok(srv.includes("import { isRealDay } from '../shared/days.js';") && srv.includes('if (!isRealDay(date)) return res.status(400)'), 'server/today.ts tests the date with the same function', null);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -872,6 +924,45 @@ await world();
   const early = briefOf(A13, '2027-03-29');
   ok(wasOff === 0 && looked.lastRunAt === '2027-03-29T05:57:00.000Z' && looked.nextAt === '2027-03-29T06:02:00.000Z' && early.row?.queued_at === '2027-03-29T06:02:03.000Z' && onTime(early),
     'paused again and resumed at 05:58Z, before its 06:00Z: the job sees it at 06:02Z and the brief still goes then, not late', { looked: [looked.lastRunAt, looked.nextAt], wasOff, row: early.row });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n13a. "Turn the daily brief back on" resumes the paused rule: never a second one, nothing due before');
+await world();
+{
+  const R = await briefReader('a13a', 'Europe/London', '07:00');
+  const rulesOf = () => DB.all("SELECT id, name, enabled, updated_at FROM alert_rules WHERE user_id = ? AND config LIKE '%\"brief\"%' ORDER BY created_at", R.id);
+  const rowOf = () => DB.get('SELECT brief_on, schedule_from FROM today_readers WHERE user_id = ?', R.id);
+  await runTo(Z('2027-03-27T07:30'));
+  const paused = await call('PUT', `/api/alerts/rules/${R.ruleId}`, { cookie: R.cookie, body: { enabled: false } });
+  await runTo(Z('2027-03-28T08:00')); // 28 Mar's brief was due at 06:00Z (07:00 BST), while paused
+  const off = rowOf();
+  const on = await call('POST', '/api/today/rule', { cookie: R.cookie });
+  const rules = rulesOf(), row = rowOf();
+  ok(paused.status === 200 && off.brief_on === 0 && on.status === 200 && same(on.body, { ruleId: R.ruleId, made: false, resumed: true })
+    && rules.length === 1 && rules[0].enabled === 1 && rules[0].updated_at === iso(clock) && row.brief_on === 1 && row.schedule_from === iso(clock),
+    'the paused "Daily brief" is resumed: 200, the same rule, on, and the brief on from now; no second rule', { on: on.body, rules, off, row });
+  const again = await call('POST', '/api/today/rule', { cookie: R.cookie });
+  ok(again.status === 200 && same(again.body, { ruleId: R.ruleId, made: false }) && rulesOf().length === 1 && same(rowOf(), row), 'asked again, it answers with the rule that is on and changes nothing', again.body);
+  await runTo(Z('2027-03-29T06:10'));
+  const missed = briefOf(R, '2027-03-28'), next = briefOf(R, '2027-03-29');
+  ok(!missed.row && next.row?.queued_at === '2027-03-29T06:00:03.000Z' && onTime(next) && sentRows(R).length === 2,
+    'the brief of 28 Mar, due while it was paused, is not sent after the resume; 29 Mar’s goes on time', sentRows(R));
+  // The rule it was given deleted, and three others that deliver the brief all paused (the second one
+  // last): the one changed last is resumed, neither the first made nor the last.
+  await call('DELETE', `/api/alerts/rules/${R.ruleId}`, { cookie: R.cookie });
+  const mk = async (name: string) => (await call('POST', '/api/alerts/rules', { cookie: R.cookie, body: { name, config: { kinds: ['brief'], anyOfKinds: true, minImportance: 1 } } })).body.id as string;
+  const ids = [await mk('Made up: brief one'), await mk('Made up: brief two'), await mk('Made up: brief three')];
+  for (const i of [0, 2, 1]) { await at(clock + MIN); await call('PUT', `/api/alerts/rules/${ids[i]}`, { cookie: R.cookie, body: { enabled: false } }); }
+  await at(clock + MIN);
+  const last = await call('POST', '/api/today/rule', { cookie: R.cookie });
+  const en = Object.fromEntries(rulesOf().map((r: any) => [r.name, r.enabled]));
+  ok(last.status === 200 && same(last.body, { ruleId: ids[1], made: false, resumed: true }) && same(en, { 'Made up: brief one': 0, 'Made up: brief two': 1, 'Made up: brief three': 0 }),
+    'with the rule it was given gone, of three paused rules that deliver the brief the one changed last is resumed; the others stay paused', { last: last.body, en });
+  for (const id of ids) await call('DELETE', `/api/alerts/rules/${id}`, { cookie: R.cookie });
+  const remade = await call('POST', '/api/today/rule', { cookie: R.cookie }), after = await call('POST', '/api/today/rule', { cookie: R.cookie });
+  ok(remade.status === 201 && remade.body.made === true && after.status === 200 && same(after.body, { ruleId: remade.body.ruleId, made: false }) && rulesOf().length === 1 && rulesOf()[0].name === 'Daily brief',
+    'with none left, "Daily brief" is made again (201), once', { remade: remade.body, after: after.body, rules: rulesOf() });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

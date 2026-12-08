@@ -19,6 +19,7 @@ import { invalidateRules, queueDigest, bodyOf, publicUrl, type RuleConfig, type 
 import { lateSinceOf } from './reserves.js';
 import type { LateWhy } from './runScope.js';
 import { requireUser, type AuthedRequest } from './auth.js';
+import { isRealDay } from '../shared/days.js';
 
 const MIN = 60_000, HOUR = 3_600_000, DAY = 86_400_000;
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -462,10 +463,11 @@ function listsSection(cx: Ctx, caps: Caps, mine: string[], left: number): { sec:
 }
 
 // ───────────────────────── (c) The world ─────────────────────────
+/** The world: conflict changes at any grade, sanctions and tariff actions from 5, anything else from 6. */
+const WORLD_FROM = { sanctions: 5, other: 6 } as const;
 function worldSection(cx: Ctx, caps: Caps, heldKeys: Set<string>, heldGrps: Set<string>): TodaySection {
-  // Conflicts at any grade, sanctions and tariffs from 5, everything else from 6.
   const { rows, full } = readFeed(cx.period, cx.userId, `f.kind NOT IN (${qs(ELSEWHERE)}) AND f.key NOT LIKE 'upcoming:%'
-    AND (f.kind = 'conflict' OR (f.kind IN ('sanctions', 'tariff') AND f.importance >= 5) OR f.importance >= 6)`, [...ELSEWHERE], LIMITS.world);
+    AND (f.kind = 'conflict' OR (f.kind IN ('sanctions', 'tariff') AND f.importance >= ?) OR f.importance >= ?)`, [...ELSEWHERE, WORLD_FROM.sanctions, WORLD_FROM.other], LIMITS.world);
   const cands: Cand[] = [];
   for (const r of rows) {
     if (heldKeys.has(r.key) || (r.grp && heldGrps.has(r.grp))) continue; // already under On your lists
@@ -477,7 +479,7 @@ function worldSection(cx: Ctx, caps: Caps, heldKeys: Set<string>, heldGrps: Set<
   }
   const sec = assemble('world', cands, caps);
   if (full) sec.notes = [`Its counts cover the newest ${num(LIMITS.world)} changes of the period.`];
-  if (!sec.total) sec.empty = `No change graded 6 or more${cx.scope} since ${cx.fromWords}.`;
+  if (!sec.total) sec.empty = `Nothing${cx.scope} since ${cx.fromWords}: no conflict change, no sanctions or tariff action graded ${WORLD_FROM.sanctions} or more, and nothing else graded ${WORLD_FROM.other} or more.`;
   return sec;
 }
 
@@ -619,8 +621,8 @@ export function createBriefRule(userId: string, t = Date.now()) {
 }
 /** The reader's rules that deliver their brief: those hearing the kind 'brief' for anything. */
 export function briefRules(userId: string) {
-  return all<{ id: string; name: string; config: string; enabled: number }>('SELECT id, name, config, enabled FROM alert_rules WHERE user_id = ? ORDER BY created_at', userId)
-    .map((r) => ({ id: r.id, name: r.name, enabled: !!r.enabled, config: J<RuleConfig>(r.config, {}) }))
+  return all<{ id: string; name: string; config: string; enabled: number; updated_at: string }>('SELECT id, name, config, enabled, updated_at FROM alert_rules WHERE user_id = ? ORDER BY created_at', userId)
+    .map((r) => ({ id: r.id, name: r.name, enabled: !!r.enabled, updatedAt: r.updated_at, config: J<RuleConfig>(r.config, {}) }))
     .filter((r) => !!r.config.anyOfKinds && (r.config.kinds || []).includes('brief'));
 }
 /** The brief is on while one of those rules is enabled. */
@@ -665,6 +667,8 @@ function settingsOf(userId: string, t: number) {
 /** After the time, zone or edition changed: the brief job looks again within a second. */
 const rescheduled = () => runJobSoon('today-digest', 1000);
 const ZONE_NOTE = 'Times in UTC: your time zone is not known yet. It is taken from this browser when you sign in, or choose one below.';
+/** Signed out there is no zone picker on the page (it is in the signed-in brief panel): the note promises none. */
+const ZONE_NOTE_SIGNED_OUT = 'Times in UTC: the time zone of this browser is not known. Sign in to choose one.';
 
 // ───────────────────────── The daily brief ─────────────────────────
 // The job today-digest looks every 5 minutes and at each reader's due time. Whether a brief is due
@@ -942,7 +946,7 @@ export function registerTodayRoutes(api: Router, priv: Router) {
     }
     res.json({
       ...b, signedIn: !!userId, zoneKnown: !!zone, zoneFrom: row?.zone_from ?? null, period: { ...b.period, basis },
-      editions: EDITIONS, editionNote: EDITION_NOTE, notes: [...(zone ? [] : [ZONE_NOTE]), ...b.notes], ...(brief ? { brief } : {}),
+      editions: EDITIONS, editionNote: EDITION_NOTE, notes: [...(zone ? [] : [userId ? ZONE_NOTE : ZONE_NOTE_SIGNED_OUT]), ...b.notes], ...(brief ? { brief } : {}),
     });
   });
   api.post('/today/visit', requireUser, (req: AuthedRequest, res: Response) => { res.json(markVisit(req.userId!, Date.now())); });
@@ -976,15 +980,28 @@ export function registerTodayRoutes(api: Router, priv: Router) {
     rescheduled();
     res.json(settingsOf(userId, t));
   });
+  // "Turn the daily brief back on": a rule that delivers it and is on answers as it is; a paused one is
+  // resumed (the one "Daily brief" this reader was given, else the one changed last), never doubled; with
+  // none, "Daily brief" is made again. Repeated calls change nothing more.
   priv.post('/today/rule', (req: AuthedRequest, res: Response) => {
     const t = Date.now(); const userId = req.userId!;
     ensureReader(userId, t);
-    const on = briefRules(userId).find((r) => r.enabled);
+    const rules = briefRules(userId);
+    const on = rules.find((r) => r.enabled);
     if (on) return res.json({ ruleId: on.id, made: false });
-    const ruleId = createBriefRule(userId, t);
+    const given = kvGet<{ ruleId?: string } | null>(briefRuleKv(userId), null)?.ruleId;
+    const paused = rules.filter((r) => !r.enabled);
+    const resume = paused.find((r) => r.id === given) ?? [...paused].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))[0];
+    let ruleId: string;
+    if (resume) {
+      run('UPDATE alert_rules SET enabled = 1, updated_at = ? WHERE id = ? AND user_id = ?', iso(t), resume.id, userId);
+      invalidateRules();
+      ruleId = resume.id;
+    } else ruleId = createBriefRule(userId, t);
     // Turned back on from now: a brief whose time has already passed is not sent.
     run('UPDATE today_readers SET brief_on = 1, schedule_from = ?, updated_at = ? WHERE user_id = ?', iso(t), iso(t), userId);
     rescheduled();
+    if (resume) return res.json({ ruleId, made: false, resumed: true });
     res.status(201).json({ ruleId, made: true });
   });
   priv.get('/today/briefs', (req: AuthedRequest, res: Response) => {
@@ -993,8 +1010,10 @@ export function registerTodayRoutes(api: Router, priv: Router) {
   });
   priv.get('/today/briefs/:date', (req: AuthedRequest, res: Response) => {
     const date = String(req.params.date);
-    // The reader's own brief only: any other date, or another reader's, is not found.
-    const r = /^\d{4}-\d{2}-\d{2}$/.test(date) ? get<any>('SELECT * FROM today_digests WHERE user_id = ? AND local_date = ?', req.userId!, date) : undefined;
+    // A date that does not exist (2026-13-45, 2026-02-30) is said to be one, not searched for.
+    if (!isRealDay(date)) return res.status(400).json({ error: `Not a date: “${date.slice(0, 40)}”. A brief is asked for by its date, as in /api/today/briefs/2027-03-27.` });
+    // The reader's own brief only: another reader's is not found.
+    const r = get<any>('SELECT * FROM today_digests WHERE user_id = ? AND local_date = ?', req.userId!, date);
     if (!r) return res.status(404).json({ error: 'No brief for that date' });
     res.json({
       date: r.local_date, dueAt: r.due_at, queuedAt: r.queued_at, late: !!r.late_since, lateWhy: r.late_why ?? null, lines: r.lines, zone: r.zone, time: r.time, edition: r.edition,
