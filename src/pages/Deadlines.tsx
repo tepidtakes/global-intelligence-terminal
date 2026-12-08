@@ -58,6 +58,7 @@ function DeadlineItem({ e, today }: { e: any; today: string }) {
         <div className="small">{ruleLine(e)}</div>
         {d.flags?.includes('far') && <div className="small dueFlag">To verify: more than 18 months ahead when read — EU regimes are usually renewed for 6 or 12 months; check the date against the Council decision.</div>}
         {d.flags?.includes('date-differs') && <div className="small dueFlag">To verify: the Federal Register dates the declaring order differently from the notice.</div>}
+        {d.flags?.includes('computed') && <div className="small dueFlag">To verify: the date is computed ({d.computed}); the title gives no end date.</div>}
         {d.measures?.length > 0 && <div className="tiny dueMeasures">Measures: <MeasureList list={d.measures} /></div>}
         <div className="tiny muted row wrap" style={{ gap: 6 }}>
           {e.places.filter((p: any) => p.id !== d.imposer).slice(0, 3).map((p: any) => <Link key={p.id} to={`/entity/${encodeURIComponent(p.id)}`}>{p.flag || TYPE_ICON[p.type]} {p.name}</Link>)}

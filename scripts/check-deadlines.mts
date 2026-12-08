@@ -274,8 +274,22 @@ ok(unmhaCh && unmhaCh.importance === D.gradeDeadline(unmha).importance && /\(the
   'its change is graded as the deadline itself: an end the Council announced is the expected outcome, not a lapse one point higher', unmhaCh && [unmhaCh.importance, unmhaCh.detail]);
 ok(un.deadlines.find((d: any) => d.item === 'un:acr:MINURSO' && d.date === '2026-10-31' && !d.outcome) && un.deadlines.find((d: any) => d.item === 'un:acr:UNIFIL' && d.date === '2026-12-31')?.expected === 'end',
   'MINURSO’s 31 October 2026 has no later resolution in the library yet: open (“No new date read yet”); UNIFIL’s 31 December 2026 is expected to end');
-ok(un.noDeadline.some((x: any) => x.item === 'un:S/RES/2834 (2026)' && /^No date to read: “for a period of 12 months”/.test(x.why)) && !un.noDeadline.some((x: any) => x.item === 'un:S/RES/2795 (2025)') && JSON.stringify(un.noDeadline.map((x: any) => x.item).sort()) === '["un:S/RES/2816 (2026)","un:S/RES/2831 (2026)","un:S/RES/2834 (2026)"]',
-  'the resolutions of the last 12 months with no date are listed with the reason (last year’s EUFOR renewal, replaced by this year’s, is not)', un.noDeadline.map((x: any) => x.item));
+ok(un.noDeadline.length === 0, 'none left undated: the eight titles that give “for a period of N months” all have a vote date to count from', un.noDeadline.map((x: any) => x.item));
+// "For a period of N months": a computed date, flagged to verify, keyed as an "until" item from that title would be.
+const unChain = (item: string) => un.deadlines.filter((d: any) => d.item === item).map((d: any) => [d.date, d.flags.join(), d.computed, d.outcome?.text]);
+ok(JSON.stringify(unChain('un:acr:GSF')) === JSON.stringify([['2026-09-30', 'computed', '12 months from the adoption on 30 September 2025', 'Renewed until 31 March 2027 by S/RES/2829 (2026)'], ['2027-03-31', '', undefined, undefined]]),
+  'S/RES/2793 (2025), the Gang Suppression Force “for an initial period of 12 months”: computed 30 September 2026, then renewed to 31 March 2027 by S/RES/2829 (2026), its “until” date', unChain('un:acr:GSF'));
+const afg = un.deadlines.find((d: any) => d.item === 'un:sanctions:AFG' && !d.outcome);
+ok(afg?.date === '2027-02-12' && afg.flags.join() === 'computed' && D.computedNote(afg) === 'To verify: the date is computed (12 months from the adoption on 12 February 2026); the title gives no end date' && afg.act.label === 'S/RES/2816 (2026)',
+  'S/RES/2816 (2026), adopted 12 February 2026 “for a period of 12 months”: 12 February 2027, “To verify: the date is computed (12 months from the adoption on 12 February 2026); the title gives no end date”', afg);
+ok(JSON.stringify(unChain('un:acr:EUFOR ALTHEA')) === JSON.stringify([['2026-10-31', 'computed', '12 months from the adoption on 31 October 2025', 'Renewed until 31 October 2027 by S/RES/2834 (2026)'], ['2027-10-31', 'computed', '12 months from the end of the previous mandate on 31 October 2026', undefined]]),
+  'EUFOR ALTHEA, renewed the day before its computed date: the next 12 months count from the end of the previous mandate', unChain('un:acr:EUFOR ALTHEA'));
+const madeUpRes = (id: string, symbol: string, voted: string, inner: string) => ({ id, symbol, number: Number(symbol.slice(6, 10)), year: Number(voted.slice(0, 4)), voted, subjects: [], title: `Security Council resolution ${symbol.slice(6, 10)} (${voted.slice(0, 4)}) [${inner}]` });
+const twelve = D.unDeadlines([madeUpRes('9900001', 'S/RES/2901 (2026)', '2026-02-12', 'on extension of the mandate of the Panel of Experts on Mali for a period of twelve months (made up)')], TODAY).deadlines[0];
+const freedonia = D.unDeadlines([madeUpRes('9900002', 'S/RES/2902 (2025)', '2025-03-12', 'on extension of the mandate of the UN Mission in Freedonia (UNMIF) until 15 Mar. 2026'), madeUpRes('9900003', 'S/RES/2903 (2026)', '2026-03-10', 'on extension of the mandate of the UN Mission in Freedonia (UNMIF) for a period of 12 months')], TODAY).deadlines;
+ok(twelve?.date === '2027-02-12' && twelve.flags.join() === 'computed' && twelve.item === 'un:panel:MLI' && freedonia.length === 2 && freedonia[0].outcome?.text === 'Renewed until 15 March 2027 by S/RES/2903 (2026)' && freedonia[1].date === '2027-03-15' && freedonia[1].computed === '12 months from the end of the previous mandate on 15 March 2026'
+  && D.addMonths('2026-01-31', 1) === '2026-02-28' && D.addMonths('2027-08-31', 6) === '2028-02-29' && D.unDeadlines([{ ...madeUpRes('9900004', 'S/RES/2904 (2026)', '2026-02-12', 'on extension of the mandate of the Panel of Experts on Mali for a period of 12 months'), voted: undefined }], TODAY).noDeadline.length === 1,
+  'made-up records: “twelve months” from a vote on 12 February 2026 gives 12 February 2027; a renewal voted 10 March 2026 of a mandate ending 15 March 2026 gives 15 March 2027; months count in UTC to the month’s last day; a record with no vote date stays undated', [twelve, freedonia.map((d: any) => [d.date, d.outcome?.text, d.computed])]);
 
 // ───────────────────────── Grading ─────────────────────────
 console.log('Grading');
@@ -346,6 +360,10 @@ serve(D.unUrl(2025), UN25, 200, 'application/xml');
 const retried = await at(RealDate.parse(unFail.nextAt) + 1000);
 ok(js('due-un').runs === 2 && js('due-un').state === 'ok' && js('due-un').lastReason === 'retry' && js('due-un').newest === '2026-11-13' && /not in the library yet: S\/RES\/2830 \(2026\)/.test(js('due-un').detail) && changes().length === 0,
   'the retry reads it: newest vote 13 November 2026; S/RES/2830 named as not in the library yet; silent (a first reading)', js('due-un').detail);
+const afgEv = D.deadlineEvents(Date.now()).find((e: any) => e.id === 'due:un:sanctions:AFG:2027-02-12');
+ok(/; 0 left undated;/.test(js('due-un').detail) && /mandates and measures with a coming date, 3 of them computed from a period of months, to verify;/.test(js('due-un').detail)
+  && afgEv?.basis === 'to-verify' && /^To verify: the date is computed \(12 months from the adoption on 12 February 2026\); the title gives no end date/.test(afgEv.note) && afgEv.deadline?.computed === '12 months from the adoption on 12 February 2026',
+  'due-un says how many dates are computed and that none is left undated; the calendar gives a computed date “to verify”, with the note', [js('due-un').detail, afgEv?.basis, afgEv?.note]);
 await at(T0 + 67 * 60_000);
 ok(/3 sources seeded silently|1 source seeded silently/.test(js('deadline-warnings').detail) && changes().length === 0, 'an hour later the warnings seed the UN too, silently', js('deadline-warnings').detail);
 const reqBefore = requests.length;
@@ -703,6 +721,32 @@ const asked28 = requests.slice(req28).filter((u) => u.startsWith(FR_PER_ACT.slic
 ok(!from(DECL.results, '2026-01-01').some((r: any) => r.executive_order_number === '14157') && e14157in28?.date === '2028-01-20' && e14157in28.name === 'Designating Cartels and Other Organizations as Foreign Terrorist Organizations and Specially Designated Global Terrorists' && e14157in28.declaredIn?.date === '2025-01-29'
   && asked28.length === 1 && asked28[0].includes('%22Executive+Order+14157%22') && CH.kvGet('due:us:declarations', {} as any)['EO-14157'],
   '5 January 2028: the declarations searched (from 2026) lack EO 14157, yet it is listed for 20 January 2028 by its own title, from the declaration kept, and asked by act in its window', { e14157in28, asked28 });
+
+// ───────────────────────── UN: the upgrade to computed dates ─────────────────────────
+console.log('\nUN: the upgrade to computed dates is silent once; a period resolution voted afterwards is told');
+// The database as main's code left it: the UN reading without computed dates, and the changes it had posted.
+D._test.reset();
+for (const k of ['due:posted:due-un', 'due:state:un', 'due:un:periods-v1']) dbRun('DELETE FROM kv WHERE k = ?', k);
+for (const k of ['due:un-res:2025', 'due:un-res:2026']) { await CACHE._test.forget(k); fs.rmSync(cacheFile(k), { force: true }); }
+const UNUP = RealDate.parse('2026-12-02T11:00:00Z'); setClock(UNUP);
+NET.resetHosts();
+const unRecs = [...u25.records, ...u26.records];
+const mainUn = D.unDeadlines(unRecs, '2026-12-01', { periods: false });
+CH.kvSet('due:posted:due-un', D.outcomeChanges('un', mainUn.deadlines).map((c: any) => c.key));
+CH.kvSet('due:state:un', { deadlines: mainUn.deadlines, noDeadline: mainUn.noDeadline, notes: [], counts: {}, readAt: '2026-12-01T11:00:00.000Z', fetchedAt: '2026-12-01T11:00:00.000Z' });
+serve(D.unUrl(2025), UN25, 200, 'application/xml'); serve(D.unUrl(2026), UN26, 200, 'application/xml');
+const unAt = (now: number) => { setClock(now); return D.runUn({ reason: 'manual', now, gapMs: 0, maxAgeSec: 60 }); };
+const nUn = changes().length;
+const unUp = await unAt(UNUP);
+const postedUn = CH.kvGet('due:posted:due-un', [] as string[]);
+ok(unUp.fresh && unUp.recorded === 0 && changes().length === nUn && CH.kvGet('due:un:periods-v1', false) === true && ['deadline:new:un:acr:EUFOR ALTHEA', 'deadline:new:un:sanctions:AFG', 'deadline:renewed:un:acr:GSF:2026-09-30:2027-03-31', 'deadline:renewed:un:authorization:LBY:2025-11-29:2026-05-29'].every((k) => postedUn.includes(k)),
+  'the first run after the upgrade records nothing: the computed dates’ new items and renewals (S/RES/2780’s 29 November 2025 among them) are added silently', { recorded: unUp.recorded, detail: unUp.detail });
+// A resolution voted afterwards gives a period (made up: S/RES/2840 (2026), 3 December 2026).
+serve(D.unUrl(2026), unWith(UN26, { id: '4199903', symbol: 'S/RES/2840 (2026)', voted: '2026-12-03', subject: 'MALI SITUATION', title: 'Security Council resolution 2840 (2026) [on extension of the mandate of the Panel of Experts on Mali for a period of twelve months]' }), 200, 'application/xml');
+const unUp2 = await unAt(UNUP + 2 * 86400_000);
+const newUn = changes('key LIKE ?', 'deadline:new:un:%').filter((c: any) => c.created_at >= new RealDate(UNUP).toISOString());
+ok(unUp2.recorded === 1 && newUn.length === 1 && newUn[0].key === 'deadline:new:un:panel:MLI' && /To verify: the date is computed \(12 months from the adoption on 3 December 2026\); the title gives no end date\./.test(newUn[0].detail) && /until 3 December 2027 unless renewed$/.test(newUn[0].title),
+  'a period resolution voted afterwards (made up): exactly one “New deadline”, its computed date said to be computed', [unUp2.recorded, unUp2.detail, newUn.map((c: any) => [c.key, c.title, c.detail])]);
 
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
 if (failures) { console.log(`\n${failures} deadline check${failures === 1 ? '' : 's'} failed`); process.exit(1); }
