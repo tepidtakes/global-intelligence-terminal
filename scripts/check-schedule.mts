@@ -441,6 +441,28 @@ console.log('Waiting for another job');
   ok(u.state === 'failed' && !u.waitingOn && u.lastOutcome === 'failed' && /unknown job, “no-such-job”: nothing to read/.test(u.detail || ''), 'waiting for an id that is no job is not waiting: the run failed, and the detail names the id', u);
   await SC._test.idle();
 }
+// A wait kept for a job that is no longer registered (a later version dropped it) holds nothing either
+// (nit 17c): if the waiting job's next run never ends, it is reported at its own overdue time.
+console.log('Waiting for a job that is no longer registered');
+{
+  SC._test.reset();
+  const TG = at('2026-12-15T00:00:00Z');
+  SC._test.pin(TG);
+  let orphanRuns = 0, release = () => { /* set by the run that never ends */ };
+  job('wt-gone', { everyMs: H, firstDelayMs: D, label: 'Check gone' });
+  job('wt-orphan', { everyMs: 30 * M, firstDelayMs: 10_000, label: 'Check orphan', behave: () => (++orphanRuns === 1 ? { waitingOn: { id: 'wt-gone', label: 'Check gone' }, detail: 'not read yet' } : new Promise((r) => { release = () => r({ fresh: true }); })) });
+  SC.startScheduler();
+  await tick(TG + 15_000);
+  const w = status('wt-orphan');
+  SC.removeJob('wt-gone');
+  // Its run from +10 minutes on never ends (the tick helper would wait for it): tick without waiting.
+  for (let t = TG + 5 * M; t <= TG + 2 * H + 10 * M; t += 5 * M) { await SC._test.tick(t); for (let k = 0; k < 4; k++) await new Promise((r) => setImmediate(r)); }
+  const o = status('wt-orphan');
+  ok(w.state === 'waiting' && w.waitingOn?.id === 'wt-gone' && orphanRuns === 2 && o.running && !!o.overdueSince && Date.parse(o.overdueSince) - TG <= 2 * H + 5 * M,
+    'a wait kept for a job no longer registered holds nothing: the next run, never ending, is reported overdue at the job’s own time (2 hours)', { first: w.state, runs: orphanRuns, overdueSince: o.overdueSince });
+  release();
+  await SC._test.idle();
+}
 
 // ───────────────────────── 9. A connector re-reading its cache ─────────────────────────
 console.log('Connectors: a re-read is no news');
