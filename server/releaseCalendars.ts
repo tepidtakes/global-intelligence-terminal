@@ -271,17 +271,21 @@ export function parseStatJapan(html: string): ReadDate[] {
   return out;
 }
 /** Statistics Canada, "Upcoming releases" (the next two weeks): date headings ("December 15"), the
- *  releases of that day under each; the year comes from the page's span ("November 30 to December 11, 2026"). */
+ *  releases of that day under each; the year comes from the page's span ("November 30 to December 11, 2026",
+ *  or "December 7 to 18, 2026" when the two weeks lie in one month: the month is then named once). */
+const STATCAN_SPAN = /(January|February|March|April|May|June|July|August|September|October|November|December) (\d{1,2})(?:, (20\d\d))? to (?:(January|February|March|April|May|June|July|August|September|October|November|December) )?(\d{1,2}), (20\d\d)/;
 export function parseStatcanUpcoming(html: string): { dates: ReadDate[]; through?: string } {
   const text = pageText(html);
-  const span = /([A-Z][a-z]+ \d{1,2})(?:, (20\d\d))? to ([A-Z][a-z]+ \d{1,2}), (20\d\d)/.exec(text);
+  const span = STATCAN_SPAN.exec(text);
   if (!span) return { dates: [] };
-  const endYear = Number(span[4]); const startYear = span[2] ? Number(span[2]) : monthIndex(span[1]) > monthIndex(span[3]) ? endYear - 1 : endYear;
-  const through = ymd(endYear, monthIndex(span[3].split(' ')[0]), Number(span[3].split(' ')[1]));
+  const [, startMonth, , startYr, endMonthNamed, endDay, endYr] = span;
+  const endMonth = endMonthNamed ?? startMonth;
+  const endYear = Number(endYr); const startYear = startYr ? Number(startYr) : monthIndex(startMonth) > monthIndex(endMonth) ? endYear - 1 : endYear;
+  const through = ymd(endYear, monthIndex(endMonth), Number(endDay));
   const out: ReadDate[] = []; let day: string | undefined;
   for (const line of text.split('\n')) {
     const h = /^([A-Z][a-z]+) (\d{1,2})$/.exec(line);
-    if (h && monthIndex(h[1]) >= 0) { const mi = monthIndex(h[1]); day = ymd(mi >= monthIndex(span[1].split(' ')[0]) ? startYear : endYear, mi, Number(h[2])); continue; }
+    if (h && monthIndex(h[1]) >= 0) { const mi = monthIndex(h[1]); day = ymd(mi >= monthIndex(startMonth) ? startYear : endYear, mi, Number(h[2])); continue; }
     const c = /^Consumer Price Index, ([A-Z][a-z]+ 20\d\d)$/.exec(line);
     if (c && day) out.push({ indicator: 'ca-cpi', date: day, time: '08:30', tz: 'America/Toronto', label: line, period: periodFrom(c[1]), url: 'https://www150.statcan.gc.ca/n1/dai-quo/cal2-eng.htm' });
   }
