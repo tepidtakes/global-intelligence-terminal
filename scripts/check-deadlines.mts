@@ -12,9 +12,11 @@
 // Fixtures (scripts/fixtures/deadlines/), trimmed from the real answers of 1 December 2026: the EU
 // Sanctions Map's 55 regimes (the fields the module reads), the Federal Register's "Continuation of the
 // National Emergency" notices since 2024 (public domain) and its answer for four executive orders, and
-// the UN Digital Library's Security Council resolutions of 2025 and 2026 (MARCXML). Later readings (a
-// renewal, a regime losing its date, a new notice or resolution) are synthetic edits made below, and
-// say so. Run: npm run check:deadlines
+// the UN Digital Library's Security Council resolutions of 2025 and 2026 (MARCXML). From 7 December 2026
+// (public domain, see NOTICE there): the Register's declarations of a national emergency since 2024, the
+// joint notice 2026-00731 and the two notices of 3 December that the two-phrase search adds, and a
+// search by act. Later readings (a renewal, a regime losing its date, a new notice or resolution) are
+// synthetic edits made below, and say so. Run: npm run check:deadlines
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -58,7 +60,7 @@ const A = await imp('server/alerts.ts');
 const F = await imp('shared/functions.ts');
 const C = await imp('server/data/curated.ts');
 const G = await imp('server/graph.ts');
-const { all: dbAll } = await imp('server/db.ts');
+const { all: dbAll, run: dbRun } = await imp('server/db.ts');
 // A 503 or a dropped connection would be retried inside the request after a pause: these checks fail with a 500.
 for (const h of ['www.sanctionsmap.eu', 'www.federalregister.gov', 'digitallibrary.un.org']) NET.setHostPolicy(h, { retries: 0 });
 
@@ -72,7 +74,22 @@ const TODAY = '2026-12-01';
 
 // ───────────────────────── The fixtures, and the synthetic later readings ─────────────────────────
 const EU = JSON.parse(fx('eu-regime.json'));
-const FR = JSON.parse(fx('fr-continuations.json'));
+/** The one-phrase answer ("Continuation of the National Emergency"), as main's code asked it. */
+const FR1 = JSON.parse(fx('fr-continuations.json'));
+const PLURAL = JSON.parse(fx('fr-notices-plural.json')), DECL = JSON.parse(fx('fr-declarations.json')), PERACT = JSON.parse(fx('fr-per-act.json'));
+const JOINT = PLURAL.results.find((r: any) => r.document_number === '2026-00731');
+const newestFirst = (rows: any[]) => [...rows].sort((a, b) => b.publication_date.localeCompare(a.publication_date));
+/** The two-phrase answer as of 1 December 2026: the 123 notices and the joint one ("…of the National Emergencies…"). */
+const FR = { ...FR1, count: FR1.count + 1, results: newestFirst([...FR1.results, JOINT]) };
+/** A made-up answer in the Register's format for the proclamations the notices name: the search returns each
+ *  proclamation among others that cite it, so the job picks each by its presidential_document_number (a string). */
+const procRow = (n: string, signed: string, title: string, doc: string) => ({ document_number: doc, presidential_document_number: n, title, signing_date: signed, html_url: `https://www.federalregister.gov/documents/${signed.slice(0, 4)}/01/01/${doc}/made-up-for-the-offline-check` });
+const PROCS = { description: 'Made up for the offline check', count: 4, total_pages: 1, results: [
+  procRow('9999', '2018-02-22', 'Modifying and Continuing a National Emergency (made up: it cites Proclamation 6867)', '2018-99999'),
+  procRow('10371', '2022-04-21', 'Declaration of National Emergency Relating to Vessels (made up)', '2022-99371'),
+  procRow('7463', '2001-09-14', 'Declaration of National Emergency (made up)', '01-99463'),
+  procRow('6867', '1996-03-01', 'Declaration of a National Emergency Relating to Vessels (made up)', '96-99867'),
+] };
 const UN25 = fx('un-2025.xml'), UN26 = fx('un-2026.xml');
 const BXL = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Brussels', hour: '2-digit', hourCycle: 'h23' });
 /** The Sanctions Map's way of writing a day: seconds at midnight in Brussels. */
@@ -152,7 +169,7 @@ ok(ven3.length === 2 && ven3[0].date === '2027-01-10' && !ven3[0].outcome && ven
 // ───────────────────────── US: anniversaries and the 90-day window ─────────────────────────
 console.log('US national emergencies: anniversaries from the declaring orders, the 90-day window');
 const notices = D.parseNotices(FR);
-ok(notices.length === 123 && notices.every((n: any) => n.order), 'all 123 notices since 2024 name their declaring order in their own summary', notices.filter((n: any) => !n.order).map((n: any) => n.doc));
+ok(notices.length === 124 && notices.every((n: any) => n.order), 'all 124 notices since 2024 (the joint one included) name their declaring order in their own summary', notices.filter((n: any) => !n.order).map((n: any) => n.doc));
 ok(JSON.stringify(D.declaringOrder('On November 14, 1979, by Executive Order 12170, the President declared a national emergency with respect to Iran')) === '{"type":"Executive Order","number":"12170","declared":"1979-11-14"}'
   && D.declaringOrder('On March 8, 2015, the President issued Executive Order 13692, declaring a national emergency with respect to the situation in Venezuela')?.number === '13692'
   && D.declaringOrder('I am continuing for 1 year the national emergency previously declared on September 14, 2001, in Proclamation 7463, with respect to the terrorist attacks')?.type === 'Proclamation'
@@ -183,6 +200,44 @@ ok(JSON.stringify(gone) === JSON.stringify(['us:EO-13338', 'us:EO-13936', 'us:EO
 ok(usOpen('us:Proc-10371')?.targets.join() === 'country:RUS' && usOpen('us:EO-13848')?.targets.length === 0 && usOpen('us:EO-14257')?.targets.length === 0 && us.deadlines.every((d: any) => !d.targets.includes('country:USA')),
   'targets from the title: Russian-affiliated vessels are Russia’s; the United States sets these deadlines and is never their target (its elections, its trade deficits)');
 ok(D.DUE_SOURCES.us.rule.includes('50 U.S.C. 1622(d)') && /90 days before it/.test(D.DUE_SOURCES.us.rule) && D.usSince(RealDate.parse('2026-12-01T00:00:00Z')) === '2024-01-01', 'the rule is stated (the Act, the anniversary, the 90 days); notices are read from two years before the current one, computed when the job runs');
+
+// ───────────────────────── US: declarations, joint notices, the search by act ─────────────────────────
+console.log('US: new emergencies from their declarations, joint notices, the search by act');
+ok(D.frNoticesUrl('2024-01-01').includes('&conditions%5Bterm%5D=%22Continuation+of+the+National+Emergency%22+%7C+%22Continuation+of+the+National+Emergencies%22&')
+  && JSON.stringify(D.parseNotices(PLURAL).map((n: any) => n.doc)) === '["2026-24615","2026-24614","2026-00731"]' && D.parseNotices(FR1).length === 123 && JSON.stringify(D.parseNotices(PERACT).map((n: any) => n.doc)) === '["2026-00731"]',
+  'the notices are searched by both phrases; the joint notice (“…of the National Emergencies…”, 2026-00731) is kept with all 123 singular titles; “Notice on Declaring a National Emergency…” (2025-14789) is no continuation');
+const decls = D.parseDeclarations(DECL);
+const declNo = (d: any) => `${d.type === 'Proclamation' ? 'P' : 'EO'}${d.number}`;
+ok(JSON.stringify(decls.map(declNo)) === '["EO14421","EO14380","EO14373","EO14323","EO14257","EO14203","EO14157","EO14156","P10886","EO14115"]' && ['10946', '10913', '14195', '14194', '14193'].every((n) => !decls.some((d: any) => d.number === n)) && DECL.results.length === 15,
+  'of 15 orders and proclamations found, the ten that declare an emergency are kept (eight by “hereby declare a national emergency”, EO 14421 and Proclamation 10886 by their title); the five that only mention one are dropped', decls.map(declNo));
+ok(D.frDeclarationsUrl('2024-01-01').includes('%22declare+that+a+national+emergency+exists%22+%7C+%22Declaration+of+National+Emergency%22+%7C+%22Declaration+of+a+National+Emergency%22')
+  && D.parseDeclarations({ results: [{ ...DECL.results[0], document_number: 'x', subtype: 'Proclamation', executive_order_number: null, presidential_document_number: '6867', title: 'Declaration of a National Emergency and Invocation of Emergency Authority Relating to the Regulation of the Anchorage and Movement of Vessels', excerpts: '' },
+    { ...DECL.results[1], subtype: 'Proclamation', executive_order_number: null, presidential_document_number: '9844', title: 'A Made-Up Proclamation Whose Title Says Nothing of It', excerpts: 'I hereby <span class="match">declare that a national emergency exists</span> at the southern border' },
+    { ...DECL.results[1], title: 'Termination of Emergency With Respect to Something (made up)', excerpts: 'the national emergency declared in Executive Order 13466 (the <span class="match">Declaration of National Emergency</span>) is terminated' }] }).map(declNo).join() === 'P6867,P9844',
+  'proclamations titled “Declaration of (a) National Emergency …” and the form “hereby declare that a national emergency exists” are declarations too; a termination citing one is not (made-up rows)');
+const usD = D.usDeadlines(notices, TODAY, orderLinks, decls);
+const eo14373 = usD.deadlines.find((d: any) => d.item === 'us:EO-14373' && !d.outcome);
+const eo14373Url = DECL.results.find((r: any) => r.executive_order_number === '14373').html_url;
+ok(eo14373?.date === '2027-01-09' && eo14373.act?.label === 'Declared by Executive Order 14373 of 9 January 2026' && eo14373.act.url === eo14373Url && eo14373.name === 'Safeguarding Venezuelan Oil Revenue for the Good of the American and Venezuelan People'
+  && eo14373.targets.join() === 'country:VEN' && eo14373.declaredIn?.date === '2026-01-15' && eo14373.expected === 'renewal' && eo14373.last?.label === 'Published in the Federal Register' && usD.deadlines.filter((d: any) => d.item === 'us:EO-14373').length === 1,
+  'EO 14373, declared on 9 January 2026 and published on 15 January, with no notice yet: listed at its first anniversary, 9 January 2027, by its own title, linking its page', eo14373);
+ok(['us:EO-14380', 'us:EO-14421'].every((i) => usD.deadlines.some((d: any) => d.item === i && !d.outcome && d.date > TODAY)) && usD.deadlines.find((d: any) => d.item === 'us:EO-14156' && !d.outcome)?.name === 'National emergency with respect to Energy'
+  && usD.deadlines.find((d: any) => d.item === 'us:Proc-10886' && d.date === '2026-01-20')?.outcome?.url === JOINT.html_url && usD.deadlines.find((d: any) => d.item === 'us:Proc-10886' && !d.outcome)?.name === 'Declaring a National Emergency at the Southern Border of the United States',
+  'EO 14380 and 14421 are listed too; an emergency with notices keeps their name (EO 14156: “with respect to Energy”); Proclamation 10886, continued by the joint notice its summary names first, keeps its declaration’s title (the joint title names several)');
+const asked0 = D.perActAsks(usD.deadlines, TODAY, []);
+const actsAsked = asked0.map((a: any) => a.act);
+ok(asked0.find((a: any) => a.act === 'Executive Order 14157')?.date === '2026-01-20' && asked0.find((a: any) => a.act === 'Executive Order 14157').once && !actsAsked.includes('Proclamation 10886')
+  && asked0.some((a: any) => a.act === 'Executive Order 13818' && !a.once) && asked0.some((a: any) => a.act === 'Executive Order 14059' && !a.once) && !actsAsked.includes('Executive Order 14373'),
+  'the search by act asks once for EO 14157 (its 20 January 2026 passed with no notice tied), not for Proclamation 10886 (the joint notice resolves it); daily for EO 13818 and 14059, within 30 days of their anniversaries', asked0);
+const ties: any = {};
+const tied = D.tieNotices(asked0, D.parsePerAct(PERACT), ties);
+const usT = D.usDeadlines(notices, TODAY, orderLinks, decls, ties);
+const e14157 = usT.deadlines.filter((d: any) => d.item === 'us:EO-14157');
+ok(tied === 1 && e14157.length === 2 && e14157[0].date === '2026-01-20' && e14157[0].outcome?.kind === 'renewed' && e14157[0].outcome.url === JOINT.html_url && e14157[0].outcome.newDate === '2027-01-20' && e14157[1].date === '2027-01-20' && !e14157[1].outcome
+  && e14157.every((d: any) => d.name === 'Designating Cartels and Other Organizations as Foreign Terrorist Organizations and Specially Designated Global Terrorists') && !usT.noDeadline.some((x: any) => x.item === 'us:EO-14157') && usD.noDeadline.some((x: any) => x.item === 'us:EO-14157'),
+  'EO 14157’s 2026 anniversary is resolved by 2026-00731 (it highlights the act); its name stays its declaration’s title; the other notice found (“Notice on Declaring…”, 4 August 2025) is no continuation', e14157.map((d: any) => [d.date, d.outcome?.text, d.name]));
+ok(D.usDeadlines(notices, TODAY, { 'Proc-6867': { url: 'https://example.org/p6867' }, 6867: { url: 'https://example.org/wrong' } }).deadlines.find((d: any) => d.item === 'us:Proc-6867' && !d.outcome)?.act.url === 'https://example.org/p6867',
+  'a proclamation’s link is looked up under its key (Proc-6867), never under the bare number an executive order uses');
 
 // ───────────────────────── UN: the title parser on real titles ─────────────────────────
 console.log('UN Security Council: dates from the resolutions’ titles');
@@ -244,8 +299,14 @@ D._test.setListings(null);
 // ───────────────────────── The jobs, with nobody looking ─────────────────────────
 console.log('\nThe jobs on the scheduler’s clock: no page request involved');
 const FR_ORDERS = 'https://www.federalregister.gov/api/v1/documents.json?per_page=100&*';
+/** The search by act, whichever acts it names (the request log shows which). */
+const FR_PER_ACT = 'https://www.federalregister.gov/api/v1/documents.json?conditions%5Btype%5D%5B%5D=PRESDOCU&conditions%5Bpresidential_document_type%5D%5B%5D=notice&conditions%5Bpublication_date%5D*';
+const FR_PROCS = D.frProclamationsUrl(['6867', '7463', '10371']);
 serve(D.EU_MAP_URL, JSON.stringify(EU));
 serve(D.frNoticesUrl('2024-01-01'), JSON.stringify(FR));
+serve(D.frDeclarationsUrl('2024-01-01'), JSON.stringify(DECL));
+serve(FR_PER_ACT, JSON.stringify(PERACT));
+serve(FR_PROCS, JSON.stringify(PROCS));
 serve(FR_ORDERS, fx('fr-orders.json'));
 serve(D.unUrl(2025), 'Internal Server Error', 500, 'text/plain'); // the library fails at first: retried within 5 minutes
 serve(D.unUrl(2026), UN26, 200, 'application/xml');
@@ -261,8 +322,20 @@ ok(changes().length === 0 && D.dueState('eu')?.deadlines.length === 32 && D.dueS
 ok(js('due-eu').state === 'ok' && js('due-eu').newest === '2026-10-26' && js('due-eu').expectNewestDays === 90 && js('due-eu').everyMs === 86400_000
   && /^55 regimes, 32 with an expiry date; 7 past with no new date read yet; 2 more than 18 months ahead, to verify; last amendment 2026-10-26; first reading on this database: recorded silently$/.test(js('due-eu').detail),
   'due-eu: daily, its newest date the latest amendment (26 October 2026), and the Data page’s line', js('due-eu'));
-ok(js('due-us').state === 'ok' && js('due-us').newest === '2026-11-05' && js('due-us').expectNewestDays === 75 && /^123 continuation notices since 2024-01-01; 42 emergencies continued to a coming anniversary; notices came 1 to 25 days before their anniversary; newest notice 2026-11-05/.test(js('due-us').detail),
-  'due-us: its newest date the latest notice (5 November 2026)', js('due-us').detail);
+ok(js('due-us').state === 'ok' && js('due-us').newest === '2026-11-05' && js('due-us').expectNewestDays === 75 && /^124 continuation notices and 10 declarations since 2024-01-01; 47 emergencies with a coming anniversary \(3 the first anniversary of a declaration\); notices came 1 to 25 days before their anniversary; 7 acts searched for by number \(1 notice tied\); newest notice or declaration 2026-11-05; first reading on this database: recorded silently$/.test(js('due-us').detail),
+  'due-us: the notices and the declarations counted, the acts searched for by number, its newest date the latest notice (5 November 2026)', js('due-us').detail);
+// What the first reading asked the Federal Register, and what it kept.
+const frAsked = requests.filter((u) => u.startsWith('https://www.federalregister.gov/'));
+const perActAsked = frAsked.filter((u) => u.startsWith(FR_PER_ACT.slice(0, -1)));
+const linksKept = CH.kvGet('due:us:order-links', {} as any);
+const usOpenJob = (item: string) => D.dueState('us')?.deadlines.find((d: any) => d.item === item && !d.outcome);
+ok(frAsked.includes(D.frDeclarationsUrl('2024-01-01')) && frAsked.includes(FR_PROCS) && perActAsked.length === 1 && perActAsked[0].includes('%22Executive+Order+14157%22') && !perActAsked[0].includes('Proclamation+10886')
+  && perActAsked[0].includes('%22Executive+Order+13818%22') && perActAsked[0].includes('%22Executive+Order+14059%22') && perActAsked[0].includes('conditions%5Bpublication_date%5D%5Bgte%5D=2025-10-22&'),
+  'the first reading asks the Register for the declarations, once for the proclamations the notices name, and once by act: EO 14157 (not Proclamation 10886) and the acts near their anniversary, from 90 days before the earliest anniversary asked', { perActAsked, procs: frAsked.includes(FR_PROCS) });
+ok(usOpenJob('us:EO-14373')?.date === '2027-01-09' && usOpenJob('us:EO-14373').act.url === eo14373Url && linksKept['14373']?.url === eo14373Url && !linksKept['EO-14373'] && linksKept['Proc-10886']?.url === DECL.results.find((r: any) => r.presidential_document_number === '10886').html_url
+  && linksKept['Proc-6867']?.url === PROCS.results[3].html_url && !linksKept['6867'] && !linksKept['Proc-9999'] && usOpenJob('us:Proc-6867')?.act.url === PROCS.results[3].html_url && usOpenJob('us:Proc-7463')?.act.url === PROCS.results[2].html_url && !usOpenJob('us:Proc-6867').flags.includes('date-differs')
+  && usOpenJob('us:EO-14157')?.date === '2027-01-20',
+  'links kept: an executive order under its number (14373, from its declaration), a proclamation under its key (Proc-10886 from its declaration; Proc-6867 from the search, picked by number among those citing it); the job lists EO 14373 and EO 14157 as the functions do', { l14373: linksKept['14373'], p6867: linksKept['Proc-6867'], act: usOpenJob('us:Proc-6867')?.act });
 const unFail = js('due-un');
 ok(unFail.state === 'failed' && /500 from digitallibrary\.un\.org/.test(unFail.lastError) && unFail.nextKind === 'retry' && RealDate.parse(unFail.nextAt) - RealDate.parse(unFail.lastRunAt) <= 5 * 60_000 + 2000 && D.dueState('un')?.error && !D.dueState('un')?.readAt,
   'the UN library answering 500 with no copy held: the run fails, says why, and is tried again within 5 minutes', unFail);
@@ -485,7 +558,7 @@ ok(EC.calendarStatus() === null && EC._test.calendar().length === 0 && unbuilt.l
 EC._test.setCalendar(D.deadlineEvents(Date.now()));
 const cal = (o: any) => EC.calendarFor({ kinds: ['deadline'], ...o }).map((e: any) => e.id);
 ok(cal({}).includes('due:eu:46:2031-10-30') && cal({}).includes('due:eu:36:2029-09-22'), 'deadlines run to the furthest date read (2031), not the calendar’s 120 days');
-ok(JSON.stringify(cal({ place: 'country:VEN' }).sort()) === JSON.stringify(['due:eu:44:2027-01-10', 'due:eu:44:2027-07-10', 'due:us:EO-13692:2027-03-08'].sort()), 'Venezuela’s: the EU regime (the renewed date and the new one) and the US emergency', cal({ place: 'country:VEN' }));
+ok(JSON.stringify(cal({ place: 'country:VEN' }).sort()) === JSON.stringify(['due:eu:44:2027-01-10', 'due:eu:44:2027-07-10', 'due:us:EO-13692:2027-03-08', 'due:us:EO-14373:2027-01-09'].sort()), 'Venezuela’s: the EU regime (the renewed date and the new one) and the two US emergencies (EO 14373 read from its declaration)', cal({ place: 'country:VEN' }));
 ok(cal({ place: 'country:DEU' }).length === 0 && cal({ place: 'igo:eu' }).length >= 30 && cal({ place: 'igo:eu' }).every((id: string) => id.startsWith('due:eu:')), 'Germany’s calendar (a euro member, which sees the EU’s events) has none of the EU’s deadlines; the EU’s has them all');
 ok(cal({ place: 'country:IRN' }).filter((id: string) => /2027/.test(id)).length >= 4, 'Iran’s: two US emergencies and the EU’s regimes on it', cal({ place: 'country:IRN' }));
 ok(EC.calendarSourceIds().includes('eu-sanctions-map') && EC.calendarSourceIds().includes('un-digital-library') && EC.calendarSourceIds().includes('federal-register-emergencies'), 'the calendar names the three sources for the data audit');
@@ -571,6 +644,65 @@ await at(T9 + 16_000); await at(T9 + 50_000); const secondBuild = calendarBuilds
 await at(T9 + 3600_000 + 20_000);
 ok(firstBuild === 1 && secondBuild === 2 && calendarBuilds === 2, 'built at the start without the lists, built again within a minute of their first reading, and not again on the next hourly reading', { firstBuild, secondBuild, calendarBuilds });
 S._test.reset(); SC._test.reset({ keepKv: true });
+
+// ───────────────────────── US: the upgrade, a new declaration, an emergency kept beyond the years searched ─────────────────────────
+console.log('\nUS: the upgrade is silent once; a new declaration is told; EO 14157 stays listed from 2028');
+D._test.reset();
+// The database as main's code left it: its US state and the changes it had posted, read from the one-phrase
+// answer, and its copy of that answer under main's cache key (F8: the two-phrase query has a key of its own).
+for (const k of ['due:posted:due-us', 'due:state:us', 'due:us:declarations', 'due:us:per-act', 'due:us:order-links', 'due:us:declarations-v1']) dbRun('DELETE FROM kv WHERE k = ?', k);
+for (const k of ['due:fr-continuations:v2:2024-01-01', 'due:fr-declarations:2024-01-01']) { await CACHE._test.forget(k); fs.rmSync(cacheFile(k), { force: true }); }
+const UP = RealDate.parse('2026-12-02T10:00:00Z'); setClock(UP);
+NET.resetHosts(); // the clock went back four years: the hosts' last start times are in its future
+const mainUs = D.usDeadlines(D.parseNotices(FR1), '2026-12-01', orderLinks);
+CH.kvSet('due:posted:due-us', D.outcomeChanges('us', mainUs.deadlines).map((c: any) => c.key));
+CH.kvSet('due:state:us', { deadlines: mainUs.deadlines, noDeadline: mainUs.noDeadline, notes: [], counts: {}, readAt: '2026-12-01T10:00:00.000Z', fetchedAt: '2026-12-01T10:00:00.000Z' });
+await CACHE.cached('due:fr-continuations:2024-01-01', 86400, async () => D.parseNotices(FR1)); await settle();
+serve(D.frNoticesUrl('2024-01-01'), JSON.stringify(FR)); serve(D.frDeclarationsUrl('2024-01-01'), JSON.stringify(DECL)); serve(FR_PER_ACT, JSON.stringify(PERACT));
+/** A due-us run at that time (the clock moved there first: the cache and the module read it). */
+const usAt = (now: number) => { setClock(now); return D.runUs({ reason: 'manual', now, gapMs: 0, maxAgeSec: 60 }); };
+const nUp = changes().length, reqUp = requests.length;
+const up1 = await usAt(UP);
+const postedUp = CH.kvGet('due:posted:due-us', [] as string[]);
+ok(up1.fresh && up1.recorded === 0 && changes().length === nUp && CH.kvGet('due:us:declarations-v1', false) === true && postedUp.filter((k: string) => k.startsWith('deadline:new:us:')).length === 10
+  && ['deadline:new:us:EO-14373', 'deadline:new:us:Proc-10886', 'deadline:renewed:us:EO-14157:2026-01-20:2027-01-20', 'deadline:renewed:us:Proc-10886:2026-01-20:2027-01-20'].every((k) => postedUp.includes(k)),
+  'the first run after the upgrade records nothing: the ten emergencies read from their declarations, and the joint notice’s renewals of Proclamation 10886 and EO 14157, are added silently', { recorded: up1.recorded, detail: up1.detail });
+ok(requests.slice(reqUp).includes(D.frNoticesUrl('2024-01-01')), '(F8) with main’s copy of the one-phrase answer held, the first run asks the Register again with both phrases');
+// The next day the declarations answer comes back empty: a failure, not "no declaration".
+serve(D.frDeclarationsUrl('2024-01-01'), JSON.stringify({ description: 'Documents matching nothing (made up)', count: 0, total_pages: 0 }));
+const up2 = await usAt(UP + 86400_000);
+ok(up2.fresh === false && /declarations: older copy of 2026-12-02 \(Federal Register declarations of a national emergency: an empty answer, fewer than the 1 expected, the last good copy stays in use\)/.test(up2.detail) && D.dueState('us').deadlines.some((d: any) => d.item === 'us:EO-14373' && !d.outcome) && up2.recorded === 0,
+  'an empty declarations answer leaves the run not fresh (tried again soon), saying why; the emergencies read before stay listed', up2.detail);
+// Then the President declares a new emergency (made up: EO 14460, signed 28 November, published 4 December).
+const madeUpDecl = { document_number: '2026-99903', title: 'Declaring a National Emergency With Respect to Undersea Cables', publication_date: '2026-12-04', signing_date: '2026-11-28', executive_order_number: '14460', presidential_document_number: '14460', subtype: 'Executive Order',
+  html_url: 'https://www.federalregister.gov/documents/2026/12/04/2026-99903/made-up-for-the-offline-check', excerpts: 'Executive Order 14460 of November 28, 2026 <span class="match">Declaring a National Emergency</span> With Respect to Undersea Cables (made up)' };
+serve(D.frDeclarationsUrl('2024-01-01'), JSON.stringify({ ...DECL, count: DECL.count + 1, results: [madeUpDecl, ...DECL.results] }));
+const up3 = await usAt(UP + 3 * 86400_000);
+const newUs = changes('key LIKE ?', 'deadline:new:us:%');
+ok(up3.fresh && up3.recorded === 1 && newUs.length === 1 && newUs[0].key === 'deadline:new:us:EO-14460' && newUs[0].title === 'New deadline: US: Declaring a National Emergency With Respect to Undersea Cables (Executive Order 14460 of 28 November 2026) — ends on 28 November 2027 unless the President continues it'
+  && newUs[0].created_at && change('deadline:new:us:EO-14460')?.at === '2026-12-04' && change('deadline:new:us:EO-14460')?.url === madeUpDecl.html_url,
+  'a declaration published after the upgrade (made up): exactly one change, “New deadline”, dated by its publication and linking it', newUs.map((c: any) => [c.key, c.title]));
+// EO 14157 from 2028: its declaration has left the years searched; its notices are joint ones, tied by act.
+// 12 January 2027 (made up): the joint notice for 2027 names Proclamation 10886 first, then EO 14157.
+const joint27 = { ...JOINT, document_number: '2027-99904', publication_date: '2027-01-12', signing_date: '2027-01-08', html_url: 'https://www.federalregister.gov/documents/2027/01/12/2027-99904/made-up-for-the-offline-check', excerpts: String(JOINT.excerpts).replace('Notice of January 12, 2026', 'Notice of January 8, 2027') };
+const from = (rows: any[], day: string) => rows.filter((r: any) => r.publication_date >= day);
+serve(D.frNoticesUrl('2025-01-01'), JSON.stringify({ ...FR, results: newestFirst([joint27, ...from(FR.results, '2025-01-01')]) }));
+serve(D.frDeclarationsUrl('2025-01-01'), JSON.stringify({ ...DECL, results: from(DECL.results, '2025-01-01') }));
+serve(FR_PER_ACT, JSON.stringify({ count: 1, results: [{ ...PERACT.results[0], document_number: joint27.document_number, publication_date: '2027-01-12', signing_date: '2027-01-08', html_url: joint27.html_url }] }));
+const J27 = RealDate.parse('2027-01-14T10:00:00Z');
+const j27 = await usAt(J27);
+ok(D.dueState('us').deadlines.find((d: any) => d.item === 'us:EO-14157' && d.date === '2027-01-20')?.outcome?.url === joint27.html_url && D.dueState('us').deadlines.find((d: any) => d.item === 'us:Proc-10886' && d.date === '2027-01-20')?.outcome?.url === joint27.html_url,
+  'January 2027: the joint notice continues Proclamation 10886 (its summary names it) and, through the search by act, EO 14157', j27.detail);
+serve(D.frNoticesUrl('2026-01-01'), JSON.stringify({ ...FR, results: newestFirst([joint27, ...from(FR.results, '2026-01-01')]) }));
+serve(D.frDeclarationsUrl('2026-01-01'), JSON.stringify({ ...DECL, results: from(DECL.results, '2026-01-01') }));
+serve(FR_PER_ACT, JSON.stringify({ count: 0, description: 'nothing found (made up)' }));
+const J28 = RealDate.parse('2028-01-05T10:00:00Z'); const req28 = requests.length;
+await usAt(J28);
+const e14157in28 = D.dueState('us').deadlines.find((d: any) => d.item === 'us:EO-14157' && !d.outcome);
+const asked28 = requests.slice(req28).filter((u) => u.startsWith(FR_PER_ACT.slice(0, -1)));
+ok(!from(DECL.results, '2026-01-01').some((r: any) => r.executive_order_number === '14157') && e14157in28?.date === '2028-01-20' && e14157in28.name === 'Designating Cartels and Other Organizations as Foreign Terrorist Organizations and Specially Designated Global Terrorists' && e14157in28.declaredIn?.date === '2025-01-29'
+  && asked28.length === 1 && asked28[0].includes('%22Executive+Order+14157%22') && CH.kvGet('due:us:declarations', {} as any)['EO-14157'],
+  '5 January 2028: the declarations searched (from 2026) lack EO 14157, yet it is listed for 20 January 2028 by its own title, from the declaration kept, and asked by act in its window', { e14157in28, asked28 });
 
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
 if (failures) { console.log(`\n${failures} deadline check${failures === 1 ? '' : 's'} failed`); process.exit(1); }

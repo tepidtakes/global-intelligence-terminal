@@ -1,0 +1,30 @@
+{
+ "count_in_full_answer": 126,
+ "note": "Three of the 126 results of the singular-or-plural search since 2024-01-01: the joint notice (plural title) and the two notices of 3 Dec 2026. The repository fixture scripts/fixtures/deadlines/fr-continuations.json has the rest of the shape.",
+ "results": [
+  {
+   "document_number": "2026-24615",
+   "title": "Continuation of the National Emergency With Respect to the Global Illicit Drug Trade",
+   "publication_date": "2026-12-03",
+   "signing_date": "2026-11-30",
+   "excerpts": "Notice of November 30, 2026 <span class=\"match\">Continuation of the National Emergency</span> With Respect to the Global Illicit Drug Trade On December 15, 2021, by Executive Order 14059, the President declared a national emergency pursuant to the International Emergency Economic Powers Act (50 U.S.C. 1701 et seq. ) to deal with the unusual and extraordinary threat to the national security, foreign policy, and economy of the United States constituted by global illicit drug trafficking. While efforts by my Administration have led to a 14 percent reduction in total",
+   "html_url": "https://www.federalregister.gov/documents/2026/12/03/2026-24615/continuation-of-the-national-emergency-with-respect-to-the-global-illicit-drug-trade"
+  },
+  {
+   "document_number": "2026-24614",
+   "title": "Continuation of the National Emergency With Respect to Serious Human Rights Abuse and Corruption",
+   "publication_date": "2026-12-03",
+   "signing_date": "2026-11-30",
+   "excerpts": "Notice of November 30, 2026 <span class=\"match\">Continuation of the National Emergency</span> With Respect to Serious Human Rights Abuse and Corruption On December 20, 2017, by Executive Order 13818, the President declared a national emergency with respect to serious human rights abuse and corruption around the world and, pursuant to the International Emergency Economic Powers Act (50 U.S.C. 1701 et seq. ), took related steps to deal with the unusual and extraordinary threat to the national security, foreign policy, and economy of the United States. The prevalence",
+   "html_url": "https://www.federalregister.gov/documents/2026/12/03/2026-24614/continuation-of-the-national-emergency-with-respect-to-serious-human-rights-abuse-and-corruption"
+  },
+  {
+   "document_number": "2026-00731",
+   "title": "Continuation of the National Emergencies With Respect to the Southern Border of the United States and Cartels and Other Transnational Organizations",
+   "publication_date": "2026-01-14",
+   "signing_date": "2026-01-12",
+   "excerpts": "Notice of January 12, 2026 <span class=\"match\">Continuation of the National Emergencies</span> With Respect to the Southern Border of the United States and Cartels and Other Transnational Organizations On January 20, 2025, by Proclamation 10886, I declared a national emergency pursuant to the National Emergencies Act (50 U.S.C. 1601 et seq. ) (NEA) with respect to the situation at the southern border of the United States, because the southern border is overrun by cartels, criminal gangs, known terrorists, human traffickers, smugglers, unvetted military-age males",
+   "html_url": "https://www.federalregister.gov/documents/2026/01/14/2026-00731/continuation-of-the-national-emergencies-with-respect-to-the-southern-border-of-the-united-states"
+  }
+ ]
+}

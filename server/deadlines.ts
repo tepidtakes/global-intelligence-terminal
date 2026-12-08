@@ -7,11 +7,14 @@
 //        than 18 months away is flagged "to verify" against the Council decision. Regimes the UN
 //        adopted have no EU expiry: "set by the UN".
 //   US — the national emergencies behind US sanctions (and some tariff) programmes, from the Federal
-//        Register's "Continuation of the National Emergency" notices (public domain). Under the
+//        Register (public domain): the "Continuation of the National Emergency" (or "Emergencies")
+//        notices, and the executive orders and proclamations that declare an emergency, so a new one is
+//        listed within about a week or two of being signed, at its first anniversary. Under the
 //        National Emergencies Act (50 U.S.C. 1622(d)) an emergency ends on its anniversary unless the
 //        President publishes a continuation notice in the 90 days before it. Each emergency is keyed
 //        by its declaring order (two Iran emergencies share a title: Executive Order 12170 of
-//        14 November 1979 and 12957 of 15 March 1995).
+//        14 November 1979 and 12957 of 15 March 1995). A joint notice continues every act it names: a
+//        search by act ties it to the acts its own summary does not name first.
 //   UN — Security Council mandates and sanctions renewals, from the UN Digital Library's voting data
 //        (keyless): the catalogue title of each resolution carries the date ("… UNISFA until
 //        15 Nov. 2027"). A resolution that gives no date ("for a period of 12 months") is listed as
@@ -23,7 +26,7 @@
 // deadline with no new date reads "no new date read yet" — never "lapsed" unless the source says so.
 // The light job 'deadline-warnings' records one warning when a deadline enters its last seven days.
 import type { Router } from 'express';
-import { cached, fetchJson, fetchText, requireRows, nameProvider, whatCameInstead } from './cache.js';
+import { cached, fetchJson, fetchText, requireRows, nameProvider, whatCameInstead, whatItSaid, oneLine } from './cache.js';
 import { registerJob, runJobSoon, onJobRun, gaps, jobStatus, type JobContext, type JobResult } from './schedule.js';
 import { registerChangeKind, recordChange, kvGet, kvSet, lateChange, type Change } from './changes.js';
 import { countryIdByName, getEntity, stub } from './graph.js';
@@ -111,6 +114,7 @@ export interface Deadline {
   /** The act that sets the date: the Council Decision, the declaring order, the resolution. */ act?: { label: string; url?: string };
   /** The latest act behind this date: the last amendment, the continuation notice, the resolution. */ last?: { label: string; date?: string; url?: string };
   /** US: the day the emergency was declared. */ declared?: string;
+  /** US: the declaring order or proclamation as the Federal Register published it, for an emergency read from its declaration. */ declaredIn?: { date: string; url?: string };
   /** 'far': more than 18 months ahead when read (EU). */ flags: string[];
   /** The usual outcome: 'renewal', or 'end' when the Council called an extension final. */ expected: 'renewal' | 'end';
   outcome?: Outcome;
@@ -261,12 +265,25 @@ async function readEu(ctx: Pick<JobContext, 'maxAgeSec'>) {
   });
 }
 
-// ───────────────────────── US: continuation notices in the Federal Register ─────────────────────────
+// ───────────────────────── US: declarations and continuation notices in the Federal Register ─────────────────────────
 const FR_API = 'https://www.federalregister.gov/api/v1/documents.json';
-/** Continuation notices published since `since` (newest first). */
-export const frNoticesUrl = (since: string) => `${FR_API}?conditions%5Btype%5D%5B%5D=PRESDOCU&conditions%5Bpresidential_document_type%5D%5B%5D=notice&conditions%5Bterm%5D=%22Continuation+of+the+National+Emergency%22&conditions%5Bpublication_date%5D%5Bgte%5D=${since}&order=newest&per_page=1000&fields%5B%5D=document_number&fields%5B%5D=title&fields%5B%5D=publication_date&fields%5B%5D=signing_date&fields%5B%5D=excerpts&fields%5B%5D=html_url`;
+/** An OR of exact phrases as the Register's search takes it ("A" | "B"), for an address. */
+const frTerm = (phrases: string[]) => encodeURIComponent(phrases.map((p) => `"${p}"`).join(' | ')).replace(/%20/g, '+');
+const frFields = (names: string[]) => names.map((f) => `fields%5B%5D=${f}`).join('&');
+const PRESDOCU = `${FR_API}?conditions%5Btype%5D%5B%5D=PRESDOCU`;
+const NOTICE_FIELDS = frFields(['document_number', 'title', 'publication_date', 'signing_date', 'excerpts', 'html_url']);
+/** Continuation notices published since `since` (newest first), joint ones ("…of the National Emergencies…") included. */
+export const frNoticesUrl = (since: string) => `${PRESDOCU}&conditions%5Bpresidential_document_type%5D%5B%5D=notice&conditions%5Bterm%5D=${frTerm(['Continuation of the National Emergency', 'Continuation of the National Emergencies'])}&conditions%5Bpublication_date%5D%5Bgte%5D=${since}&order=newest&per_page=1000&${NOTICE_FIELDS}`;
+/** Executive orders and proclamations published since `since` that declare a national emergency, or mention one
+ *  (parseDeclarations keeps the declarations). */
+export const frDeclarationsUrl = (since: string) => `${PRESDOCU}&conditions%5Bpresidential_document_type%5D%5B%5D=executive_order&conditions%5Bpresidential_document_type%5D%5B%5D=proclamation&conditions%5Bterm%5D=${frTerm(['declare a national emergency', 'declaring a national emergency', 'declare that a national emergency exists', 'Declaration of National Emergency', 'Declaration of a National Emergency'])}&conditions%5Bpublication_date%5D%5Bgte%5D=${since}&order=newest&per_page=1000&${frFields(['document_number', 'title', 'publication_date', 'signing_date', 'executive_order_number', 'presidential_document_number', 'subtype', 'html_url', 'excerpts'])}`;
+/** Notices published since `since` that name any of these acts ("Executive Order 14157", "Proclamation 10886"). */
+export const frPerActUrl = (acts: string[], since: string) => `${PRESDOCU}&conditions%5Bpresidential_document_type%5D%5B%5D=notice&conditions%5Bpublication_date%5D%5Bgte%5D=${since}&conditions%5Bterm%5D=${frTerm(acts)}&order=newest&per_page=100&${NOTICE_FIELDS}`;
+/** Proclamations that name these ones: the proclamations themselves among them (the answer is picked by number). */
+export const frProclamationsUrl = (numbers: string[]) => `${PRESDOCU}&conditions%5Bpresidential_document_type%5D%5B%5D=proclamation&conditions%5Bterm%5D=${frTerm(numbers.map((n) => `Proclamation ${n}`))}&order=newest&per_page=100&${frFields(['document_number', 'presidential_document_number', 'title', 'signing_date', 'html_url'])}`;
 export const frOrdersUrl = (numbers: string[]) => `${FR_API}?per_page=100&${numbers.map((n) => `conditions%5Bexecutive_order_numbers%5D%5B%5D=${n}`).join('&')}&fields%5B%5D=executive_order_number&fields%5B%5D=html_url&fields%5B%5D=signing_date&fields%5B%5D=title`;
 export interface Notice { doc: string; title: string; published: string; signed?: string; url: string; order?: { type: 'Executive Order' | 'Proclamation'; number: string; declared: string }; }
+type Order = NonNullable<Notice['order']>;
 const DECLARED = [
   /declared on ([A-Z][a-z]+\.? \d{1,2}, \d{4}),? (?:in|by) (Proclamation|Executive Order) (\d{3,5})/,
   /On ([A-Z][a-z]+\.? \d{1,2}, \d{4}),[\s\S]{0,320}?(Executive Order|Proclamation) (\d{3,5})/,
@@ -282,13 +299,55 @@ export function declaringOrder(text: string): Notice['order'] {
   }
   return undefined;
 }
+/** A continuation notice's title: "Continuation of the National Emergency …", or "… of the National
+ *  Emergencies …" for a joint notice. "Notice on Declaring a National Emergency …" is not one. */
+const NOTICE_TITLE = /^Continuation of (the )?National Emergenc(y|ies)\b/i;
+const JOINT_TITLE = /^Continuation of (the )?National Emergencies\b/i;
+const isDay = (s: unknown): s is string => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 export function parseNotices(j: any): Notice[] {
   const out: Notice[] = [];
   for (const r of Array.isArray(j?.results) ? j.results : []) {
     const published = String(r?.publication_date || ''); const title = String(r?.title || '').replace(/\s+/g, ' ').trim();
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(published) || !/national emergency/i.test(title)) continue;
+    if (!isDay(published) || !NOTICE_TITLE.test(title)) continue;
     const text = stripTags(String(r?.excerpts || ''));
-    out.push({ doc: String(r?.document_number || ''), title, published, signed: /^\d{4}-\d{2}-\d{2}$/.test(r?.signing_date || '') ? r.signing_date : undefined, url: String(r?.html_url || ''), order: declaringOrder(text) });
+    out.push({ doc: String(r?.document_number || ''), title, published, signed: isDay(r?.signing_date) ? r.signing_date : undefined, url: String(r?.html_url || ''), order: declaringOrder(text) });
+  }
+  return out;
+}
+/** An executive order or proclamation that declares a national emergency, as the Federal Register published it. */
+export interface Declaration { type: 'Executive Order' | 'Proclamation'; number: string; signed: string; title: string; url?: string; published: string; doc: string; }
+/** A declaration says so in its title ("Declaring a National Emergency …", "Declaration of National Emergency …"),
+ *  or the search highlights the words right after "hereby" ("I hereby declare a national emergency", "hereby
+ *  declare that a national emergency exists"). An order that only mentions an earlier declaration (EO 14193
+ *  quotes Proclamation 10886's title) is not one. */
+const DECLARES_TITLE = /^(Declaring|Declaration of) (a )?National Emergency/i;
+const DECLARES_TEXT = /hereby\s+<span class="match">declare (a national emergency|that a national emergency exists)/i;
+export function parseDeclarations(j: any): Declaration[] {
+  const out: Declaration[] = [];
+  for (const r of Array.isArray(j?.results) ? j.results : []) {
+    const title = String(r?.title || '').replace(/\s+/g, ' ').trim();
+    if (!DECLARES_TITLE.test(title) && !DECLARES_TEXT.test(String(r?.excerpts || ''))) continue;
+    const sub = String(r?.subtype || '');
+    const type = /^proclamation$/i.test(sub) ? 'Proclamation' : /^executive order$/i.test(sub) ? 'Executive Order' : undefined;
+    // presidential_document_number is a string ("10886"); executive_order_number may come as a number.
+    const number = String((type === 'Executive Order' ? r?.executive_order_number : undefined) ?? r?.presidential_document_number ?? '').trim();
+    if (!type || !/^\d{3,5}$/.test(number) || !isDay(r?.signing_date) || !isDay(r?.publication_date)) continue;
+    out.push({ type, number, signed: r.signing_date, title, url: String(r?.html_url || '') || undefined, published: r.publication_date, doc: String(r?.document_number || '') });
+  }
+  return out;
+}
+const declOrder = (d: Declaration): Order => ({ type: d.type, number: d.number, declared: d.signed });
+/** A notice found by the search by act, with the acts its excerpt highlights ('EO-14157', 'Proc-10886'). */
+export interface ActNotice { doc: string; title: string; published: string; signed?: string; url: string; acts: string[]; }
+export function parsePerAct(j: any): ActNotice[] {
+  // An answer with no count is no answer from the search (an error page in JSON): not "no notice".
+  if (typeof j?.count !== 'number') throw new Error(`Federal Register search by act: ${whatItSaid(JSON.stringify(j ?? null), 'application/json')}, not a list of documents`);
+  const out: ActNotice[] = [];
+  for (const r of Array.isArray(j?.results) ? j.results : []) {
+    const published = String(r?.publication_date || ''); const title = String(r?.title || '').replace(/\s+/g, ' ').trim();
+    if (!isDay(published) || !NOTICE_TITLE.test(title)) continue;
+    const acts = [...new Set([...String(r?.excerpts || '').matchAll(/<span class="match">(Executive Order|Proclamation) (\d{3,5})<\/span>/g)].map((m) => `${m[1] === 'Proclamation' ? 'Proc' : 'EO'}-${m[2]}`))];
+    out.push({ doc: String(r?.document_number || ''), title, published, signed: isDay(r?.signing_date) ? r.signing_date : undefined, url: String(r?.html_url || ''), acts });
   }
   return out;
 }
@@ -303,41 +362,73 @@ export function continuedBeyond(declared: string, published: string) {
   return anniversaryIn(declared, y + 1);
 }
 const nextYear = (a: string, declared: string) => anniversaryIn(declared, Number(a.slice(0, 4)) + 1);
-export const orderKey = (o: NonNullable<Notice['order']>) => `${o.type === 'Proclamation' ? 'Proc' : 'EO'}-${o.number}`;
-const orderLabel = (o: NonNullable<Notice['order']>) => `${o.type} ${o.number} of ${longDay(o.declared)}`;
+export const orderKey = (o: Order) => `${o.type === 'Proclamation' ? 'Proc' : 'EO'}-${o.number}`;
+const orderLabel = (o: Order) => `${o.type} ${o.number} of ${longDay(o.declared)}`;
 /** "Iran" from "Continuation of the National Emergency With Respect to Iran". */
-const emergencyOf = (title: string) => title.replace(/^Continuation of the National Emergency\s*/i, '').replace(/^(With (Respect|Regard) to|Related to|Concerning)\s+/i, '').trim();
+const emergencyOf = (title: string) => title.replace(/^Continuation of (the )?National Emergenc(y|ies)\s*/i, '').replace(/^(With (Respect|Regard) to|Related to|Concerning)\s+/i, '').trim();
 /** "National emergency with respect to Iran", as the notice's title names it. */
-const emergencyName = (title: string) => title.replace(/^Continuation of (the )?/i, '').replace(/^National Emergency\b/i, 'National emergency').replace(/\bWith (Respect|Regard) to\b/, (m) => m.toLowerCase()).replace(/\s+/g, ' ').trim();
+const emergencyName = (title: string) => title.replace(/^Continuation of (the )?/i, '').replace(/^National Emergenc(y|ies)\b/i, (_m, s: string) => `National emergenc${s.toLowerCase()}`).replace(/\bWith (Respect|Regard) to\b/, (m) => m.toLowerCase()).replace(/\s+/g, ' ').trim();
 /** Archives.gov keeps the text of executive orders up to 1989; later ones are on the Federal Register. */
 const ARCHIVE_EO = (n: string) => `https://www.archives.gov/federal-register/codification/executive-order/${n}.html`;
+/** The declaring acts' pages: an executive order under its number ('14024'), a proclamation under its key ('Proc-6867'). */
 type OrderLinks = Record<string, { url?: string; signed?: string; title?: string }>;
 const ORDER_LINKS_KV = 'due:us:order-links';
+/** Every declaration kept, by key ('EO-14373'): an emergency read from its declaration stays listed while it has
+ *  an open anniversary, also after the declaration leaves the years searched. */
+const DECLARATIONS_KV = 'due:us:declarations';
+/** Notices tied to an act by the search by act, and the anniversaries asked once. */
+const PER_ACT_KV = 'due:us:per-act';
+type TiedNotice = Omit<Notice, 'order'>;
+export type Tie = { type: Order['type']; number: string; declared: string; notices: TiedNotice[] };
+type PerActState = { asked: string[]; ties: Record<string, Tie> };
+/** The upgrade that added declarations, joint notices and the search by act: its first complete run records the
+ *  keys main's reading would not have made, silently. */
+const US_UPGRADE_KV = 'due:us:declarations-v1';
 
-/** Every emergency the notices continue: its deadlines (each anniversary a notice resolved, and the
- *  next one), and the notices that could not be tied to a declaring order. */
-export function usDeadlines(notices: Notice[], today: string, links: OrderLinks = {}) {
+/** Every emergency the notices continue or a declaration declares: its deadlines (each anniversary a notice
+ *  resolved, and the next one; a first anniversary for one declared with no notice yet), and what cannot be
+ *  placed. `ties` are notices the search by act tied to an act their summary does not name first (a joint
+ *  notice continues every act it names). */
+export function usDeadlines(notices: Notice[], today: string, links: OrderLinks = {}, declarations: Declaration[] = [], ties: Record<string, Tie> = {}) {
   const deadlines: Deadline[] = []; const noDeadline: NoDeadline[] = []; const spread: number[] = [];
   const groups = new Map<string, Notice[]>();
+  const add = (k: string, n: Notice) => { const l = groups.get(k) || groups.set(k, []).get(k)!; if (l.some((x) => x.doc === n.doc)) return false; l.push(n); return true; };
   const unread: Notice[] = [];
-  for (const n of notices) { if (!n.order) { unread.push(n); continue; } const k = orderKey(n.order); (groups.get(k) || groups.set(k, []).get(k)!).push(n); }
+  for (const n of notices) { if (!n.order) { unread.push(n); continue; } add(orderKey(n.order), n); }
   // A notice whose summary does not name the order: tied to one with the same title, if only one has it.
   for (const n of unread) {
     const same = [...groups.entries()].filter(([, l]) => l.some((x) => x.title === n.title));
     if (same.length === 1) same[0][1].push({ ...n, order: same[0][1][0].order });
     else noDeadline.push({ src: 'us', item: `us:doc-${n.doc}`, name: n.title, why: 'The notice’s summary does not name the declaring order, so its anniversary cannot be placed', targets: countriesIn(emergencyOf(n.title)).filter((x) => x !== 'country:USA'), url: n.url, date: n.published });
   }
-  for (const [key, list] of groups) {
-    list.sort((a, b) => a.published.localeCompare(b.published));
-    const latest = list.at(-1)!; const o = latest.order!;
-    const subject = emergencyOf(latest.title);
+  const tied = new Set<string>();
+  for (const [k, t] of Object.entries(ties)) for (const n of t.notices) if (add(k, { ...n, order: { type: t.type, number: t.number, declared: t.declared } })) tied.add(`${k}:${n.doc}`);
+  const declaredBy = new Map(declarations.map((d) => [orderKey(declOrder(d)), d]));
+  for (const key of new Set([...groups.keys(), ...declaredBy.keys()])) {
+    const list = (groups.get(key) || []).sort((a, b) => a.published.localeCompare(b.published));
+    const dec = declaredBy.get(key);
+    const o = list.at(-1)?.order || declOrder(dec!);
+    // Its name: the latest notice's own ("National emergency with respect to Iran"). An emergency read from its
+    // declaration keeps the declaration's title while its only notices are joint ones (they name several
+    // emergencies), or were tied to it by the search by act, or there is no notice yet.
+    const own = list.filter((n) => !tied.has(`${key}:${n.doc}`)).at(-1);
+    const named = dec ? (own && !JOINT_TITLE.test(own.title) ? own : undefined) : own || list.at(-1);
+    const name = named ? emergencyName(named.title) : dec!.title;
     // The United States sets the deadline: it is never its target ("United States Goods Trade Deficits", "United States Elections").
-    const targets = countriesIn(subject).filter((x) => x !== 'country:USA');
-    const link = o.type !== 'Executive Order' ? undefined : links[o.number]?.url || (Number(o.number) < 12700 ? ARCHIVE_EO(o.number) : undefined);
+    const targets = countriesIn(named ? emergencyOf(named.title) : dec!.title).filter((x) => x !== 'country:USA');
+    const link = (o.type === 'Proclamation' ? links[orderKey(o)]?.url : links[o.number]?.url || (Number(o.number) < 12700 ? ARCHIVE_EO(o.number) : undefined)) || dec?.url;
     const base = {
-      src: 'us' as const, item: `us:${key}`, name: emergencyName(latest.title), targets, kind: 'emergency',
-      act: { label: `Declared by ${orderLabel(o)}`, url: link }, declared: o.declared, flags: [] as string[], expected: 'renewal' as const,
+      src: 'us' as const, item: `us:${key}`, name, targets, kind: 'emergency',
+      act: { label: `Declared by ${orderLabel(o)}`, url: link }, declared: o.declared, ...(dec ? { declaredIn: { date: dec.published, url: dec.url } } : {}), flags: [] as string[], expected: 'renewal' as const,
     };
+    if (!list.length) {
+      // Declared, with no continuation notice read: its first anniversary.
+      const first = anniversaryIn(o.declared, Number(o.declared.slice(0, 4)) + 1);
+      deadlines.push({ ...base, date: first, last: { label: 'Published in the Federal Register', date: dec!.published, url: dec!.url }, url: dec!.url || link || '', firstSeen: today });
+      if (first < addDays(today, -LOOK_BACK_DAYS)) noDeadline.push({ src: 'us', item: base.item, name, targets, url: dec!.url, date: first,
+        why: `No continuation notice read for the anniversary of ${longDay(first)} (declared ${longDay(o.declared)}, published ${longDay(dec!.published)}): under the Act it ended then unless continued, or it was ended sooner` });
+      continue;
+    }
     // Each notice resolved the anniversary it came before: continued for one year beyond it.
     const resolved = new Map<string, Notice>();
     for (const n of list) { const a = continuedBeyond(o.declared, n.published); if (!resolved.has(a)) resolved.set(a, n); spread.push(Math.round((dayMs(a) - dayMs(n.published)) / DAY)); }
@@ -353,18 +444,62 @@ export function usDeadlines(notices: Notice[], today: string, links: OrderLinks 
   }
   return { deadlines: keepRecent(deadlines, today), noDeadline, spread: spread.length ? [Math.min(...spread), Math.max(...spread)] as [number, number] : undefined, unread: noDeadline.filter((x) => x.item.startsWith('us:doc-')).length };
 }
+/** Days before an open anniversary from which its act is searched for daily (after it: LOOK_BACK_DAYS). */
+const PER_ACT_BEFORE_DAYS = 30;
+export interface PerActAsk { item: string; act: string; date: string; declared: string; once: boolean; }
+/** The acts to search notices for by number. Daily: an emergency whose open anniversary is 30 days ahead or less,
+ *  or passed 45 days ago or less, with no notice tied to it. Once (remembered): one whose open anniversary passed
+ *  longer ago (EO 14157's 20 January 2026, continued by a joint notice whose summary names Proclamation 10886). */
+export function perActAsks(deadlines: Deadline[], today: string, askedOnce: string[] = []): PerActAsk[] {
+  const asks: PerActAsk[] = [];
+  for (const d of deadlines) {
+    const m = /^us:(EO|Proc)-(\d{3,5})$/.exec(d.item);
+    if (d.src !== 'us' || d.outcome || !d.declared || !m || d.date > addDays(today, PER_ACT_BEFORE_DAYS)) continue;
+    const once = d.date < addDays(today, -LOOK_BACK_DAYS);
+    if (once && askedOnce.includes(`${d.item}:${d.date}`)) continue;
+    asks.push({ item: d.item, act: `${m[1] === 'EO' ? 'Executive Order' : 'Proclamation'} ${m[2]}`, date: d.date, declared: d.declared, once });
+  }
+  return asks.sort((a, b) => a.act.localeCompare(b.act, 'en', { numeric: true }));
+}
+/** Tie the notices found by act to the anniversaries asked: a notice counts for an act when its excerpt highlights
+ *  the act, its title is a continuation's, and it continues that anniversary (published in the 90 days before it;
+ *  late, within 30 days after, as for any notice). Returns how many were tied. */
+export function tieNotices(asks: PerActAsk[], found: ActNotice[], ties: Record<string, Tie>) {
+  let n = 0;
+  for (const a of asks) {
+    const key = a.item.slice(3);
+    for (const x of found) {
+      if (!x.acts.includes(key) || dayMs(x.published) < dayMs(a.date) - 90 * DAY || continuedBeyond(a.declared, x.published) !== a.date) continue;
+      const t = ties[key] || (ties[key] = { type: key.startsWith('Proc-') ? 'Proclamation' : 'Executive Order', number: key.replace(/^\w+-/, ''), declared: a.declared, notices: [] });
+      if (t.notices.some((y) => y.doc === x.doc)) continue;
+      t.notices = [...t.notices, { doc: x.doc, title: x.title, published: x.published, signed: x.signed, url: x.url }].sort((p, q) => p.published.localeCompare(q.published)).slice(-4);
+      n++;
+    }
+  }
+  return n;
+}
 /** Read from two years before the current one: enough to see each emergency's last notice and the one
  *  before it, whatever the date (computed when the job runs). */
 export const usSince = (nowMs: number) => `${new Date(nowMs).getUTCFullYear() - 2}-01-01`;
 async function readUs(ctx: Pick<JobContext, 'maxAgeSec' | 'now'>) {
   const since = usSince(ctx.now);
-  return readDaily(`due:fr-continuations:${since}`, ctx.maxAgeSec, async () => {
+  // The key names the query (v2: both phrases): the copy of the one-phrase answer is never served for it.
+  return readDaily(`due:fr-continuations:v2:${since}`, ctx.maxAgeSec, async () => {
     const j = await fetchJson(frNoticesUrl(since), { Accept: 'application/json' }, 45000);
     const notices = parseNotices(j);
     requireRows(notices, 20, 'Federal Register continuation notices');
     requireRows(notices.filter((n) => n.order), 15, 'Federal Register continuation notices naming their declaring order');
     return notices;
   });
+}
+async function readDeclarations(ctx: Pick<JobContext, 'maxAgeSec' | 'now'>) {
+  const since = usSince(ctx.now);
+  return readDaily(`due:fr-declarations:${since}`, ctx.maxAgeSec, async () => requireRows(parseDeclarations(await fetchJson(frDeclarationsUrl(since), { Accept: 'application/json' }, 45000)), 1, 'Federal Register declarations of a national emergency'));
+}
+/** One request for every act asked, from 90 days before the earliest anniversary asked. */
+async function readPerAct(asks: PerActAsk[], ctx: Pick<JobContext, 'maxAgeSec'>) {
+  const acts = [...new Set(asks.map((a) => a.act))]; const since = addDays(asks.map((a) => a.date).sort()[0], -90);
+  return readDaily(`due:fr-per-act:${since}:${acts.join('|')}`, ctx.maxAgeSec, async () => parsePerAct(await fetchJson(frPerActUrl(acts, since), { Accept: 'application/json' }, 30000)));
 }
 /** Links to the declaring executive orders the Federal Register has (1994 on), asked once per new order
  *  in one request; its signing date cross-checks the date read from the notices. */
@@ -378,7 +513,33 @@ async function orderLinks(numbers: string[]): Promise<{ links: OrderLinks; error
     for (const r of Array.isArray(j?.results) ? j.results : []) { const n = String(r?.executive_order_number || ''); if (n && ask.includes(n)) links[n] = { url: String(r?.html_url || '') || undefined, signed: r?.signing_date || undefined, title: r?.title || undefined }; }
     kvSet(ORDER_LINKS_KV, links);
     return { links };
-  } catch (e: any) { return { links, error: `links to the declaring orders not read: ${String(e?.message || e).slice(0, 120)}` }; }
+  } catch (e: any) { return { links, error: `links to the declaring orders not read: ${oneLine(String(e?.message || e), 160)}` }; }
+}
+/** Links to the declaring proclamations (the Register has them from 1994, Proclamation 6641 on), asked once per
+ *  new proclamation in one request, kept under their key ('Proc-6867'). There is no condition on a
+ *  proclamation's number: the search names them, and the answer is picked by presidential_document_number. */
+async function proclamationLinks(numbers: string[]): Promise<{ links: OrderLinks; error?: string }> {
+  const links = kvGet<OrderLinks>(ORDER_LINKS_KV, {});
+  const ask = [...new Set(numbers)].filter((n) => Number(n) >= 6641 && !(`Proc-${n}` in links)).sort((a, b) => Number(a) - Number(b));
+  if (!ask.length) return { links };
+  try {
+    const j = await fetchJson(frProclamationsUrl(ask), { Accept: 'application/json' }, 30000);
+    if (typeof j?.count !== 'number') throw new Error(`${whatItSaid(JSON.stringify(j ?? null), 'application/json')}, not a list of documents`);
+    for (const n of ask) links[`Proc-${n}`] = {};
+    for (const r of Array.isArray(j?.results) ? j.results : []) { const n = String(r?.presidential_document_number ?? ''); if (ask.includes(n)) links[`Proc-${n}`] = { url: String(r?.html_url || '') || undefined, signed: isDay(r?.signing_date) ? r.signing_date : undefined, title: r?.title || undefined }; }
+    kvSet(ORDER_LINKS_KV, links);
+    return { links };
+  } catch (e: any) { return { links, error: `links to the declaring proclamations not read: ${oneLine(String(e?.message || e), 160)}` }; }
+}
+/** A declaration's own page is its act's link (an entry read before stays as it is). */
+function storeDeclarationLinks(declarations: Declaration[]) {
+  const links = kvGet<OrderLinks>(ORDER_LINKS_KV, {}); let added = 0;
+  for (const d of declarations) {
+    const k = d.type === 'Proclamation' ? `Proc-${d.number}` : d.number;
+    if (links[k]?.url || !d.url) continue;
+    links[k] = { url: d.url, signed: d.signed, title: d.title }; added++;
+  }
+  if (added) kvSet(ORDER_LINKS_KV, links);
 }
 
 // ───────────────────────── UN: Security Council resolutions in the Digital Library ─────────────────────────
@@ -601,11 +762,12 @@ export function deadlineEvents(nowMs = Date.now()): CalEvent[] {
 // ───────────────────────── Changes ─────────────────────────
 const entitiesOf = (d: Pick<Deadline, 'targets' | 'src'>) => [...new Set([...d.targets, DUE_SOURCES[d.src].imposer])];
 /** Changes a source's deadlines carry: one for each outcome, and one when an item is first read (a new
- *  EU regime with an expiry date, a new UN mandate). A US emergency is first read from its first
- *  continuation notice, whose "continued until" change says it all: no second change for it. */
+ *  EU regime with an expiry date, a new UN mandate, a US emergency read from its declaration). A US
+ *  emergency known only from its notices is first read from its first continuation notice, whose
+ *  "continued until" change says it all: no second change for it. */
 export function outcomeChanges(src: DueSource, deadlines: Deadline[]): Change[] {
   const out: Change[] = []; const first = new Map<string, Deadline>();
-  if (src !== 'us') for (const d of deadlines) if (!first.has(d.item) || d.date < first.get(d.item)!.date) first.set(d.item, d);
+  for (const d of deadlines) if ((src !== 'us' || d.declaredIn) && (!first.has(d.item) || d.date < first.get(d.item)!.date)) first.set(d.item, d);
   for (const d of deadlines) {
     if (!d.outcome) continue;
     const g = gradeDeadline(d); const o = d.outcome;
@@ -668,11 +830,13 @@ export const lateSince = (ctx: Pick<JobContext, 'lastSuccessAt'>, everyMs = DAY)
 // ───────────────────────── The jobs ─────────────────────────
 /** `stale`: the data is an older copy (labelled with its date); `incomplete`: a secondary part (the links to the
  *  declaring orders) could not be read. Either way the run is not fresh and is tried again soon. */
-type Reading = { state: SourceState; fetchedAt: string; stale: boolean; why?: string; incomplete?: boolean; newest?: string; detail: string; counts: Record<string, number> };
+type Reading = { state: SourceState; fetchedAt: string; stale: boolean; why?: string; incomplete?: boolean; newest?: string; detail: string; counts: Record<string, number>;
+  /** An upgrade's first runs: keys added to what this producer has posted, silently, before the new ones are recorded. */ silent?: string[] };
 async function finishRead(src: DueSource, ctx: JobContext, r: Reading): Promise<JobResult> {
   const prev = dueState(src);
   const changes = outcomeChanges(src, r.state.deadlines);
   const late = lateSince(ctx);
+  if (r.silent?.length) { const k = `due:posted:due-${src}`; const seen = kvGet<string[] | null>(k, null); if (seen) { const had = new Set(seen); kvSet(k, [...seen, ...r.silent.filter((x) => !had.has(x))]); } }
   const posted = postNew(`due-${src}`, changes, { lateSince: late, summary: summaryOf(src, 'deadline changes') });
   const s: SourceState = { ...r.state, readAt: new Date(ctx.now).toISOString(), fetchedAt: r.fetchedAt, stale: r.stale, newest: r.newest, counts: r.counts, error: r.why, errorAt: r.why ? new Date(ctx.now).toISOString() : undefined };
   saveState(src, s);
@@ -710,25 +874,65 @@ export async function runEu(ctx: JobContext): Promise<JobResult> {
 export async function runUs(ctx: JobContext): Promise<JobResult> {
   let r: Awaited<ReturnType<typeof readUs>>;
   try { r = await readUs(ctx); } catch (e) { failed('us', e); }
-  const today = isoDay(ctx.now);
-  const numbers = [...new Set(r.data.filter((n) => n.order?.type === 'Executive Order').map((n) => n.order!.number))];
-  const { links, error: linkError } = await orderLinks(numbers);
-  const u = usDeadlines(r.data, today, links);
-  // The Federal Register's own date for an order it has: a disagreement with the date read from the notice is flagged.
-  for (const d of u.deadlines) { const n = d.item.startsWith('us:EO-') ? d.item.slice(6) : ''; const signed = n ? links[n]?.signed : undefined; if (signed && d.declared && signed !== d.declared && !d.flags.includes('date-differs')) d.flags.push('date-differs'); }
+  const today = isoDay(ctx.now); const since = usSince(ctx.now);
+  // Each other part (the declarations, the search by act, the links) is part of the reading: when one fails, or
+  // only an older copy of it is served, the run is not fresh and is tried again soon, and what earlier
+  // readings kept stands meanwhile.
+  const problems: string[] = [];
+  const kept = kvGet<Record<string, Declaration>>(DECLARATIONS_KV, {});
+  try {
+    const d = await readDeclarations(ctx);
+    for (const x of d.data) kept[orderKey(declOrder(x))] = x;
+    if (d.stale) problems.push(`declarations: older copy of ${d.fetchedAt.slice(0, 10)} (${oneLine(d.why || '', 240)})`);
+  } catch (e: any) { problems.push(`declarations not read: ${oneLine(String(e?.message || e), 160)}`); }
+  const declarations = Object.values(kept);
+  storeDeclarationLinks(declarations);
+  const named = (type: Order['type']) => [...new Set(r.data.filter((n) => n.order?.type === type).map((n) => n.order!.number))];
+  for (const l of [await orderLinks(named('Executive Order')), await proclamationLinks(named('Proclamation'))]) if (l.error) problems.push(l.error);
+  const links = kvGet<OrderLinks>(ORDER_LINKS_KV, {});
+  // The search by act: a joint notice continues acts its summary does not name first.
+  const perAct = kvGet<PerActState>(PER_ACT_KV, { asked: [], ties: {} });
+  const asks = perActAsks(usDeadlines(r.data, today, links, declarations, perAct.ties).deadlines, today, perAct.asked);
+  let tiedNow = 0;
+  if (asks.length) {
+    try {
+      const p = await readPerAct(asks, ctx);
+      tiedNow = tieNotices(asks, p.data, perAct.ties);
+      if (p.stale) problems.push(`search by act: older copy of ${p.fetchedAt.slice(0, 10)} (${oneLine(p.why || '', 240)})`);
+      else perAct.asked = [...new Set([...perAct.asked, ...asks.filter((a) => a.once).map((a) => `${a.item}:${a.date}`)])].slice(-500);
+      kvSet(PER_ACT_KV, perAct);
+    } catch (e: any) { problems.push(`search by act not read: ${oneLine(String(e?.message || e), 160)}`); }
+  }
+  const u = usDeadlines(r.data, today, links, declarations, perAct.ties);
+  // The Federal Register's own date for an order or proclamation it has: a disagreement with the date read from the notice is flagged.
+  for (const d of u.deadlines) { const k = /^us:(?:EO-(\d+)|(Proc-\d+))$/.exec(d.item); const signed = k ? links[k[1] || k[2]]?.signed : undefined; if (signed && d.declared && signed !== d.declared && !d.flags.includes('date-differs')) d.flags.push('date-differs'); }
+  // A kept declaration that has left the years searched goes once its emergency has no open anniversary.
+  const openItems = new Set(u.deadlines.filter((d) => !d.outcome && d.date >= addDays(today, -LOOK_BACK_DAYS)).map((d) => d.item));
+  for (const [k, d] of Object.entries(kept)) if (d.published < since && !openItems.has(`us:${k}`)) delete kept[k];
+  kvSet(DECLARATIONS_KV, kept);
   const prev = dueState('us');
   const keepFirst = new Map((prev?.deadlines || []).map((d) => [`${d.item}:${d.date}`, d.firstSeen]));
   for (const d of u.deadlines) d.firstSeen = keepFirst.get(`${d.item}:${d.date}`) || today;
+  // The upgrade's first complete run: what main's reading (one phrase, no declaration, no search by act) would
+  // not have made is added silently (the new emergencies' 'new' changes, the joint notice's renewals); a notice
+  // main's reading would have recorded as new is still recorded.
+  let silent: string[] | undefined;
+  if (!kvGet<boolean>(US_UPGRADE_KV, false)) {
+    const legacy = new Set(outcomeChanges('us', usDeadlines(r.data.filter((n) => !JOINT_TITLE.test(n.title)), today, links).deadlines).map((c) => c.key));
+    silent = outcomeChanges('us', u.deadlines).map((c) => c.key).filter((k) => !legacy.has(k));
+  }
   const open = u.deadlines.filter((d) => !d.outcome);
+  const coming = open.filter((d) => d.date >= today); const firsts = coming.filter((d) => d.declaredIn && d.last?.date === d.declaredIn.date).length;
   const passed = open.filter((d) => d.date < today && d.date >= addDays(today, -LOOK_BACK_DAYS));
-  const newest = r.data.map((n) => n.published).sort().at(-1);
+  const newest = [...r.data.map((n) => n.published), ...declarations.map((d) => d.published)].sort().at(-1);
+  const declCount = declarations.filter((d) => d.published >= since).length;
   const state: SourceState = { ...emptyState(), deadlines: u.deadlines, noDeadline: u.noDeadline, noticeDays: u.spread,
-    notes: [...(linkError ? [linkError] : []), ...(u.unread ? [`${u.unread} notice${u.unread === 1 ? '' : 's'} could not be tied to a declaring order`] : [])] };
-  // The links to the declaring orders are part of the reading: when they could not be read, the run is
-  // tried again soon (only orders not asked before are asked, so a retry costs one small request).
-  return finishRead('us', ctx, { state, fetchedAt: r.fetchedAt, stale: r.stale, why: r.why, incomplete: !!linkError, newest,
-    detail: `${r.data.length} continuation notices since ${usSince(ctx.now)}; ${open.filter((d) => d.date >= today).length} emergencies continued to a coming anniversary${passed.length ? `; ${passed.length} anniversary passed with no notice read yet` : ''}${u.spread ? `; notices came ${u.spread[0]} to ${u.spread[1]} days before their anniversary` : ''}${newest ? `; newest notice ${newest}` : ''}${linkError ? `; ${linkError}` : ''}${r.stale ? `; older copy of ${r.fetchedAt.slice(0, 10)} (${r.why})` : ''}`,
-    counts: { notices: r.data.length, emergencies: new Set(u.deadlines.map((d) => d.item)).size, pastNoNotice: passed.length } });
+    notes: [...problems, ...(u.unread ? [`${u.unread} notice${u.unread === 1 ? '' : 's'} could not be tied to a declaring order`] : [])] };
+  const res = await finishRead('us', ctx, { state, fetchedAt: r.fetchedAt, stale: r.stale, why: r.why, incomplete: problems.length > 0, newest, silent,
+    detail: `${r.data.length} continuation notices and ${declCount} declaration${declCount === 1 ? '' : 's'} since ${since}; ${coming.length} emergencies with a coming anniversary${firsts ? ` (${firsts} the first anniversary of a declaration)` : ''}${passed.length ? `; ${passed.length} anniversary passed with no notice read yet` : ''}${u.spread ? `; notices came ${u.spread[0]} to ${u.spread[1]} days before their anniversary` : ''}${asks.length ? `; ${asks.length} act${asks.length === 1 ? '' : 's'} searched for by number${tiedNow ? ` (${tiedNow} notice${tiedNow === 1 ? '' : 's'} tied)` : ''}` : ''}${newest ? `; newest notice or declaration ${newest}` : ''}${problems.length ? `; ${problems.join('; ')}` : ''}${r.stale ? `; older copy of ${r.fetchedAt.slice(0, 10)} (${r.why})` : ''}`,
+    counts: { notices: r.data.length, declarations: declCount, emergencies: new Set(u.deadlines.map((d) => d.item)).size, pastNoNotice: passed.length, actsSearched: asks.length } });
+  if (silent && res.fresh) kvSet(US_UPGRADE_KV, true);
+  return res;
 }
 
 export async function runUn(ctx: JobContext): Promise<JobResult> {
@@ -805,7 +1009,7 @@ export function startDeadlines() {
   registerJob({ id: 'due-eu', label: 'Policy deadlines: EU sanctions regimes (EU Sanctions Map)', group: 'calendar', everyMs: 24 * HOUR, firstDelayMs: 2 * 60_000, sourceIds: ['eu-sanctions-map'],
     rhythm: 'the Council amends regimes several times a month and renews each every 6 or 12 months; read daily (the API sends no validators)', expectNewestDays: 90, run: runEu });
   // 34 to 42 continuation notices a year since 2020, never more than 55 days apart.
-  registerJob({ id: 'due-us', label: 'Policy deadlines: US national emergencies (Federal Register continuation notices)', group: 'calendar', everyMs: 24 * HOUR, firstDelayMs: 3 * 60_000, sourceIds: ['federal-register-emergencies'],
+  registerJob({ id: 'due-us', label: 'Policy deadlines: US national emergencies (Federal Register declarations and continuation notices)', group: 'calendar', everyMs: 24 * HOUR, firstDelayMs: 3 * 60_000, sourceIds: ['federal-register-emergencies'],
     rhythm: '34 to 42 continuation notices a year, each published in the 90 days before its anniversary; read daily', expectNewestDays: 75, run: runUs });
   // About 45 resolutions a year; the library catalogues each within days to weeks.
   registerJob({ id: 'due-un', label: 'Policy deadlines: UN mandates and sanctions renewals (UN Digital Library)', group: 'calendar', everyMs: 24 * HOUR, firstDelayMs: 4 * 60_000, sourceIds: ['un-digital-library'],

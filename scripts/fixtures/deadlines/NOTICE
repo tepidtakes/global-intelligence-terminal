@@ -1,0 +1,8 @@
+fr-declarations.json, fr-notices-plural.json and fr-per-act.json: Federal Register API answers (documents of
+the President: executive orders, proclamations and notices), works of the U.S. Government in the public
+domain, read from www.federalregister.gov on 7 Dec 2026, excerpts shortened. fr-declarations.json is the
+whole answer of the declarations search since 2024 (15 documents); fr-notices-plural.json holds three of the
+126 results of the two-phrase notices search (the joint notice 2026-00731 and the two notices of 3 Dec 2026);
+fr-per-act.json is the whole answer of a search by act (2 documents). check-deadlines.mts also makes up, in the
+Register's format, a proclamations answer, a declaration (Executive Order 14460) and a joint notice of 2027:
+their document numbers and addresses are invented and say so ("made-up-for-the-offline-check").
