@@ -130,8 +130,11 @@ ok(notMod === 2 && /members of Congress/.test(A.liveStatus.congress.detail), 'th
 moveClock(2 * HOUR);
 await live();
 ok(fetchesOf().leaders === 2 && fetchesOf().congress === 2, 'a run two hours later uses the copies it has (within the age limit): nothing is fetched twice in one interval', fetchesOf());
-ok(A.nextLiveRun({ a: new Date(Date.now() - 7 * HOUR).toISOString(), b: new Date().toISOString() }, Date.now()) === 5 * HOUR && A.nextLiveRun({ a: new Date().toISOString() }, Date.now()) === undefined,
-  'a run brought forward keeps the others on their rhythm: the next run is when the oldest copy is 12 hours old', A.nextLiveRun({ a: new Date(Date.now() - 7 * HOUR).toISOString() }, Date.now()));
+{ // One reading of the clock: it moves with real time, and two readings can fall in different milliseconds.
+  const now = Date.now();
+  ok(A.nextLiveRun({ a: new Date(now - 7 * HOUR).toISOString(), b: new Date(now).toISOString() }, now) === 5 * HOUR && A.nextLiveRun({ a: new Date(now).toISOString() }, now) === undefined,
+    'a run brought forward keeps the others on their rhythm: the next run is when the oldest copy is 12 hours old', A.nextLiveRun({ a: new Date(now - 7 * HOUR).toISOString() }, now));
+}
 { // An upgrade from before the rules of who is in office changed (an announced end now keeps a holder
   // until that day; a holder's own record ending the office sets a statement aside). The old producer's
   // record ('leaders') does not cover a long-standing holder the old rules hid: the new producer's first
