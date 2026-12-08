@@ -158,6 +158,43 @@ console.log('Network gate: urgent requests');
   if (got === 'held') process.exit(1); // the held request's timer would keep this check running for two days
 }
 {
+  // UN Comtrade and GDELT are spaced by the gate as well (their pacers of their own measured the wall clock).
+  const P = await imp('server/providers.ts');
+  const realFetch = globalThis.fetch; const asked: string[] = [];
+  const answer = (body: string, type: string) => new Response(body, { status: 200, headers: { 'content-type': type } });
+  globalThis.fetch = (async (u: any) => {
+    const url = String(u); asked.push(new URL(url).host);
+    if (url.startsWith('https://comtradeapi.un.org/')) return answer('{"data":[]}', 'application/json');
+    // No headline from Google News: getNews falls through to GDELT.
+    if (url.startsWith('https://news.google.com/')) return answer('<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Made up: no headlines</title></channel></rss>', 'application/rss+xml');
+    if (url.startsWith('https://api.gdeltproject.org/')) return answer('{"articles":[]}', 'application/json');
+    throw new Error(`no network in this check: ${url}`);
+  }) as typeof fetch;
+  // The first request is sent at once; then the gap is made short, the clock is set back two days, and the
+  // next request must still be answered within a second.
+  const afterClockBack = async (host: string, first: () => Promise<unknown>, next: () => Promise<unknown>) => {
+    await first();
+    const policy = health(host)?.policy;
+    N.setHostPolicy(host, { minGapMs: 150 });
+    const was = Date.now(); CLOCK.setClock(was - 2 * 86400_000);
+    const t0 = performance.now();
+    const got = await Promise.race([next().then(() => 'answered', (e: any) => `failed: ${e.message}`), sleep(3000).then(() => 'held')]);
+    const took = Math.round(performance.now() - t0);
+    CLOCK.setClock(was + took);
+    if (policy) N.setHostPolicy(host, { minGapMs: policy.minGapMs });
+    return { got, took, policy };
+  };
+  const ctUrl = (reporter: number) => `https://comtradeapi.un.org/public/v1/preview/C/A/HS?reporterCode=${reporter}&period=2025&cmdCode=TOTAL&flowCode=X`;
+  const ct = await afterClockBack('comtradeapi.un.org', () => P.ctFetch(ctUrl(1)), () => P.ctFetch(ctUrl(2)));
+  const gd = await afterClockBack('api.gdeltproject.org', () => P.getNews('Made up query one'), () => P.getNews('Made up query two'));
+  globalThis.fetch = realFetch;
+  ok(ct.policy?.concurrency === 1 && ct.policy.minGapMs === 1500 && gd.policy?.concurrency === 1 && gd.policy.minGapMs === 6000,
+    'the gate sends UN Comtrade one request at a time, 1.5 s apart, and GDELT one at a time, 6 s apart (it asks for one every 5 s)', { comtrade: ct.policy, gdelt: gd.policy });
+  ok(ct.got === 'answered' && ct.took < 1000, 'UN Comtrade: the wall clock set back two days after a request does not hold the next one', ct);
+  ok(gd.got === 'answered' && gd.took < 1000 && asked.filter((h) => h === 'api.gdeltproject.org').length === 2, 'GDELT (headlines when Google News has none): the wall clock set back two days does not hold the next request either', { ...gd, asked });
+  if (ct.got === 'held' || gd.got === 'held') process.exit(1); // a held timer would keep this check running for two days
+}
+{
   // Headers at once, the rest of the answer 150 ms later: the slot is held until the answer is complete.
   let active = 0, peak = 0;
   const s = await serve((_q, res) => { active++; peak = Math.max(peak, active); res.writeHead(200, { 'Content-Type': 'text/plain' }); res.write('first,'); setTimeout(() => { active--; res.end('rest'); }, 150); });

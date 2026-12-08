@@ -21,7 +21,8 @@ export interface HostPolicy { concurrency: number; minGapMs: number; retries: nu
 const DEFAULT: HostPolicy = { concurrency: 6, minGapMs: 0, retries: 2, failThreshold: 5, coolDownMs: 60_000, maxCoolDownMs: 15 * 60_000, maxRetryAfterMs: 60_000 };
 const POLICIES: Record<string, Partial<HostPolicy>> = {
   'query.wikidata.org': { concurrency: 1, minGapMs: 400 },
-  'comtradeapi.un.org': { concurrency: 1, minGapMs: 1200 },
+  // UN Comtrade's public preview allows about one request a second; GDELT asks for one every 5 s.
+  'comtradeapi.un.org': { concurrency: 1, minGapMs: 1500 }, 'api.gdeltproject.org': { concurrency: 1, minGapMs: 6000 },
   'www.sec.gov': { concurrency: 4, minGapMs: 110 }, 'data.sec.gov': { concurrency: 4, minGapMs: 110 },
   'en.wikipedia.org': { concurrency: 4, minGapMs: 50 },
   'news.google.com': { concurrency: 2, minGapMs: 300 },

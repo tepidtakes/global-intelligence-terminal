@@ -555,6 +555,10 @@ for (const [what, body, type, re] of notJson) {
 }
 // A refusal says what the answer said, in words, on one line (fixes2 item 11): the status and host first, as
 // several modules read them back (newsroom.ts, predictionMarkets.ts, markets.ts, providers.ts).
+// GDELT's gate starts one request every 6 s and retries a 429 twice: here its answers are made up, so no gap
+// and no retry (put back after the GDELT lines).
+const NETg = await imp('server/net.ts');
+NETg.setHostPolicy('api.gdeltproject.org', { minGapMs: 0, retries: 0 });
 const refusals: [string, string, number, string, string, RegExp][] = [
   ['an HTML 503 with a title', 'https://www.example.org/data.json', 503, '<!DOCTYPE html><html><head><title>Down for maintenance</title></head><body><h1>Back soon</h1><p>We are upgrading; {sorry}.</p></body></html>', 'text/html', /^503 from www\.example\.org: Down for maintenance$/],
   ['FRED’s error_message (made up)', 'https://api.stlouisfed.org/fred/series/observations?series_id=XYZ', 400, '{"error_code":400,"error_message":"Bad Request.  The series does not exist."}', 'application/json', /^400 from api\.stlouisfed\.org: Bad Request\. The series does not exist\.$/],
@@ -579,6 +583,7 @@ const w429 = await refusedWith(429, refusals[4][3], 'https://en.wikipedia.org/w/
 ok(/limit requests/i.test(g429) && /limit requests/i.test(g200) && /^Non-JSON response from api\.gdeltproject\.org: an answer of type text\/plain instead of data \(\d+ bytes\), saying “Please limit requests/.test(g200), 'GDELT’s sentence, as a 429 and as a 200 in plain text, still reads as its rate limit (index.ts:928)', [g429, g200]);
 ok(/^429\b|rate limit|too many requests/i.test(w429) && /too many requests/i.test(w429), 'Wikipedia’s 429 still reads as “too many requests” (elections.ts:75)', w429);
 globalThis.fetch = offline;
+NETg.setHostPolicy('api.gdeltproject.org', { minGapMs: 6000, retries: 2 }); // its policy in net.ts
 const quoting = ['server/cache.ts', 'server/releaseCalendars.ts', 'server/tariffs.ts', 'server/travelAdvice.ts', 'server/hazards.ts', 'server/providers.ts']
   .flatMap((f) => fs.readFileSync(f, 'utf8').split('\n').map((l, i) => [f, i + 1, l] as const)).filter(([, , l]) => /(new Error|throw)[^\n]*\$\{(text|t|body)\.(slice|replace)\(|JSON\.stringify\(json\)\?\.slice/.test(l)).map(([f, n]) => `${f}:${n}`);
 ok(!quoting.length, 'no error quotes the answer itself: the lines item 11 names use whatItSaid, refusedError or whatCameInstead', quoting);
@@ -806,13 +811,15 @@ ok(agedStart !== undefined && agedStart - (TA + 30_000) <= 10 * M + 7 * M + 40_0
 // ───────────────────────── 13. No timers outside the scheduler ─────────────────────────
 console.log('No refresh timers outside the scheduler');
 // Sub-minute plumbing that is not a refresh: live.ts merges events and pings streams, obsidian.ts syncs
-// vaults, net.ts and providers.ts pace requests. A module that races a slow answer or paces itself uses
-// sleep() or raceTimeout() from schedule.ts (hazards.ts does), so it needs no entry here.
+// vaults, net.ts paces requests; providers.ts pauses after a Comtrade 429 (a timer that keeps a
+// command-line run alive through the pause, which schedule.ts's sleep() does not). A module that races a
+// slow answer or paces itself uses sleep() or raceTimeout() from schedule.ts (hazards.ts does), so it needs
+// no entry here.
 const EXEMPT: Record<string, RegExp[]> = {
   'server/live.ts': [/timer = setTimeout\(flush, MERGE_MS\)/, /setInterval\(\(\) => \{ for \(const c of clients\) send\(c, 'event: ping/],
   'server/obsidian.ts': [/const sleep = /, /debounce\.set\(userId, setTimeout/, /^setInterval\(\(\) => \{$/],
   'server/net.ts': [/const sleep = /],
-  'server/providers.ts': [/await new Promise\(\(r\) => setTimeout\(r, (wait|2500)\)\)/],
+  'server/providers.ts': [/await new Promise\(\(r\) => setTimeout\(r, 2500\)\)/],
 };
 const offenders: string[] = [];
 const walk = (dir: string): string[] => fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => (d.isDirectory() ? walk(path.join(dir, d.name)) : d.name.endsWith('.ts') ? [path.join(dir, d.name)] : []));

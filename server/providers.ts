@@ -337,13 +337,11 @@ export const COMTRADE_AREAS: Record<string, string> = {
   '473': 'Latin America (LAIA), n.e.s.', '899': 'Areas, n.e.s.', '838': 'Free zones', '839': 'Special categories', '527': 'Oceania, n.e.s.', '097': 'EU, n.e.s.',
 };
 
-// The public preview API allows roughly one request per second; back off on 429.
-let ctNext = 0;
+// The public preview API allows roughly one request per second: the network gate (net.ts) starts them
+// 1.5 s apart, on the clock that never goes back. After a 429 that its own retries did not get past,
+// pause 2.5 s and try again (four tries in all).
 export async function ctFetch(url: string) {
   for (let attempt = 0; attempt < 4; attempt++) {
-    const wait = ctNext - Date.now();
-    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-    ctNext = Date.now() + 1500;
     try { return await fetchJson(url, {}, 30000); }
     catch (e: any) { if (!/^429/.test(e.message) || attempt === 3) throw e; await new Promise((r) => setTimeout(r, 2500)); }
   }
@@ -732,8 +730,6 @@ export async function secFundamentals(ticker: string) {
 }
 
 // ───────────────────────── GDELT news (throttled) ─────────────────────────
-let gdeltChain: Promise<unknown> = Promise.resolve();
-let gdeltNext = 0;
 const NEWS_TOPICS: Record<string, string> = {
   all: '',
   economy: '(economy OR inflation OR GDP OR "central bank" OR budget OR tariff)',
@@ -771,19 +767,13 @@ export async function getNews(query: string, topic = 'all'): Promise<{ data: New
 
 async function getGdelt(query: string, extra: string) {
   const q = `"${query.replace(/"/g, '')}" ${extra} sourcelang:english`.trim();
-  return cached(`gdelt:${q}`, 2 * 3600, () => {
-    const job = gdeltChain.then(async () => {
-      const wait = gdeltNext - Date.now();
-      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-      gdeltNext = Date.now() + 6000;
-      const url = `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(q)}&mode=artlist&format=json&maxrecords=15&sort=datedesc&timespan=21d`;
-      const json = await fetchJson(url, {}, 25000);
-      return ((json?.articles || []) as any[]).map((a): NewsArticle => ({
-        title: a.title as string, url: a.url as string, domain: a.domain as string,
-        date: `${a.seendate.slice(0, 4)}-${a.seendate.slice(4, 6)}-${a.seendate.slice(6, 8)}`,
-      }));
-    });
-    gdeltChain = job.catch(() => {});
-    return job;
+  // GDELT asks for one request every 5 s: the network gate (net.ts) starts them 6 s apart, one at a time.
+  return cached(`gdelt:${q}`, 2 * 3600, async () => {
+    const url = `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(q)}&mode=artlist&format=json&maxrecords=15&sort=datedesc&timespan=21d`;
+    const json = await fetchJson(url, {}, 25000);
+    return ((json?.articles || []) as any[]).map((a): NewsArticle => ({
+      title: a.title as string, url: a.url as string, domain: a.domain as string,
+      date: `${a.seendate.slice(0, 4)}-${a.seendate.slice(4, 6)}-${a.seendate.slice(6, 8)}`,
+    }));
   });
 }
