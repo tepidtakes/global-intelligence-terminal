@@ -48,12 +48,16 @@ const at = (id: string, list: any[]) => list.find((e: any) => e.id === id);
 /** The 90-day list of Green alerts is kept in ten-day blocks: the fixture goes into the newest block,
  *  the others are empty, and each is recorded as loaded (as the loader records a block that lands:
  *  which block its slot holds, and when). */
-const seedBlocks = (when = new Date(Date.now() - 60_000).toISOString()) => {
+const seedBlocks = async (when = new Date(Date.now() - 60_000).toISOString()) => {
   const meta: Record<string, { from: string; at: string }> = {};
-  H.greenBlocks(NOW).forEach((b: any, i: number) => { Cache._test.forget(b.key); seed(b.key, i === 0 ? { ...fxJson('api-green-90d.json'), from: b.from, to: b.to } : { from: b.from, to: b.to, pages: 1, complete: true, features: [] }, when); meta[b.key] = { from: b.from, at: when }; });
+  // One block after another, each seeded only once the cache's last write of it has landed.
+  for (const [i, b] of (H.greenBlocks(NOW) as any[]).entries()) {
+    await Cache._test.forget(b.key);
+    seed(b.key, i === 0 ? { ...fxJson('api-green-90d.json'), from: b.from, to: b.to } : { from: b.from, to: b.to, pages: 1, complete: true, features: [] }, when); meta[b.key] = { from: b.from, at: when };
+  }
   Ch.kvSet(H._test.blocksKv, meta);
 };
-const clearBlocks = () => { for (const b of H.greenBlocks(NOW)) { Cache._test.forget(b.key); unseed(b.key); } Ch.kvSet(H._test.blocksKv, {}); };
+const clearBlocks = async () => { for (const b of H.greenBlocks(NOW)) { await Cache._test.forget(b.key); unseed(b.key); } Ch.kvSet(H._test.blocksKv, {}); };
 
 // ───────────────────────── Parsing: the event API ─────────────────────────
 console.log('GDACS event API');
@@ -198,7 +202,7 @@ ok(/^Disaster alert raised to Red \(was Orange\): Drought: Europe-2026 — Alban
 ok(H.toChange(first.changes.find((c: any) => c.key === 'hazard:DR1018332:Orange'), NOW).importance === 6, 'an Orange alert matters 6');
 // Through the module: the first run records a silent baseline, later runs only what is new.
 H._test.setNow(NOW);
-seed(H.GDACS_KEYS.orangeRed, orRaw); seed(H.GDACS_KEYS.greenNow, fxJson('api-green-recent.json')); seedBlocks();
+seed(H.GDACS_KEYS.orangeRed, orRaw); seed(H.GDACS_KEYS.greenNow, fxJson('api-green-recent.json')); await seedBlocks();
 seed(H.GDACS_KEYS.rssEq, fx('rss-eq-3m.xml')); seed(H.GDACS_KEYS.rssTc, fx('rss-tc-3m.xml')); seed(H.GDACS_KEYS.cems, fxJson('cems-activations.json'));
 const s1 = await H._test.refresh();
 const feedNote = (st: any, id: string) => st.feeds.find((f: any) => f.id === id)?.note;
@@ -213,7 +217,7 @@ Object.assign(fNew.properties, { eventid: 1580001, episodeid: 1750001, fromdate:
 const fLate = JSON.parse(JSON.stringify(fNew));
 Object.assign(fLate.properties, { eventid: 1580002, fromdate: '2026-11-10T04:10:00', todate: '2026-11-10T04:10:00', datemodified: '2026-11-11T00:00:00', iscurrent: 'false' });
 raw2.features.push(fNew, fLate);
-H._test.reset(); Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, raw2);
+H._test.reset(); await Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, raw2);
 const r2 = H.afterRefresh(await H._test.refresh());
 const recorded = Ch.recentChanges({ kinds: ['hazard'] });
 ok(r2.recorded === 2 && recorded.some((c: any) => c.key === 'hazard:DR1018332:Red') && recorded.some((c: any) => c.key === 'hazard:EQ1580001:Orange'), 'second run: the upgrade and the new Orange earthquake are recorded', { r2, keys: recorded.map((c: any) => c.key) });
@@ -225,11 +229,11 @@ ok(r3.recorded === 0, 'the same list again records nothing', r3);
 const raw3 = JSON.parse(JSON.stringify(raw2));
 const fLate3 = raw3.features.find((f: any) => f.properties?.eventid === 1580002);
 Object.assign(fLate3.properties, { datemodified: '2026-11-28T03:00:00' });
-H._test.reset(); Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, raw3);
+H._test.reset(); await Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, raw3);
 const r4 = H.afterRefresh(await H._test.refresh());
 ok(r4.recorded === 0 && !Ch.recentChanges({ kinds: ['hazard'] }).some((c: any) => c.key.startsWith('hazard:EQ1580002')), 'an update of an alert that was listed but not news, at the same level, is not news either', r4);
 Object.assign(fLate3.properties, { alertlevel: 'Red', episodealertlevel: 'Red', datemodified: '2026-11-28T04:00:00' });
-H._test.reset(); Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, raw3);
+H._test.reset(); await Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, raw3);
 const r5 = H.afterRefresh(await H._test.refresh());
 const up5 = Ch.recentChanges({ kinds: ['hazard'] }).find((c: any) => c.key === 'hazard:EQ1580002:Red');
 ok(r5.recorded === 1 && up5 && /raised to Red \(was Orange\)/.test(up5.title) && up5.importance === 8, 'raising that alert to Red is news', { r5, up5 });
@@ -237,7 +241,7 @@ ok(r5.recorded === 1 && up5 && /raised to Red \(was Orange\)/.test(up5.title) &&
 // ───────────────────────── The module: overlay, layer, routes ─────────────────────────
 console.log('Overlay "disasters"');
 const SEEDED_AT = new Date(Date.now() - 60_000).toISOString();
-H._test.reset(); Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, orRaw, SEEDED_AT);
+H._test.reset(); await Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, orRaw, SEEDED_AT);
 H._test.setNow(NOW);
 ok(R.overlayIds().includes('disasters') && R.overlayIds().includes('quakes'), 'the overlay registers itself next to the earthquakes');
 const via = await R.overlaysData(['disasters']);
@@ -320,13 +324,13 @@ console.log('Provenance, staleness and the fallback');
 ok(C.SOURCES.some((s: any) => s.id === 'gdacs' && /CC BY 4\.0/.test(s.license) && /automated estimates/.test(s.license)) && C.SOURCES.some((s: any) => s.id === 'cems-rapid-mapping' && s.license), 'both sources are registered with their terms');
 ok(all.body.events.every((e: any) => e.sourceId === 'gdacs' && e.retrievedAt && e.url.startsWith('https://www.gdacs.org/')), 'every listed alert names its source, its retrieval time and its GDACS page');
 // A copy two hours old, and GDACS not answering: the copy is served, marked stale.
-H._test.reset(); Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, orRaw, new Date(Date.now() - 2 * 3600_000).toISOString());
-Cache._test.forget(H.GDACS_KEYS.rssCurrent); seed(H.GDACS_KEYS.rssCurrent, fx('rss-current.xml'));
+H._test.reset(); await Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, orRaw, new Date(Date.now() - 2 * 3600_000).toISOString());
+await Cache._test.forget(H.GDACS_KEYS.rssCurrent); seed(H.GDACS_KEYS.rssCurrent, fx('rss-current.xml'));
 const stale = await H._test.refresh();
 ok(stale.stale === true && stale.mode === 'api' && stale.events.some((e: any) => e.id === 'TC1001346'), 'an old copy that could not be refreshed is used and marked stale', { stale: stale.stale, mode: stale.mode });
 ok(stale.feeds.some((f: any) => f.id === 'rss-current' && f.ok), 'while the event search is old, the RSS list of current events is read as well');
 // No copy of the API's lists at all: the RSS feeds stand in, and say so.
-H._test.reset(); for (const k of [H.GDACS_KEYS.orangeRed, H.GDACS_KEYS.greenNow]) { Cache._test.forget(k); unseed(k); } clearBlocks();
+H._test.reset(); for (const k of [H.GDACS_KEYS.orangeRed, H.GDACS_KEYS.greenNow]) { await Cache._test.forget(k); unseed(k); } await clearBlocks();
 Cache.retryFailedNow('gdacs');
 const fb = await H._test.refresh();
 ok(fb.mode === 'rss' && fb.complete === false && fb.events.some((e: any) => e.id === 'DR1018332') && fb.events.some((e: any) => e.id === 'TC1001346'), 'without the event search, the list comes from the RSS feeds', { mode: fb.mode, n: fb.events.length });
@@ -341,7 +345,7 @@ ok(/except most Green earthquakes/.test(fbList.body.coverage) && /ended in the p
   'from the RSS feeds alone, the page, the profile and the map say what the feeds leave out: most Green earthquakes, and alerts that ended', [fbList.body.coverage, fbOverlay.note]);
 // The 90-day list of Green alerts has not loaded: Orange and Red are complete, Green only for three days.
 H._test.reset(); seed(H.GDACS_KEYS.orangeRed, orRaw); seed(H.GDACS_KEYS.greenNow, fxJson('api-green-recent.json'));
-for (const k of [H.GDACS_KEYS.orangeRed, H.GDACS_KEYS.greenNow]) Cache._test.forget(k);
+for (const k of [H.GDACS_KEYS.orangeRed, H.GDACS_KEYS.greenNow]) await Cache._test.forget(k);
 Cache.retryFailedNow('gdacs');
 const part = await H._test.refresh();
 const isl2 = await getJson('/api/hazards/country/ISL');
@@ -359,14 +363,14 @@ const rawU = JSON.parse(JSON.stringify(orRaw));
 const fU = JSON.parse(JSON.stringify(rawU.features.find((f: any) => f.properties?.eventid === 1573141)));
 Object.assign(fU.properties, { eventid: 1580003, episodeid: 1750003, fromdate: '2026-11-27T10:00:00', todate: '2026-11-27T10:00:00', datemodified: '2026-11-27T11:00:00', iscurrent: 'true', country: 'Peru', iso3: 'PER', affectedcountries: [{ iso2: 'PE', iso3: 'PER', countryname: 'Peru' }] });
 rawU.features.push(fU);
-const apiRound = async (raw: any) => { H._test.reset(); for (const [k, v] of [[KEYS.orangeRed, raw], [KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { Cache._test.forget(k); seed(k, v); } seedBlocks(); return H._test.refresh(); };
+const apiRound = async (raw: any) => { H._test.reset(); for (const [k, v] of [[KEYS.orangeRed, raw], [KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { await Cache._test.forget(k); seed(k, v); } await seedBlocks(); return H._test.refresh(); };
 const histOf = (id: string) => (Ch.kvGet('hazards:history', {}) as any)[id] || [];
 H.afterRefresh(await apiRound(rawU));
 ok(Ch.kvGet('hazards:peaks', {}).EQ1580003 === 'Orange' && histOf('EQ1580003').length === 1, 'an Orange alert is recorded: its highest level and the level seen', [Ch.kvGet('hazards:peaks', {}).EQ1580003, histOf('EQ1580003')]);
 // Entries of alerts no longer listed: one held for 90 days whose level changed while watched, one
 // held whose level never changed, one no longer held at all.
 Ch.kvSet('hazards:history', { ...Ch.kvGet('hazards:history', {}), TC1001338: [{ at: '2026-10-15T00:00:00.000Z', level: 'Orange' }, { at: '2026-10-16T00:00:00.000Z', level: 'Red' }], EQ1573141: [{ at: '2026-10-22T15:00:00.000Z', level: 'Orange' }], EQ1500001: [{ at: '2026-06-01T00:00:00.000Z', level: 'Green' }] });
-H._test.reset(); for (const k of [KEYS.orangeRed, KEYS.greenNow]) { Cache._test.forget(k); unseed(k); } clearBlocks(); Cache.retryFailedNow('gdacs');
+H._test.reset(); for (const k of [KEYS.orangeRed, KEYS.greenNow]) { await Cache._test.forget(k); unseed(k); } await clearBlocks(); Cache.retryFailedNow('gdacs');
 const outage = await H._test.refresh();
 H.afterRefresh(outage);
 ok(outage.mode === 'rss' && !outage.events.some((e: any) => e.id === 'EQ1580003') && Ch.kvGet('hazards:peaks', {}).EQ1580003 === 'Orange' && histOf('EQ1580003').length === 1 && histOf('EQ1500001').length === 1,
@@ -383,8 +387,8 @@ console.log('Every 15-minute round fetches the lists again');
 // every other round.) The copy is shown while the fresh one loads.
 const offlineFetch = globalThis.fetch;
 const lastRound = new Date(Date.now() - (15 * 60 - 5) * 1000).toISOString();
-H._test.reset(); Net.resetHosts(); seedBlocks(); Cache.retryFailedNow('gdacs');
-for (const [k, v] of [[KEYS.orangeRed, orRaw], [KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { Cache._test.forget(k); seed(k, v, lastRound); }
+H._test.reset(); Net.resetHosts(); await seedBlocks(); Cache.retryFailedNow('gdacs');
+for (const [k, v] of [[KEYS.orangeRed, orRaw], [KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { await Cache._test.forget(k); seed(k, v, lastRound); }
 const asked4: string[] = [];
 globalThis.fetch = (async (u: any) => { const url = String(u); asked4.push(url); if (url.startsWith('https://www.gdacs.org/gdacsapi/')) return new Response(null, { status: 204 }); throw new Error(`network call in an offline check: ${url}`); }) as any;
 const round = await H._test.refresh();
@@ -404,13 +408,13 @@ const act = (n: number, daysAgo: number) => ({ ...actShape, code: `EMSR${n}`, ac
 const pageOf = (offset: number) => ({ count: 1071, next: `http://mapping.emergency.copernicus.eu/activations/api/activations/?limit=50&offset=${offset + 50}`, previous: null, results: Array.from({ length: 50 }, (_, i) => (offset === 0 ? act(700 - i, 1 + i) : act(650 - i, 60 + 2 * i))) });
 const asked5: string[] = [];
 globalThis.fetch = (async (u: any) => { const url = String(u); asked5.push(url); if (url.startsWith('https://mapping.emergency.copernicus.eu/')) return new Response(JSON.stringify(pageOf(Number(new URL(url).searchParams.get('offset')))), { status: 200 }); throw new Error(`network call in an offline check: ${url}`); }) as any;
-H._test.reset(); for (const [k, v] of [[KEYS.orangeRed, orRaw], [KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { Cache._test.forget(k); seed(k, v); }
-Cache._test.forget(KEYS.cems); unseed(KEYS.cems);
+H._test.reset(); for (const [k, v] of [[KEYS.orangeRed, orRaw], [KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { await Cache._test.forget(k); seed(k, v); }
+await Cache._test.forget(KEYS.cems); unseed(KEYS.cems);
 const withActs = await H._test.refresh();
 ok(asked5.length === 2 && /offset=0$/.test(asked5[0]) && /offset=50$/.test(asked5[1]), 'a second page is asked for when the first does not reach back 90 days, and no third once one does', asked5);
 ok(withActs.mapping.length === 66 && withActs.feeds.find((f: any) => f.id === 'cems')?.count === 66, 'the activations of the past 90 days from both pages (50 + 16)', withActs.mapping.length);
 globalThis.fetch = offlineFetch; Net.resetHosts();
-Cache._test.forget(KEYS.cems); seed(KEYS.cems, fxJson('cems-activations.json'));
+await Cache._test.forget(KEYS.cems); seed(KEYS.cems, fxJson('cems-activations.json'));
 
 console.log('A search that lands while a build is under way');
 // The copy of the searches is from the last round: a build shows it and asks again. The answers land
@@ -419,8 +423,8 @@ console.log('A search that lands while a build is under way');
 // rather than joining it (which would leave the fresh answer unused until the next round).
 H._test.reset(); Net.resetHosts(); Cache.retryFailedNow('');
 const prevRound = new Date(Date.now() - (15 * 60 - 5) * 1000).toISOString();
-for (const [k, v] of [[KEYS.orangeRed, orRaw], [KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { Cache._test.forget(k); seed(k, v, prevRound); }
-Cache._test.forget(KEYS.cems); unseed(KEYS.cems);
+for (const [k, v] of [[KEYS.orangeRed, orRaw], [KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { await Cache._test.forget(k); seed(k, v, prevRound); }
+await Cache._test.forget(KEYS.cems); unseed(KEYS.cems);
 let releaseCems: () => void = () => {};
 const cemsHeld = new Promise<void>((r) => { releaseCems = r; });
 globalThis.fetch = (async (u: any) => {
@@ -440,7 +444,7 @@ H._test.setStarted(false);
 ok(slowState.fetchedAt === prevRound && H._test.state()?.fetchedAt !== prevRound && Date.parse(H._test.state()?.fetchedAt || '') > Date.parse(prevRound),
   'the build under way shows the last round’s copy; the round after the landing builds again with the fresh answer', { slow: slowState.fetchedAt, after: H._test.state()?.fetchedAt });
 globalThis.fetch = offlineFetch; Net.resetHosts();
-Cache._test.forget(KEYS.cems); seed(KEYS.cems, fxJson('cems-activations.json'));
+await Cache._test.forget(KEYS.cems); seed(KEYS.cems, fxJson('cems-activations.json'));
 server.close();
 
 console.log('The routes answer readers who are not signed in');
@@ -463,8 +467,8 @@ console.log('A cold start while the event search hangs');
 // GDACS's event search can take a minute or more (on 28 Nov 2026 it answered "Timeout expired… max
 // pool size was reached" after 60 s). The feeds must not wait behind it, and the first list must not either.
 H._test.reset(); Net.resetHosts();
-for (const k of Object.values(H.GDACS_KEYS) as string[]) { Cache._test.forget(k); unseed(k); }
-clearBlocks();
+for (const k of Object.values(H.GDACS_KEYS) as string[]) { await Cache._test.forget(k); unseed(k); }
+await clearBlocks();
 Cache.retryFailedNow('');
 const asked: string[] = []; const hanging: { url: string; resolve: (r: Response) => void; reject: (e: unknown) => void }[] = [];
 const FEEDS: Record<string, string> = { 'rss.xml': 'rss-current.xml', 'rss_eq_3M.xml': 'rss-eq-3m.xml', 'rss_tc_3m.xml': 'rss-tc-3m.xml' };
@@ -589,7 +593,7 @@ ok(asked2.length === 0, 'with every block fresh, a run asks GDACS nothing');
 // come due: here the newest, last searched two days ago (its copy and its record say so).
 const due0 = (await Cache.cached(blocks[0].key, 3.15e8, async () => { throw new Error('not held'); })).data;
 const twoDaysAgo = new Date(Date.now() - 2 * 86400_000).toISOString();
-Cache._test.forget(blocks[0].key); seed(blocks[0].key, due0, twoDaysAgo);
+await Cache._test.forget(blocks[0].key); seed(blocks[0].key, due0, twoDaysAgo);
 const metaF = Ch.kvGet(H._test.blocksKv, {});
 Ch.kvSet(H._test.blocksKv, { ...metaF, [blocks[0].key]: { from: blocks[0].from, at: twoDaysAgo } });
 script = (q) => (q.get('fromDate') === blocks[0].from && q.get('pageNumber') === '1' ? json({ type: 'FeatureCollection', features: synth(100, '2026-11-24') }) : new Response(null, { status: 204 }));
@@ -597,21 +601,21 @@ asked2.length = 0; Cache.retryFailedNow('gdacs');
 await H._test.loadGreenBlocks();
 ok(asked2.map(blockOf).join() === `${blocks[0].from} ${blocks[0].to} p1,${blocks[0].from} ${blocks[0].to} p2`, 'after a run with nothing due, the next run still searches a block that has come due', asked2.map(blockOf));
 script = () => new Response(null, { status: 204 });
-const freshLists = () => { H._test.reset(); for (const [k, v] of [[H.GDACS_KEYS.orangeRed, orRaw], [H.GDACS_KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { Cache._test.forget(k); seed(k, v); } };
-freshLists();
+const freshLists = async () => { H._test.reset(); for (const [k, v] of [[H.GDACS_KEYS.orangeRed, orRaw], [H.GDACS_KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { await Cache._test.forget(k); seed(k, v); } };
+await freshLists();
 const b2 = await H._test.refresh();
 ok(b2.blocks.held === 10 && b2.parts.green90 === true && b2.complete === true && b2.feeds.find((f: any) => f.id === 'api-green-90d')?.ok === true, 'with every block in hand the record is complete again', b2.blocks);
 ok(Object.values(((await H.hazardLayer()) as any).values).includes('none'), '…and the layer can call a country “none” again');
 // Blocks overlap by a day, and a long event is in every block it spans: the row counts alerts once.
 // (Block three holds the same 100 synthetic earthquakes as block one.)
-Cache._test.forget(blocks[2].key); seed(blocks[2].key, { from: blocks[2].from, to: blocks[2].to, pages: 1, complete: true, features: synth(100, '2026-11-24') });
-freshLists();
+await Cache._test.forget(blocks[2].key); seed(blocks[2].key, { from: blocks[2].from, to: blocks[2].to, pages: 1, complete: true, features: synth(100, '2026-11-24') });
+await freshLists();
 const b3 = await H._test.refresh();
 ok(b3.feeds.find((f: any) => f.id === 'api-green-90d')?.count === 100, 'the 90-day row counts each alert once, however many blocks hold it', b3.feeds.find((f: any) => f.id === 'api-green-90d'));
 // Copies taken before their block's last days (the searches failed for days): GDACS may have listed
 // alerts there since, so the record is not called complete. Here every copy is from 20 Nov: the two
 // newest blocks end after it.
-freshLists(); seedBlocks('2026-11-20T00:00:00.000Z');
+await freshLists(); await seedBlocks('2026-11-20T00:00:00.000Z');
 const oc = await H._test.refresh();
 const oc90 = oc.feeds.find((f: any) => f.id === 'api-green-90d');
 ok(oc.blocks.held === 8 && oc.parts.green90 === false && oc.complete === false && /^10 of 10 blocks loaded \(2 of them taken before their last days\)/.test(oc90?.note || oc90?.error || ''),
@@ -619,11 +623,11 @@ ok(oc.blocks.held === 8 && oc.parts.green90 === false && oc.complete === false &
 // Ten days on, the newest block takes the slot of the block that left the window. That slot's copy,
 // taken moments ago, is not the new block's: a build does not read it as such (even with a record
 // that claims it), and the loader searches the new block at once.
-seedBlocks();
+await seedBlocks();
 await new Promise((r) => setTimeout(r, 20));
 const slotMeta = Ch.kvGet(H._test.blocksKv, {});
 Ch.kvSet(H._test.blocksKv, { ...slotMeta, [shifted[0].key]: { from: shifted[0].from, at: new Date().toISOString() } });
-H._test.setNow(NOW + 10 * 86400_000); freshLists();
+H._test.setNow(NOW + 10 * 86400_000); await freshLists();
 const sb = await H._test.refresh();
 const sb90 = sb.feeds.find((f: any) => f.id === 'api-green-90d');
 ok(/^9 of 10 blocks loaded/.test(sb90?.note || sb90?.error || '') && sb.parts.green90 === false, 'a build does not take the copy of the block that left for the block that entered', sb90);
@@ -651,12 +655,12 @@ ok(!G.byIso3.has('HAZ'), 'HAZ is not a country code');
 // A first run in which no alert changed within three days is still the baseline: the list was read.
 console.log('A first run with nothing new to announce');
 Ch.kvSet('seen:gdacs-alerts', null); Ch.kvSet('hazards:quiet', []);
-const LATER = NOW + 20 * 86400_000; H._test.setNow(LATER); freshLists();
+const LATER = NOW + 20 * 86400_000; H._test.setNow(LATER); await freshLists();
 const q1 = H.afterRefresh(await H._test.refresh());
 const iso19 = (ms: number) => new Date(ms).toISOString().slice(0, 19);
 const raw7 = JSON.parse(JSON.stringify(orRaw)); const f7 = JSON.parse(JSON.stringify(raw7.features.find((f: any) => f.properties?.eventid === 1573141)));
 Object.assign(f7.properties, { eventid: 1590001, episodeid: 1760001, fromdate: iso19(LATER - 2 * 3600_000), todate: iso19(LATER - 2 * 3600_000), datemodified: iso19(LATER - 3600_000), iscurrent: 'true' }); raw7.features.push(f7);
-H._test.reset(); Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, raw7);
+H._test.reset(); await Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, raw7);
 const q2 = H.afterRefresh(await H._test.refresh());
 ok(q1.baseline === true && q1.recorded === 0 && q2.recorded === 1 && Ch.recentChanges({ kinds: ['hazard'] }).some((c: any) => c.key === 'hazard:EQ1590001:Orange'), 'no alert changed in three days on the first run is still a baseline, so the next new Orange alert is announced', { q1, q2 });
 H._test.setNow(NOW);
@@ -672,7 +676,7 @@ const base8 = raw8.features.find((f: any) => f.properties?.eventid === 1573141);
 const q5 = JSON.parse(JSON.stringify(base8)); Object.assign(q5.properties, { eventid: 1595001, episodeid: 1765001, fromdate: iso19b(T - 5 * 86400_000), todate: iso19b(T - 5 * 86400_000), datemodified: iso19b(T - 5 * 86400_000 + 3600_000), iscurrent: 'false' });
 const q8 = JSON.parse(JSON.stringify(base8)); Object.assign(q8.properties, { eventid: 1595002, episodeid: 1765002, fromdate: iso19b(T - 8 * 86400_000), todate: iso19b(T - 8 * 86400_000), datemodified: iso19b(T - 8 * 86400_000 + 3600_000), iscurrent: 'false' });
 raw8.features.push(q5, q8);
-H._test.reset(); for (const [k, v] of [[H.GDACS_KEYS.orangeRed, raw8], [H.GDACS_KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { Cache._test.forget(k); seed(k, v); }
+H._test.reset(); for (const [k, v] of [[H.GDACS_KEYS.orangeRed, raw8], [H.GDACS_KEYS.greenNow, fxJson('api-green-recent.json')]] as const) { await Cache._test.forget(k); seed(k, v); }
 const lastRun = T - 6 * 86400_000; Ch.kvSet('hazards:lastRound', lastRun);
 const s8 = await H._test.refresh();
 const k5 = 'hazard:EQ1595001:Orange', k8 = 'hazard:EQ1595002:Orange';
@@ -687,12 +691,12 @@ ok(again8.recorded === 0 && Ch.recentChanges({ kinds: ['hazard'], limit: 500 }).
 Ch.kvSet('hazards:lastRound', null); Ch.kvSet('hazards:quiet', []); Ch.kvSet('seen:gdacs-alerts', null);
 const q3 = JSON.parse(JSON.stringify(base8)); Object.assign(q3.properties, { eventid: 1595003, episodeid: 1765003, fromdate: iso19b(T - 86400_000), todate: iso19b(T - 86400_000), datemodified: iso19b(T - 86400_000), iscurrent: 'true' });
 raw8.features.push(q3);
-H._test.reset(); Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, raw8);
+H._test.reset(); await Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, raw8);
 const first8 = H.afterRefresh(await H._test.refresh());
 ok(first8.baseline === true && Ch.kvGet('hazards:quiet', []).includes(k5) && !Ch.kvGet('hazards:quiet', []).includes('hazard:EQ1595003:Orange'), 'a first run ever: the three-day rule (five days old is history; one day old is in the baseline)', { quiet: Ch.kvGet('hazards:quiet', []).filter((k: string) => k.startsWith('hazard:EQ1595')) });
 // The fingerprint of the list is kept across restarts: the first round after one is not "new information".
 const SC = await imp('server/schedule.ts');
-H._test.reset(); Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, raw8);
+H._test.reset(); await Cache._test.forget(H.GDACS_KEYS.orangeRed); seed(H.GDACS_KEYS.orangeRed, raw8);
 const cy1 = await H._test.cycle({});
 H._test.reset();
 const cy2 = await H._test.cycle({});
@@ -701,7 +705,7 @@ ok(/^\d+ alerts held \(event search/.test(cy2.detail) && cy2.newest && /newest C
 // Places that match no country are counted, never guessed.
 const cemsOdd = JSON.parse(JSON.stringify(fxJson('cems-activations.json')));
 cemsOdd.results[0].countries = [{ short_name: 'Atlantis' }];
-H._test.reset(); Cache._test.forget(H.GDACS_KEYS.cems); seed(H.GDACS_KEYS.cems, cemsOdd);
+H._test.reset(); await Cache._test.forget(H.GDACS_KEYS.cems); seed(H.GDACS_KEYS.cems, cemsOdd);
 const cy3 = await H._test.cycle({});
 ok(H._test.state().unresolved.cems.includes('Atlantis') && /not matched to a country: .*Copernicus name.*Atlantis/.test(cy3.detail), 'a Copernicus country name that matches no country is named on the Data page', cy3.detail);
 const job = SC.jobStatus('hazards');

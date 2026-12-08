@@ -594,7 +594,7 @@ ok(unread3?.title === '9 more deadline changes from the Federal Register in one 
   'the module’s own summary after hours of failed reads: its eight long titles are cut so the whole late sentence fits (said once, not also by the summary)', unread3 && [unread3.title, unread3.detail.length, unread3.detail.slice(-220)]);
 // The UN window moves each January: a date read earlier stays, though its resolution is no longer among the two years read.
 serve(D.unUrl(2027), '<?xml version="1.0" encoding="UTF-8"?>\n<!-- Search-Engine-Total-Number-Of-Results: 0 -->\n<collection xmlns="http://www.loc.gov/MARC21/slim">\n</collection>', 200, 'application/xml');
-CACHE._test.forget('due:un-res:2026'); fs.rmSync(cacheFile('due:un-res:2026'), { force: true });
+await CACHE._test.forget('due:un-res:2026'); fs.rmSync(cacheFile('due:un-res:2026'), { force: true });
 const jan = RealDate.parse('2027-01-04T10:00:00Z'); setClock(jan);
 await D.runUn({ reason: 'manual', now: jan, gapMs: 0, maxAgeSec: 60, lastSuccessAt: jan - 86400_000 });
 const unS = D.dueState('un');
@@ -604,7 +604,7 @@ ok(unS.deadlines.find((d: any) => d.item === 'un:acr:CTED' && d.date === '2029-0
 // longer among the years read, so the renewal is told by the date it replaces, carried from the earlier reading.
 serve(D.unUrl(2027), unWith('<?xml version="1.0" encoding="UTF-8"?>\n<!-- Search-Engine-Total-Number-Of-Results: 0 -->\n<collection xmlns="http://www.loc.gov/MARC21/slim">\n</collection>', { id: '4199902', symbol: 'S/RES/2899 (2027)', voted: '2027-01-20', subject: 'TERRORISM',
   title: 'Security Council resolution 2899 (2027) [on extension of the mandate of the Counter-Terrorism Committee Executive Directorate (CTED) as special political mission under the policy guidance of the Counter-Terrorism Committee (CTC) until 31 Dec. 2030]' }), 200, 'application/xml');
-CACHE._test.forget('due:un-res:2027'); fs.rmSync(cacheFile('due:un-res:2027'), { force: true });
+await CACHE._test.forget('due:un-res:2027'); fs.rmSync(cacheFile('due:un-res:2027'), { force: true });
 const jan2 = RealDate.parse('2027-01-22T10:00:00Z'); setClock(jan2);
 await D.runUn({ reason: 'manual', now: jan2, gapMs: 0, maxAgeSec: 60, lastSuccessAt: jan });
 const cted = D.dueState('un').deadlines.filter((d: any) => d.item === 'un:acr:CTED');
@@ -617,7 +617,7 @@ ok(D.dueState('un').deadlines.filter((d: any) => d.item === 'un:acr:CTED').lengt
 // The library then corrects that title to 1 January 2031: the same resolution read with another date is a correction of the catalogue, not a renewal.
 serve(D.unUrl(2027), unWith('<?xml version="1.0" encoding="UTF-8"?>\n<!-- Search-Engine-Total-Number-Of-Results: 0 -->\n<collection xmlns="http://www.loc.gov/MARC21/slim">\n</collection>', { id: '4199902', symbol: 'S/RES/2899 (2027)', voted: '2027-01-20', subject: 'TERRORISM',
   title: 'Security Council resolution 2899 (2027) [on extension of the mandate of the Counter-Terrorism Committee Executive Directorate (CTED) as special political mission under the policy guidance of the Counter-Terrorism Committee (CTC) until 1 Jan. 2031]' }), 200, 'application/xml');
-CACHE._test.forget('due:un-res:2027'); fs.rmSync(cacheFile('due:un-res:2027'), { force: true });
+await CACHE._test.forget('due:un-res:2027'); fs.rmSync(cacheFile('due:un-res:2027'), { force: true });
 await D.runUn({ reason: 'manual', now: jan2 + 2 * 86400_000, gapMs: 0, maxAgeSec: 60, lastSuccessAt: jan2 + 86400_000 });
 const cted2 = D.dueState('un').deadlines.filter((d: any) => d.item === 'un:acr:CTED');
 ok(cted2.some((d: any) => d.date === '2031-01-01' && !d.outcome) && !cted2.some((d: any) => d.date === '2030-12-31') && changes('key LIKE ?', 'deadline:%CTED%').length === 1,
@@ -726,11 +726,11 @@ const unRun = (now: number) => D.runUn({ reason: 'manual', now, gapMs: 0, maxAge
 const paged = await unRun(y2031);
 ok(paged === 'ok' && requests.includes(D.unUrl(2030, 101)) && !requests.includes(D.unUrl(2030, 201)) && D.dueState('un').counts.resolutions === 102 && !D.dueState('un').error,
   'a full page of 100 is followed by the next page; the year ends at a page that is not full; a record without a title is passed over without failing the source; an empty year (no count at all) is read as empty', [paged, D.dueState('un').counts]);
-const freshYear = (xml: string, type = 'application/xml') => { CACHE._test.forget('due:un-res:2031'); fs.rmSync(cacheFile('due:un-res:2031'), { force: true }); serve(D.unUrl(2031), xml, 200, type); };
-freshYear(unPage([titled(3200, 2031), titled(3201, 2031).replace('</record>', '')], 2));
+const freshYear = async (xml: string, type = 'application/xml') => { await CACHE._test.forget('due:un-res:2031'); fs.rmSync(cacheFile('due:un-res:2031'), { force: true }); serve(D.unUrl(2031), xml, 200, type); };
+await freshYear(unPage([titled(3200, 2031), titled(3201, 2031).replace('</record>', '')], 2));
 const cut = await unRun(y2031 + 3600_000);
 ok(/^UN Digital Library 2031: the answer was cut short \(1 of the 2 records it announced\); the last good copy stays in use$/.test(cut) && /cut short/.test(D.dueState('un').error || ''), 'an answer cut short (fewer complete records than it announced) is a failure, not a reading', cut);
-freshYear('<!DOCTYPE html><html><head><title>Service unavailable</title></head><body>Please try again later</body></html>', 'text/html');
+await freshYear('<!DOCTYPE html><html><head><title>Service unavailable</title></head><body>Please try again later</body></html>', 'text/html');
 const html = await unRun(y2031 + 2 * 3600_000);
 ok(/^UN Digital Library 2031: a web page instead of data \(Service unavailable\), not a MARCXML record list; the last good copy stays in use$/.test(html) && !/[<>{}]/.test(html), 'a page of another kind (an error page answered with 200) is a failure, never an empty year; the error says in words what came, never the page itself', html);
 

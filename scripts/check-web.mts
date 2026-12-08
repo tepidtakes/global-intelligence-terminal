@@ -328,9 +328,9 @@ ok(ap.quoted === realMap.size && ge?.attrs.public === true && ['GOOG', 'GOOGL'].
 // The same answer without market codes (what the old query gave): the last copy stays, the run says why.
 const noMic = CO.listings.results.bindings.map((r: any) => { const { mic, ...rest } = r; return rest; });
 stub = (url, init) => (url.startsWith('https://query.wikidata.org/') ? bindings(/pq:P249/.test(new URLSearchParams(String(init?.body || '')).get('query') || '') ? noMic : []) : undefined);
-seed('wd:companies:25:v2', [...realMap.values()]);
+await CACHE._test.forget('wd:companies:25:v2'); seed('wd:companies:25:v2', [...realMap.values()]);
 const old = path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update('wd:companies:25:v2').digest('hex') + '.json');
-fs.writeFileSync(old, JSON.stringify({ fetchedAt: new Date(Date.now() - 4 * 86400_000).toISOString(), payload: [...realMap.values()] })); CACHE._test.forget('wd:companies:25:v2');
+fs.writeFileSync(old, JSON.stringify({ fetchedAt: new Date(Date.now() - 4 * 86400_000).toISOString(), payload: [...realMap.values()] }));
 const noMicRun = await CON.runConnector('wikidata-companies');
 ok(noMicRun.ok && noMicRun.stale === true && /fewer than half, so the answer was not used/.test(noMicRun.detail) && retryInMin('wikidata-companies') === 5, 'an answer where fewer than half of the listings carry a market code is not used: the older copy stays, labelled, and the run is tried again in 5 minutes', { detail: noMicRun.detail, retry: retryInMin('wikidata-companies') });
 
@@ -435,9 +435,9 @@ ok(twNr.ok && !twNr.stale && /1 report no recent trade to UN Comtrade: DEU/.test
 console.log('\nHand-checked politics against live sources (curated-politics)');
 const CPF = fx('web', 'curated-politics.json');
 const cpPayload = (o: any = {}) => ({ parties: CPF.parties, people: CPF.people, leaders: CPF.leaders, positions: CPF.positions, holders: CPF.holders, ...o });
-const seedCP = (payload: any) => { CACHE._test.forget('wd:curated-politics:v1'); CACHE._test.forget('congress:current'); seed('wd:curated-politics:v1', payload); seed('congress:current', CPF.congress); };
+const seedCP = async (payload: any) => { await CACHE._test.forget('wd:curated-politics:v1'); await CACHE._test.forget('congress:current'); seed('wd:curated-politics:v1', payload); seed('congress:current', CPF.congress); };
 // Before: Labour still led by Starmer and Reeves still Chancellor (the statements as they were before July 2026).
-seedCP(cpPayload({ leaders: CPF.leaders.filter((l: any) => l.person !== 'Q269909').map((l: any) => (l.person === 'Q6383803' ? { ...l, end: undefined } : l)), positions: CPF.positions.map((p: any) => (p.office === 'Q531471' ? { ...p, end: undefined } : p)) }));
+await seedCP(cpPayload({ leaders: CPF.leaders.filter((l: any) => l.person !== 'Q269909').map((l: any) => (l.person === 'Q6383803' ? { ...l, end: undefined } : l)), positions: CPF.positions.map((p: any) => (p.office === 'Q531471' ? { ...p, end: undefined } : p)) }));
 const cp1 = await CON.runConnector('curated-politics');
 const st1 = CP.curatedPoliticsStatus().findings;
 ok(cp1.ok && !cp1.stale && st1.some((f: any) => f.id === 'person:keir-starmer' && f.to === 'party:uk-labour' && f.status === 'confirmed') && st1.some((f: any) => f.id === 'person:rachel-reeves' && f.status === 'confirmed'), 'the party leader and the Chancellor confirmed by Wikidata while their statements were open', st1.filter((f: any) => /starmer|reeves/.test(f.id)));
@@ -446,7 +446,7 @@ ok(!CH.recentChanges({ kinds: ['leader'] }).some((c: any) => c.key.startsWith('o
 // After: Burnham leads Labour from 17 July 2026; Reeves's term as Chancellor ends on 20 July 2026.
 const openLink = (to: string, from: string, type = 'leads') => G.relsOfType(to, type, 'in').find((r: any) => r.from === from && !r.origin);
 const notesBefore = { starmer: openLink('party:uk-labour', 'person:keir-starmer')?.note, reeves: openLink('country:GBR', 'person:rachel-reeves', 'holds_office')?.note, staleStarmer: G.getEntity('person:keir-starmer').attrs?.staleNote };
-seedCP(cpPayload());
+await seedCP(cpPayload());
 const cp2 = await CON.runConnector('curated-politics');
 const starmerParty = G.relsOfType('party:uk-labour', 'leads', 'in').find((r: any) => r.from === 'person:keir-starmer' && !r.origin);
 const reeves = G.relsOfType('country:GBR', 'holds_office', 'in').find((r: any) => r.from === 'person:rachel-reeves' && !r.origin);
@@ -460,7 +460,7 @@ ok(CH.recentChanges({ kinds: ['leader'] }).filter((c: any) => c.key.startsWith('
   'a second run records nothing new, and still counts and notes the terms it closed', cp3.detail);
 // Wikidata takes the closures back (the edits reverted): both hand-checked terms are open again, their
 // own notes back and the person's flag gone, said once; a further run records nothing.
-seedCP(cpPayload({ leaders: CPF.leaders.filter((l: any) => l.person !== 'Q269909').map((l: any) => (l.person === 'Q6383803' ? { ...l, end: undefined } : l)), positions: CPF.positions.map((p: any) => (p.office === 'Q531471' ? { ...p, end: undefined } : p)) }));
+await seedCP(cpPayload({ leaders: CPF.leaders.filter((l: any) => l.person !== 'Q269909').map((l: any) => (l.person === 'Q6383803' ? { ...l, end: undefined } : l)), positions: CPF.positions.map((p: any) => (p.office === 'Q531471' ? { ...p, end: undefined } : p)) }));
 const cpBack = await CON.runConnector('curated-politics');
 const starmerBack = openLink('party:uk-labour', 'person:keir-starmer'), reevesBack = openLink('country:GBR', 'person:rachel-reeves', 'holds_office');
 const reopenedCh = () => CH.recentChanges({ kinds: ['leader'], limit: 500 }).filter((c: any) => c.key.startsWith('officeholder:reopened:'));
@@ -470,7 +470,7 @@ ok(reopenedCh().length === 2 && reopenedCh().every((c: any) => c.importance === 
   'one “leader” change for each term opened again (importance 5: a correction by the source)', reopenedCh().map((c: any) => [c.key, c.title]));
 await CON.runConnector('curated-politics');
 ok(reopenedCh().length === 2 && CH.recentChanges({ kinds: ['leader'], limit: 500 }).filter((c: any) => c.key.startsWith('officeholder:')).length === 4, 'a third run records nothing more');
-seedCP(cpPayload()); await CON.runConnector('curated-politics'); // closed again, as the checks below expect
+await seedCP(cpPayload()); await CON.runConnector('curated-politics'); // closed again, as the checks below expect
 ok(openLink('party:uk-labour', 'person:keir-starmer')?.validTo === '2026-07-17' && CH.recentChanges({ kinds: ['leader'], limit: 500 }).filter((c: any) => c.key.startsWith('officeholder:')).length === 4, 'closed again by the same records: the same closure, not announced a second time');
 { const fr = CP.reconcile(cpPayload(), CPF.congress, { wikidata: '2026-11-30T23:02:59Z', congress: '2026-11-30T22:33:34Z' });
   const lab = fr.find((f: any) => f.link.person.id === 'person:keir-starmer' && f.status === 'closed'); const spk = fr.find((f: any) => f.link.person.id === 'person:mike-johnson');
@@ -495,11 +495,11 @@ ok(openLink('party:uk-labour', 'person:keir-starmer')?.validTo === '2026-07-17' 
 }
 { // A first run that could not read one of its sources is not the baseline: a run that reads both is.
   const wdKey = 'wd:curated-politics:v1'; const realCP = CH.kvGet('seen:officeholders', null);
-  CH.kvSet('seen:officeholders', null); CACHE._test.forget(wdKey); fs.rmSync(path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update(wdKey).digest('hex') + '.json'), { force: true });
+  CH.kvSet('seen:officeholders', null); await CACHE._test.forget(wdKey); fs.rmSync(path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update(wdKey).digest('hex') + '.json'), { force: true });
   stub = () => undefined; // Wikidata does not answer; the Congress list is held
   const part = await CON.runConnector('curated-politics');
   ok(part.ok && part.stale === true && CH.kvGet('seen:officeholders', null) === null, 'with Wikidata unreadable on a first run, nothing is taken as the baseline (the run is stale and tried again)', { detail: part.detail, seen: CH.kvGet('seen:officeholders', null) });
-  seedCP(cpPayload()); CACHE.retryFailedNow(wdKey);
+  await seedCP(cpPayload()); CACHE.retryFailedNow(wdKey);
   const full = await CON.runConnector('curated-politics');
   ok(!full.stale && (CH.kvGet('seen:officeholders', null)?.keys?.length ?? 0) >= 2, 'the next run, reading both sources, is the baseline', CH.kvGet('seen:officeholders', null));
   CH.kvSet('seen:officeholders', realCP);

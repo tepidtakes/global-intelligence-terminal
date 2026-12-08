@@ -227,6 +227,13 @@ A component in `src/pages/profile/`, placed in `src/pages/ProfilePage.tsx`, insi
   `DATE_SHIFT_DAYS=400 NODE_OPTIONS="--require ./scripts/shift-date.cjs" npm run check:<area>`. Every
   offline suite passes with 0, 45, 120 and 400 days. The network suites (`check:live`, `check:tickers`,
   `check:sources` with job ids) and `check:obsidian` (file times) keep the real clock.
+- A check that deletes or replaces a cached copy first waits for the cache's last background write of it:
+  `await CACHE._test.forget(key)` (it returns the write under way), then deletes or seeds the file; a helper that
+  does this is `async` and awaited wherever it is called, and a check that reads a cache file directly first
+  awaits `CACHE.pendingWrites()`. `npm run check:quality` lists any `_test.forget(` that is not awaited. To find a
+  check that races the disk, run its suite on a slow disk:
+  `NODE_OPTIONS="--require ./scripts/slow-disk.cjs" npm run check:<area>` (each write starts 50 ms late and
+  each read 100 ms late; `SLOW_WRITE_MS` and `SLOW_READ_MS` change that). Every offline suite passes with it.
 - A background job: test it on the scheduler's pinned clock (section 2), as `scripts/check-schedule.mts`
   and `scripts/check-quality.mts` do; `npm run check:sources -- <job id>` runs it once against the
   real sources.

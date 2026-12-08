@@ -529,7 +529,7 @@ ok(wbFetches === 0, 'a copy inside its lifetime is not fetched', wbFetches);
 CA.invalidate('wb');
 const inv = await readWb('wb:check:x'); const other = await readWb('wbx:check:y');
 ok(inv.data.v === 'new' && wbFetches === 1 && other.data.v === 'old', 'invalidate("wb") makes an older copy under that prefix (and only that one) fetch again', { inv: inv.data, wbFetches, other: other.data });
-CA._test.forget('wb:check:x'); CA._test.resetEpochs();
+await CA._test.forget('wb:check:x'); CA._test.resetEpochs();
 const again = await readWb('wb:check:x');
 ok(again.data.v === 'new' && wbFetches === 1, 'the epoch is kept in the key-value store (a fetch after it counts as current)', wbFetches);
 // requireRows: an empty answer is a failure, and the last good copy is served, labelled stale.

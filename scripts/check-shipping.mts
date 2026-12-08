@@ -453,10 +453,10 @@ server.close();
 console.log('The refresh: alerts recorded once');
 const earlier = '2026-11-15';
 const weekBefore = { ...X.chokepointBundle(), latest: X.latestStats(earlier), days: [X.dayPage(X.chokepointDayRows(S.addDays(earlier, -S.FETCH_DAYS), earlier), false)] };
-seed(S.KEYS.chokepoints, weekBefore, new Date(Date.now() - 50_000).toISOString()); Ca._test.forget(S.KEYS.chokepoints);
+await Ca._test.forget(S.KEYS.chokepoints); seed(S.KEYS.chokepoints, weekBefore, new Date(Date.now() - 50_000).toISOString());
 const run1 = await S.refreshShipping();
 ok(run1.latestDate === earlier && run1.baseline === true && run1.recorded === 0 && run1.published === true, 'the first run records what is already there without alerting (Malacca’s fall in the week to 15 Nov), and tells open pages', run1);
-seed(S.KEYS.chokepoints, X.chokepointBundle(), new Date(Date.now() - 40_000).toISOString()); Ca._test.forget(S.KEYS.chokepoints);
+await Ca._test.forget(S.KEYS.chokepoints); seed(S.KEYS.chokepoints, X.chokepointBundle(), new Date(Date.now() - 40_000).toISOString());
 const run2 = await S.refreshShipping();
 ok(run2.latestDate === X.LATEST && run2.baseline === false && run2.recorded === 1 && run2.published === true, 'a week later: one new alert (Bab el-Mandeb); Malacca’s, under the same key, is not repeated', run2);
 const run3 = await S.refreshShipping();
@@ -470,7 +470,7 @@ ok(grouped.length === 1 && grouped[0].key === 'shipping:fall50:chokepoint1:2026-
 // ───────────────────────── Stale copies and missing layers ─────────────────────────
 console.log('Stale copies and missing layers');
 // A layer that is gone: ArcGIS answers HTTP 200 with error 499. The page still shows the counts.
-fs.rmSync(cacheFile(S.KEYS.disruptions)); Ca._test.forget(S.KEYS.disruptions);
+await Ca._test.forget(S.KEYS.disruptions); fs.rmSync(cacheFile(S.KEYS.disruptions));
 globalThis.fetch = (async () => new Response(JSON.stringify(X.ARCGIS_ERRORS.missing), { status: 200, headers: { 'content-type': 'application/json' } })) as any;
 ok(await rejects(S.fetchDisruptions(), /portwatch_disruptions_database is missing or inaccessible/), 'fetching a missing layer fails, naming the layer');
 const o2 = await S.shippingOverview();
@@ -479,7 +479,7 @@ const h = Ca.providerHealth().find((p: any) => p.provider === 'portwatch');
 ok(h && h.failures >= 1 && /portwatch_disruptions_database is missing/.test(h.lastError), 'the failure is recorded for the Data page', h);
 globalThis.fetch = offline;
 // A copy older than its lifetime and the grace period, with PortWatch not answering: served, marked stale.
-const old = seed(S.KEYS.chokepoints, X.chokepointBundle(), new Date(Date.now() - 3 * 86400_000).toISOString()); Ca._test.forget(S.KEYS.chokepoints);
+await Ca._test.forget(S.KEYS.chokepoints); const old = seed(S.KEYS.chokepoints, X.chokepointBundle(), new Date(Date.now() - 3 * 86400_000).toISOString());
 const o3 = await S.shippingOverview();
 ok(o3.stale === true && o3.fetchedAt === old && o3.latestDate === X.LATEST, 'PortWatch not answering: the last copy, marked stale, with its own retrieval time', { stale: o3.stale, fetchedAt: o3.fetchedAt });
 const ov3 = (await R.overlaysData(['chokepoints'])).overlays.chokepoints;
@@ -653,10 +653,10 @@ const pw = (async (input: unknown) => {
   return fakeArcgis(input);
 }) as any;
 globalThis.fetch = pw;
-const resetShipping = () => { for (const k of [S.KEYS.chokepoints, S.KEYS.disruptions]) { Ca._test.forget(k); try { fs.rmSync(cacheFile(k)); } catch { /* none */ } } };
-resetShipping();
+const resetShipping = async () => { for (const k of [S.KEYS.chokepoints, S.KEYS.disruptions]) { await Ca._test.forget(k); try { fs.rmSync(cacheFile(k)); } catch { /* none */ } } };
+await resetShipping();
 // The 2022–23 counts and the older totals: none held yet (and no failure remembered from the offline runs above).
-for (const k of [S.KEYS.reference, S.KEYS.history]) { Ca._test.forget(k); try { fs.rmSync(cacheFile(k)); } catch { /* none */ } }
+for (const k of [S.KEYS.reference, S.KEYS.history]) { await Ca._test.forget(k); try { fs.rmSync(cacheFile(k)); } catch { /* none */ } }
 Ca.retryFailedNow('portwatch');
 for (const k of ['seen:shipping', 'seen:shipping-drop', 'seen:portwatch-register', 'shipping:lastWeek', 'shipping:lastLatest']) Ch.kvSet(k, null);
 const hourly = { maxAgeSec: 0, now: Date.now() };
@@ -703,7 +703,7 @@ ok(h4.recorded === 0 && sent.length === 2, 'the next hour: the same edit date, n
   ok(prev.lastModified === `${new Date(cpEdited).toISOString()}${S.CHOKEPOINT_SHAPE}` && S.CHOKEPOINT_SHAPE === ` (${S.FETCH_DAYS} days)`, 'the counts copy is kept with the edit date it was read at and the days it was made for', prev.lastModified);
   const shortRows = cpRows().filter((r: any) => typeof r.date === 'string' && r.date >= S.addDays(NEXT, -485));
   fs.writeFileSync(cacheFile(S.KEYS.chokepoints), JSON.stringify({ fetchedAt: new Date(Date.now() - 60_000).toISOString(), lastModified: new Date(cpEdited).toISOString(), payload: { ...prev.payload, days: [X.dayPage(shortRows, false)] } }));
-  Ca._test.forget(S.KEYS.chokepoints); sent = [];
+  await Ca._test.forget(S.KEYS.chokepoints); sent = [];
   // First PortWatch refuses the daily counts: the short copy stays in use, labelled stale, and the older
   // totals are read up to five weeks past its first day, so Suez's date stays right meanwhile.
   globalThis.fetch = (async (input: unknown) => (isDaysQuery(new URL(String(input))) ? answer(X.ARCGIS_ERRORS.badUrl) : pw(input))) as any;
@@ -770,10 +770,10 @@ console.log('The upgrade: the second rule’s first run records what is under wa
 {
   const lastWeekBefore = Ch.kvGet('shipping:lastWeek', null);
   Ch.kvSet('seen:shipping-drop', null); Ca.retryFailedNow('portwatch');
-  seed(S.KEYS.chokepoints, relapse('2027-04-18'), new Date(Date.now() - 30_000).toISOString()); Ca._test.forget(S.KEYS.chokepoints);
+  await Ca._test.forget(S.KEYS.chokepoints); seed(S.KEYS.chokepoints, relapse('2027-04-18'), new Date(Date.now() - 30_000).toISOString());
   // The first run after the upgrade cannot read the 2022–23 counts, and none is held: the second rule
   // cannot be judged, so its producer takes no baseline (an empty list there is not a state of the world).
-  fs.rmSync(cacheFile(S.KEYS.reference)); Ca._test.forget(S.KEYS.reference); refRefused = true;
+  await Ca._test.forget(S.KEYS.reference); fs.rmSync(cacheFile(S.KEYS.reference)); refRefused = true;
   const up0 = await S.refreshShipping();
   ok(!up0.reference.ok && up0.latestDate === '2027-04-18' && up0.drops === 0 && Ch.kvGet('seen:shipping-drop', null) === null && !(await S.shippingOverview()).reference.held,
     'the 2022–23 counts refused on the first run after the upgrade, none held: the second rule takes no baseline from nothing (its list of drops seen stays unset)', { ok: up0.reference.ok, seen: Ch.kvGet('seen:shipping-drop', null) });
@@ -851,7 +851,7 @@ const refuseCounts = (async (input: unknown) => {
   return pw(input);
 }) as any;
 globalThis.fetch = refuseCounts;
-resetShipping(); Ca.retryFailedNow('portwatch');
+await resetShipping(); Ca.retryFailedNow('portwatch');
 regRows = [...regRows, { eventid: 9000020, eventtype: 'OT', eventname: 'TEST-SUEZ-27', htmlname: 'Test: canal blocked', alertlevel: 'RED', country: null, fromdate: Date.UTC(2026, 10, 29), todate: null, severitytext: null, editdate: Date.now() - 300_000, affectedports: 'chokepoint1', n_affectedports: 1, pageid: null }];
 regEdited = Date.now() - 200_000; cpEdited = Date.now() - 100_000;
 let err = '';
@@ -875,7 +875,7 @@ SC._test.reset(); const T0 = Date.UTC(2026, 11, 1, 12, 0); SC._test.pin(T0); SC.
 S.registerShippingRoutes(express.Router());
 const job = SC.jobStatus('shipping');
 ok(job && job.everyMs === 3600_000 && job.expectNewestDays === S.OVERDUE_DAYS && /edit dates checked hourly/.test(job.rhythm), 'the shipping job checks every hour, and says why', job && { every: job.everyMs, rhythm: job.rhythm });
-resetShipping(); Ch.kvSet('seen:shipping', null); cpEdited = Date.UTC(2026, 11, 1, 11, 20);
+await resetShipping(); Ch.kvSet('seen:shipping', null); cpEdited = Date.UTC(2026, 11, 1, 11, 20);
 SC.startScheduler();
 await SC._test.tick(T0 + 90_000); await SC._test.idle();
 const js = SC.jobStatus('shipping');
@@ -885,7 +885,7 @@ ok(js.state === 'ok' && js.newest === NEXT && /^Counts to 2026-11-29 \(PortWatch
 {
   const heldBefore = (await Ca.heldCopy(S.KEYS.reference))!.fetchedAt;
   // (The cache ages copies by the real clock, the scheduler by its pinned one: drop the counts' copy so the run reads them.)
-  refRefused = true; cpEdited = Date.UTC(2026, 11, 1, 12, 30); resetShipping(); Ca.retryFailedNow('portwatch');
+  refRefused = true; cpEdited = Date.UTC(2026, 11, 1, 12, 30); await resetShipping(); Ca.retryFailedNow('portwatch');
   await SC._test.tick(T0 + 3600_000 + 90_000); await SC._test.idle();
   const jr = SC.jobStatus('shipping');
   const retryIn = jr.retryAt && jr.lastRunAt ? Date.parse(jr.retryAt) - Date.parse(jr.lastRunAt) : Infinity;
@@ -903,7 +903,7 @@ ok(js.state === 'ok' && js.newest === NEXT && /^Counts to 2026-11-29 \(PortWatch
     if (u.pathname.endsWith('/query')) return answer(X.ARCGIS_ERRORS.badUrl);
     return pw(input);
   }) as any;
-  resetShipping(); Ca.retryFailedNow('portwatch'); cpEdited = Date.UTC(2026, 11, 1, 12, 40);
+  await resetShipping(); Ca.retryFailedNow('portwatch'); cpEdited = Date.UTC(2026, 11, 1, 12, 40);
   await SC._test.tick(T0 + 3 * 3600_000); await SC._test.idle();
   const failed = SC.jobStatus('shipping');
   const api3 = express.Router(); S.registerShippingRoutes(api3, { refresh: false });

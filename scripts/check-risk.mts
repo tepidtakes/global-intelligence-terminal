@@ -158,7 +158,7 @@ ok(Cache.providerName('owid')?.sourceId === 'vdem-owid' && /Our World in Data/.t
 // The version only in the full metadata: it is read from there. (The cache writes its copy to disk
 // without waiting: that write must land before the copy is removed, or it would come back.)
 await settled(R.VDEM_KEY, v1.fetchedAt);
-Cache._test.forget(R.VDEM_KEY); fs.rmSync(cacheFile(R.VDEM_KEY), { force: true });
+await Cache._test.forget(R.VDEM_KEY); fs.rmSync(cacheFile(R.VDEM_KEY), { force: true });
 const metaNoVer = JSON.parse(OWID_META); metaNoVer.columns[R.VDEM_COLUMN].citationLong = 'V-Dem (2026) – processed by Our World in Data.';
 serveOwid(OWID_CSV, JSON.stringify(metaNoVer)); served.set('https://api.ourworldindata.org/v1/indicators/1209753.metadata.json', () => ({ body: OWID_FULL }));
 Net.setHostPolicy('api.ourworldindata.org', { minGapMs: 0 });
@@ -167,11 +167,11 @@ ok(v3.data.meta.version === 'v16' && asked.some((u) => u.includes('api.ourworldi
 // Stale: a copy older than the week and its grace, and OWID not answering: the copy is served, marked stale.
 const old = new Date(Date.now() - 15 * 86400_000).toISOString();
 await settled(R.VDEM_KEY, v3.fetchedAt);
-Cache._test.forget(R.VDEM_KEY); seed(R.VDEM_KEY, v3.data, old);
+await Cache._test.forget(R.VDEM_KEY); seed(R.VDEM_KEY, v3.data, old);
 served.delete(R.VDEM_CSV_URL); served.delete(R.VDEM_META_URL);
 const v4 = await R.vdemData();
 ok(v4.stale === true && v4.fetchedAt === old && v4.data.byIso.VEN['2025'] === 0.181, 'OWID down: the last copy is served with its own retrieval time, marked stale', { stale: v4.stale, fetchedAt: v4.fetchedAt });
-Cache._test.forget(R.VDEM_KEY); fs.rmSync(cacheFile(R.VDEM_KEY), { force: true }); Cache.retryFailedNow('owid'); serveOwid();
+await Cache._test.forget(R.VDEM_KEY); fs.rmSync(cacheFile(R.VDEM_KEY), { force: true }); Cache.retryFailedNow('owid'); serveOwid();
 await R.vdemData();
 
 // ───────────────────────── World Bank governance estimates ─────────────────────────
@@ -196,7 +196,7 @@ const seUrl = `${WB_BASE}GOV_WGI_RL.SE?format=json&per_page=1000&date=2020&sourc
 served.set(seUrl, () => ({ body: JSON.stringify([WGI_FX['GOV_WGI_RL.SE|2020'][0], seRows.slice(0, 3)]) }));
 const seRead = await WB.wbIndicatorAll('GOV_WGI_RL.SE', '2020', 3, { grace: 0 });
 ok(seRead.stale && seRead.fetchedAt === twoDaysAgo && Object.keys(seRead.data.values).length === Object.keys(seValues).length && Object.keys(seValues).length >= 5, 'with a copy held, that copy stays in use (labelled stale with its retrieval time) when the answer is cut short', { stale: seRead.stale, n: Object.keys(seRead.data.values).length });
-served.set(seUrl, seServe); Cache._test.forget(seKey); fs.rmSync(cacheFile(seKey), { force: true }); Cache.retryFailedNow('wb');
+served.set(seUrl, seServe); await Cache._test.forget(seKey); fs.rmSync(cacheFile(seKey), { force: true }); Cache.retryFailedNow('wb');
 ok(S.WGI.map((w: any) => w.est).join() === 'GOV_WGI_VA.EST,GOV_WGI_PV.EST,GOV_WGI_GE.EST,GOV_WGI_RQ.EST,GOV_WGI_RL.EST,GOV_WGI_CC.EST' && S.WGI.every((w: any) => w.se === w.est.replace('.EST', '.SE')), 'the six estimates and their standard errors, by the codes the API knows');
 const pv = await WB.wbIndicatorAll('GOV_WGI_PV.EST', undefined, 3);
 ok(pv.data.sourceId === 'world-bank-wgi' && pv.data.lastUpdated === '2026-09-25', 'read under source 3, named as the governance indicators, with the World Bank’s update date', [pv.data.sourceId, pv.data.lastUpdated]);
@@ -491,7 +491,7 @@ setNow('2026-11-28T07:30:00Z');
 const n2 = asked.length; const j2 = await R.riskRefresh();
 ok(j2.fresh && j2.recorded === 0 && !j2.changed && asked.length === n2, 'half an hour later: nothing recorded and nothing asked (the round’s copies are kept)', { j2, asked: asked.slice(n2) });
 await settled('wb:sources:3', s1.sources.wgi.checkedAt); await settled(R.VDEM_META_KEY, s1.sources.vdem.checkedAt);
-Cache._test.forget('wb:sources:3'); Cache._test.forget(R.VDEM_META_KEY);
+await Cache._test.forget('wb:sources:3'); await Cache._test.forget(R.VDEM_META_KEY);
 const j3 = await R.riskRefresh();
 ok(j3.fresh && j3.recorded === 0 && feed().length === 0 && asked.length === n2, 'after a restart (the copies read again from disk): still nothing recorded, nothing asked', asked.slice(n2));
 

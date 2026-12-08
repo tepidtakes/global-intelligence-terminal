@@ -134,7 +134,7 @@ const CA = await imp('server/cache.ts');
 const NET = await imp('server/net.ts');
 const MW = await imp('server/marketWatch.ts');
 const cacheFile = (key: string) => path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update(key).digest('hex') + '.json');
-const clearKey = (key: string) => { CA._test.forget(key); fs.rmSync(cacheFile(key), { force: true }); };
+const clearKey = async (key: string) => { await CA._test.forget(key); fs.rmSync(cacheFile(key), { force: true }); };
 const DAYMS = 86400_000;
 /** The round runs at 20:30 UTC on the latest weekday (whatever day the checks run): a trading day. */
 const T0 = (() => { for (let t = Date.now(); ; t -= DAYMS) { const d = new Date(t).toISOString().slice(0, 10); const at = Date.parse(`${d}T20:30:00Z`); if (new Date(at).getUTCDay() % 6 && at <= Date.now()) return at; } })();
@@ -204,7 +204,7 @@ globalThis.fetch = (async (u: any, init?: any) => {
 const curve = (date: string, v: number) => ({ date, points: [{ label: '2 Yr', years: 2, value: v - 0.5 }, { label: '10 Yr', years: 10, value: v }] });
 const yd = weekdays(3);
 for (const [key, name, src] of [['treasury:curve', 'US Treasury par yield curve', 'us-treasury'], ['curve:CAN', 'Canada', 'bank-of-canada'], ['curve:JPN', 'Japan', 'mof-japan'], ['curve:GBR:v2', 'UK', 'bank-of-england']] as const) {
-  clearKey(key);
+  await clearKey(key);
   const latest = curve(yd[2], key === 'treasury:curve' ? 4.40 : 3), previous = curve(yd[1], key === 'treasury:curve' ? 4.20 : 3);
   seed(key, { name, latest, previous, sourceId: src, tenRecent: [latest, previous, curve(yd[0], 3)].map((c) => ({ date: c.date, value: c.points[1].value })) });
   // Read 40 minutes ago: the round reads the curves hourly by design (one official close a day).
@@ -213,8 +213,8 @@ for (const [key, name, src] of [['treasury:curve', 'US Treasury par yield curve'
 const set = await MW.benchmarkSet();
 const groups = [set.indices, set.futures, set.currencies].map((l: any[]) => l.map((b) => b.symbol));
 const chunkKeys = groups.flatMap((g) => { const out: string[] = []; for (let i = 0; i < g.length; i += 20) out.push(`spark:${MW.CATCH_UP.range}:1d:${g.slice(i, i + 20).join(',')}`); return out; });
-const fresh = () => chunkKeys.forEach(clearKey);
-fresh();
+const fresh = async () => { for (const k of chunkKeys) await clearKey(k); };
+await fresh();
 ok(set.indices[0]?.symbol === '^GSPC' && set.indices.length >= 10 && set.futures.some((b: any) => b.symbol === 'BZ=F') && set.currencies.some((b: any) => b.code === 'EUR') && set.currencies.length <= B.MATRIX_CURRENCIES - 1 + MW.statedPegs().length,
   'the benchmark set comes from the data: the largest economies’ indices (the S&P 500 first), the commodity board’s futures, the largest economies’ currencies', { indices: set.indices.length, futures: set.futures.length, currencies: set.currencies.map((b: any) => b.code) });
 ok(set.currencies.some((b: any) => b.code === 'SAR') && MW.statedPegs().some((p: any) => p.iso3 === 'SAU' && p.rate === 3.75), 'a currency a profile says is pegged (the riyal at 3.75) is watched too', MW.statedPegs());
@@ -247,7 +247,7 @@ ok(y10?.kind === 'yield' && y10.magnitude === 15 && y10.entityIds.includes('coun
   'the US 10-year yield’s 20 bp rise today is recorded with no rule (official close); the day before, older than the first check, is not', CH.recentChanges({ kinds: ['yield'] }).map((c: any) => c.key));
 // The same round again: nothing new.
 const before = CH.recentChanges({ limit: 500 }).length;
-fresh(); await SC._test.tick(T0 + 61_000 + 10 * 60_000); await SC._test.idle();
+await fresh(); await SC._test.tick(T0 + 61_000 + 10 * 60_000); await SC._test.idle();
 ok(CH.recentChanges({ limit: 500 }).length === before && SC.jobStatus('market-watch')?.runs === 2, 'ten minutes later the same moves are not recorded again');
 ok(!CH.recentChanges({ kinds: ['market'], limit: 500 }).some((c: any) => c.key.startsWith('mkt:^FTSE:')), 'a market whose latest close is yesterday’s (London before it opens): the first check skips it, and the second does not take it up');
 lagFor = () => 0;
@@ -257,7 +257,7 @@ const last4 = weekdays(5);
 CH.kvSet(MW.LAST_KV, { ...CH.kvGet(MW.LAST_KV, {}), '^N225': { day: last4[0], at: new Date(Date.parse(`${last4[0]}T20:00:00Z`)).toISOString() } });
 closesFor = (s) => s === '^N225' ? [...Array(20).fill(100), 100, 96.5, 93.1225, 89.8632, 86.718] : s === '^GSPC' ? [...Array(24).fill(100), 95] : s === 'RUB=X' ? [...Array(24).fill(90), 100.1] : Array(25).fill(s.endsWith('=X') ? 1 : 100);
 changeFor = () => undefined;
-fresh(); await SC._test.tick(T0 + 61_000 + 20 * 60_000); await SC._test.idle();
+await fresh(); await SC._test.tick(T0 + 61_000 + 20 * 60_000); await SC._test.idle();
 const nk = CH.recentChanges({ kinds: ['market'], limit: 500 }).filter((c: any) => c.key.startsWith('mkt:^N225:'));
 const nkDays = [...new Set(nk.map((c: any) => c.key.split(':')[2]))].sort();
 const missed = last4.slice(1, 4);
@@ -267,7 +267,7 @@ ok(/Found late: its source could not be read since/.test(lateOne?.detail || '') 
 const todayNk = CH.getChange(`mkt:^N225:${today}:down:3`);
 ok(todayNk && !/Found after/.test(todayNk.detail || ''), 'today’s move is not marked late');
 const n1 = CH.recentChanges({ kinds: ['market'], limit: 500 }).length;
-fresh(); await SC._test.tick(T0 + 61_000 + 30 * 60_000); await SC._test.idle();
+await fresh(); await SC._test.tick(T0 + 61_000 + 30 * 60_000); await SC._test.idle();
 ok(CH.recentChanges({ kinds: ['market'], limit: 500 }).length === n1, 'the next check records none of them again');
 // Currencies' missed days are walked back too, from their complete daily bars (close to close, labelled so),
 // with no agreement asked of Yahoo's change (their bars close at another time than its previous close);
@@ -277,11 +277,12 @@ CH.kvSet(MW.LAST_KV, { ...CH.kvGet(MW.LAST_KV, {}), 'JPY=X': seen3, 'BZ=F': seen
 closesFor = (s) => s === 'JPY=X' ? [...Array(22).fill(150), 151.8, 153.6216, 153.6216] : s === 'BZ=F' ? [...Array(22).fill(80), 75, 75, 75] : Array(25).fill(s.endsWith('=X') ? 1 : 100);
 changeFor = (s) => (s === 'JPY=X' ? 0.4 : undefined); // Yahoo's own change today, against its own previous close
 // An hour on, Canada's 10-year close of today is 20 bp higher; Japan's month file held two hours is unchanged.
-clearKey('curve:CAN:recent'); bocAsked.length = 0;
+await clearKey('curve:CAN:recent'); bocAsked.length = 0;
 valetRecent = () => yd.map((d, i) => ({ d, v: i === yd.length - 1 ? 3.2 : 3 }));
-if (fs.existsSync(cacheFile('curve:JPN:month'))) { const f = cacheFile('curve:JPN:month'); const held = JSON.parse(fs.readFileSync(f, 'utf8')); fs.writeFileSync(f, JSON.stringify({ ...held, fetchedAt: new Date(Date.now() - 2 * 3600_000).toISOString() })); CA._test.forget('curve:JPN:month'); }
+await CA.pendingWrites(); // the file is read and aged below: the cache's background writes land first
+if (fs.existsSync(cacheFile('curve:JPN:month'))) { await CA._test.forget('curve:JPN:month'); const f = cacheFile('curve:JPN:month'); const held = JSON.parse(fs.readFileSync(f, 'utf8')); fs.writeFileSync(f, JSON.stringify({ ...held, fetchedAt: new Date(Date.now() - 2 * 3600_000).toISOString() })); }
 mofAsked.length = 0;
-fresh(); await SC._test.tick(T0 + 61_000 + 40 * 60_000); await SC._test.idle();
+await fresh(); await SC._test.tick(T0 + 61_000 + 40 * 60_000); await SC._test.idle();
 const canNew = CH.getChange(`y10:CAN:${yd[2]}:up:15`);
 ok(bocAsked.length === 1 && /BD\.CDN\.10YR\.DQ\.YLD\/json\?recent=10$/.test(bocAsked[0]) && !bocAsked.some((u) => /\/group\//.test(u)) && canNew?.kind === 'yield' && /up 20 bp to 3\.20%/.test(canNew.title),
   'the hourly round reads Canada’s last 10 closes (Valet “recent”, about 2 KB), not the year of both groups, and records today’s new close', { asked: bocAsked, change: canNew?.title });
@@ -308,7 +309,7 @@ ok(!CH.recentChanges({ kinds: ['market'], limit: 500 }).some((c: any) => c.key.s
   const heldFull = fs.readFileSync(cacheFile('curve:GBR:v2'), 'utf8');
   (globalThis as any).Date = PinnedDate;
   try {
-    setClock('2026-12-07T18:30:00Z'); clearKey('curve:GBR:v2'); clearKey('curve:GBR:recent');
+    setClock('2026-12-07T18:30:00Z'); await clearKey('curve:GBR:v2'); await clearKey('curve:GBR:recent');
     boeFull = () => fxMk('boe.csv'); boeRecent = () => ({ status: 200, body: fxMk('boe-iudmnpy-14d.csv').replace(/\r?\n/g, '\r\n'), type: 'application/csv' }); // CRLF as the database writes it (the repository keeps LF)
     await M.tenYearRecent('GBR', { maxAgeSec: 3300, grace: 0 });
     // An hour on: the whole curve is held for its 6 hours; the round asks the 14-day file alone.
@@ -319,13 +320,13 @@ ok(!CH.recentChanges({ kinds: ['market'], limit: 500 }).some((c: any) => c.key.s
     ok(!g.stale && !g.problem && g.latest?.date === '2026-12-03' && ten(g.latest) === 4.1402 && g.tenRecent?.length === 11 && g.tenRecent[0].value === 4.1402 && g.tenRecent.at(-1)?.date === '2026-10-31',
       'the 14-day file’s closes are taken in (CRLF): the newest, 3 Dec 2026 at 4.1402, is the UK’s latest 10-year close; older days come from the whole curve held', { stale: g.stale, problem: g.problem, latest: g.latest?.date, tenRecent: g.tenRecent?.map((x: any) => `${x.date} ${x.value}`) });
     // September: both reads write the month "Sep" (Node's en-GB short month is "Sept", which the database does not take).
-    setClock('2027-09-21T12:00:00Z'); clearKey('curve:GBR:v2'); clearKey('curve:GBR:recent'); boeAsked.length = 0;
+    setClock('2027-09-21T12:00:00Z'); await clearKey('curve:GBR:v2'); await clearKey('curve:GBR:recent'); boeAsked.length = 0;
     await M.tenYearRecent('GBR', { maxAgeSec: 3300, grace: 0 }).catch(() => null);
     ok(boeAsked.length === 2 && boeAsked.some((x) => /SeriesCodes=IUDMNPY&/.test(x.url) && /Datefrom=07\/Sep\/2027&/.test(x.url)) && boeAsked.some((x) => /SeriesCodes=IUDSNPY,/.test(x.url) && /Datefrom=06\/Sep\/2026&/.test(x.url)) && !boeAsked.some((x) => /Sept/.test(x.url)) && boeAsked.every((x) => x.ua === USER_AGENT),
       'in September both reads (the 14-day file and the whole curve’s 380 days) write “Sep”, and both go out under the terminal’s User-Agent', boeAsked);
   } finally {
     (globalThis as any).Date = RealDate; NET.resetHosts();
-    await CA.pendingWrites(); clearKey('curve:GBR:recent'); clearKey('curve:GBR:v2'); fs.writeFileSync(cacheFile('curve:GBR:v2'), heldFull);
+    await CA.pendingWrites(); await clearKey('curve:GBR:recent'); await clearKey('curve:GBR:v2'); fs.writeFileSync(cacheFile('curve:GBR:v2'), heldFull);
     boeFull = null; boeRecent = boeDefault;
   }
   // The database's "Access denied" page (made up; it answered so on 2 Dec 2026): the round uses the whole
@@ -342,18 +343,18 @@ ok(!CH.recentChanges({ kinds: ['market'], limit: 500 }).some((c: any) => c.key.s
     'its recent closes are the whole curve’s', { tenRecent: gDenied.tenRecent, full: full.tenRecent });
   // Any other page is described by what came instead, in both reads' parsers too.
   const other = '<!DOCTYPE html><html><head><title>Service unavailable</title></head><body><p>The service is busy. Please try again later.</p></body></html>';
-  clearKey('curve:GBR:recent'); boeRecent = () => ({ status: 200, body: other, type: 'text/html' });
+  await clearKey('curve:GBR:recent'); boeRecent = () => ({ status: 200, body: other, type: 'text/html' });
   const gOther = await M.tenYearRecent('GBR', { maxAgeSec: 3300, grace: 0 });
   const thrown = (f: () => unknown) => { try { f(); return ''; } catch (e: any) { return e.message as string; } };
   ok(gOther.stale && /^The Bank of England database answered with a web page instead of data \(Service unavailable\): the 10-year closes come from the whole curve/.test(gOther.problem || '')
     && /^the Bank of England’s database refused the request \(Access denied\)$/.test(thrown(() => M.parseBoeCurve(denied))) && /^The Bank of England database answered with a web page instead of data \(Service unavailable\)$/.test(thrown(() => M.parseBoeSeries(other, 'IUDMNPY'))),
     'another page is described in whatCameInstead’s words; the whole curve’s parser and the series parser say the same', { problem: gOther.problem, curve: thrown(() => M.parseBoeCurve(denied)), series: thrown(() => M.parseBoeSeries(other, 'IUDMNPY')) });
   // Another table (the Bank Rate file a stub once served for every database address) is not the 10-year's.
-  clearKey('curve:GBR:recent'); boeRecent = () => ({ status: 200, body: fxMk('boe-iudbedr.csv'), type: 'application/csv' });
+  await clearKey('curve:GBR:recent'); boeRecent = () => ({ status: 200, body: fxMk('boe-iudbedr.csv'), type: 'application/csv' });
   const gTable = await M.tenYearRecent('GBR', { maxAgeSec: 3300, grace: 0 });
   ok(gTable.stale && /^The Bank of England database answered with another table \(DATE,IUDBEDR\), not IUDMNPY alone: the 10-year closes come from the whole curve/.test(gTable.problem || ''),
     'a CSV of another series (Bank Rate) is not taken for the 10-year: the answer must start with the header DATE,IUDMNPY', gTable.problem);
-  boeRecent = boeDefault; clearKey('curve:GBR:recent');
+  boeRecent = boeDefault; await clearKey('curve:GBR:recent');
 }
 // A normal night: the last check was ten minutes before midnight in London, when Yahoo's own change for the
 // day was −0.89%; the bars give that day −1.09% close to close (another close time). The first check after
@@ -371,7 +372,7 @@ changeFor = () => undefined;
 const last16 = weekdays(16);
 CH.kvSet(MW.LAST_KV, { ...CH.kvGet(MW.LAST_KV, {}), '^GDAXI': { day: last16[0], at: new Date(Date.parse(`${last16[0]}T20:00:00Z`)).toISOString() } });
 closesFor = (s) => s === '^GDAXI' ? Array.from({ length: 25 }, (_, i) => 100 * Math.pow(0.97, Math.max(0, i - 9))) : Array(25).fill(s.endsWith('=X') ? 1 : 100);
-fresh(); await SC._test.tick(T0 + 61_000 + 50 * 60_000); await SC._test.idle();
+await fresh(); await SC._test.tick(T0 + 61_000 + 50 * 60_000); await SC._test.idle();
 const dax = CH.recentChanges({ kinds: ['market'], limit: 500 }).filter((c: any) => c.key.startsWith('mkt:^GDAXI:'));
 const daxDays = [...new Set(dax.map((c: any) => c.key.split(':')[2]))];
 const summary = CH.recentChanges({ kinds: ['market'], limit: 500 }).filter((c: any) => c.key.startsWith('mkt:older:'));
@@ -388,7 +389,7 @@ ok(daxDays.length === MW.CATCH_UP.tradingDays && summary.length === 1 && /more m
   changeFor = () => undefined;
   CH.kvSet(MW.LAST_KV, { ...CH.kvGet(MW.LAST_KV, {}), ...Object.fromEntries(many.map((x: string) => [x, { day: d[0], at: new Date(Date.parse(`${d[0]}T20:00:00Z`)).toISOString() }])) });
   await new Promise((r) => setTimeout(r, 20)); const since = new Date().toISOString();
-  fresh(); await MW.checkMarkets({ now: T0 + 45 * 60_000, maxAgeSec: 540 });
+  await fresh(); await MW.checkMarkets({ now: T0 + 45 * 60_000, maxAgeSec: 540 });
   const made = CH.recentChanges({ since, kinds: ['market'], limit: 1000 });
   const mine = made.filter((c: any) => many.some((x: string) => c.key.startsWith(`mkt:${x}:`)));
   const all = many.flatMap((x: string, i: number) => [1, 2, 3].map((k) => ({ g: `mkt:${x}:${d[k]}`, pct: drop(i, k) }))).sort((a: any, z: any) => z.pct - a.pct);
@@ -398,13 +399,13 @@ ok(daxDays.length === MW.CATCH_UP.tradingDays && summary.length === 1 && /more m
   ok(all.length > MW.CATCH_UP.lateMoves && MW.CATCH_UP.lateMoves === 20 && mine.length === 20 && mine.every((c: any) => expected.has(c.grp) && /Found after the terminal was not running/.test(c.detail || '')) && sum.length === 1 && sum[0].title.startsWith(`${rest} more moves of the main markets`) && /the 20 largest moves of the last 10 trading days are listed one by one/.test(sum[0].detail || ''),
     `after time off with ${all.length} moves of ${many.length} share indices: the 20 largest are recorded one by one, marked late; the other ${rest} in one summary (no flood)`, { recorded: mine.length, missing: [...expected].filter((g) => !mine.some((c: any) => c.grp === g)), summary: sum.map((c: any) => c.title) });
   const n = CH.recentChanges({ kinds: ['market'], limit: 1000 }).length;
-  fresh(); await MW.checkMarkets({ now: T0 + 55 * 60_000, maxAgeSec: 540 });
+  await fresh(); await MW.checkMarkets({ now: T0 + 55 * 60_000, maxAgeSec: 540 });
   ok(CH.recentChanges({ kinds: ['market'], limit: 1000 }).length === n, 'and the next round records none of them again');
   closesFor = (x) => Array(25).fill(x.endsWith('=X') ? 1 : 100);
 }
 
 // A failing quote source: no move, the round is not fresh, retried within 5 minutes.
-yahooDown = true; fresh(); NET.resetHosts();
+yahooDown = true; await fresh(); NET.resetHosts();
 await SC._test.tick(T0 + 61_000 + 60 * 60_000); await SC._test.idle();
 const down = SC.jobStatus('market-watch');
 ok(down?.lastOutcome === 'stale' && /Not current/.test(down.detail || '') && down.retryAt && Date.parse(down.retryAt) - (T0 + 61_000 + 60 * 60_000) <= 5 * 60_000 + 1000, 'Yahoo failing: the round says so, is not fresh, and is tried again within 5 minutes', { outcome: down?.lastOutcome, retryAt: down?.retryAt, detail: down?.detail });
@@ -435,13 +436,13 @@ ok(M.tradingDay(Date.parse('2026-06-01T04:00:00Z'), { tz: 'America/New_York', gm
   timeFor = (s) => (s === fut ? eve : undefined); changeFor = (s) => (s === fut ? 2.6 : undefined);
   CH.kvSet(MW.LAST_KV, { ...CH.kvGet(MW.LAST_KV, {}), [fut]: { day: W, at: new Date(Date.parse(`${W}T21:00:00Z`)).toISOString() } });
   const pegMsg = () => B.vendorAudit().find((i: any) => i.category === 'peg-drift')?.message;
-  fresh(); await MW.checkMarkets({ now: eve + 5 * 60_000, maxAgeSec: 540 });
+  await fresh(); await MW.checkMarkets({ now: eve + 5 * 60_000, maxAgeSec: 540 });
   const peg1 = pegMsg();
   const evening = CH.getChange(`mkt:${fut}:${W1}:up:2`);
   ok(!!evening && /on /.test(evening.title) && !CH.getChange(`mkt:${fut}:${W}:up:2`), `a future’s 2.6% move in its evening session (${W}, 18:40 New York time) is the next trading day’s (${W1}), not the evening’s date`, { evening: evening?.key, wrong: !!CH.getChange(`mkt:${fut}:${W}:up:2`) });
   const nMkt = CH.recentChanges({ kinds: ['market'], limit: 500 }).length;
   timeFor = (s) => (s === fut ? Date.parse(`${W1}T05:20:00Z`) : undefined); changeFor = (s) => (s === fut ? 2.7 : undefined);
-  fresh(); await MW.checkMarkets({ now: Date.parse(`${W1}T05:30:00Z`), maxAgeSec: 540 });
+  await fresh(); await MW.checkMarkets({ now: Date.parse(`${W1}T05:30:00Z`), maxAgeSec: 540 });
   ok(CH.recentChanges({ kinds: ['market'], limit: 500 }).length === nMkt && !CH.getChange(`mkt:${fut}:${W}:up:2`), 'after midnight the same session’s move is not recorded again under another date');
   ok(!!peg1 && peg1 === pegMsg(), 'a stated peg off the market rate keeps the same audit words from one round to the next (the audit-to-feed job announces a finding once)', [peg1, pegMsg()]);
   metaFor = () => ({}); timeFor = () => undefined; changeFor = () => undefined; lagFor = () => 0;
@@ -477,13 +478,13 @@ const staleSeries = (s: string) => ({ ...series(s, 100, 100), time: oldTrade });
 W.setSharesForTest({ year: '2026', source: 'test', at: new Date().toISOString(), byIso3: { USA: 25, ARG: 0.5 } });
 const ixSyms = (await W.gdpRanking()).slice(0, B.INDEX_ECONOMIES).map((r: any) => r.iso3).filter((i: string) => B.SHARE_INDICES[i]).map((i: string) => B.SHARE_INDICES[i].symbol);
 seedSpark(ixSyms, (s) => (s === '^MERV' ? staleSeries(s) : series(s, 100, 110)));
-for (let i = 0; i < ixSyms.length; i += 20) CA._test.forget(`spark:1y:1d:${ixSyms.slice(i, i + 20).join(',')}`);
+for (let i = 0; i < ixSyms.length; i += 20) await CA._test.forget(`spark:1y:1d:${ixSyms.slice(i, i + 20).join(',')}`);
 const ib = await B.indexBoard();
 const merv = ib.rows.find((r: any) => r.symbol === '^MERV');
 ok(merv?.unavailable && merv.reason === `No current price (last trade ${oldTrade.slice(0, 10)})` && merv.last === undefined, 'the index board shows “no current price (last trade …)” instead of an old level as current', merv);
 const mtf = staleSeries('MTF=F');
 seedSpark(futures, (s) => (s === 'MTF=F' ? { ...mtf, time: '2025-02-06T09:12:00.000Z' } : series(s, 50, 55)));
-for (let i = 0; i < futures.length; i += 20) CA._test.forget(`spark:1y:1d:${futures.slice(i, i + 20).join(',')}`);
+for (let i = 0; i < futures.length; i += 20) await CA._test.forget(`spark:1y:1d:${futures.slice(i, i + 20).join(',')}`);
 const cb = await M.commodityBoard();
 const mtfRow = cb.rows.find((r: any) => r.symbol === 'MTF=F');
 ok(mtfRow?.unavailable && mtfRow.reason === 'No current price (last trade 2025-02-06)' && mtfRow.price === undefined, 'and so does the commodity board for a contract last traded in February 2025', mtfRow);
@@ -516,22 +517,22 @@ globalThis.fetch = (async (u: any, init?: any) => {
   return sparkFetch(u, init);
 }) as any;
 const officialKeys = M.OFFICIAL_RATES.map((o: any) => `rate-official:${o.area}`);
-const freshOfficial = () => officialKeys.forEach(clearKey);
+const freshOfficial = async () => { for (const k of officialKeys) await clearKey(k); };
 // The BIS's latest readings, as the central-bank job keeps them.
 seed('bis:policy:latest', Object.fromEntries(['USA', 'GBR', 'CAN', 'AUS', ...M.EURO_AREA].map((iso: string) => [iso, { value: 2.5, date: '2026-11-24', bank: 'test', area: M.EURO_AREA.includes(iso) ? 'XM' : iso.slice(0, 2), stale: false }])));
-CA._test.forget('bis:policy:latest');
+await CA._test.forget('bis:policy:latest');
 const bisOld = M.parseBisDaily(fxm('bis-cbpol-five.csv'));
 const bisAreas = (extra: Record<string, [string, number][]>) => { const csv = fxm('bis-cbpol-five.csv').trimEnd() + '\n' + Object.entries(extra).flatMap(([a, rows]) => rows.map(([t, v]) => `${a},${t},${v}`)).join('\n') + '\n'; return M.parseBisDaily(csv); };
 const NOWR = Date.parse('2026-12-01T12:00:00Z');
 ok(CB.recordRateMoves(bisOld, {}, NOWR).baseline === true, 'the central-bank job’s first BIS reading is its starting point');
-freshOfficial();
+await freshOfficial();
 const r0 = await MW.checkOfficialRates({ now: NOWR, maxAgeSec: 3300 });
 ok(r0.recorded === 0 && r0.baseline.length === 5 && !r0.problems.length && r0.lines.some((l: string) => /^Fed 3\.75–4\.00% since 17 Sep 2026/.test(l)) && r0.lines.some((l: string) => /^ECB 2\.50% since 16 Sep 2026/.test(l)), 'the first reading of the five banks’ own series is the starting point: nothing announced; the Fed’s range and the ECB’s rate as they stand', r0);
 const usDays = (from: string, to: string, u: number, l: number) => { const out: [string, string][] = []; for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse(`${to}T00:00:00Z`); t += DAYMS) { const d = new Date(t).toISOString().slice(0, 10); out.push([`${d},${u.toFixed(2)}`, `${d},${l.toFixed(2)}`]); } return out; };
 // The Fed cuts by 25 bp, in effect from 10 Dec: FRED has the new range the next morning.
 const cut = usDays('2026-12-01', FED_DAY, 4, 3.75).map((x, i, a) => (i === a.length - 1 ? [`${FED_DAY},3.75`, `${FED_DAY},3.50`] : x));
 fedU = csvPlus(fxm('fred-dfedtaru.csv'), cut.map((x) => x[0])); fedL = csvPlus(fxm('fred-dfedtarl.csv'), cut.map((x) => x[1]));
-freshOfficial();
+await freshOfficial();
 const r1 = await MW.checkOfficialRates({ now: NOWR, maxAgeSec: 3300, lastSuccessAt: NOWR - 3600_000 });
 const fedKey = `rate:USA:${FED_DAY}:3.625`;
 const fed = CH.getChange(fedKey);
@@ -548,18 +549,18 @@ const b2 = CB.recordRateMoves(bisAreas({ US: [['2026-12-01', 3.875], [FED_DAY, 3
 const ecbKey = `rate:XM:${ECB_DAY}:2.75`;
 ok(b2.recorded === 1 && CH.getChange(ecbKey)?.sourceId === 'bis-policy', 'the BIS reading first: the central-bank job records the ECB’s hike', b2);
 ecbCsv = csvPlus(fxm('ecb-dfr.csv'), Array.from({ length: 17 }, (_, i) => { const d = new Date(Date.parse('2026-12-02T00:00:00Z') + i * DAYMS).toISOString().slice(0, 10); return `FM.D.U2.EUR.4F.KR.DFR.LEV,${d},${d >= ECB_DAY ? '2.75' : '2.5'}`; }));
-freshOfficial();
+await freshOfficial();
 const r2 = await MW.checkOfficialRates({ now: NOWR + 14 * DAYMS, maxAgeSec: 3300, lastSuccessAt: NOWR + 14 * DAYMS - 3600_000 });
 ok(r2.recorded === 0 && CH.getChange(ecbKey)?.sourceId === 'bis-policy' && CH.recentChanges({ kinds: ['rate'], limit: 50 }).filter((c: any) => c.grp === `rate:XM:${ECB_DAY}`).length === 1, 'then the ECB’s own series has the same move: nothing more is recorded', r2);
 // The Bank of Canada a business day or two later, before the BIS.
 bocJson = { ...bocJson, observations: [...bocJson.observations, ...['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-07', '2026-12-08', '2026-12-09'].map((d) => ({ d, V39079: { v: '2.50' } })), { d: BOC_DAY, V39079: { v: '2.25' } }] };
-freshOfficial();
+await freshOfficial();
 const r3 = await MW.checkOfficialRates({ now: NOWR + 15 * DAYMS, maxAgeSec: 3300, lastSuccessAt: NOWR + 15 * DAYMS - 3600_000 });
 const bocKey = `rate:CAN:${BOC_DAY}:2.25`;
 const b3 = CB.recordRateMoves(bisAreas({ US: [['2026-12-01', 3.875], [FED_DAY, 3.625], ['2026-12-11', 3.625]], XM: [['2026-12-01', 2.5], [ECB_DAY, 2.75], ['2026-12-18', 2.75]], CA: [['2026-12-01', 2.5], [BOC_DAY, 2.25], ['2026-12-14', 2.25]] }), {}, NOWR + 21 * DAYMS);
 ok(r3.recorded === 1 && CH.getChange(bocKey)?.sourceId === 'boc-policy-rate' && b3.recorded === 0 && CH.getChange(bocKey)?.importance === 7, 'the Bank of Canada’s cut from its own series first; the BIS’s reading after it adds nothing', { r3: r3.recorded, b3 });
 // The RBA's table failing: the round is not fresh and names it; the others still read.
-rbaStatus = 500; freshOfficial(); NET.resetHosts();
+rbaStatus = 500; await freshOfficial(); NET.resetHosts();
 const r4 = await MW.checkOfficialRates({ now: NOWR + 15 * DAYMS, maxAgeSec: 3300 });
 ok(r4.problems.some((p: string) => /Reserve Bank of Australia/.test(p)) && r4.lines.length === 4, 'one bank’s series failing (the RBA’s table): the round names it, is not fresh, and the other four are read', r4.problems);
 const policyRhythm = /id: 'policy-rates'[\s\S]*?rhythm: '([^']*)'/.exec(fs.readFileSync('server/marketWatch.ts', 'utf8'))?.[1] || '';
@@ -574,7 +575,7 @@ ok(officialAsked.some((u) => /cosd=\d{4}-01-01/.test(u)) && officialAsked.every(
   const rows = (upper: boolean) => { const out: string[] = []; for (let t = Date.parse('2025-06-01T00:00:00Z'); t <= Date.parse('2026-12-20T00:00:00Z'); t += DAYMS) { const d = new Date(t).toISOString().slice(0, 10); const k = fedSteps.filter((x) => x <= d).length; const mid = k % 2 ? 4.125 : 3.875; out.push(`${d},${(upper ? mid + 0.125 : mid - 0.125).toFixed(3)}`); } return out; };
   fedU = 'observation_date,DFEDTARU\n' + rows(true).join('\n') + '\n'; fedL = 'observation_date,DFEDTARL\n' + rows(false).join('\n') + '\n';
   CH.kvSet(M.OFFICIAL_SEEN_KV ?? MW.OFFICIAL_SEEN_KV, { ...CH.kvGet(MW.OFFICIAL_SEEN_KV, {}), US: '2025-07-15' });
-  freshOfficial();
+  await freshOfficial();
   const nRate = CH.recentChanges({ kinds: ['rate'], limit: 500 }).length;
   const r5 = await MW.checkOfficialRates({ now: Date.parse('2026-12-21T12:00:00Z'), maxAgeSec: 3300, lastSuccessAt: Date.parse('2025-07-15T12:00:00Z') });
   const fresh5 = CH.recentChanges({ kinds: ['rate'], limit: 500 }).slice(0, CH.recentChanges({ kinds: ['rate'], limit: 500 }).length - nRate);
@@ -582,7 +583,7 @@ ok(officialAsked.some((u) => /cosd=\d{4}-01-01/.test(u)) && officialAsked.every(
   const newest12 = fedSteps.slice(1).slice(-12);
   ok(r5.found === 15 && r5.recorded === 13 && one.length === 12 && newest12.every((d) => one.some((c: any) => c.key.startsWith(`rate:USA:${d}:`))) && more.length === 1 && /^3 more policy-rate moves, from 1 Aug 2025 to 1 Oct 2025, from the banks’ own series$/.test(more[0].title) && more[0].importance === 5 && /Federal Reserve/.test(more[0].detail),
     'fifteen moves found at once: the 12 newest one by one, the 3 oldest in one change naming them', { found: r5.found, recorded: r5.recorded, one: one.length, more: more.map((c: any) => c.title) });
-  fedU = fxm('fred-dfedtaru.csv'); fedL = fxm('fred-dfedtarl.csv'); freshOfficial();
+  fedU = fxm('fred-dfedtaru.csv'); fedL = fxm('fred-dfedtarl.csv'); await freshOfficial();
 }
 
 // A year away: the banks' own series hold 15 moves of the Fed's range, the BIS's daily series 30 (the same 15
@@ -625,7 +626,7 @@ console.log('A year away: each policy-rate move told once, on its own or in one 
         ...OTHERS.map(([a, , v]) => `${a},${dayAfter(SEEN, -5)},${v}`), ...otherDays.map((d, j) => `${OTHERS[j % 3][0]},${d},${otherVal(j)}`), ...OTHERS.map(([a], n) => `${a},2026-12-18,${otherVal(12 + n)}`)].join('\n') + '\n');
       CH.kvSet(MW.OFFICIAL_SEEN_KV, { ...CH.kvGet(MW.OFFICIAL_SEEN_KV, {}), US: SEEN });
       CH.kvSet('cbank:rates', { at: `${SEEN}T12:00:00.000Z`, days: { US: SEEN, CH: SEEN, JP: SEEN, SE: SEEN }, first: {}, steps: {} });
-      freshOfficial(); captured.length = 0; capturing = true;
+      await freshOfficial(); captured.length = 0; capturing = true;
       const viaBis = () => CB.recordRateMoves(bis, {}, NOWY);
       const viaOwn = () => MW.checkOfficialRates({ now: NOWY, maxAgeSec: 3300, lastSuccessAt: RealDate.parse(`${SEEN}T12:00:00Z`) });
       let b: any, o: any;
@@ -660,7 +661,7 @@ console.log('A year away: each policy-rate move told once, on its own or in one 
   } finally {
     capturing = false; (globalThis as any).Date = RealDate; NET.resetHosts();
     CH.kvSet(MW.OFFICIAL_SEEN_KV, kept.official); CH.kvSet('cbank:rates', kept.cbank); CH.kvSet(M.RATE_SUMMARISED_KV, kept.told);
-    fedU = fxm('fred-dfedtaru.csv'); fedL = fxm('fred-dfedtarl.csv'); freshOfficial();
+    fedU = fxm('fred-dfedtaru.csv'); fedL = fxm('fred-dfedtarl.csv'); await freshOfficial();
   }
 }
 
@@ -724,29 +725,29 @@ ok(c1.baseline && !CH.recentChanges({ kinds: ['data'], limit: 500 }).some((c: an
   const kirMsg = () => CO.audit(true).find((i: any) => i.entityId === 'country:KIR' && i.category === 'fact-conflict')?.message;
   wd.KIR = ['KID', 'NZD']; setWd(); await CUR.refreshCurrencies({ maxAgeSec: 600 });
   const kir1 = kirMsg();
-  wd.KIR = ['NZD', 'KID']; setWd(); isoXml = fxm('iso4217-list-one.xml').replace('Pblshd="2026-09-17"', 'Pblshd="2026-10-01"'); clearKey('iso4217:list-one');
+  wd.KIR = ['NZD', 'KID']; setWd(); isoXml = fxm('iso4217-list-one.xml').replace('Pblshd="2026-09-17"', 'Pblshd="2026-10-01"'); await clearKey('iso4217:list-one');
   await CUR.refreshCurrencies({ maxAgeSec: 600 });
   ok(!!kir1 && kir1 === kirMsg(), 'a disagreement keeps the same audit words when Wikidata gives its codes in another order or ISO republishes the list', [kir1, kirMsg()]);
-  wd.KIR = ['KID']; setWd(); isoXml = fxm('iso4217-list-one.xml'); clearKey('iso4217:list-one'); await CUR.refreshCurrencies({ maxAgeSec: 600 });
+  wd.KIR = ['KID']; setWd(); isoXml = fxm('iso4217-list-one.xml'); await clearKey('iso4217:list-one'); await CUR.refreshCurrencies({ maxAgeSec: 600 });
 }
 ok(!M.EURO_AREA.includes('ROU') && c1.euro?.derived.length === M.EURO_AREA.length && !c1.euro?.added.length, 'the euro area derived from ISO 4217 and the EU’s members matches the terminal’s list (Bulgaria included)', c1.euro);
 // A later edition: Romania adopts the euro, and Wikidata agrees.
 isoXml = fxm('iso4217-list-one.xml').replace('Pblshd="2026-09-17"', 'Pblshd="2027-01-15"').replace(/<CtryNm>ROMANIA<\/CtryNm>\s*<CcyNm>Romanian Leu<\/CcyNm>\s*<Ccy>RON<\/Ccy>\s*<CcyNbr>946<\/CcyNbr>/, '<CtryNm>ROMANIA</CtryNm>\n\t\t\t<CcyNm>Euro</CcyNm>\n\t\t\t<Ccy>EUR</Ccy>\n\t\t\t<CcyNbr>978</CcyNbr>');
-wd.ROU = ['EUR']; setWd(); clearKey('iso4217:list-one');
+wd.ROU = ['EUR']; setWd(); await clearKey('iso4217:list-one');
 const c2 = await CUR.refreshCurrencies({ maxAgeSec: 600 });
 const rou = CH.getChange('currency:ROU:EUR');
 ok(cur('ROU') === 'EUR' && rou?.kind === 'data' && rou.sourceId === 'iso-4217' && rou.importance === 5 && rou.entityIds.includes('country:ROU') && c2.recorded === 1, 'a new edition where a country changes currency: one change, the country as its entity', { cur: cur('ROU'), rou, recorded: c2.recorded });
 ok(M.EURO_AREA.includes('ROU') && CO.audit(true).some((i: any) => i.entityId === 'country:ROU' && /Euro area: ISO 4217 and Wikidata give this EU member the euro/.test(i.message)), 'the euro area follows (Romania added) and the audit says so');
 // Wikidata no longer agrees for Bulgaria: back to the dataset's code until the two agree again.
-wd.BGR = ['BGN']; setWd(); clearKey('iso4217:list-one');
+wd.BGR = ['BGN']; setWd(); await clearKey('iso4217:list-one');
 await CUR.refreshCurrencies({ maxAgeSec: 600 });
 ok(cur('BGR') === 'BGN' && fact('BGR')?.sourceId === 'world-countries' && CO.audit(true).some((i: any) => i.entityId === 'country:BGR' && i.severity === 'info'), 'when the two sources stop agreeing, the country goes back to the dataset’s code, and the audit says why', { cur: cur('BGR'), fact: fact('BGR') });
-wd.BGR = ['EUR']; setWd(); clearKey('iso4217:list-one'); await CUR.refreshCurrencies({ maxAgeSec: 600 });
+wd.BGR = ['EUR']; setWd(); await clearKey('iso4217:list-one'); await CUR.refreshCurrencies({ maxAgeSec: 600 });
 ok(cur('BGR') === 'EUR', 'and agrees again: the euro');
 // Wikidata gives no codes for Bulgaria this time (no answer for it, not other codes): the euro stays, and the audit is silent about it.
-wd.BGR = []; setWd(); clearKey('iso4217:list-one'); await CUR.refreshCurrencies({ maxAgeSec: 600 });
+wd.BGR = []; setWd(); await clearKey('iso4217:list-one'); await CUR.refreshCurrencies({ maxAgeSec: 600 });
 ok(cur('BGR') === 'EUR' && fact('BGR')?.sourceId === 'iso-4217' && !CO.audit(true).some((i: any) => i.entityId === 'country:BGR' && i.category === 'fact-conflict'), 'Wikidata silent on a country (no codes, rather than other codes): the last agreed currency stays, with no audit line', { cur: cur('BGR'), fact: fact('BGR')?.sourceId });
-wd.BGR = ['EUR']; setWd(); clearKey('iso4217:list-one'); await CUR.refreshCurrencies({ maxAgeSec: 600 });
+wd.BGR = ['EUR']; setWd(); await clearKey('iso4217:list-one'); await CUR.refreshCurrencies({ maxAgeSec: 600 });
 // Wikidata not loaded yet: nothing changes, the run says it waits.
 const saved = G.listByType('country').filter((e: any) => e.attrs?.currencyCodesWd);
 for (const e of saved) G.upsertEntity({ id: e.id, type: e.type, name: e.name, depth: e.depth, attrs: { currencyCodesWd: undefined } });

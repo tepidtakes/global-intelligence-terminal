@@ -334,16 +334,16 @@ const c1 = await A.loadConflicts(ctxOf(12 * HOUR));
 ok(/49 conflicts/.test(c1.detail) && !changes('conflict').length, 'the first reading is a silent baseline', c1.detail);
 const gone = CONF.rows[5];
 moveClock(13 * HOUR);
-seed('wp:conflicts', { ...CONF, rows: CONF.rows.filter((r: any) => r.slug !== gone.slug) }); C._test.forget('wp:conflicts');
+await C._test.forget('wp:conflicts'); seed('wp:conflicts', { ...CONF, rows: CONF.rows.filter((r: any) => r.slug !== gone.slug) });
 const c2 = await A.loadConflicts(ctxOf(12 * HOUR));
 const del = changes('conflict').filter((c: any) => c.key.startsWith(`conflict:${gone.slug}:delisted:`));
 ok(del.length === 1 && /no longer listed as an ongoing armed conflict/.test(del[0].title) && del[0].entityIds.includes(`event:conflict-${gone.slug}`) && G.getEntity(`event:conflict-${gone.slug}`)?.attrs.status === 'no longer listed', 'a conflict missing from the next list: one “no longer listed” change, its profile marked so', { c2: c2.detail, del });
 // A restart: the process forgets the profile; the key-value store keeps the lists.
-G.entities.delete(`event:conflict-${gone.slug}`); C._test.forget('wp:conflicts'); moveClock(13 * HOUR);
+G.entities.delete(`event:conflict-${gone.slug}`); await C._test.forget('wp:conflicts'); moveClock(13 * HOUR);
 seed('wp:conflicts', { ...CONF, rows: CONF.rows.filter((r: any) => r.slug !== gone.slug) });
 await A.loadConflicts(ctxOf(12 * HOUR));
 ok(changes('conflict').filter((c: any) => c.key.includes(':delisted:')).length === 1 && G.getEntity(`event:conflict-${gone.slug}`)?.attrs.status === 'no longer listed', 'after a restart it is not announced again, and its profile is rebuilt from what was kept');
-C._test.forget('wp:conflicts'); moveClock(13 * HOUR); seed('wp:conflicts', { ...CONF, rows: CONF.rows.slice(0, 10) });
+await C._test.forget('wp:conflicts'); moveClock(13 * HOUR); seed('wp:conflicts', { ...CONF, rows: CONF.rows.slice(0, 10) });
 const c4 = await A.loadConflicts(ctxOf(12 * HOUR));
 ok(c4.stale && changes('conflict').filter((c: any) => c.key.includes(':delisted:')).length === 1, 'a list far shorter than the last (a page being rewritten) marks nothing as ended and is reported as not fresh', c4.detail);
 
@@ -373,25 +373,25 @@ ok(!changes('election').length, 'every page read for the first time is a silent 
 const cal27 = JSON.parse(JSON.stringify(LISTS.calendar2027));
 cal27.rows.push({ date: '2027-03-21', country: 'Netherlands', countryId: 'country:NLD', office: 'House of Representatives', article: '2027 Dutch general election', nonSovereign: false, year: '2027' });
 const est = cal27.rows.find((r: any) => r.countryId === 'country:EST'); est.date = '2027-03-14';
-moveClock(13 * HOUR); for (const k of ['wp:elections:2026', 'wp:elections:2027']) C._test.forget(k); seed('wp:elections:2026', LISTS.calendar2026); seed('wp:elections:2027', cal27);
+moveClock(13 * HOUR); for (const k of ['wp:elections:2026', 'wp:elections:2027']) await C._test.forget(k); seed('wp:elections:2026', LISTS.calendar2026); seed('wp:elections:2027', cal27);
 await A.loadElections(ctxOf(12 * HOUR));
 const ec = changes('election');
 ok(ec.length === 2 && ec.some((c: any) => c.key === 'cal:NLD:2027-03-21:house-of-representatives' && /listed for 21 March 2027/.test(c.title)) && ec.some((c: any) => /Estonia: Parliament election moved from 7 March 2027 to 14 March 2027/.test(c.title)),
   'a newly listed election and a moved one: one change each', ec.map((c: any) => c.title));
-moveClock(13 * HOUR); for (const k of ['wp:elections:2026', 'wp:elections:2027']) C._test.forget(k); seed('wp:elections:2026', LISTS.calendar2026); seed('wp:elections:2027', cal27);
+moveClock(13 * HOUR); for (const k of ['wp:elections:2026', 'wp:elections:2027']) await C._test.forget(k); seed('wp:elections:2026', LISTS.calendar2026); seed('wp:elections:2027', cal27);
 await A.loadElections(ctxOf(12 * HOUR));
 ok(changes('election').length === 2, 'the same calendar again records nothing');
 { // The 2027 table rewritten (every office worded anew, so every row is new to the page): each election
   // is recorded below the alerts' threshold, and one summary change announces them together.
   const cal27b = JSON.parse(JSON.stringify(cal27)); for (const r of cal27b.rows) r.office = `National ${r.office}`;
-  moveClock(13 * HOUR); for (const k of ['wp:elections:2026', 'wp:elections:2027']) C._test.forget(k); seed('wp:elections:2026', LISTS.calendar2026); seed('wp:elections:2027', cal27b);
+  moveClock(13 * HOUR); for (const k of ['wp:elections:2026', 'wp:elections:2027']) await C._test.forget(k); seed('wp:elections:2026', LISTS.calendar2026); seed('wp:elections:2027', cal27b);
   await A.loadElections(ctxOf(12 * HOUR));
   const added = changes('election').filter((c: any) => !ec.some((x: any) => x.key === c.key));
   const summary = added.filter((c: any) => c.key.startsWith('election-calendar:2027:burst:'));
   const each = added.filter((c: any) => !summary.includes(c));
   ok(summary.length === 1 && summary[0].importance === 5 && /^26 elections newly listed or moved on Wikipedia’s 2027 national electoral calendar$/.test(summary[0].title) && each.length === cal27b.rows.length && each.every((c: any) => c.importance === 3 && /one summary change announces them together/.test(c.detail)),
     'a rewritten calendar table: each election is recorded below the alerts’ threshold, and one summary change (importance 5) announces them', { n: each.length, summary: summary.map((c: any) => [c.title, c.importance]), imp: [...new Set(each.map((c: any) => c.importance))] });
-  moveClock(13 * HOUR); for (const k of ['wp:elections:2026', 'wp:elections:2027']) C._test.forget(k); seed('wp:elections:2026', LISTS.calendar2026); seed('wp:elections:2027', cal27b);
+  moveClock(13 * HOUR); for (const k of ['wp:elections:2026', 'wp:elections:2027']) await C._test.forget(k); seed('wp:elections:2026', LISTS.calendar2026); seed('wp:elections:2027', cal27b);
   await A.loadElections(ctxOf(12 * HOUR));
   ok(changes('election').length === ec.length + added.length, 'the rewritten table read again records nothing more');
 }
@@ -511,8 +511,8 @@ G.setLiveRels('test-fr-odds', [{ from: fr.id, to: 'country:FRA', type: 'affects'
     return { event: ev, markets: [] };
   };
   const cacheFile = (key: string) => path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update(key).digest('hex') + '.json');
-  const kalReset = () => {
-    for (const k of ['pm:kalshi:catalogue:v1', PM.KALSHI_LIST_KEY, PM.KALSHI_OLD_KEY]) { C._test.forget(k); fs.rmSync(cacheFile(k), { force: true }); }
+  const kalReset = async () => {
+    for (const k of ['pm:kalshi:catalogue:v1', PM.KALSHI_LIST_KEY, PM.KALSHI_OLD_KEY]) { await C._test.forget(k); fs.rmSync(cacheFile(k), { force: true }); }
     for (const k of ['pm:kalshi:catalogue-part', 'pm:kalshi:reads', 'pm:kalshi:followed']) CH.kvSet(k, null);
     kUrls.length = 0; refuse = undefined;
   };
@@ -520,7 +520,7 @@ G.setLiveRels('test-fr-odds', [{ from: fr.id, to: 'country:FRA', type: 'affects'
   // A read that throws is reported by the checks below (as a failed read), not as a crash of this file.
   const readK = (f: any, o?: any): Promise<any> => PM.readKalshi(f, o).catch((e: any) => ({ markets: [], truncated: false, pages: 0, events: 0, kalshi: { step: 'failed', error: e.message, catalogue: {}, matched: 0, marketsRead: 0, neverRead: 0 } }));
   const detailOf = (k: any) => { try { return PM.kalshiDetail(k.kalshi); } catch (e: any) { return `no detail: ${k.kalshi?.error || e.message}`; } };
-  kalReset();
+  await kalReset();
   const k1 = await readK(kalshiFake);
   ok(k1.kalshi.step === 'complete' && k1.kalshi.catalogue.pages === 3 && k1.kalshi.catalogue.read === 353 && k1.kalshi.catalogue.kept === 152 && !k1.truncated
     && catalogueUrls().length === 3 && catalogueUrls().every((u) => /status=open&limit=200/.test(u) && !/with_nested_markets/.test(u)),
@@ -528,11 +528,11 @@ G.setLiveRels('test-fr-odds', [{ from: fr.id, to: 'country:FRA', type: 'affects'
   ok(k1.kalshi.matched === 1 && nestedUrls().length === 1 && /\/events\/PRESFRANCE-27\?/.test(nestedUrls()[0]) && k1.markets.length === 1 && k1.markets[0].id === 'PRESFRANCE-27' && k1.markets[0].outcomes.length === 3 && !!k1.markets[0].updatedAt,
     'markets are read only for the event matched to a followed election (the French race on the last page), by event, with the time they were read', { matched: k1.kalshi.matched, nested: nestedUrls() });
   ok(/^Kalshi: catalogue read to its end \(152 election and politics events of 353 open, 3 pages\); markets read for 1 of 1 matched$/.test(detailOf(k1)), 'the job says what it read', detailOf(k1));
-  kalReset();
+  await kalReset();
   const k2 = await readK(kalshiFake, { cap: 2 });
   ok(k2.truncated && k2.kalshi.catalogue.pages === 2 && k2.kalshi.catalogue.read === 350 && /catalogue cut at its cap of 2 pages after 350 events/.test(detailOf(k2)), 'a catalogue longer than its cap stops there: marked as cut, with the count read', detailOf(k2));
   // A part-read: Kalshi refuses the second page (as it does after 30–40 requests in a row).
-  kalReset();
+  await kalReset();
   await readK(kalshiFake); // a complete catalogue is held
   refuse = (u) => (u.searchParams.get('cursor') === 'p2' ? '429 from api.elections.kalshi.com: too many requests' : undefined); kUrls.length = 0;
   const k3 = await readK(kalshiFake, { maxAgeSec: 0 });
@@ -552,15 +552,15 @@ G.setLiveRels('test-fr-odds', [{ from: fr.id, to: 'country:FRA', type: 'affects'
   // Nothing but empty pages is no catalogue: the last complete one stays in use; with none, the read fails.
   const k7 = await readK(async (url: string) => (/\/events\?/.test(url) ? { cursor: '', events: [] } : kalshiFake(url)), { maxAgeSec: 0 });
   ok(k7.kalshi.step === 'part' && /empty answer/.test(k7.kalshi.part?.error || '') && k7.kalshi.catalogue.kept === 152 && k7.kalshi.matched === 1, 'an empty answer is a failure: the last complete catalogue stays in use', k7.kalshi);
-  kalReset();
+  await kalReset();
   let empty: any; try { await PM.readKalshi(async () => ({ cursor: '', events: [] })); } catch (e) { empty = e; }
   ok(/could not be read \(1 page with no election or politics event \(an empty answer\)\)/.test(String(empty?.message)), 'with no catalogue held, an empty answer fails the read (the list held stays in use)', String(empty?.message));
 
   // The job, on the scheduler's run: a part-read is not fresh (tried again soon); markets for new matches only.
-  kalReset();
+  await kalReset();
   const kalshiStub = async (url: string) => { if (!url.startsWith('https://api.elections.kalshi.com/')) return undefined; try { return json(await kalshiFake(url)); } catch (e: any) { const st = Number(String(e.message).slice(0, 3)); return json({ error: e.message }, st >= 400 ? st : 500); } };
   stubs = [kalshiStub];
-  seed('pm:polymarket:lists:v2', { markets: [], truncated: false, pages: 3, events: 0 }); C._test.forget('pm:polymarket:lists:v2');
+  await C._test.forget('pm:polymarket:lists:v2'); seed('pm:polymarket:lists:v2', { markets: [], truncated: false, pages: 3, events: 0 });
   PM.startPredictionMarkets();
   const j1 = await SC.runJobNow('market-lists');
   ok(j1.lastOutcome === 'fresh' && /Kalshi: catalogue read to its end \(152 election and politics events of 353 open, 3 pages\); markets read for 1 of 1 matched/.test(j1.detail) && j1.counts.kalshi === 1 && j1.counts.kalshiCatalogue === 152,
@@ -582,7 +582,7 @@ G.setLiveRels('test-fr-odds', [{ from: fr.id, to: 'country:FRA', type: 'affects'
   G.setLiveRels('test-de-odds', []);
 
   // The upgrade: the previous version's list stands in until the first build, and the odds do not move.
-  kalReset(); stubs = [kalshiStub];
+  await kalReset(); stubs = [kalshiStub];
   seed(PM.KALSHI_OLD_KEY, { markets: PM.normalizeKalshi(KAL.events), truncated: false, pages: 40, events: 7400 }, new Date(Date.now() - 2 * HOUR).toISOString());
   CH.kvSet('odds:state', {});
   const oddsBefore = await PM.refreshOdds(undefined, kalshiFake); // the odds as the previous version last saw them (first sight)
@@ -598,7 +598,7 @@ G.setLiveRels('test-fr-odds', [{ from: fr.id, to: 'country:FRA', type: 'affects'
   // The same upgrade, but Kalshi refuses part-way through the first catalogue (as it did live, after 37 pages):
   // with no complete catalogue yet, a market of the list held whose event the part-read did not reach (the
   // French race, on the last page) stays in the list; the odds do not move while the catalogue is finished.
-  kalReset(); stubs = [kalshiStub];
+  await kalReset(); stubs = [kalshiStub];
   seed(PM.KALSHI_OLD_KEY, { markets: PM.normalizeKalshi(KAL.events), truncated: false, pages: 40, events: 7400 }, new Date(Date.now() - 2 * HOUR).toISOString());
   CH.kvSet('odds:state', {});
   await PM.refreshOdds(undefined, kalshiFake); // the odds as the previous version last saw them
@@ -663,7 +663,7 @@ G.setLiveRels('test-fr-odds', [{ from: fr.id, to: 'country:FRA', type: 'affects'
       'when the lists job’s run ends, the odds job is asked to run within a second, and its run compares both platforms', { asked: [asked.nextKind, asked.nextAt], w2: [w2.lastOutcome, w2.detail], odds: frOdds() });
   }
   { // A lists run that could not read Kalshi at all: the odds job does not wait for ever, and compares Polymarket alone.
-    PM._test.restart(); kalReset(); CH.kvSet('odds:state', {}); await setLists(false);
+    PM._test.restart(); await kalReset(); CH.kvSet('odds:state', {}); await setLists(false);
     stubs = [oddsStub, kalshiStub]; refuse = () => '503 from api.elections.kalshi.com: service unavailable';
     const lists = await SC.runJobNow('market-lists');
     const f1 = await SC.runJobNow('prediction-markets');
@@ -686,7 +686,7 @@ G.setLiveRels('test-fr-odds', [{ from: fr.id, to: 'country:FRA', type: 'affects'
     const said = (followed: number) => PM.kalshiDetail({ catalogue: cat0, step: 'complete', matched: 0, marketsRead: 0, neverRead: 0, followed });
     ok(/; no election followed yet$/.test(said(0)) && /; none of the 12 elections followed has a Kalshi event$/.test(said(12)) && /; the election followed has no Kalshi event$/.test(said(1)) && ![0, 1, 12].some((n) => /0 of 0/.test(said(n))),
       'nothing matched: “no election followed yet”, or “none of the N elections followed has a Kalshi event” (never “0 of 0 matched”)', [said(0), said(12)]);
-    kalReset();
+    await kalReset();
     const noRace = async (url: string) => { const u = new URL(url); if (u.pathname.endsWith('/events')) return { events: [...PAGES[''].events, ...PAGES.p2.events], cursor: '' }; throw new Error('404 from api.elections.kalshi.com: not found'); };
     const k0 = await readK(noRace); const nf = PM.followedElections().length;
     ok(k0.kalshi.matched === 0 && k0.kalshi.followed === nf && nf > 1 && detailOf(k0).endsWith(`; none of the ${nf} elections followed has a Kalshi event`), 'a catalogue with no event for the elections followed says so, with their number', detailOf(k0));
@@ -756,7 +756,7 @@ console.log('Elections: a year later, the next year read from the List of next g
   // from the list. 2028's elections were read from it a year ago; 2029's, long listed there, are read for
   // the first time: a baseline, not seventeen elections "newly listed".
   setClock('2028-01-02T09:00:00Z');
-  for (const k of ['wp:elections:2027', 'wp:elections:2028', 'wp:elections:2029', 'wp:next-elections']) C._test.forget(k);
+  for (const k of ['wp:elections:2027', 'wp:elections:2028', 'wp:elections:2029', 'wp:next-elections']) await C._test.forget(k);
   seed('wp:elections:2027', LISTS.calendar2027);
   stubs = [(url) => {
     if (!url.startsWith('https://en.wikipedia.org/')) return undefined;

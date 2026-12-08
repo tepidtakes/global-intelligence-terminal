@@ -75,7 +75,7 @@ ok(usb.cofog === null && (await B.cofogFor('country:JPN')) === null, 'spending b
 seed('eurostat:cofog:DE:v2', { year: '2024', items: Object.keys(B.COFOG).map((c) => ({ code: c, label: B.COFOG[c], value: cof.find((r: any) => r.dims.cofog99 === c)?.value })).filter((x: any) => x.value != null), provisional: false, updated: '2026-10-21' });
 // The US fiscal job: an older copy of any part (here the interest figures) is not fresh, and the detail says which.
 const CAe = await imp('server/cache.ts'); const SCe = await imp('server/schedule.ts');
-seed('budget:us-interest:v1', intr, new Date(Date.now() - 3 * 86400_000).toISOString()); await CAe._test.forget('budget:us-interest:v1');
+await CAe._test.forget('budget:us-interest:v1'); seed('budget:us-interest:v1', intr, new Date(Date.now() - 3 * 86400_000).toISOString());
 B.startBudgets(); const fj = await SCe.runJobNow('us-fiscal');
 ok(fj.lastOutcome === 'stale' && /older copy: interest/.test(fj.detail || '') && !/older copy: .*average rates/.test(fj.detail || ''), 'US fiscal job: an older copy of the interest figures makes the run not fresh, and the detail names that part', { outcome: fj.lastOutcome, detail: fj.detail });
 const de = await B.cofogFor('country:DEU');

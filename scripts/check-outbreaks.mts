@@ -278,14 +278,14 @@ const first = await O._test.checkStatements({ now: NOW });
 
 // ───────────────────────── The change feed ─────────────────────────
 console.log('The change feed: one change per new notice, none on a reload');
-O._test.reset(); Cache._test.forget(O.LIST_KEY); Cache.retryFailedNow('who-don');
+O._test.reset(); await Cache._test.forget(O.LIST_KEY); Cache.retryFailedNow('who-don');
 const T0 = NOW;
 const ctx0 = { now: T0, maxAgeSec: 0, lastSuccessAt: undefined, gapMs: 0 };
 const r1 = await O._test.cycle(ctx0);
 const outbreakChanges = () => Ch.recentChanges({ kinds: ['outbreak'], limit: 500 });
 ok(r1.recorded === 0 && /first run: what WHO lists is the baseline/.test(r1.detail) && Ch.kvGet(O._test.keys.seen, []).length === 47 && outbreakChanges().length === 0, 'the first run is a silent baseline of the 47 notices held', r1.detail);
 ok(r1.fresh === true && r1.newest === '2026-11-24T19:00:00.000Z' && /47 notices dated since 2025-10-27; newest 24 Nov 2026: Influenza A\(H5N1\) — United States of America; 14 in the last 90 days/.test(r1.detail), 'the run says what it holds, its newest notice and how many are in the map’s 90 days', r1.detail);
-O._test.reset(); Cache._test.forget(O.LIST_KEY);
+O._test.reset(); await Cache._test.forget(O.LIST_KEY);
 const r2 = await O._test.cycle({ ...ctx0, lastSuccessAt: T0 });
 ok(r2.recorded === 0 && r2.changed === false && outbreakChanges().length === 0, 'a reload (restart, same list) records nothing and is not new information', r2);
 // A new notice at WHO: the count and the last edit change.
@@ -381,7 +381,7 @@ O._test.setNow(NOW); SC._test.pin(NOW);
 // The layer as the map asks for it, from the job's copy.
 globalThis.fetch = whoFetch;
 who.list = listRaw.value; who.probe = fxJson('don-probe.json');
-O._test.reset(); Cache._test.forget(O.LIST_KEY); Ch.kvSet(O._test.keys.seen, null);
+O._test.reset(); await Cache._test.forget(O.LIST_KEY); Ch.kvSet(O._test.keys.seen, null);
 await O._test.cycle({ now: NOW, maxAgeSec: 0, lastSuccessAt: undefined, gapMs: 0 });
 const layer: any = await R.registeredLayer('outbreaks', {});
 const def = L.LAYERS.find((l: any) => l.id === 'outbreaks');
@@ -424,7 +424,7 @@ const getJson = (p: string) => new Promise<{ status: number; body: any; headers:
   ok(isl.status === 200 && isl.body.notices.length === 0 && isl.body.country.name === 'Iceland', 'Iceland: no notice in the last year (the page then says WHO published none naming it)');
   ok((await getJson('/api/outbreaks/country/XYZ')).status === 404 && (await getJson('/api/outbreaks/country/12')).status === 400, 'an unknown code is 404, a malformed one 400');
   // Before anything is held: 503 with a retry time, in words.
-  O._test.reset(); Cache._test.forget(O.LIST_KEY);
+  O._test.reset(); await Cache._test.forget(O.LIST_KEY);
   try { fs.unlinkSync(path.join(process.env.TERMINAL_DATA_DIR!, 'cache', (await import('node:crypto')).createHash('sha1').update(O.LIST_KEY).digest('hex') + '.json')); } catch { /* none */ }
   const cold = await getJson('/api/outbreaks');
   ok(cold.status === 503 && cold.headers['retry-after'] === '20' && /still loading/.test(cold.body.error), 'with no copy held yet: 503, “still loading”, try again in 20 s', cold.body);
@@ -441,7 +441,7 @@ console.log('The scheduler: new information with no page request, failures and r
 Net.resetHosts(); Cache.retryFailedNow('');
 who.list = listRaw.value; who.probe = fxJson('don-probe.json'); who.fail = null;
 for (const k of Object.values(O._test.keys) as string[]) Ch.kvSet(k, null);
-O._test.reset(); Cache._test.forget(O.LIST_KEY);
+O._test.reset(); await Cache._test.forget(O.LIST_KEY);
 SC._test.reset(); SC._test.pin(NOW); O._test.setNow(NOW);
 SC._test.setSpacing(0);
 O._test.setStarted(true); SC._test.only(['who-don', 'who-emergencies']); SC.startScheduler();
@@ -491,7 +491,7 @@ job = SC.jobStatus('who-don');
 ok(job.lastOutcome === 'fresh' && O._test.state().stale === false && job.retries === 0, 'and fresh again once WHO answers', { outcome: job.lastOutcome });
 // After two days off, the first run catches up once, marked late; then nothing more.
 publish(newRow('aaaaaaaa', '2026-DON641', 'Cholera - Yemen', tE + DAY));
-SC._test.reset({ keepKv: true }); O._test.reset(); Cache._test.forget(O.LIST_KEY); age();
+SC._test.reset({ keepKv: true }); O._test.reset(); await Cache._test.forget(O.LIST_KEY); age();
 const tBack = tE + 2 * DAY; O._test.setNow(tBack); SC._test.pin(tBack, SC._test.mono());
 O._test.setStarted(false); O._test.setStarted(true); SC._test.only(['who-don', 'who-emergencies']); SC.startScheduler();
 await SC._test.tick(tBack + 31_000); await SC._test.idle();

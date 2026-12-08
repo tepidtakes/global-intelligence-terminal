@@ -412,8 +412,8 @@ ok(issues.find((i: any) => i.entityId === 'country:ZAF')?.severity === 'info', '
 ok(C.CATEGORY_LABEL['source-figures-conflict'] && CON.connectorsStatus().some((c: any) => c.id === 'cross-source-checks'), 'the audit category and the daily connector are registered');
 {
   // A conflict that appears later in a figure already seen is news, once.
+  await CACHE._test.forget('wb:all:NY.GDP.MKTP.KD.ZG:latest'); await CACHE._test.forget('imf:NGDP_RPCH');
   wbSeed('NY.GDP.MKTP.KD.ZG', { USA: [2.8, Y], TUR: [3.2, Y], BRA: [3.4, Y] }); seed('imf:NGDP_RPCH', { USA: { [Y]: 2.8 }, TUR: { [Y]: 3.3 }, BRA: { [Y]: 0.9 } });
-  CACHE._test.forget('wb:all:NY.GDP.MKTP.KD.ZG:latest'); CACHE._test.forget('imf:NGDP_RPCH');
   await A.refreshAgreement(); await A.refreshAgreement();
   ok(announced().join() === `agreement:BRA:growth:${Y}`, 'a conflict that appears later is announced, once', announced());
 }
@@ -518,6 +518,27 @@ console.log('Connectors: a failed run is tried again soon');
   ok(calls.old === 2 && row('check-old').status.detail === 'fresh copy' && !row('check-old').status.stale && inMs('check-old') === 24 * 3600_000, 'and the fresh copy ends the series', row('check-old'));
   ok(seen.join() === ['flaky:failed', 'flaky:failed', 'flaky:failed', 'flaky:ok', ...Array(8).fill('down:failed'), 'old:ok', 'old:ok'].join(), 'listeners hear of every run, retries included, with ok and changed as before', seen);
   SC._test.only(null); SC._test.unpin();
+}
+
+// ───────────────────────── The checks themselves ─────────────────────────
+console.log('Checks: a cached copy is deleted or reseeded only after the cache’s last write of it');
+{
+  // The cache writes each copy to disk in the background; its _test forget returns the write under way. A check
+  // that deletes or reseeds a copy without awaiting it can have the old copy written back afterwards, or read back
+  // by the next reading: on a busy disk only (scripts/slow-disk.cjs finds such races). So every call in every suite
+  // is awaited, and none sits inside a forEach, whose callback nobody waits for. Comments are not counted.
+  const call = /_test\.forget\(/g, awaited = /await\s+[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\._test\.forget\(/g;
+  const offenders: string[] = []; let total = 0;
+  for (const f of fs.readdirSync('scripts').filter((n) => /^check-.+\.mts$/.test(n)).sort()) {
+    const src = fs.readFileSync(path.join('scripts', f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
+    src.split('\n').forEach((line, i) => {
+      const code = line.replace(/(^|[^:\\'"`])\/\/.*$/, '$1'); // a line comment, not the "//" of an address
+      const n = (code.match(call) || []).length, a = (code.match(awaited) || []).length;
+      total += n;
+      if (n > a || (n > 0 && /\.forEach\(/.test(code.slice(0, code.search(call))))) offenders.push(`scripts/${f}:${i + 1}`);
+    });
+  }
+  ok(total >= 100 && offenders.length === 0, 'every check awaits the cache’s last write of a copy before deleting or reseeding it (each forget awaited, none inside a forEach)', { total, offenders });
 }
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll quality checks passed');

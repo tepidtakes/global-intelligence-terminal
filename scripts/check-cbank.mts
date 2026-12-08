@@ -319,7 +319,7 @@ ok(/above inflation/.test(leg.hint) && leg.rows.length >= 3, 'the real-rate lege
 
 // ───────────────────────── Staleness and slow markets ─────────────────────────
 console.log('Staleness and a slow exchange');
-for (const k of ['bis:policy:daily', 'bis:policy:latest']) Cache._test.forget(k);
+for (const k of ['bis:policy:daily', 'bis:policy:latest']) await Cache._test.forget(k);
 pinned += 13 * 3600_000; // past the six-hour lifetime and the six hours an expired copy is still served while it refreshes
 served.delete(URL_DAILY); served.delete(URL_LATEST);
 Cache.retryFailedNow();
@@ -328,7 +328,7 @@ ok(ms.sources.daily.stale === true && ms.sources.latest.stale === true && ms.ban
 const cycStale = await R.registeredLayer('rate-cycle', {});
 ok(cycStale.stale === true, 'the map layer says its copy is stale', cycStale.stale);
 serveAll(); Cache.retryFailedNow();
-for (const s of SERIES) Cache._test.forget(`kalshi-cb:${s}`);
+for (const s of SERIES) await Cache._test.forget(`kalshi-cb:${s}`);
 pinned += 3600_000; // past the markets’ 15 minutes
 let release!: () => void; hold = new Promise<void>((r) => { release = r; });
 CB.MARKET_WAIT.ms = 200;

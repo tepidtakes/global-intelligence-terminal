@@ -220,12 +220,12 @@ console.log('Fetching, cache and staleness');
 served.set(U.COUP_PAGE, () => PAGE); served.set(CSV_URL, () => CSV);
 const live = await U.coupData(); await settled(U.COUP_KEY, live.fetchedAt);
 ok(live.stale === false && live.data.file.file === 'pt_20260829.csv' && live.data.rows.length === 66 && !live.data.newerNotRead && Date.now() - Date.parse(live.fetchedAt) < 60_000, 'the page is read, its newest CSV fetched and parsed; the retrieval time is kept', { file: live.data.file.file, rows: live.data.rows.length, at: live.fetchedAt });
-const resetCoups = () => { Cache._test.forget(U.COUP_KEY); unseed(U.COUP_KEY); Cache.retryFailedNow('coups'); Net.resetHosts(); Net.setHostPolicy('jonathanmpowell.com', { minGapMs: 0 }); };
-resetCoups();
+const resetCoups = async () => { await Cache._test.forget(U.COUP_KEY); unseed(U.COUP_KEY); Cache.retryFailedNow('coups'); Net.resetHosts(); Net.setHostPolicy('jonathanmpowell.com', { minGapMs: 0 }); };
+await resetCoups();
 served.set(U.COUP_PAGE, () => newerPage.replace('https://elsewhere.example/pt_20270101.csv', '#'));
 const newer = await U.coupData(); await settled(U.COUP_KEY, newer.fetchedAt);
 ok(newer.data.newerNotRead?.file === 'pt_20261120.xlsx' && newer.data.file.file === 'pt_20260829.csv', 'a newer spreadsheet-only version is reported, and the CSV used is named', { used: newer.data.file.file, newer: newer.data.newerNotRead });
-resetCoups();
+await resetCoups();
 const oldAt = new Date(Date.now() - 9 * 86400_000).toISOString();
 seed(U.COUP_KEY, live.data, oldAt);
 served.set(U.COUP_PAGE, () => '<html><body><p>The data are being revised.</p></body></html>');
@@ -236,40 +236,40 @@ ok(quick.stale === false && quick.fetchedAt === oldAt, 'a page gets the nine-day
 const soft = await U.coupData({ grace: 0 });
 ok(soft.stale === true && soft.fetchedAt === oldAt && soft.data.rows.length === 66, 'the page lists no CSV: the last good copy is served, marked stale, with its own retrieval time', { stale: soft.stale, at: soft.fetchedAt });
 ok(/lists no CSV file/.test(Cache.providerHealth().find((h: any) => h.provider === 'coups')?.lastError || ''), 'and the reason is on the Data page’s provider health', Cache.providerHealth().find((h: any) => h.provider === 'coups'));
-resetCoups(); seed(U.COUP_KEY, live.data, oldAt);
+await resetCoups(); seed(U.COUP_KEY, live.data, oldAt);
 served.set(U.COUP_PAGE, () => PAGE); served.set(CSV_URL, () => '<!doctype html><title>Not found</title>');
 const cut = await U.coupData({ grace: 0 });
 ok(cut.stale === true && cut.data.rows.length === 66 && /changed shape: no country, ccode, year, month, day, coup column/.test(Cache.providerHealth().find((h: any) => h.provider === 'coups')?.lastError || ''), 'a “CSV” that is an error page is not used: the last good copy stays, and the reason is recorded', cut.stale);
-resetCoups(); seed(U.COUP_KEY, live.data, oldAt);
+await resetCoups(); seed(U.COUP_KEY, live.data, oldAt);
 served.set(CSV_URL, () => CSV.split('\r\n').slice(0, 11).join('\r\n'));
 const short = await U.coupData({ grace: 0 });
 ok(short.stale === true && short.data.rows.length === 66 && /read as 10 rows: too few to be the whole list/.test(Cache.providerHealth().find((h: any) => h.provider === 'coups')?.lastError || ''), 'a cut-off file (10 rows) is not taken for the list: the last good copy stays', Cache.providerHealth().find((h: any) => h.provider === 'coups')?.lastError);
-resetCoups(); served.set(CSV_URL, () => '<!doctype html><title>Not found</title>');
+await resetCoups(); served.set(CSV_URL, () => '<!doctype html><title>Not found</title>');
 ok(await U.coupData().then(() => false, (e: any) => /The coup list has changed shape/.test(e.message)), 'with no copy at all, the error is plain');
 // Back to the real file, retrieved a minute ago, for the rest of the checks.
-resetCoups(); served.set(CSV_URL, () => CSV);
+await resetCoups(); served.set(CSV_URL, () => CSV);
 seed(U.COUP_KEY, live.data);
 const rsuiAt = new Date(Date.now() - 60_000).toISOString();
 seed(U.RSUI_KEY, d, rsuiAt);
 const r1 = await U.rsuiData();
 ok(r1.stale === false && r1.fetchedAt === rsuiAt && r1.data.latest === '2026-08', 'the IMF copy of a minute ago is current, with its retrieval time', { stale: r1.stale, at: r1.fetchedAt });
-Cache._test.forget(U.RSUI_KEY);
+await Cache._test.forget(U.RSUI_KEY);
 const rsuiOld = new Date(Date.now() - 3 * 86400_000).toISOString();
 seed(U.RSUI_KEY, d, rsuiOld);
 const r2 = await U.rsuiData();
 ok(r2.stale === true && r2.fetchedAt === rsuiOld, 'three days old (a day’s life, a day’s grace) and the IMF not answering: served as stale, with its own time', { stale: r2.stale, at: r2.fetchedAt });
 // Fetched through the gate: the saved answer reads as ten countries; an answer with three is refused.
-Cache._test.forget(U.RSUI_KEY); unseed(U.RSUI_KEY); Cache.retryFailedNow('imf-rsui'); Net.resetHosts(); Net.setHostPolicy('jonathanmpowell.com', { minGapMs: 0 });
+await Cache._test.forget(U.RSUI_KEY); unseed(U.RSUI_KEY); Cache.retryFailedNow('imf-rsui'); Net.resetHosts(); Net.setHostPolicy('jonathanmpowell.com', { minGapMs: 0 });
 served.set(U.RSUI_URL, () => XML);
 const r3 = await U.rsuiData(); await settled(U.RSUI_KEY, r3.fetchedAt);
 ok(r3.stale === false && Object.keys(r3.data.countries).length === 10 && r3.data.latest === '2026-08', 'the IMF answer is fetched and read', Object.keys(r3.data.countries).length);
-Cache._test.forget(U.RSUI_KEY); unseed(U.RSUI_KEY); Cache.retryFailedNow('imf-rsui'); seed(U.RSUI_KEY, d, rsuiOld);
+await Cache._test.forget(U.RSUI_KEY); unseed(U.RSUI_KEY); Cache.retryFailedNow('imf-rsui'); seed(U.RSUI_KEY, d, rsuiOld);
 const three = XML.replace(/<Series COUNTRY="(?:BDI|BGD|CHN|FRA|HKG|MDG|NER)"[\s\S]*?<\/Series>/g, '');
 served.set(U.RSUI_URL, () => three);
 const r4 = await U.rsuiData({ grace: 0 });
 ok(Object.keys(P.parseRsuiXml(three).countries).length === 3 && r4.stale === true && r4.fetchedAt === rsuiOld && Object.keys(r4.data.countries).length === 10 && /held 3 countries: too few/.test(Cache.providerHealth().find((h: any) => h.provider === 'imf-rsui')?.lastError || ''), 'an answer with only three countries is not used: the last good copy stays, marked stale, and the reason is recorded', { stale: r4.stale, n: Object.keys(r4.data.countries).length, err: Cache.providerHealth().find((h: any) => h.provider === 'imf-rsui')?.lastError });
 served.delete(U.RSUI_URL);
-Cache._test.forget(U.RSUI_KEY); Cache.retryFailedNow('imf-rsui'); seed(U.RSUI_KEY, d, rsuiAt);
+await Cache._test.forget(U.RSUI_KEY); Cache.retryFailedNow('imf-rsui'); seed(U.RSUI_KEY, d, rsuiAt);
 
 console.log('The map layers through the registry');
 const lay = await R.registeredLayer('unrest', {});
@@ -403,9 +403,9 @@ const g1 = await get('/api/unrest'); const g2 = await get('/api/unrest/country/n
 // A newer version that was not read: the page and the profile are told which file and why (the words they
 // show), never that spreadsheets are not read, since they are.
 const heldCoups = (await U.coupData()).data;
-resetCoups(); seed(U.COUP_KEY, { ...heldCoups, newerNotRead: { file: 'pt_20261120.xlsx', ext: 'xlsx', date: '2026-11-20', url: 'https://jonathanmpowell.com/wp-content/uploads/2026/11/pt_20261120.xlsx', reason: 'could not be downloaded this time (503 from jonathanmpowell.com)' } });
+await resetCoups(); seed(U.COUP_KEY, { ...heldCoups, newerNotRead: { file: 'pt_20261120.xlsx', ext: 'xlsx', date: '2026-11-20', url: 'https://jonathanmpowell.com/wp-content/uploads/2026/11/pt_20261120.xlsx', reason: 'could not be downloaded this time (503 from jonathanmpowell.com)' } });
 const g5 = await get('/api/unrest/country/ner'); const g6 = await get('/api/unrest');
-resetCoups(); seed(U.COUP_KEY, heldCoups);
+await resetCoups(); seed(U.COUP_KEY, heldCoups);
 srv.close();
 ok([g5.body.coups, g6.body.coups].every((c: any) => c.newerNotRead?.file === 'pt_20261120.xlsx' && /^could not be downloaded this time \(503/.test(c.newerNotRead?.reason || '') && /pt_20261120\.xlsx$/.test(c.newerNotRead?.url || '')), 'a newer version not read reaches the profile and the page with its file, its link and why it was not read', [g5.body.coups?.newerNotRead, g6.body.coups?.newerNotRead]);
 ok(g1.status === 200 && g1.body.rsui.ok && g1.body.coups.ok, 'GET /api/unrest answers with both halves');
@@ -451,7 +451,7 @@ globalThis.fetch = (async (u: any, init: any = {}) => {
   return new Response(method === 'HEAD' ? null : f.body, { status: 200, headers: f.etag ? { etag: f.etag } : {} });
 }) as any;
 const pageWith = (links: [string, string][]) => PAGE.replace('</main>', `${links.map(([url, text]) => `<a href="${url}">${text}</a>`).join('')}</main>`);
-resetCoups(); for (const k of ['seen:powell-thyne-coups', 'coups:outcomes', 'coups:unreadable', 'unrest:sig:coups']) Ch.kvSet(k, null);
+await resetCoups(); for (const k of ['seen:powell-thyne-coups', 'coups:outcomes', 'coups:unreadable', 'unrest:sig:coups']) Ch.kvSet(k, null);
 site[U.COUP_PAGE] = { body: PAGE }; site[CSV_URL] = { body: CSV, etag: '"6a92c200-4e79"' };
 const T6 = Date.parse('2026-11-28T12:00:00Z');
 const run = async (ctx: any = { maxAgeSec: 0 }) => { hits.length = 0; Cache.retryFailedNow('coups'); return U._test.coupPart(ctx, T6); };

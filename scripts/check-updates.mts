@@ -233,14 +233,14 @@ ok(lone.ok && lone.confirmed === 0, 'a sound reading with no checked date to com
 console.log('Central banks: what the calendar shows');
 const CACHE2 = CACHE;
 const event = (id: string) => EC._test.bankEvents().find((e: any) => e.id === id);
-const reseed = (area: string, dates: string[], fetchedAt?: string, years: number[] = [], notes: string[] = []) => { seed(`econ:bank-page:v2:${area}`, { dates, years, notes }, fetchedAt); CACHE2._test.forget(`econ:bank-page:v2:${area}`); };
+const reseed = async (area: string, dates: string[], fetchedAt?: string, years: number[] = [], notes: string[] = []) => { await CACHE2._test.forget(`econ:bank-page:v2:${area}`); seed(`econ:bank-page:v2:${area}`, { dates, years, notes }, fetchedAt); };
 // The Fed's live page against a checked list that still has 2027-12-08 (as before 2026-12-01).
 const fedChecked = sched('USA').dates.slice();
 sched('USA').dates = FED_CHECKED.slice();
-reseed('USA', fedLive.dates, undefined, fedLive.years, fedLive.notes);
-reseed('XM', ['2026-11-05', ...ecb, '2027-12-16']); // one meeting just held, and one beyond the checked list
-reseed('GBR', ['2026-11-05', '2026-12-18', '2027-02-04']); // December meeting a day later than the checked list
-reseed('JPN', boj.dates, undefined, boj.years); reseed('CAN', boc.dates, undefined, boc.years);
+await reseed('USA', fedLive.dates, undefined, fedLive.years, fedLive.notes);
+await reseed('XM', ['2026-11-05', ...ecb, '2027-12-16']); // one meeting just held, and one beyond the checked list
+await reseed('GBR', ['2026-11-05', '2026-12-18', '2027-02-04']); // December meeting a day later than the checked list
+await reseed('JPN', boj.dates, undefined, boj.years); await reseed('CAN', boc.dates, undefined, boc.years);
 await EC.buildCalendar();
 const fedDec = event('cb:USA:2027-12-08');
 const fedData = changesOf("key LIKE 'data:calendar:USA:2027-12-08:%'");
@@ -280,7 +280,7 @@ const ecbWarn = far.find((w: any) => /European Central Bank/.test(w.message)), j
 ok(EC.scheduleWarnings().filter((w: any) => w.severity === 'warning').length === 0 && far.length === EC.BANK_SCHEDULES.length, 'the audit judges each schedule by its hand-checked list', far.map((w: any) => w.message));
 ok(ecbWarn?.severity === 'info' && /hand-checked schedule ends 2027-10-28; later dates, to 2027-12-16/.test(ecbWarn.message) && jpnWarn?.severity === 'info', 'a list the page extends (a chain of vouched readings) is a note, not a warning', [ecbWarn, jpnWarn]);
 
-reseed('XM', [...ecb, '2027-12-16']); // the day after: the page no longer lists the meeting of 5 November
+await reseed('XM', [...ecb, '2027-12-16']); // the day after: the page no longer lists the meeting of 5 November
 await EC.buildCalendar();
 ok(event('cb:XM:2026-11-05')?.basis === 'official-page', 'a meeting the page dropped once it was held stays on the calendar for the look-back window', event('cb:XM:2026-11-05'));
 ok(/^1 meeting still to come in 2026 on the bank’s page \(read 2026-11-18\)/.test(event('cb:XM:2026-12-17')?.note || '') && /^8 meetings in 2026 on the bank’s page/.test(event('cb:JPN:2026-12-18')?.note || ''),
@@ -288,7 +288,7 @@ ok(/^1 meeting still to come in 2026 on the bank’s page \(read 2026-11-18\)/.t
 const keep = { XM: sched('XM').dates, GBR: sched('GBR').dates };
 sched('XM').dates = []; sched('GBR').dates = []; // as if nobody had extended the hand-checked lists
 CH.kvSet('econ:bank-page-memory:GBR', { vouched: [], held: [] }); // and the Bank of England page had never been read before
-reseed('XM', [...ecb, '2027-12-16']); reseed('GBR', boe);
+await reseed('XM', [...ecb, '2027-12-16']); await reseed('GBR', boe);
 await EC.buildCalendar();
 ok(event('cb:XM:2027-02-04')?.basis === 'official-page', 'with no checked date left, a reading that continues one vouched for earlier is still trusted', event('cb:XM:2027-02-04')?.basisNote);
 ok(event('cb:GBR:2027-02-04')?.basis === 'page-unconfirmed' && /confirm on the bank/.test(event('cb:GBR:2027-02-04').basisNote), 'a reading nothing ever vouched for is shown as unconfirmed', event('cb:GBR:2027-02-04'));
@@ -296,7 +296,7 @@ ok(EC.scheduleWarnings(420).some((w: any) => /Bank of England/.test(w.message) &
 sched('XM').dates = keep.XM; sched('GBR').dates = keep.GBR;
 // The ECB's page unreadable for 10 days: its vouched future dates stay, labelled "as read on".
 routes.set('https://www.ecb.europa.eu/', { status: 500, body: 'down' });
-reseed('XM', [...ecb, '2027-12-16'], new Date(Date.now() - 10 * 86400_000).toISOString());
+await reseed('XM', [...ecb, '2027-12-16'], new Date(Date.now() - 10 * 86400_000).toISOString());
 CACHE.retryFailedNow();
 await EC.buildCalendar();
 const asRead = event('cb:XM:2027-02-04');
@@ -306,16 +306,16 @@ ok(event('cb:XM:2026-12-17')?.basis === 'official-curated', 'a checked date is s
 routes.delete('https://www.ecb.europa.eu/');
 // The terminal was switched off over a meeting only the page had: afterwards the page no longer lists it.
 moveClock(74); // to 31 January 2027
-reseed('XM', ['2027-02-04', '2027-04-29', '2027-10-28', '2027-12-16']);
+await reseed('XM', ['2027-02-04', '2027-04-29', '2027-10-28', '2027-12-16']);
 await EC.buildCalendar();
 moveClock(5); // to 5 February, the day after the meeting
-reseed('XM', ['2027-04-29', '2027-10-28', '2027-12-16']);
+await reseed('XM', ['2027-04-29', '2027-10-28', '2027-12-16']);
 await EC.buildCalendar();
 ok(event('cb:XM:2027-02-04')?.basis === 'official-page', 'a meeting held while the terminal was off for a few days is still listed afterwards', EC._test.bankEvents().filter((e: any) => e.id.startsWith('cb:XM:')).map((e: any) => e.id));
 moveClock(60); // to 6 April: the March meeting was last seen on a page months before it
 ok(!event('cb:XM:2027-03-18'), 'but a date last seen on the page long before its day is not assumed to have been held', EC._test.bankEvents().filter((e: any) => e.id.startsWith('cb:XM:')).map((e: any) => e.id));
 moveClock(-139);
-reseed('XM', ['2026-11-05', ...ecb, '2027-12-16']);
+await reseed('XM', ['2026-11-05', ...ecb, '2027-12-16']);
 
 // ───────────────────────── Meetings: the Parliament's data, the World Bank's page, the news, Wikidata ─────────────────────────
 console.log('Meetings from the European Parliament’s open data and the World Bank’s page');

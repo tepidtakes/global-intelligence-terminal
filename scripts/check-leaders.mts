@@ -293,7 +293,7 @@ console.log('A leader leaving office becomes a change, once, when it is news');
 const loadB = clone(terms);
 loadB.hos = [...loadB.hos.filter((t: any) => t.key !== 'COL'), ...clone(loadA.hos.filter((t: any) => t.key === 'COL'))];
 find(loadB.hog, 'GBR', 'Q6383803').end = day(-3); find(loadB.hog, 'GBR', 'Q269909').start = day(-3);
-Cache._test.forget(KEY); seed(payload(loadB));
+await Cache._test.forget(KEY); seed(payload(loadB));
 const rB = await A.loadLeaders();
 const exitsB = Ch.recentChanges({ kinds: ['leader-exit'] });
 const gb = exitsB.find((c: any) => c.key === `exit:country:GBR:hog:Q6383803:${starmer.start}`);
@@ -306,7 +306,7 @@ ok(!call('/leaders').body.holders.find((h: any) => h.country.iso3 === 'GBR' && h
 const starmerLink = G.relsOfType('country:GBR', 'head_of_government', 'in').find((r: any) => r.from === 'person:keir-starmer' && !r.origin);
 ok(starmerLink?.validTo === day(-3), 'the hand-checked term is closed at the successor’s start (reconciliation, unchanged)', starmerLink?.validTo);
 // Reloading the same data announces nothing again.
-Cache._test.forget(KEY); seed(payload(loadB));
+await Cache._test.forget(KEY); seed(payload(loadB));
 await A.loadLeaders();
 ok(Ch.recentChanges({ kinds: ['leader-exit'] }).length === 1, 'reloading the same data: no repeated departure (keys are per term)');
 // Load B2: Colombia's former president's statement deleted while his successor's is added (moved
@@ -314,7 +314,7 @@ ok(Ch.recentChanges({ kinds: ['leader-exit'] }).length === 1, 'reloading the sam
 const loadB2 = clone(loadB);
 loadB2.hos = clone(terms.hos).filter((t: any) => !(t.key === 'COL' && t.qid === petroA.qid));
 find(loadB2.hos, 'COL', 'Q137204778').start = day(-2);
-Cache._test.forget(KEY); seed(payload(loadB2));
+await Cache._test.forget(KEY); seed(payload(loadB2));
 await A.loadLeaders();
 const exitsB2 = Ch.recentChanges({ kinds: ['leader-exit'] });
 const co = exitsB2.find((c: any) => c.key.startsWith('exit:country:COL:hos:'));
@@ -331,16 +331,16 @@ loadC.hos = loadC.hos.filter((t: any) => !(t.key === 'JPN'));
 const alC = find(loadC.hos, 'PRY', 'Q51885479'); alC.end = day(90); alC.endPrecision = 'day';
 const phumtham = loadC.hog.find((t: any) => t.key === 'THA' && t.name === 'Phumtham Wechayachai'); phumtham.end = '2025-09-07';
 const chakwera = loadC.hos.find((t: any) => t.key === 'MWI' && t.name === 'Lazarus Chakwera'); chakwera.end = '2025-10-04';
-Cache._test.forget(KEY); seed(payload(loadC));
+await Cache._test.forget(KEY); seed(payload(loadC));
 await A.loadLeaders();
 ok(Ch.recentChanges({ kinds: ['leader-exit'] }).length === 2, 'dating an old term (even of the holder shown until now), or a holder vanishing with no successor, announces no departure', Ch.recentChanges({ kinds: ['leader-exit'] }).slice(0, 4).map((c: any) => c.key));
 ok(!call('/leaders').body.holders.some((h: any) => h.country.iso3 === 'THA' && h.office === 'hog' && h.person.name === 'Phumtham Wechayachai'), 'the page still follows the edit (Thailand’s list does not show him)');
 
 // Load D: a partial answer (half the holders missing) records nothing and keeps the last state.
 const loadD = { hos: loadC.hos.filter((_: any, i: number) => i % 3 === 0), hog: loadC.hog.filter((_: any, i: number) => i % 3 === 0) };
-Cache._test.forget(KEY); seed(payload(loadD));
+await Cache._test.forget(KEY); seed(payload(loadD));
 await A.loadLeaders();
-Cache._test.forget(KEY); seed(payload(loadC));
+await Cache._test.forget(KEY); seed(payload(loadC));
 await A.loadLeaders();
 ok(Ch.recentChanges({ kinds: ['leader-exit'] }).length === 2, 'a partial answer, and the full one after it, record no false departures');
 
@@ -393,7 +393,7 @@ console.log('Profiles and staleness');
 const petro = G.getEntity(`person:wd-${petroA.qid.toLowerCase()}`) || G.getEntity(G.entityByQid(petroA.qid));
 ok(petro && !(petro.facts || []).some((f: any) => f.label === 'Current role' && f.sourceId === 'wikidata'), 'a holder who left no longer has a "Current role" fact from Wikidata', petro?.facts);
 // A copy older than its lifetime, with Wikidata unreachable: served, and said to be stale.
-Cache._test.forget(KEY); seed(payload(loadC), new Date(Date.now() - 30 * 3600_000).toISOString());
+await Cache._test.forget(KEY); seed(payload(loadC), new Date(Date.now() - 30 * 3600_000).toISOString());
 const rS = await A.loadLeaders();
 const wS = call('/leaders').body;
 ok(rS.stale === true && wS.stale === true && wS.holders.length > 0, 'Wikidata unreachable: the last copy is used and the page says it is stale', { stale: rS.stale, page: wS.stale });
@@ -414,8 +414,8 @@ ok(lead.examples.every((x: string) => F.parseCommand(x).fn === lead), 'both exam
 console.log('The second source confirms a holder Wikidata’s own records disagree on');
 {
   const heads2 = JSON.parse(JSON.stringify(heads)); heads2.THA = heads2.THA.map((h: any) => (h.role === 'Prime Minister' ? { ...h, name: 'Phumtham Wechayachai', link: 'Phumtham Wechayachai' } : h));
-  Cache._test.forget('wp:heads-list'); seedKey('wp:heads-list', { byIso: heads2, revid: HEADS.revid });
-  Cache._test.forget(KEY); seed(payload(terms));
+  await Cache._test.forget('wp:heads-list'); seedKey('wp:heads-list', { byIso: heads2, revid: HEADS.revid });
+  await Cache._test.forget(KEY); seed(payload(terms));
   await A.loadLeaders();
   const thaR = call('/leaders/:iso3', { iso3: 'THA' }).body;
   ok(thaR.current.some((h: any) => h.office === 'hog' && h.person.name === 'Phumtham Wechayachai') && thaR.notes.some((n: string) => /Phumtham Wechayachai’s own Wikidata record ends the office on 7 September 2025, but Wikipedia’s List of current heads of state and government .+ still names Phumtham Wechayachai: shown as in office — verify/.test(n)),
@@ -423,8 +423,8 @@ console.log('The second source confirms a holder Wikidata’s own records disagr
   // The same person named in a role of the other office confirms nothing (Saudi Arabia's item keeps King
   // Salman as prime minister, an office he left in 2022; the list names him as King).
   const heads3 = JSON.parse(JSON.stringify(heads)); heads3.THA = heads3.THA.map((h: any) => (h.role === 'Prime Minister' ? { ...h, name: 'Phumtham Wechayachai', link: 'Phumtham Wechayachai', role: 'King' } : h));
-  Cache._test.forget('wp:heads-list'); seedKey('wp:heads-list', { byIso: heads3, revid: HEADS.revid });
-  Cache._test.forget(KEY); seed(payload(terms));
+  await Cache._test.forget('wp:heads-list'); seedKey('wp:heads-list', { byIso: heads3, revid: HEADS.revid });
+  await Cache._test.forget(KEY); seed(payload(terms));
   await A.loadLeaders();
   const thaK = call('/leaders/:iso3', { iso3: 'THA' }).body;
   ok(!thaK.current.some((h: any) => h.office === 'hog' && h.person.name === 'Phumtham Wechayachai') && !thaK.notes.some((n: string) => /still names Phumtham Wechayachai: shown as in office/.test(n)),
@@ -440,11 +440,11 @@ console.log('After an upgrade: the earlier version’s copy of the leaders');
 {
   const { enwiki: _e, ...old } = payload(terms); const asked: string[] = []; const realFetch = globalThis.fetch;
   globalThis.fetch = (async (u: any) => { asked.push(String(u)); throw new Error(`network call in an offline check: ${u}`); }) as any;
-  Cache._test.forget(KEY); seed(old);
+  await Cache._test.forget(KEY); seed(old);
   const rU = await A.loadLeaders();
   globalThis.fetch = realFetch;
   ok(asked.some((u) => u.startsWith('https://query.wikidata.org/')) && rU.stale === true && call('/leaders').body.holders.length >= 15, 'a copy without the fields this version reads is asked for again at once; when Wikidata does not answer, the old copy stays in use, labelled stale', { asked: asked.length, stale: rU.stale, detail: rU.detail });
-  Cache._test.forget(KEY); seed(payload(terms)); Cache.retryFailedNow(KEY); asked.length = 0;
+  await Cache._test.forget(KEY); seed(payload(terms)); Cache.retryFailedNow(KEY); asked.length = 0;
   globalThis.fetch = (async (u: any) => { asked.push(String(u)); throw new Error(`network call in an offline check: ${u}`); }) as any;
   const rN = await A.loadLeaders();
   globalThis.fetch = realFetch;
