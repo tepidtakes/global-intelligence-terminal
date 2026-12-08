@@ -953,6 +953,8 @@ export function deadlineTitle(d: Deadline) {
 /** What the calendar, the warning and the changes say of a date counted from a period of months. */
 export const computedNote = (d: Pick<Deadline, 'computed'>) => `To verify: the date is computed (${d.computed}); the title gives no end date`;
 const expectedText = (d: Pick<Deadline, 'expected'>) => (d.expected === 'end' ? 'Expected: end (the Council called this extension final)' : 'Expected: renewal');
+/** The Act's 90-day window before a US anniversary, in words: "opens on <day>", or "opened on <day>" once that day has passed. */
+export const windowText = (date: string, today: string) => { const opens = addDays(date, -90); return `The 90-day window for a continuation notice ${opens < today ? 'opened' : 'opens'} on ${longDay(opens)}`; };
 /** What the calendar says of a past deadline with no outcome: no new date read yet. */
 export const pendingText = (d: Pick<Deadline, 'src'>) => (d.src === 'us' ? 'No continuation notice read yet' : 'No new date read yet');
 const toInfo = (d: Deadline, s: SourceState): DeadlineInfo => {
@@ -978,7 +980,7 @@ export function deadlineEvents(nowMs = Date.now()): CalEvent[] {
         d.flags.includes('far') ? d.verify : d.flags.includes('confirmed') ? d.confirmed?.text : undefined,
         d.measures?.length ? `Measures: ${d.measures.slice(0, 8).join(', ')}${d.measures.length > 8 ? `, and ${d.measures.length - 8} more` : ''}` : undefined,
         d.act ? d.act.label : undefined,
-        d.src === 'us' && !d.outcome ? `A continuation notice can be published from ${longDay(addDays(d.date, -90))}` : undefined,
+        d.src === 'us' && !d.outcome ? windowText(d.date, today) : undefined,
       ].filter(Boolean).join(' · ');
       out.push({
         id: `due:${d.item}:${d.date}`, kind: 'deadline', title: deadlineTitle(d), placeIds: [...new Set([...d.targets, DUE_SOURCES[src].imposer])], start: d.date, allDay: true,

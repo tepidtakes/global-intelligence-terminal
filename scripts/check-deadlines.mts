@@ -1,7 +1,9 @@
 // Offline checks for policy deadlines (server/deadlines.ts, the DUE function and the calendar kind
 // 'deadline'): EU expiry dates read in Brussels time (no day-early dates), regime names, the 18-month
-// flag, the legal acts and measures; US national emergencies' anniversaries from their declaring
-// orders, and the 90-day window for a continuation notice; the UN title parser on real titles; the
+// flag and its confirmation in the Official Journal, the legal acts and measures, the grade of a regime
+// whose programme code another shares; US national emergencies' anniversaries from their declaring
+// orders and declarations, and the 90-day window for a continuation notice; the UN title parser on real
+// titles and the dates computed from a period of months; the
 // outcomes after a renewal, when no new date is read, when a regime loses its date or leaves the Map;
 // change keys and the seven-day warning; alert rules; grading; the calendar's place filter; and the
 // jobs on the scheduler with nobody looking: a first reading is silent, a renewal is recorded, a
@@ -15,8 +17,11 @@
 // the UN Digital Library's Security Council resolutions of 2025 and 2026 (MARCXML). From 7 December 2026
 // (public domain, see NOTICE there): the Register's declarations of a national emergency since 2024, the
 // joint notice 2026-00731 and the two notices of 3 December that the two-phrase search adds, and a
-// search by act. Later readings (a renewal, a regime losing its date, a new notice or resolution) are
-// synthetic edits made below, and say so. Run: npm run check:deadlines
+// search by act; and Cellar's list of the acts amending Decision (CFSP) 2018/1544 with an excerpt of
+// Decision (CFSP) 2026/2286 (EU reuse with acknowledgement). A regime record in the Sanctions Map's format,
+// and Cellar's answers for Decision 2014/145/CFSP, are made up (invented names and acts). Later readings (a
+// renewal, a regime losing its date, a new notice or resolution) are synthetic edits made below, and say so.
+// Run: npm run check:deadlines
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -402,6 +407,10 @@ ok(/the declarations search \(about 4\.2 KB\)/.test(js('due-us').rhythm) && /the
   && /a regime's own record when it is amended and its programme code is shared \(up to 2\.2 MB\)/.test(js('due-eu').rhythm) && /Cellar once per date more than 18 months ahead/.test(js('due-eu').rhythm)
   && js('due-un').rhythm === 'about 45 Security Council resolutions a year, catalogued within days to weeks; read daily',
   'the Data page’s rhythm names what each job reads: due-us the declarations search, the search by act and the proclamation links; due-eu the regime records and Cellar; due-un as before', [js('due-us').rhythm, js('due-eu').rhythm]);
+const usWin = (id: string) => D.deadlineEvents(Date.now()).find((e: any) => e.id === id)?.note || '';
+ok(usWin('due:us:EO-13692:2027-03-08').includes('The 90-day window for a continuation notice opens on 8 December 2026') && usWin('due:us:EO-14059:2026-12-15').includes('The 90-day window for a continuation notice opened on 16 September 2026')
+  && D.windowText('2026-12-15', '2026-09-16') === 'The 90-day window for a continuation notice opens on 16 September 2026' && !D.deadlineEvents(Date.now()).some((e: any) => /can be published/.test(e.note || '')),
+  'a notice can be published at any time; what the Act opens is a window: Venezuela’s (8 March 2027) opens on 8 December 2026, the drug-trade emergency’s (15 December) opened on 16 September (on the day itself it still “opens”)', [usWin('due:us:EO-13692:2027-03-08'), usWin('due:us:EO-14059:2026-12-15')]);
 const euAsked = reqLog.filter((x) => /sanctionsmap\.eu\/api\/v1\/regime\/|publications\.europa\.eu/.test(x.url));
 const celexAsked = euAsked.filter((x) => x.url.includes('/resource/celex/'));
 ok(JSON.stringify(euAsked.filter((x) => x.url.includes('sanctionsmap')).map((x) => x.url.split('/').pop())) === '["17","35","36","56"]' && celexAsked.length === 3 && celexAsked.every((x) => x.redirect === 'manual')
