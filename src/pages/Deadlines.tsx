@@ -57,7 +57,7 @@ function DeadlineItem({ e, today }: { e: any; today: string }) {
         </div>
         <div className="small">{ruleLine(e, today)}</div>
         {d.flags?.includes('far') && <div className="small dueFlag">To verify: more than 18 months ahead when read — EU regimes are usually renewed for 6 or 12 months; check the date against the Council decision.{d.verify ? ` ${d.verify}.` : ''}</div>}
-        {d.flags?.includes('confirmed') && d.confirmed && <div className="small">{d.confirmed.url ? <a href={d.confirmed.url} target="_blank" rel="noreferrer">{d.confirmed.text}</a> : d.confirmed.text}</div>}
+        {d.flags?.includes('confirmed') && d.confirmed && <div className="small">{d.confirmed.text}.{d.confirmed.url ? <> <a href={d.confirmed.url} target="_blank" rel="noreferrer">The act ↗</a></> : null}</div>}
         {d.flags?.includes('date-differs') && <div className="small dueFlag">To verify: the Federal Register dates the declaring order differently from the notice.</div>}
         {d.flags?.includes('computed') && <div className="small dueFlag">To verify: the date is computed ({d.computed}); the title gives no end date.</div>}
         {d.measures?.length > 0 && <div className="tiny dueMeasures">Measures: <MeasureList list={d.measures} /></div>}
