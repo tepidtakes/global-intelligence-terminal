@@ -66,8 +66,9 @@ Missing values are shown as "—" or "no data", never as 0.
 | Release results | FRED (BLS, BEA, Census series) · Eurostat HICP · BIS policy rates | 15 min after an event | Public domain / free with attribution |
 | Sanctions | US OFAC SDN list · UN Security Council consolidated list · EU financial sanctions file · UK Sanctions List (FCDO) | Checked every 6 h by a background job; *Sources* on the Data page shows when it last refreshed | Public domain · UN terms · EU reuse · OGL v3 |
 | US tariff actions | Federal Register API (proclamations, executive orders, USTR, Commerce, CBP) | Checked every 6 h by a background job; *Sources* on the Data page shows when it last refreshed | Public domain |
-| Policy deadlines — EU sanctions regimes: full names, measures, legal acts, last amendment and expiry dates (`DUE`, the calendar, the sanctions sections) | EU Sanctions Map API (`www.sanctionsmap.eu/api/v1/regime`, no key). Expiry dates are midnight in Brussels and are read in Brussels time | 24 h, by a background job | Free reuse with acknowledgement (Commission Decision 2011/833/EU); only the Official Journal of the EU is legally binding |
-| Policy deadlines — US national emergencies' anniversaries (`DUE`) | Federal Register API: the President's "Continuation of the National Emergency" notices since January two years back (no key) | 24 h, by a background job | Public domain |
+| Policy deadlines — EU sanctions regimes: full names, measures, legal acts, last amendment and expiry dates (`DUE`, the calendar, the sanctions sections) | EU Sanctions Map API (`www.sanctionsmap.eu/api/v1/regime`, no key). Expiry dates are midnight in Brussels and are read in Brussels time. A regime whose programme code another shares: its own record (`…/regime/<id>`), for its asset-freeze entries | 24 h, by a background job; a regime's record again only when it is amended | Free reuse with acknowledgement (Commission Decision 2011/833/EU); only the Official Journal of the EU is legally binding |
+| Policy deadlines — EU dates more than 18 months ahead, confirmed in the Official Journal (`DUE`) | Publications Office of the EU, Cellar (`publications.europa.eu`, no key): one SPARQL query for the acts amending the regime's Council Decision, then their texts in XHTML. EUR-Lex is never read | Once per far date (again only if the Journal did not confirm it and the regime is amended since); one request a second; a text read before costs a 304 | Free reuse with acknowledgement (Commission Decision 2011/833/EU) |
+| Policy deadlines — US national emergencies' anniversaries (`DUE`) | Federal Register API (no key): the President's "Continuation of the National Emergency" (or "Emergencies") notices and the executive orders and proclamations declaring a national emergency, since January two years back; near an anniversary with no notice tied, a search of the notices by the act's number | 24 h, by a background job | Public domain |
 | Policy deadlines — UN Security Council mandates and sanctions renewals (`DUE`) | UN Digital Library, Security Council voting data (`digitallibrary.un.org`, MARCXML, no key): each resolution's title, symbol, subjects and vote date, this year's and last year's | 24 h, by a background job | UN terms of use (free reuse with attribution) |
 | US duties by country of origin | US Census Bureau international trade API (calculated duties, imports for consumption) | Checked every 6 h by a background job; *Sources* on the Data page shows when it last refreshed; needs a free `CENSUS_API_KEY` | Public domain |
 | Tariffs each country applies | World Bank WDI (UNCTAD TRAINS / WTO) | When a page asks (a copy is kept a day) | CC BY 4.0 |
@@ -917,9 +918,14 @@ is recorded from them here.
 or organisation, `/calendar?view=due&place=…`) lists the dates on which policies lapse unless
 renewed, as calendar events of the kind *Policy deadlines*. Three sources, each read once a day by
 its own background job with nobody looking. None of them sends an ETag or a Last-Modified date, so
-each job downloads its list (EU about 400 KB, Federal Register about 130 KB, UN two lists of about
-50 KB) and compares it with the last reading. What was read is kept: right after a restart the tab
-lists the stored deadlines, before the calendar's first build (within about a minute).
+each job downloads its lists (the EU Sanctions Map about 392 KB; the Federal Register's notices about
+16 KB compressed and its declarations about 4 KB; the UN library two lists of about 50 KB) and
+compares them with the last reading. Other reads come only when needed: an EU regime's own record
+when it is amended (up to 2.2 MB), the Official Journal for an EU date more than 18 months ahead (a
+3 KB query and 8 to 545 KB per act, a 304 when a text is unchanged), the Federal Register's search
+by act near an anniversary (under 1 KB) and a proclamation's link once. The Data page's line for
+each job names them. What was read is kept: right after a restart the tab lists the stored
+deadlines, before the calendar's first build (within about a minute).
 
 **EU sanctions regimes.** The EU Sanctions Map's API lists each restrictive-measures regime (55 on
 1 December 2026, 32 with an expiry date). Its timestamps are midnight in Brussels, so they are read
@@ -927,10 +933,23 @@ in Brussels time: Venezuela's regime "applies until 10 January 2027", not 9 Janu
 UTC would say. Each regime is named by its full specification (the regime on the internal
 situation in Russia, to 28 May 2027, is not the sectoral economic regime, to 31 July 2027) and
 links its consolidated Council Decision on EUR-Lex. A date more than 18 months ahead when read is
-marked "to verify" against the Council decision: EU regimes are usually renewed for 6 or 12
-months, and on 1 December 2026 the Map showed 22 September 2029 for the Ukraine
-territorial-integrity listings and 30 October 2031 for chemical weapons. Regimes the UN adopted
-have no EU expiry: "set by the UN". The Map is for information; the Official Journal holds the
+checked in the Official Journal, since EU regimes are usually renewed for 6 or 12 months (on
+1 December 2026 the Map showed 22 September 2029 for the Ukraine territorial-integrity listings and
+30 October 2031 for chemical weapons). The Publications Office's Cellar lists the acts amending the
+regime's Council Decision, newest first, and their texts are read, at most ten, until one says
+until when the regime "shall apply". The same date confirms it: chemical weapons' 30 October 2031
+reads "Confirmed in Council Decision (CFSP) 2026/2286 of 12 October 2026 (Official Journal text from
+the Publications Office, read …)" and is no longer marked "to verify". Another date leaves it "to
+verify", naming both dates; a Map link that gives no CELEX number (an issue of the Official Journal,
+or an ELI number with a suffix such as 2014/119(1)) leaves it "to verify" and says why. Each answer
+is kept, so the Journal is asked once per date. Cellar answers a CELEX address with a redirect to
+plain http: the terminal reads the same path over https instead. EUR-Lex itself is never read by a
+job (it answers robots with a challenge); its pages are only linked. Regimes the UN adopted have no
+EU expiry: "set by the UN". A regime whose programme code another regime shares (IRN: human rights,
+non-proliferation and Iran's drones; UKR: misappropriated state funds and territorial integrity) is
+graded by the asset-freeze entries of its own record on the Map, read again only when the regime is
+amended, not by the EU list's count for the code (thousands under UKR; the misappropriation regime
+lists 3). A record that cannot be read keeps the last count, with its date. The Map is for information; the Official Journal holds the
 binding acts, and the pages say so. A regime missing from two readings in a row (two copies read
 on different days: the same copy served again after a restart does not count) is "no longer on the
 EU Sanctions Map".
@@ -942,8 +961,15 @@ National Emergency" notices published since January two years back and ties each
 order from the notice's own summary ("On November 14, 1979, by Executive Order 12170…"). Two Iran
 emergencies share a title, so the order, not the title, identifies an emergency. Each emergency is
 shown at its next anniversary, with the order (on archives.gov before 1990, else on the Federal
-Register) and the last notice linked. Notices read came 1 to 25 days before their anniversary. An
-anniversary that passed with no notice read says so, and that under the Act the emergency ended
+Register) and the last notice linked. Notices read came 1 to 25 days before their anniversary; the
+calendar says when the Act's 90-day window for a notice opens, or opened. The job also reads the
+executive orders and proclamations that declare a national emergency, so a new emergency is listed
+from its order's publication (4 to 9 days after it is signed) at its first anniversary, and is
+recorded as a new deadline once. A joint notice ("Continuation of the National Emergencies …")
+continues every act it names; near an anniversary with no notice tied to it, the job searches the
+notices by the act's number (from 90 days before), which ties a joint notice to the acts its summary
+does not name first. Declarations are kept beyond the years searched while their emergency is open.
+An anniversary that passed with no notice read says so, and that under the Act the emergency ended
 then unless continued or ended sooner: the terminal does not write "lapsed" on its own.
 
 **UN Security Council.** The UN Digital Library's voting data gives each resolution's title, and
@@ -953,8 +979,11 @@ two years (CTED's mandate runs to 5 January 2029 under S/RES/2810 (2025)) and, w
 resolution renews such a mandate, says "renewed until …" for it; each is linked to its record. The
 library's search answers 100 records a page and counts only the records on the page, so each year
 is read page by page until a page comes back short; an answer cut short, or a page that is not a
-record list, is a failure and the last good copy stays in use. A title with no date ("for a period
-of 12 months") is listed as such, with nothing computed in its place; a term of office
+record list, is a failure and the last good copy stays in use. A title that gives a period instead
+of a date ("for a period of 12 months") gets a computed date, marked "to verify" and saying how it
+was counted: the months from the vote (S/RES/2816 (2026), adopted 12 February 2026, gives
+12 February 2027), or from the end of the mandate it extends when it was voted within 30 days before
+that end (EUFOR ALTHEA). A record with no vote date stays undated; a term of office
 ("appointment of the Prosecutor … until …") is not a deadline; a resolution the library has not
 catalogued yet is named. A mandate set for longer by an older resolution whose title gives no date
 (the 1267 Monitoring Team's) is not read.
@@ -964,7 +993,8 @@ emergency, a UN mission or sanctions: 4; a UN authorization 3; a panel of expert
 request 2) + how much the target's economy matters (never the weight of the EU, the UN or the
 United States, which set the deadline) + the largest of: the breadth of an EU regime's trade,
 finance and energy measures (+1 from three kinds, +2 from ten), the listings under it (+1 from 100,
-+2 from 1,000; for the UN, only for sanctions and their panels) and +1 for one that applies
++2 from 1,000; for an EU regime whose programme code another shares, its own record's asset-freeze
+entries; for the UN, only for sanctions and their panels) and +1 for one that applies
 worldwide; the calendar is graded again once the sanctions lists are read after a start. A warning
 is recorded seven days before each deadline, and the outcome once a later reading shows it:
 "renewed until …" (EU, UN), "continued until …" (US), "ended" (a UN extension called final), "no
