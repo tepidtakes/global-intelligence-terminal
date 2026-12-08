@@ -534,12 +534,13 @@ function dataSection(cx: Ctx, caps: Caps): TodaySection {
     };
     push(line, i);
   });
-  // 2. The terminal's own time off in the period.
+  // 2. The terminal's own time off in the period, newest first as gaps() gives it. Built apart from
+  // the capped list and put first after the cap: a brief whose sources all fail still says it.
   const recent = gaps(); const latest = recent[0];
-  recent.filter((g) => g.to > cx.period.from && g.from < cx.period.to).forEach((g, i) => {
+  const off: TodayLine[] = recent.filter((g) => g.to > cx.period.from && g.from < cx.period.to).map((g) => {
     const end = g.caughtUpAt ? `; caught up at ${utcWords(g.caughtUpAt, g.to)} UTC` : g === latest && othersCatchingUp(cx.t) ? '; catching up' : '';
-    push({ key: `gap:${g.from}`, text: `${GAP_WORDS[g.kind]} from ${utcWords(g.from)} to ${utcWords(g.to, g.from)} UTC${end}`, kind: 'gap', kindLabel: 'Time off',
-      at: g.from, recordedAt: g.to, when: whenText(g.from, cx.zone, cx.today), sourceId: 'terminal-audit', source: sourceName('terminal-audit'), url: '/data', urlIs: 'item', entities: [] }, 1000 + i);
+    return { key: `gap:${g.from}`, text: `${GAP_WORDS[g.kind]} from ${utcWords(g.from)} to ${utcWords(g.to, g.from)} UTC${end}`, kind: 'gap', kindLabel: 'Time off',
+      at: g.from, recordedAt: g.to, when: whenText(g.from, cx.zone, cx.today), sourceId: 'terminal-audit', source: sourceName('terminal-audit'), url: '/data', urlIs: 'item', entities: [] };
   });
   // 3. The reader's own delivery notices; 4. public notices graded 5 or more whose job is not
   // already listed above (the scheduler's keys are source:<state>:<job id>:<since>).
@@ -553,8 +554,13 @@ function dataSection(cx: Ctx, caps: Caps): TodaySection {
     push(changeLine(r, idsOf(r), cx), 3000 + pub++);
   }
   const sec = assemble('data', cands, caps);
-  // One list, no groups: what the cap leaves out is the section's.
+  // One list, no groups: what the cap leaves out is the section's (time off is never left out).
   for (const g of sec.groups) { sec.more += g.more; g.more = 0; }
+  if (off.length) {
+    let one = sec.groups[0];
+    if (!one) sec.groups.push((one = { key: 'data', label: '', lines: [], more: 0 }));
+    one.lines.unshift(...off); sec.total += off.length; sec.shown += off.length;
+  }
   if (!sec.total) sec.empty = 'No source needs attention now.';
   return sec;
 }

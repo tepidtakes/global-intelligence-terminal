@@ -372,8 +372,8 @@ await at(RealDate.parse('2027-04-04T12:00:00Z'));
   // have (othersCatchingUp; check 18 has a line that says "catching up").
   const gapText = `The computer was asleep from ${utcDay(g.from)} ${g.from.slice(11, 16)} to ${g.to.slice(11, 16)} UTC`;
   ok(linesOf(sec(pa, 'data')).some((l: any) => l.key === `gap:${g.from}` && l.text === gapText && l.url === '/data' && l.sourceId === 'terminal-audit'), 'the gap overlapping the period, with its times (not "catching up": the job left to catch up has never worked)', linesOf(sec(pa, 'data')).map((l: any) => l.text));
-  ok(same(keysOf(pa, 'data'), ['job:test-feed', `gap:${g.from}`, own, other]), 'exactly: the failed job, the gap, the reader’s own delivery notice, then another public notice; nothing about jobs in a good state (alert delivery, not run yet)', keysOf(pa, 'data'));
-  ok(same(keysOf(pb, 'data'), ['job:test-feed', `gap:${g.from}`, other]) && same(keysOf(po, 'data'), ['job:test-feed', `gap:${g.from}`, other]), 'another reader and a signed-out page do not see A’s notice', [keysOf(pb, 'data'), keysOf(po, 'data')]);
+  ok(same(keysOf(pa, 'data'), [`gap:${g.from}`, 'job:test-feed', own, other]), 'exactly: the gap first (time off is never left out, check 5a), the failed job, the reader’s own delivery notice, then another public notice; nothing about jobs in a good state (alert delivery, not run yet)', keysOf(pa, 'data'));
+  ok(same(keysOf(pb, 'data'), [`gap:${g.from}`, 'job:test-feed', other]) && same(keysOf(po, 'data'), [`gap:${g.from}`, 'job:test-feed', other]), 'another reader and a signed-out page do not see A’s notice', [keysOf(pb, 'data'), keysOf(po, 'data')]);
   ok(!keysOf(pa).includes(twice), 'the public "test feed is overdue" notice is not listed twice beside its job', keysOf(pa));
   const ownLine = linesOf(sec(pa, 'data')).find((l: any) => l.key === own), otherLine = linesOf(sec(pa, 'data')).find((l: any) => l.key === other);
   ok(ownLine?.url === '/alerts?tab=rules' && ownLine.urlIs === 'item' && otherLine?.url === '/data' && otherLine.urlIs === 'item',
@@ -1245,6 +1245,47 @@ await world();
   const dAlert = pinged ? JSON.parse(AL.webhookRequest('discord', 'https://discord.com/api/webhooks/0/made-up-pings', { items: [pinged], more: 0 }, 'Made-up rule').body) : {};
   ok(JSON.stringify(dAlert.allowed_mentions) === '{"parse":[]}' && String(dAlert.content).includes('Made up: a call to @everyone and @here'),
     'Discord: an ordinary alert with @everyone or @here in its title pings no one either', { allowed_mentions: dAlert.allowed_mentions });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n5a. Time off in a brief: first in Data warnings, outside the cap, and kept through Discord’s fitting');
+await world();
+{
+  const R = await briefReader('r5a', 'Europe/London', '07:00', { url: 'https://discord.com/api/webhooks/0/made-up-time-off', format: 'discord' });
+  // Five made-up daily sources that fail once with long errors (the scheduler keeps 300 characters of
+  // each) and then do not run again (so none is running when the brief is built, and none is overdue),
+  // and three long stories in The world, so the brief is well over Discord's 1,900 characters.
+  const failing = [1, 2, 3, 4, 5].map((k) => ({ id: `made-up-failing-${k}`, label: `Made up: failing feed ${k}` }));
+  for (const f of failing) SC.registerJob({ id: f.id, label: f.label, group: 'world', everyMs: DAY, firstDelayMs: 1000, sourceIds: [],
+    run: async () => { throw new Error(`Made up: the source answered 503 ${'x'.repeat(300)}`); } });
+  SC._test.only(['today-digest', 'alert-delivery', ...failing.map((f) => f.id)]);
+  for (let i = 0; i < 30 && !failing.every((f) => SC.jobStatus(f.id).lastRunAt); i++) await at(clock + 1000); // heavy starts are 3 s apart
+  SC._test.only(['today-digest', 'alert-delivery']);
+  for (let j = 0; j < 3; j++) made({ kind: 'news', ids: [['country:BRA', 'country:IND', 'country:ZAF'][j]], imp: 7, title: LONG(j), when: Z('2027-03-26T13:00') + j * MIN });
+  await runTo(Z('2027-03-26T20:00'));
+  await at(Z('2027-03-26T21:00'), SC._test.mono() + MIN); // the computer slept for an hour
+  await runTo(Z('2027-03-27T07:00:30'));
+  await AL.flushOutbox(clock);
+  const g = SC.gaps()[0]; const gapKey = `gap:${g?.from}`;
+  const gapStart = 'The computer was asleep from 26 Mar 20:00 to 21:00 UTC';
+  const p = (await page(R, 'period=24h')).body;
+  const gapLine = linesOf(sec(p, 'data')).find((l: any) => l.key === gapKey);
+  ok(g?.kind === 'asleep' && g.from === '2027-03-26T20:00:00.000Z' && g.to === '2027-03-26T21:00:00.000Z' && failing.every((f) => SC.jobStatus(f.id).state === 'failed' && SC.jobStatus(f.id).lastError?.length === 300) && gapLine?.text.startsWith(gapStart),
+    'the setting: one time off in the period (26 Mar 20:00 to 21:00 UTC) and five made-up sources failing', { gap: g, states: failing.map((f) => SC.jobStatus(f.id).state), gapLine: gapLine?.text });
+  ok(same(keysOf(p, 'data'), [gapKey, ...failing.map((f) => `job:${f.id}`)]) && sec(p, 'data').more === 0 && sec(p, 'data').total === 6 && sec(p, 'data').shown === 6,
+    'the page (8 lines): the time off first, then all five failing sources', { keys: keysOf(p, 'data'), more: sec(p, 'data').more, total: sec(p, 'data').total, shown: sec(p, 'data').shown });
+  const b = briefOf(R, '2027-03-27'); const dw = b.body?.sections.find((s: any) => s.title === 'Data warnings');
+  const texts: string[] = (dw?.lines ?? []).map((l: any) => l.text);
+  ok(texts.length === 5 && texts[0] === gapLine?.text && texts.slice(1).every((t, i) => t.startsWith(`${failing[i].label}: failed — Made up: the source answered 503 `)) && dw.more === 1,
+    'the brief (4 lines under the cap): the time off, then four failing sources, and "+1 more"', { texts: texts.map((t) => t.slice(0, 60)), more: dw?.more });
+  const dPost = posts.find((x) => x.url === 'https://discord.com/api/webhooks/0/made-up-time-off');
+  const dc: string = typeof dPost?.body?.content === 'string' ? dPost.body.content : '';
+  const dl = dc.split('\n'); const from = dl.indexOf('Data warnings'); const end = dl.indexOf('', from);
+  const part = from < 0 ? [] : dl.slice(from + 1, end < 0 ? undefined : end);
+  const kept = part.filter((l) => l.startsWith('• Made up: failing feed ')).length;
+  ok(!!dc && dc.length <= 1900 && kept < 4 && part.includes(`+${1 + 4 - kept} more`),
+    'the setting: Discord’s 1,900 characters force the fitting to drop failing sources from Data warnings (counted in its "+N more")', { length: dc.length, part: part.map((l) => l.slice(0, 50)) });
+  ok(part[0]?.startsWith(`• ${gapLine?.text} — `), 'Discord: the time-off line is kept, first under Data warnings', { first: part[0]?.slice(0, 80) });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
