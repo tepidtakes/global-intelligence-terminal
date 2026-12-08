@@ -182,6 +182,9 @@ forecast by the terminal. An odds change is recorded only against odds read from
 platforms: when Kalshi lists a race later (or a market closes), the combined price shifts with
 the weights, so the reference is taken again without an alert. After a start the odds wait for
 the first reading of the market lists.
+The same holds when the elections are read again and a party's outcome is matched to its leader
+(the leader's price then takes in the party's): a price is compared only with one made of the same
+market outcomes.
 
 **Local politics.** Mayors (or a city's head of government, e.g. the Governor of Tokyo) come
 from Wikidata for every national capital, every US city over 250,000 people and every curated

@@ -695,6 +695,42 @@ ok(!o1.change && !o2.change && o3.change && /Édouard Philippe now the predictio
   'the first sight is a baseline; a one-point drift is nothing; a change of favourite is one change (election and place as entities, traders’ prices with platform and time); holding it is nothing more', { o3: o3.change?.title, o4: !!o4.change });
 const o5 = PM.oddsChange(fr, [cand('Édouard Philippe', 0.53), cand('Jordan Bardella', 0.32)], o4.next, '2027-01-17T09:00:00Z');
 ok(o5.change && /Édouard Philippe moved from 41% to 53% on prediction markets/.test(o5.change.title), 'a candidate 10 points or more from the last announced odds is a change too', o5.change?.title);
+{ // Outcomes matched to contenders once the elections are read again (live, 8 Dec 2026): a party's outcome
+  // counted under its leader is no trade. Made-up prices in the shape of that day's markets.
+  const c = (name: string, p: number, outs: [string, string, string][]) => ({ name, combined: p, prices: outs.map(([platform, market, outcome]) => ({ platform, url: `https://${platform}.example/x`, market, outcome })) });
+  const pmPM = 'Prime Minister after the election?', pmWin = 'Parliamentary election winner';
+  const e1 = PM.oddsChange(fr, [c('Centre Party', 0.50, [['kalshi', 'Winner?', 'Centre Party'], ['polymarket', pmWin, 'Centre Party']]), c('Urmas Reinsalu', 0.35, [['kalshi', pmPM, 'Urmas Reinsalu']]), c('Isamaa', 0.22, [['polymarket', pmWin, 'Isamaa']])], o5.next, '2027-01-17T09:15:00Z');
+  const e2 = PM.oddsChange(fr, [c('Centre Party', 0.50, [['kalshi', 'Winner?', 'Centre Party'], ['polymarket', pmWin, 'Centre Party']]), c('Urmas Reinsalu', 0.22, [['kalshi', pmPM, 'Urmas Reinsalu'], ['polymarket', pmWin, 'Isamaa']])], e1.next, '2027-01-17T09:30:00Z');
+  const e3 = PM.oddsChange(fr, [c('Centre Party', 0.48, [['kalshi', 'Winner?', 'Centre Party'], ['polymarket', pmWin, 'Centre Party']]), c('Urmas Reinsalu', 0.36, [['kalshi', pmPM, 'Urmas Reinsalu'], ['polymarket', pmWin, 'Isamaa']])], e2.next, '2027-01-17T09:45:00Z');
+  ok(!e1.change && !e2.change && e2.next.probs['urmas reinsalu'] === 0.22 && e3.change && /Urmas Reinsalu moved from 22% to 36%/.test(e3.change.title),
+    'a candidate whose price takes in another outcome (the party’s, once matched to its leader) is not a move: the reference takes the new price silently, and a later move of that price is announced', { e1: e1.change?.title, e2: e2.change?.title, ref: e2.next.probs, e3: e3.change?.title });
+  const d1 = PM.oddsChange(fr, [c('Dominica Labour Party', 0.97, [['polymarket', pmWin, 'Dominica Labour Party']]), c('DLP', 0.96, [['kalshi', 'Winner?', 'DLP']]), c('UWP', 0.04, [['kalshi', 'Winner?', 'UWP']])], undefined, '2027-01-17T10:00:00Z');
+  const d2 = PM.oddsChange(fr, [c('Dominica Labour Party', 0.97, [['polymarket', pmWin, 'Dominica Labour Party']]), c('DLP', 0.96, [['kalshi', 'Winner?', 'DLP']]), c('UWP', 0.04, [['kalshi', 'Winner?', 'UWP']])], d1.next, '2027-01-17T10:15:00Z');
+  const d3 = PM.oddsChange(fr, [c('Roosevelt Skerrit', 0.97, [['polymarket', pmWin, 'Dominica Labour Party']]), c('DLP', 0.96, [['kalshi', 'Winner?', 'DLP']]), c('UWP', 0.04, [['kalshi', 'Winner?', 'UWP']])], d2.next, '2027-01-17T10:30:00Z');
+  ok(!d2.change && !d3.change && d3.next.fav === 'roosevelt skerrit', 'the favourite’s outcome counted under another name (the party’s outcome matched to its leader) is no new favourite: the reference is read again silently', { d3: d3.change?.title, fav: d3.next.fav });
+  const g1 = PM.oddsChange(fr, [c('Roosevelt Skerrit', 0.60, [['polymarket', pmWin, 'Dominica Labour Party']]), c('UWP', 0.35, [['kalshi', 'Winner?', 'UWP']])], undefined, '2027-01-17T11:00:00Z');
+  const g2 = PM.oddsChange(fr, [c('UWP', 0.90, [['kalshi', 'Winner?', 'UWP']])], { ...g1.next, platforms: ['kalshi'] }, '2027-01-17T11:15:00Z');
+  ok(g2.change && /UWP now the prediction-market favourite \(90%, ahead of Roosevelt Skerrit at 0%\)/.test(g2.change.title), 'a favourite whose outcome is gone from the markets (no longer priced) still makes way for a new favourite', g2.change?.title);
+  const cp = (p: number) => c('Centre Party', p, [['kalshi', 'Winner?', 'Centre Party']]);
+  const ur = (p: number, outs: [string, string, string][] = [['kalshi', pmPM, 'Urmas Reinsalu'], ['polymarket', pmWin, 'Isamaa']]) => c('Urmas Reinsalu', p, outs);
+  const n1 = PM.oddsChange(fr, [cp(0.40), ur(0.30, [['kalshi', pmPM, 'Urmas Reinsalu']]), c('Isamaa', 0.20, [['polymarket', pmWin, 'Isamaa']])], undefined, '2027-01-17T12:00:00Z');
+  const n2 = PM.oddsChange(fr, [ur(0.45), cp(0.40)], n1.next, '2027-01-17T12:15:00Z');
+  const n3 = PM.oddsChange(fr, [ur(0.45), cp(0.40)], n2.next, '2027-01-17T12:30:00Z');
+  const n4 = PM.oddsChange(fr, [cp(0.55), ur(0.33)], n3.next, '2027-01-17T12:45:00Z');
+  ok(!n2.change && !n3.change && n3.next.fav === 'urmas reinsalu' && n4.change && /Centre Party now the prediction-market favourite \(55%, ahead of Urmas Reinsalu at 33%\)/.test(n4.change.title),
+    'a contender who leads only because his price took in another outcome is no new favourite, neither then nor a round later; a lead won back by trading is', { n2: n2.change?.title, n3: n3.change?.title, fav: n3.next.fav, n4: n4.change?.title });
+  const cp2 = (p: number) => c('Centre Party', p, [['kalshi', 'Winner?', 'Centre Party'], ['polymarket', pmWin, 'Centre Party']]);
+  const f1 = PM.oddsChange(fr, [ur(0.50), cp2(0.45)], undefined, '2027-01-17T13:15:00Z');
+  const f2 = PM.oddsChange(fr, [cp2(0.45), ur(0.35, [['kalshi', pmPM, 'Urmas Reinsalu']])], f1.next, '2027-01-17T13:30:00Z');
+  ok(!f2.change && f2.next.fav === 'centre party', 'a favourite whose price no longer takes in an outcome (and so falls behind a contender who did not move) is no change: the reference is read again silently', { f2: f2.change?.title, fav: f2.next.fav });
+  const dlp = (n: string, p: number, outs: [string, string, string][]) => c(n, p, outs), uwp = (p: number) => c('UWP', p, [['kalshi', 'Winner?', 'UWP']]);
+  const r1 = PM.oddsChange(fr, [dlp('Dominica Labour Party', 0.50, [['polymarket', pmWin, 'Dominica Labour Party']]), uwp(0.48)], undefined, '2027-01-17T13:45:00Z');
+  const r2 = PM.oddsChange(fr, [uwp(0.48), dlp('Roosevelt Skerrit', 0.45, [['polymarket', pmWin, 'Dominica Labour Party'], ['kalshi', pmPM, 'Roosevelt Skerrit']])], r1.next, '2027-01-17T14:00:00Z');
+  ok(!r2.change && r2.next.fav === 'uwp', 'a favourite whose outcome now counts under another name, whose price takes in another outcome too, is not left behind “at 0%” by a contender who did not move', { r2: r2.change?.title, fav: r2.next.fav });
+  const { basis: _kept, ...older } = n1.next; // a reference kept by an earlier version, before the outcomes were recorded
+  const nb = PM.oddsChange(fr, [cp(0.55), ur(0.30, [['kalshi', pmPM, 'Urmas Reinsalu']]), c('Isamaa', 0.20, [['polymarket', pmWin, 'Isamaa']])], older, '2027-01-17T13:00:00Z');
+  ok(!nb.change && nb.next.basis?.['centre party']?.join() === 'kalshi|Winner?|Centre Party' && nb.next.probs['centre party'] === 0.55, 'a reference kept before the outcomes were recorded (by an earlier version) is read again silently, outcomes and all', { nb: nb.change?.title, basis: nb.next.basis });
+}
 
 // ───────────────────────── 9. Event status at midnight ─────────────────────────
 console.log('Events past their date');

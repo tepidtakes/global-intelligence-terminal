@@ -100,6 +100,7 @@ const paEl = G.upsertEntity({ id: 'event:test-pa-gov', type: 'event', name: '202
 G.setLiveRels('test-pa', [{ from: paEl.id, to: 'state:US-PA', type: 'affects' }]);
 const pmk = PM.marketsForElection(paEl, [...poly, ...kal]);
 ok(pmk.markets.length === 1 && pmk.candidates[0]?.name === 'Josh Shapiro' && near(pmk.candidates[0].combined, 0.93), 'state race matched; party outcome mapped to the party’s candidate', pmk.candidates);
+ok(pmk.candidates[0]?.prices?.[0]?.outcome === 'Democratic', 'the price keeps the name of the market outcome it was read from (“Democratic”), so the odds job can tell an outcome matched anew from a trade', pmk.candidates[0]?.prices);
 ok(!PM.marketsForElection(frEl, poly.filter((m: any) => m.id === '9002')).markets.length, 'a Pennsylvania market never matches a French election');
 
 console.log('\nLocal politics (Wikidata mayors)');

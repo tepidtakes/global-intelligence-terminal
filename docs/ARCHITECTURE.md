@@ -299,6 +299,11 @@ change compares only odds read from the same platforms (`OddsState.platforms`; a
 the reference silently). The 15-minute odds job returns `waitingOn` the market-lists job until that
 job's first run since the start has ended (whatever it found: without Kalshi's list it compares
 Polymarket alone), and matching Kalshi's catalogue pauses every 250 events (`kalshiMatches`).
+Each candidate's price also keeps the market outcomes it is made of (`OddsState.basis`,
+`platform|market|outcome`): once the elections are read again, a party's outcome can be matched to
+its leader, so only candidates made of the same outcomes are compared, and when the favourite's or
+the leader's outcomes changed (or the reference was kept before they were recorded) the reference is
+read again silently.
 
 **Local politics** (`server/localPolitics.ts`). Wikidata P6 (head of government) of capitals
 (P36), US cities (Q1093829, population ≥ 250k) and curated cities (label + country), with

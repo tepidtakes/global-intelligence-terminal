@@ -399,7 +399,7 @@ export function marketsForElection(e: Entity, markets: PredictionMarket[]) {
   if (!input.date) return { markets: [], candidates: [] };
   const matched = markets.map((m) => ({ m, score: scoreMarket(m, input) })).filter((x) => x.score != null).sort((a, b) => b.score! - a.score! || (b.m.volume || 0) - (a.m.volume || 0)).slice(0, 8);
   // Per-candidate: each platform's best-matching market price; combined = volume-weighted mean.
-  const per = new Map<string, { name: string; personId?: string; party?: string; prices: { platform: string; probability: number; volume?: number; url: string; market: string }[] }>();
+  const per = new Map<string, { name: string; personId?: string; party?: string; prices: { platform: string; probability: number; volume?: number; url: string; market: string; outcome: string }[] }>();
   for (const { m } of matched) {
     const seenPlatform = new Set<string>();
     for (const o of m.outcomes) {
@@ -409,7 +409,7 @@ export function marketsForElection(e: Entity, markets: PredictionMarket[]) {
       const row = per.get(key) || per.set(key, { name: c?.name || c?.party || o.name, personId: c?.personId, party: c?.party, prices: [] }).get(key)!;
       if (row.prices.some((p) => p.platform === m.platform) || seenPlatform.has(`${m.platform}|${key}`)) continue;
       seenPlatform.add(`${m.platform}|${key}`);
-      row.prices.push({ platform: m.platform, probability: o.probability, volume: o.volume ?? m.volume, url: m.url, market: m.title });
+      row.prices.push({ platform: m.platform, probability: o.probability, volume: o.volume ?? m.volume, url: m.url, market: m.title, outcome: o.name });
     }
   }
   const candidates = [...per.values()].map((r) => {
@@ -434,25 +434,44 @@ export interface OddsState {
   /** The platforms the reference was read from. The combined price is weighted across platforms, so odds
    *  read from another set (a Kalshi market matched later, or one gone) are never compared with it. */
   platforms?: string[];
+  /** Per candidate, the market outcomes its price is made of ('platform|market|outcome'). A contender's price
+   *  made of other outcomes than the reference's (a party's outcome matched to its leader once the elections
+   *  were read again) is not compared with it. */
+  basis?: Record<string, string[]>;
 }
-type Cand = { name: string; combined: number; personId?: string; prices: { platform: string; url: string; market: string }[] };
+type Cand = { name: string; combined: number; personId?: string; prices: { platform: string; url: string; market: string; outcome?: string }[] };
+const outcomesOf = (c: Cand) => c.prices.map((p) => `${p.platform}|${p.market}|${p.outcome ?? c.name}`).sort();
 const pct = (p: number) => `${Math.round(p * 100)}%`;
 const slug = (s: string) => normName(s).replace(/\s+/g, '-').slice(0, 40);
 export function oddsChange(e: Entity, cands: Cand[], prev: OddsState | undefined, at: string): { change?: import('./changes.js').Change; next: OddsState } {
   const readFrom = [...new Set(cands.flatMap((c) => c.prices.map((p) => p.platform)))].sort();
-  const now: OddsState = { fav: cands[0] ? normName(cands[0].name) : '', favName: cands[0]?.name || '', probs: Object.fromEntries(cands.map((c) => [normName(c.name), c.combined])), names: Object.fromEntries(cands.map((c) => [normName(c.name), c.name])), at, platforms: readFrom };
+  const now: OddsState = { fav: cands[0] ? normName(cands[0].name) : '', favName: cands[0]?.name || '', probs: Object.fromEntries(cands.map((c) => [normName(c.name), c.combined])), names: Object.fromEntries(cands.map((c) => [normName(c.name), c.name])), at, platforms: readFrom, basis: Object.fromEntries(cands.map((c) => [normName(c.name), outcomesOf(c)])) };
   if (!prev || !cands.length) return { next: prev && !cands.length ? prev : now };
   // Read from another set of platforms than the reference (or one kept before platforms were recorded):
   // a shift of the weighted price is no move. The reference is read again from these, silently.
   if ((prev.platforms ?? []).join() !== readFrom.join()) return { next: now };
+  // The same goes for the outcomes a price is made of. Once the elections are read again, a party's
+  // outcome can be matched to its leader: the leader's price then takes in the party's, or the party's
+  // outcome reappears under the leader's name, with no trade at all (live, 8 Dec 2026: "Urmas Reinsalu
+  // moved from 35% to 22%", "Roosevelt Skerrit now the favourite … ahead of Dominica Labour Party at 0%").
+  // Only candidates made of the same outcomes as in the reference are compared. When the favourite's
+  // outcomes changed or count under another name, or the leader is made of other outcomes than in the
+  // reference (or is new to it), the reference is read again silently (so the new leader is not announced a
+  // round later either), as it is when it was kept before the outcomes were recorded.
+  if (!prev.basis) return { next: now };
+  const same = (k: string) => !!prev.basis![k] && !!now.basis![k] && prev.basis![k].join() === now.basis![k].join();
+  const renamed = (k: string) => (prev.basis![k] || []).some((o) => Object.entries(now.basis!).some(([n, list]) => n !== k && list.includes(o)));
+  if ((now.basis![prev.fav] && !same(prev.fav)) || renamed(prev.fav)) return { next: now };
   const lead = cands[0]; const k = normName(lead.name);
+  if (k !== prev.fav && !same(k)) return { next: now };
   const oldNow = now.probs[prev.fav] ?? 0;
   const favChanged = k !== prev.fav && lead.combined - oldNow >= 0.02;
-  const moves = cands.map((c) => ({ c, from: prev.probs[normName(c.name)] })).filter((x) => x.from != null && Math.abs(x.c.combined - x.from) >= 0.10).sort((a, b) => Math.abs(b.c.combined - b.from!) - Math.abs(a.c.combined - a.from!));
+  const moves = cands.map((c) => ({ c, from: prev.probs[normName(c.name)] })).filter((x) => x.from != null && same(normName(x.c.name)) && Math.abs(x.c.combined - x.from) >= 0.10).sort((a, b) => Math.abs(b.c.combined - b.from!) - Math.abs(a.c.combined - a.from!));
   if (!favChanged && !moves.length) {
-    // Nothing to announce: the reference stays, and candidates seen for the first time join it.
-    const add = cands.filter((c) => prev.probs[normName(c.name)] == null);
-    return { next: add.length ? { ...prev, probs: { ...prev.probs, ...Object.fromEntries(add.map((c) => [normName(c.name), c.combined])) }, names: { ...prev.names, ...Object.fromEntries(add.map((c) => [normName(c.name), c.name])) } } : prev };
+    // Nothing to announce: the reference stays; candidates seen for the first time, or made of other
+    // outcomes now, are taken as they are.
+    const add = cands.filter((c) => prev.probs[normName(c.name)] == null || !same(normName(c.name)));
+    return { next: add.length ? { ...prev, probs: { ...prev.probs, ...Object.fromEntries(add.map((c) => [normName(c.name), c.combined])) }, names: { ...prev.names, ...Object.fromEntries(add.map((c) => [normName(c.name), c.name])) }, basis: { ...prev.basis, ...Object.fromEntries(add.map((c) => [normName(c.name), outcomesOf(c)])) } } : prev };
   }
   const place = relsOfType(e.id, 'affects', 'out').map((r) => r.to)[0];
   const main = (favChanged ? lead : moves[0].c).prices[0];
