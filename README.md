@@ -137,6 +137,9 @@ central-bank dates read from the banks' pages, meetings from Wikidata; offline) 
 offline) · `npm run check:monitors` (share-index board, currency cross table, table export;
 offline) · `npm run check:map` (points on the map: the registry, the earthquake feed parser, dot
 colours and sizes; offline).
+Every offline suite gives the same answer whatever day it runs (its clock is pinned to its
+fixtures' dates); `DATE_SHIFT_DAYS=400 NODE_OPTIONS="--require ./scripts/shift-date.cjs" npm run
+check:<name>` runs one with the clock moved 400 days ahead, to find a check tied to the day.
 
 ## Working like a terminal
 
@@ -323,6 +326,9 @@ its premise, and the order in which they are being closed, is in
   own ("Leaders leaving office"), not only the arrival of a successor. From Wikidata's head of
   state and head of government statements (community-edited, CC0), checked against the
   hand-checked records.
+  A reading with part of its inputs missing records no change in office, and a holder in office
+  since before the last full reading who appears only now is listed as such, not announced as
+  a new leader.
 - **Country risk inputs** (`RISK`, page `/risk`; `VEN RISK` opens Venezuela's profile at its
   *Risk inputs* card): for every country, the inputs a country-risk assessment starts from, side
   by side, each with its own source, date and scale, and never added into a score: the six World

@@ -62,6 +62,11 @@ this rule:
    so the last good copy stays in use, labelled stale with its retrieval date. Return `newest` (the
    newest date the source itself carries) and declare `expectNewestDays`, so a source that answers but
    stopped updating is flagged as frozen.
+   A calendar declares `expectAheadDays` instead: how far ahead its last date must reach. A calendar
+   published once a year takes a negative value (−40: frozen only when its last date passed more than
+   40 days ago and no new calendar is listed), so the weeks before next year's calendar appears are
+   not an alarm. A run that `nextInMs` brings forward reads with `maxAgeSecOf(that interval)`, or it
+   reuses the copy of the last regular run.
 
    A job that cannot start before another job has run (the currencies need Wikidata's countries, the
    meetings need the organizations) does not throw: it returns `waitingOn: { id, label }` (a connector
@@ -214,6 +219,14 @@ A component in `src/pages/profile/`, placed in `src/pages/ProfilePage.tsx`, insi
   Replace `globalThis.fetch` with one that throws, so a missing fixture fails loudly instead of
   reaching the network.
 - Print `✓` / `✗` lines and exit non-zero on any failure, like the other suites.
+- A check gives the same answer whatever day it runs. A suite whose fixtures carry dates pins its
+  clock to an instant chosen from them, before importing any server module:
+  `(await import(pathToFileURL(path.resolve('scripts/clock.mts')).href)).pinClock('2026-12-01T12:00:00Z')`
+  (`scripts/clock.mts`: the clock runs on from that instant; `setClock` moves it). To find a check
+  tied to the day, run its suite with the clock moved ahead:
+  `DATE_SHIFT_DAYS=400 NODE_OPTIONS="--require ./scripts/shift-date.cjs" npm run check:<area>`. Every
+  offline suite passes with 0, 45, 120 and 400 days. The network suites (`check:live`, `check:tickers`,
+  `check:sources` with job ids) and `check:obsidian` (file times) keep the real clock.
 - A background job: test it on the scheduler's pinned clock (section 2), as `scripts/check-schedule.mts`
   and `scripts/check-quality.mts` do; `npm run check:sources -- <job id>` runs it once against the
   real sources.

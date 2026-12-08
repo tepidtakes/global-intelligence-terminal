@@ -215,6 +215,14 @@ CEO), the link is marked **⚠** and the disagreement is listed in the audit —
 silently overwritten. Wikidata is community-maintained: links from it are labelled with their
 source on hover.
 
+**Dates ahead and end dates.** A membership or an organization's leader that Wikidata lists
+ahead of its start is linked on its start day, and announced once, dated by the source; the
+connector runs again a few minutes after midnight UTC on such a day. A term's end date is read as
+its first day out of office, for Wikidata's statements and the hand-checked rows alike: a term
+recorded as ending on 31 December shows no holder on that day unless the successor's term starts
+then. When the hand-checked link has ended and Wikidata still lists the holder as current, the
+audit lists the disagreement until Wikidata catches up.
+
 **Still entered by hand.** Central-bank meeting dates and summit dates (no open
 machine-readable source), the trust tier of each news outlet (an editorial judgement), which
 end of a featured map layer is "better", Yahoo Finance's symbol suffix for each exchange, and
@@ -262,6 +270,16 @@ Summits, assemblies and votes are entered by hand from the organisers' own annou
 secretariat, the host government…) and only once a date is announced: a meeting whose date
 is not out yet is added when it is, and the Data page warns 60 days before the list runs
 out. Meanwhile a date found in Wikidata is shown, labelled as such.
+
+Each calendar the terminal reads is one background job, listed in the Data page's Sources table
+with its rhythm. A calendar that is no longer extended shows there as **frozen**, and an alert
+says so once ("Calendar not extended"): a calendar that normally lists dates months ahead when
+its dates reach less far than usual; a calendar published once a year (the BLS's iCalendar,
+China's NBS calendar, the European Parliament's sittings) only when its last date passed more
+than 40 days ago and no new calendar is listed. Their next year's dates come out between
+mid-December and early January, sometimes after the last date of the old calendar, so a quiet
+December is not an alarm; until then the job's detail says how many days ago the last date
+passed. The NBS calendar is read weekly, and daily in December and January.
 
 ## Sanctions and tariffs
 
@@ -718,6 +736,16 @@ leaders" alert. Only news is announced: a term whose end date is more than 120 d
 when it appears (a clean-up, even of the holder shown until then) announces nothing, nor
 does a statement replaced by a successor who took office long ago, nor an answer from
 Wikidata that lists far fewer holders than the last one.
+
+**A reading with parts missing records no change in office.** When Wikipedia's list of
+current leaders could not be read, Wikidata's answer is an older copy than due, or the offices'
+names could not be read, who looks in office can differ for those reasons alone. Such a
+reading still updates the pages, but records no new leader and no one leaving office, and the
+next full reading compares with the last full one; the Data page says why the run was not
+complete, and it is tried again soon. A holder who has been in office since before the last
+full reading and appears in it only now (for example after a reading without the list) is
+recorded once as "listed as … (in office since …)" at a low importance (3), never announced as
+a new leader.
 
 **Gaps, shown not filled.** Acting and interim holders are marked as such. A term with no
 start date has no length ("not reported"), and the longest-in-office ranking names the
