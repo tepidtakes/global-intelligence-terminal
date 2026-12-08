@@ -14,6 +14,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import http from 'node:http';
+// A fixed clock, the day after the fixtures' newest date (29 November 2026; the answers were read on 28 November): the check gives the same answer whatever day it runs (scripts/clock.mts).
+(await import(pathToFileURL(path.resolve('scripts/clock.mts')).href)).pinClock('2026-11-30T12:00:00Z');
 
 process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-hazards-check-'));
 // Nothing here may reach the network: a missing fixture must fail loudly.

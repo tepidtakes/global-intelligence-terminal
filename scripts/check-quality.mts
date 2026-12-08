@@ -10,6 +10,8 @@ import os from 'node:os';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+// A fixed clock, 1 December 2026, after the seeded World Bank and IMF figures: the check gives the same answer whatever day it runs (scripts/clock.mts).
+(await import(pathToFileURL(path.resolve('scripts/clock.mts')).href)).pinClock('2026-12-01T12:00:00Z');
 
 process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-quality-check-'));
 const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
