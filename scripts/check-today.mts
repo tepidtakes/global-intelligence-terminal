@@ -1109,7 +1109,7 @@ await world();
   ok(b.row?.late_why === 'unread' && !!b.change?.detail.endsWith(`${ON_TIME} Sent late: the daily-brief job waited for the calendar's first build since the start from 2027-03-27 07:00 UTC. Importance lowered to 4.`)
     && !!b.body?.head.some((h: string) => h.endsWith(" It waited for the calendar's first build since the start from 07:00 UTC.")), 'having waited more than an interval, it is late by the rule, and its detail and head say what it waited for', { row: b.row, detail: b.change?.detail, head: b.body?.head });
   const due0 = linesIn(b.body, 'Due today and tomorrow')[0];
-  ok(due0?.recordedAt === b.row?.queued_at, 'the line that says the calendar is not built has the time it was found, as every line has its recorded time', due0);
+  ok(!!due0?.recordedAt && due0.recordedAt === b.row?.queued_at, 'the line that says the calendar is not built has the time it was found, as every line has its recorded time', due0);
 }
 await world({ feed: 20_000 });
 {
@@ -1146,7 +1146,7 @@ await world();
   await at(Z('2027-03-27T07:30:33')); await at(Z('2027-03-27T07:30:48'));
   for (let i = 0; i < 20 && !briefOf(E18, '2027-03-27').row; i++) await nextRun();
   const b = briefOf(E18, '2027-03-27'); const runAt = Date.parse(b.row?.queued_at); const since = Z('2027-03-27T06:51');
-  const note = CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, since, { why: 'not running', offMs: 0 }).detail;
+  const note = Number.isFinite(runAt) ? CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, since, { why: 'not running', offMs: 0 }).detail : 'not sent';
   ok(SC.whyLate(since, runAt, 5 * MIN).why === 'unread' && runAt >= Z('2027-03-27T07:40:48') && b.row?.late_since === iso(since) && b.row.late_why === 'not running' && b.change?.importance === 4
     && !!b.change.detail.endsWith(`${ON_TIME} ${note} Importance lowered to 4.`)
     && !!b.body?.head.some((h: string) => h.startsWith('Sent late: due Sat 27 Mar 07:00, sent 07:4') && h.endsWith(" The terminal was not running from 27 Mar 06:55 to 07:30 UTC. It then waited for the calendar's first build since the start from 07:30 UTC.")),
