@@ -729,6 +729,13 @@ await world();
 console.log('\n13. The rule "Daily brief": made once, deleted stays deleted, paused and resumed');
 await world();
 {
+  // A new reader whose first request is a PUT of the settings gets the rule there, as a GET gives it.
+  const P13 = await reader('p13');
+  const put = await call('PUT', '/api/today/settings', { cookie: P13.cookie, body: { zone: 'Europe/London', time: '07:00' } });
+  const made = DB.all("SELECT id FROM alert_rules WHERE user_id = ? AND name = 'Daily brief'", P13.id);
+  ok(put.status === 200 && put.body.on === true && put.body.nextAt === '2027-03-27T07:00:00.000Z' && made.length === 1,
+    'a new reader’s first PUT of the settings gives them the rule and answers with the next brief', { put: put.body, made });
+  await call('DELETE', `/api/alerts/rules/${made[0]?.id}`, { cookie: P13.cookie });
   const A13 = await briefReader('a13', 'Europe/London', '07:00');
   const rulesOf = () => DB.all("SELECT id, enabled FROM alert_rules WHERE user_id = ? AND config LIKE '%\"brief\"%'", A13.id);
   await runTo(BRIEF_T0 + 20 * MIN); await page(A13); await call('GET', '/api/today/settings', { cookie: A13.cookie });

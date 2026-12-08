@@ -927,6 +927,7 @@ export function registerTodayRoutes(api: Router, priv: Router) {
     if (b.zone !== undefined && !zone) return res.status(400).json({ error: 'Unknown time zone' });
     if (b.edition !== undefined && !EDITION_IDS.has(b.edition)) return res.status(400).json({ error: 'Unknown edition' });
     const r = ensureReader(userId, t);
+    ensureBriefRules(userId, t); // as GET gives it: a new reader's first PUT answers with the brief on and its next time
     const time: string = b.time ?? r.time, z = zone ?? r.zone, edition: string = b.edition ?? r.edition;
     // A new time or zone starts the schedule afresh (no brief whose time has passed is sent); a new
     // edition does not, so it never cancels a brief that is due.
