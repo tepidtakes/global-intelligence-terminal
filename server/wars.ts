@@ -18,8 +18,8 @@ import { liveStatus } from './augment.js';
 import { latestRevisions, type WikiPage } from './elections.js';
 import { registerLayer } from './mapRegistry.js';
 import { fetchJson, heldCopy } from './cache.js';
-import { kvGet, kvSet } from './changes.js';
-import { registerJob, jobStatus, type JobContext, type JobResult } from './schedule.js';
+import { kvGet, kvSet, recordChange, lateChange, type Change } from './changes.js';
+import { registerJob, jobStatus, lateSinceOf, type JobContext, type JobResult } from './schedule.js';
 import { publishRun } from './live.js';
 import { USER_AGENT } from './config.js';
 import crypto from 'node:crypto';
@@ -124,8 +124,12 @@ export function sidesSummary(sides: SideView[]) {
  *  also listed on another side (rival authorities of one country, e.g. Somalia/Somaliland, don't count).
  *  It works on the stored sides, so the job's changes and the views share one definition. */
 export function isInterstate(sides: SideView[]) {
+  return interstateSides(sides).length >= 2;
+}
+/** The sides that make a war one between states: each has a current, main state not listed on another side. */
+function interstateSides(sides: SideView[]) {
   const sets = sides.map((s) => new Set(s.participants.filter((p) => p.id.startsWith('country:') && p.role === 'main' && !p.former).map((p) => p.id)));
-  return sets.filter((set, i) => [...set].some((id) => !sets.some((other, j) => j !== i && other.has(id)))).length >= 2;
+  return sides.filter((_, i) => [...sets[i]].some((id) => !sets.some((other, j) => j !== i && other.has(id)))).map((s) => s.index);
 }
 
 // ───────────────────────── Reading Wikipedia ─────────────────────────
@@ -298,6 +302,261 @@ function sidesSignature() {
   return h.digest('hex');
 }
 
+// ───────────────────────── Changes ─────────────────────────
+/** One state in a war's confirmed facts, in its strongest role. */
+interface StateFact { side: number; role: Participant['role']; roleLabel?: string; former: boolean }
+/** A difference seen but not yet confirmed: when it was first seen, the revision of the facts it differs
+ *  from, and the revision that showed it. */
+interface Pending { firstSeenAt: string; from: { revid: number; at: string }; to: { revid: number; at: string } }
+/** A war's confirmed facts (kv `wars:facts`, by `p<pageid>`: Wikipedia's page id stays the same through a
+ *  rename, so a renamed article is not a new war). States only: armed groups are shown on every view but
+ *  never recorded. A state listed on several sides counts once, in its strongest role. `rev`: the revision
+ *  the facts were last taken whole from, "the revision before" of the changes. */
+export interface WarFacts {
+  reader: number; title: string; name: string; rowSlug: string; entityId: string; firstSeenAt: string;
+  ongoing: boolean; interstate: boolean;
+  states: Record<string, StateFact>;
+  /** Differences seen but not yet confirmed, by difference id ("joined:country:PRK"). */
+  pending: Record<string, Pending>;
+  rev: { revid: number; at: string };
+}
+const FACTS_KV = 'wars:facts';
+/** A difference is recorded once Wikipedia has shown it for 2 hours: vandalism and edit wars are mostly
+ *  reverted within minutes, and a quiet article confirms in one check. */
+const CONFIRM_MS = 2 * HOUR;
+/** At most this many changes a run, most important first; the others are told in one change. */
+const MAX_CHANGES = 12;
+/** A war between states first seen inside a row is news when it began at most this long before. */
+const NEW_WAR_MS = 60 * DAY;
+
+const ROLE_ORDER: Record<Participant['role'], number> = { main: 0, support: 1, other: 2 };
+/** The states of a reading, each once in its strongest role: current before former; main, support, other. */
+function statesOf(sides: SideView[]): Record<string, StateFact> {
+  const out: Record<string, StateFact> = {};
+  for (const s of sides) for (const p of s.participants) {
+    if (!p.id.startsWith('country:')) continue;
+    const had = out[p.id];
+    if (had && (had.former === p.former ? ROLE_ORDER[had.role] <= ROLE_ORDER[p.role] : !had.former)) continue;
+    out[p.id] = { side: s.index, role: p.role, ...(p.role === 'other' && p.roleLabel ? { roleLabel: p.roleLabel } : {}), former: p.former };
+  }
+  return out;
+}
+/** A war as read in this run, in the terms of its facts. Its revision is the newest of the article's and
+ *  its infobox template's: the one that shows what is read. */
+interface Reading { states: Record<string, StateFact>; interstate: boolean; ongoing: boolean; rev: { revid: number; at: string } }
+function readingOf(w: WarInUse): Reading {
+  const t = w.rec.template;
+  const rev = t && t.revisedAt > w.rec.revisedAt ? { revid: t.revid, at: t.revisedAt } : { revid: w.rec.revid, at: w.rec.revisedAt };
+  return { states: statesOf(w.sides), interstate: isInterstate(w.sides), ongoing: w.rec.info!.ongoing, rev };
+}
+const factsOf = (w: WarInUse, r: Reading, firstSeenAt: string): WarFacts => ({
+  reader: WAR_READER, title: w.rec.title, name: w.rec.info!.name || w.rec.title, rowSlug: w.row.slug, entityId: w.id, firstSeenAt,
+  ongoing: r.ongoing, interstate: r.interstate, states: r.states, pending: {}, rev: r.rev,
+});
+
+const fighting = (x?: StateFact) => !!x && !x.former && x.role === 'main';
+const supporting = (x?: StateFact) => !!x && !x.former && x.role !== 'main';
+type DiffKind = 'joined' | 'supports' | 'left' | 'left-support' | 'interstate' | 'ended' | 'rewritten';
+interface Diff { id: string; kind: DiffKind; state?: string }
+/** Each state whose place differs: newly fighting (or on another side), newly supporting (or under
+ *  another label, or no longer fighting but still listed), a fighting or a supporting state marked
+ *  former or removed. A former participant added or removed is not news. */
+function stateDiffs(f: WarFacts, r: Reading): Diff[] {
+  const out: Diff[] = [];
+  for (const id of new Set([...Object.keys(f.states), ...Object.keys(r.states)])) {
+    const o = f.states[id], n = r.states[id];
+    if (fighting(n) && (!fighting(o) || o!.side !== n!.side)) out.push({ id: `joined:${id}`, kind: 'joined', state: id });
+    else if (supporting(n) && (!o || o.former || fighting(o) || o.side !== n!.side)) out.push({ id: `supports:${id}`, kind: 'supports', state: id });
+    else if (fighting(o) && !fighting(n) && !supporting(n)) out.push({ id: `left:${id}`, kind: 'left', state: id });
+    else if (supporting(o) && !fighting(n) && !supporting(n)) out.push({ id: `left-support:${id}`, kind: 'left-support', state: id });
+  }
+  return out;
+}
+/** What differs between a war's facts and its reading, as the changes tell it. A war its article no
+ *  longer calls ongoing differs only by having ended (told for a war between states); one whose facts say
+ *  it had ended and that is ongoing again is taken afresh. More than 4 states at once, or a side losing
+ *  more than half of its states (from at least 3), is one rewrite of the box, never a run of departures. */
+function diffsOf(f: WarFacts, r: Reading): Diff[] {
+  if (!r.ongoing) return f.ongoing && f.interstate ? [{ id: 'ended', kind: 'ended' }] : [];
+  if (!f.ongoing) return [];
+  const each = stateDiffs(f, r);
+  const halved = [...new Set(Object.values(f.states).map((s) => s.side))].some((side) => {
+    const had = Object.entries(f.states).filter(([, s]) => !s.former && s.side === side);
+    return had.length >= 3 && had.filter(([id]) => { const n = r.states[id]; return !n || n.former || n.side !== side; }).length * 2 > had.length;
+  });
+  const whole: Diff[] = each.length > 4 || halved ? [{ id: 'rewritten', kind: 'rewritten' }] : each;
+  return !f.interstate && r.interstate ? [...whole, { id: 'interstate', kind: 'interstate' }] : whole;
+}
+
+// How the changes name things: a state as the terminal shows it; a side by up to two of its current
+// fighters (`lead`), or of its states where the change is about states.
+type SideParticipant = SideView['participants'][number];
+const pName = (p: SideParticipant) => getEntity(p.id)?.name || p.name;
+const stateName = (id: string, sides: SideView[]) => getEntity(id)?.name || sides.flatMap((s) => s.participants).find((p) => p.id === id)?.name || id.replace(/^country:/, '');
+const fightersOf = (s: SideView | undefined, statesOnly = false) =>
+  (s?.participants || []).filter((p) => p.role === 'main' && !p.former && (statesOnly ? p.id.startsWith('country:') : p.depth === 1));
+const sideWords = (index: number) => `Side ${LETTERS[index - 1] || index}`;
+function lead(sides: SideView[], index: number, statesOnly = false) {
+  const s = sides.find((x) => x.index === index);
+  const names = [...new Set(fightersOf(s, statesOnly).map(pName))];
+  return names.slice(0, 2).join(', ') || (s?.participants[0] ? pName(s.participants[0]) : sideWords(index));
+}
+/** The same from a war's facts: up to two of the states it listed as fighting on that side. */
+function factLead(f: WarFacts, index: number) {
+  const names = Object.entries(f.states).filter(([, s]) => fighting(s) && s.side === index).map(([id]) => getEntity(id)?.name || id.replace(/^country:/, ''));
+  return names.slice(0, 2).join(', ') || sideWords(index);
+}
+const startWords = (start: string) => (start.length >= 10 ? fmtDay(start) : start.length === 7
+  ? new Date(`${start}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }) : start);
+
+/** A change about to be recorded, with its war (row 9 names the wars of the changes over the cap). */
+interface Candidate { c: Change; war: string; warId: string }
+function changeOf(w: WarInUse, kind: string, to: { revid: number; at: string }, title: string, detail: string, importance: number, entityIds: string[], keyTail = `:${to.revid}`): Candidate {
+  const rec = w.rec, W = rec.info!.name || rec.title;
+  // Wikipedia's revision ids are unique across pages: a revision of the infobox template links there.
+  const url = rec.template && to.revid === rec.template.revid ? permalink(rec.template.title, to.revid) : permalink(rec.title, to.revid);
+  return { war: W, warId: w.id, c: { key: `war:p${rec.pageid}:${kind}${keyTail}`, kind: 'conflict', entityIds: [...new Set(entityIds)], title, detail, url, sourceId: SRC, quality: 'community', importance, at: to.at } };
+}
+/** The changes of one war's confirmed differences (C2's rows 1-6 and 8). */
+function changesFor(w: WarInUse, f: WarFacts, r: Reading, confirmed: Diff[], check: string): Candidate[] {
+  const rec = w.rec, T = rec.title, W = rec.info!.name || T, rank = INTENSITY[w.row.intensity].rank;
+  const warIds = [w.id, ...(w.umbrella ? [] : [umbrellaOf(w.row)])];
+  const withStates = [...warIds, ...Object.entries(r.states).filter(([, s]) => fighting(s)).map(([id]) => id).slice(0, 8)];
+  const at = (iso: string) => fmtAt(iso);
+  const out: Candidate[] = [];
+  const inter = confirmed.find((d) => d.kind === 'interstate');
+  const joinedInto: string[] = [];
+  for (const d of confirmed) {
+    const p = f.pending[d.id];
+    if (!d.state) continue;
+    const S = stateName(d.state, w.sides), n = r.states[d.state], o = f.states[d.state];
+    if (d.kind === 'joined') {
+      // A state that makes the war one between states is told in that change, for the same revision.
+      if (inter && f.pending[inter.id].to.revid === p.to.revid) { joinedInto.push(S); continue; }
+      const ally = fightersOf(w.sides.find((s) => s.index === n.side), true).find((x) => x.id !== d.state);
+      const opp = [...new Set(w.sides.filter((s) => s.index !== n.side).flatMap((s) => fightersOf(s).map(pName)))].slice(0, 2).join(' and ');
+      out.push(changeOf(w, `joined:${d.state}`, p.to, `${W}: ${S} now listed as fighting${ally ? ` alongside ${pName(ally)}` : ''}`,
+        `Wikipedia’s article “${T}” lists ${S} among the belligerents${opp ? ` against ${opp}` : ''}: not in its revision of ${at(p.from.at)}, listed in the revision of ${at(p.to.at)}, still listed at the check of ${at(check)}.`,
+        rank + 3, [d.state, ...warIds]));
+    } else if (d.kind === 'supports') {
+      const label = n.role === 'other' ? n.roleLabel : undefined, side = lead(w.sides, n.side);
+      out.push(changeOf(w, `supports:${d.state}`, p.to, label ? `${W}: ${S} now listed under “${label}” on the side of ${side}` : `${W}: ${S} now listed as supporting ${side}`,
+        `Wikipedia’s article “${T}” lists ${S} under “${label || 'Supported by'}” on the side of ${side}: not in its revision of ${at(p.from.at)}, listed in the revision of ${at(p.to.at)}, still listed at the check of ${at(check)}.`,
+        rank, [d.state, ...warIds]));
+    } else if (d.kind === 'left') {
+      const former = !!n?.former;
+      out.push(changeOf(w, `left:${d.state}`, p.to, `${W}: ${S} ${former ? 'now marked as a former belligerent' : 'no longer listed among the belligerents'}`,
+        `Wikipedia’s article “${T}” ${former ? 'now marks it as a former participant' : 'no longer lists it'}: changed between its revisions of ${at(p.from.at)} and ${at(p.to.at)}, still so at the check of ${at(check)}. An editor’s correction looks the same; the revision is linked.`,
+        rank + 2, [d.state, ...warIds]));
+    } else if (d.kind === 'left-support') {
+      const former = !!n?.former;
+      out.push(changeOf(w, `left-support:${d.state}`, p.to, `${W}: ${S} no longer listed as supporting ${lead(w.sides, o.side)}`,
+        `Wikipedia’s article “${T}” ${former ? 'now marks it as a former supporter' : 'no longer lists it among the supporters'}: changed between its revisions of ${at(p.from.at)} and ${at(p.to.at)}, still so at the check of ${at(check)}.`,
+        Math.max(1, rank - 1), [d.state, ...warIds]));
+    }
+  }
+  const [a, b] = interstateSides(w.sides);
+  if (inter) {
+    const p = f.pending[inter.id];
+    out.push(changeOf(w, 'interstate', p.to, `${W}: now a war between states`,
+      `Wikipedia’s article “${T}” now lists states fighting on at least two sides: ${lead(w.sides, a, true)} against ${lead(w.sides, b, true)}${joinedInto.length ? ` (newly listed: ${joinedInto.join(', ')})` : ''}. Revision of ${at(p.to.at)}, still so at the check of ${at(check)}.`,
+      rank + 3, withStates));
+  }
+  const ended = confirmed.find((d) => d.kind === 'ended');
+  if (ended) {
+    const p = f.pending[ended.id], status = rec.info!.status;
+    const [fa, fb] = [...new Set(Object.values(f.states).filter(fighting).map((s) => s.side))].sort((x, y) => x - y);
+    out.push(changeOf(w, 'ended', p.to, `${W}: its Wikipedia article no longer calls it ongoing`,
+      `The infobox of “${T}” now gives its status as “${status || 'not ongoing'}” (revision of ${at(p.to.at)}, still so at the check of ${at(check)}). It was a war between states: ${factLead(f, fa ?? 1)} against ${factLead(f, fb ?? 2)}. The List of ongoing armed conflicts may list it until its editors catch up.`,
+      rank + 3, [...warIds, ...Object.entries(f.states).filter(([, s]) => fighting(s)).map(([id]) => id).slice(0, 8)]));
+  }
+  const rewritten = confirmed.find((d) => d.kind === 'rewritten');
+  if (rewritten) {
+    const p = f.pending[rewritten.id], each = stateDiffs(f, r);
+    const added = each.filter((d) => d.kind === 'joined' || d.kind === 'supports').length, removed = each.length - added;
+    out.push(changeOf(w, 'rewritten', p.to, `${W}: its list of sides was rewritten on Wikipedia`,
+      `${added} state${added === 1 ? '' : 's'} added and ${removed} removed or marked former in the infobox of “${T}” between its revisions of ${at(p.from.at)} and ${at(p.to.at)}: too many at once to list one by one (usually a reorganisation of the box). Still so at the check of ${at(check)}.`,
+      rank + 1, withStates));
+  }
+  return out;
+}
+/** Row 7: a war between states inside a row, first seen after the first reading, that began at most 60 days
+ *  before. A start given as a year alone cannot tell; given as a month, its first day counts. */
+function newWarChange(w: WarInUse, r: Reading, now: number): Candidate | undefined {
+  const start = w.rec.info!.start;
+  if (w.umbrella || !r.interstate || !r.ongoing || !start || start.length < 7) return undefined;
+  const t = Date.parse(`${start.length >= 10 ? start.slice(0, 10) : `${start.slice(0, 7)}-01`}T00:00:00Z`);
+  if (!(now - t <= NEW_WAR_MS)) return undefined;
+  const rec = w.rec, T = rec.title, W = rec.info!.name || T, [a, b] = interstateSides(w.sides);
+  return changeOf(w, 'new-interstate', r.rev, `${W}: a new war between states, inside ${w.row.name}`,
+    `Linked from “${w.row.name}” in Wikipedia’s List of ongoing armed conflicts. Its article “${T}” gives its start as ${startWords(start)} and lists states on two sides: ${lead(w.sides, a, true)} against ${lead(w.sides, b, true)} (revision of ${fmtAt(r.rev.at)}).`,
+    INTENSITY[w.row.intensity].rank + 3, [w.id, umbrellaOf(w.row), ...Object.entries(r.states).filter(([, s]) => fighting(s)).map(([id]) => id).slice(0, 8)], '');
+}
+
+/** Compare each war read whole in this run (read, or checked and found current) with its confirmed facts;
+ *  record what Wikipedia has shown for 2 hours. The first reading of a war is its baseline; a war read by
+ *  another reader version is taken afresh; a war not checked, not read, or whose latest revision gave no
+ *  sides keeps its facts as they were. Changes found by a run that is behind say so and matter one point
+ *  less; at most 12 a run, the rest in one change. */
+function recordWarChanges(ctx: JobContext, wars: WarInUse[], records: Record<string, ArticleRecord>, listUrl: string) {
+  const now = ctx.now, nowIso = isoOf(now);
+  const stored = kvGet<Record<string, WarFacts> | null>(FACTS_KV, null);
+  const firstReading = stored === null;
+  const facts = stored ?? {};
+  const candidates: Candidate[] = []; let reBaselined = 0;
+  for (const w of wars) {
+    const rec = w.rec;
+    if (rec.checkedAt !== nowIso || rec.problem || rec.infoFrom || !rec.info || !rec.pageid) continue;
+    const key = `p${rec.pageid}`, r = readingOf(w), f = facts[key];
+    if (!f || f.reader !== WAR_READER) {
+      if (f) reBaselined++;
+      else if (!firstReading) { const c = newWarChange(w, r, now); if (c) candidates.push(c); }
+      facts[key] = factsOf(w, r, f?.firstSeenAt ?? nowIso);
+      continue;
+    }
+    const diffs = diffsOf(f, r);
+    const ids = new Set(diffs.map((d) => d.id));
+    // A difference a later reading no longer shows (a reverted edit) is dropped, with no record.
+    for (const id of Object.keys(f.pending)) if (!ids.has(id)) delete f.pending[id];
+    const quiet = now - Date.parse(r.rev.at) >= CONFIRM_MS;
+    const confirmed = diffs.filter((d) => { const p = (f.pending[d.id] ??= { firstSeenAt: nowIso, from: f.rev, to: r.rev }); return quiet || now - Date.parse(p.firstSeenAt) >= CONFIRM_MS; });
+    candidates.push(...changesFor(w, f, r, confirmed, nowIso));
+    for (const d of confirmed) {
+      delete f.pending[d.id];
+      if (d.state) { const n = r.states[d.state]; if (n) f.states[d.state] = n; else delete f.states[d.state]; }
+      else if (d.kind === 'interstate') f.interstate = true;
+      else if (d.kind === 'ended') f.ongoing = false;
+      else if (d.kind === 'rewritten') f.states = { ...r.states };
+    }
+    // Nothing left to confirm: the facts are this reading's (other edits to the box included).
+    if (!Object.keys(f.pending).length) facts[key] = factsOf(w, r, f.firstSeenAt);
+  }
+  // Facts follow their records: kept while the article's record is (30 days after the list stops linking it).
+  const pages = new Set(Object.values(records).map((r) => `p${r.pageid}`));
+  for (const k of Object.keys(facts)) if (!pages.has(k)) delete facts[k];
+  // No baseline from a run that read nothing: the next one is the first reading still.
+  if (!firstReading || Object.keys(facts).length) kvSet(FACTS_KV, facts);
+
+  // Late (rule 5): a catch-up run after the terminal was off or asleep, or a run that missed a whole
+  // interval. Never "any gap": a run a few seconds after its due time is on time.
+  const since = ctx.reason === 'catch-up' ? ctx.lastSuccessAt : lateSinceOf(ctx, ctx.everyMs ?? 3 * HOUR);
+  const late = (c: Change) => (since !== undefined ? lateChange(c, since, ctx.behind) : c);
+  const ranked = candidates.map((x, i) => ({ x, i })).sort((p, q) => q.x.c.importance - p.x.c.importance || p.i - q.i).map(({ x }) => x);
+  let recorded = 0;
+  for (const { c } of ranked.slice(0, MAX_CHANGES)) if (recordChange(late(c))) recorded++;
+  const rest = ranked.slice(MAX_CHANGES);
+  if (rest.length) {
+    const names = [...new Set(rest.map((x) => x.war))], n = names.length;
+    if (recordChange(late({
+      key: `war-sides:more:${nowIso}`, kind: 'conflict', entityIds: [...new Set(rest.map((x) => x.warId))].slice(0, 20),
+      title: `Sides of ${n} more war${n === 1 ? '' : 's'} changed on Wikipedia`,
+      detail: `${names.slice(0, 10).join('; ')}${n > 10 ? ` and ${n - 10} more` : ''}: more than the 12 changes one run reports one by one. The Conflicts page shows their current sides.`,
+      url: listUrl, sourceId: SRC, quality: 'community', importance: 4, at: nowIso,
+    }))) recorded++;
+  }
+  return { recorded, firstReading, reBaselined };
+}
+
 // ───────────────────────── The job ─────────────────────────
 /** One reading of an article (and of its infobox template, when the box is kept there) into its record. */
 function setReading(records: Record<string, ArticleRecord>, t: string, a: Omit<Lead, 'text' | 'requested'>, got: { info?: WarInfo | null; why?: string; template?: ArticleRecord['template'] }, nowIso: string) {
@@ -400,7 +659,10 @@ export async function refreshWarSides(ctx: JobContext): Promise<JobResult> {
   kvSet(RECORDS_KV, records);
   const wars = applyRecords(records, rows, listComplete, now);
 
-  // 4. What the run reports.
+  // 4. New information, confirmed against the facts held, recorded as changes.
+  const { recorded, firstReading, reBaselined } = recordWarChanges(ctx, wars, records, held.data.url);
+
+  // 5. What the run reports.
   const inUse = titles.map((t) => records[t]).filter((r): r is ArticleRecord => !!r);
   const checks = inUse.map((r) => r.checkedAt).filter(Boolean).sort();
   const revisions = inUse.flatMap((r) => [r.infoFrom?.revisedAt ?? r.revisedAt, r.template?.revisedAt]).filter((x): x is string => !!x).sort();
@@ -410,13 +672,12 @@ export async function refreshWarSides(ctx: JobContext): Promise<JobResult> {
   const notRead = problems.size;
   const reason = reasons.find((r) => r === REFUSED) ?? reasons[0];
   if (!checked && titles.length && !inUse.length) throw new Error(`Could not check the war articles for edits (${reason})`);
-  const recorded: number = 0; // changes come with the facts (wars:facts)
   const changed = sidesSignature() !== before || recorded > 0;
   publishRun('war-sides', changed);
   const result = { fetchedAt: checks[0], newest: revisions.at(-1), changed, counts: { wars: nWars, theatres: theatres.length, groups, checked, read, notRead, recorded } };
   if (!checked && titles.length) return { ...result, fresh: false, detail: `Could not check the war articles for edits (${reason}). Each war keeps its last reading, the oldest from ${fmtAt(checks[0])}.` };
   const detail = `${nWars} wars with sides (${theatres.length} inside ${new Set(theatres.map((w) => w.row.slug)).size} listed conflicts); ${groups} armed groups; ${checked} articles checked, ${read} edited since the last check and read again`
-    + `; ${recorded} change${recorded === 1 ? '' : 's'} recorded`
+    + (firstReading ? '; first reading: nothing recorded' : recorded || !reBaselined ? `; ${recorded} change${recorded === 1 ? '' : 's'} recorded` : '; read again with an updated reader: nothing recorded for this reading')
     + (notRead ? `; ${notRead} articles not checked or not read (${reason})${checks.length ? `: their last reading is kept, the oldest from ${fmtAt(checks[0])}` : ''}` : '');
   return { ...result, fresh: notRead === 0, detail };
 }
