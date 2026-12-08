@@ -11,7 +11,7 @@
 import type { Router, Response } from 'express';
 import { db, all, get, run, uid, tx } from './db.js';
 import { CHANGE_KINDS, registerChangeKind, kvGet, kvSet, lateChange, type Change } from './changes.js';
-import { jobsStatus, gaps, runJobSoon, registerJob, whyLate, type JobStatus, type JobContext, type JobResult } from './schedule.js';
+import { jobsStatus, gaps, catchUpLeft, runJobSoon, registerJob, whyLate, type JobStatus, type JobContext, type JobResult } from './schedule.js';
 import { calendarFor, calendarStatus, type CalEvent } from './econCalendar.js';
 import { expectedText } from './deadlines.js';
 import { getEntity, membersOf, geoChain, countryOf, onGraphChange, sources } from './graph.js';
@@ -504,13 +504,15 @@ function marketsSection(cx: Ctx, caps: Caps, mine: string[]): TodaySection {
 // ───────────────────────── (e) Data warnings ─────────────────────────
 /** The Data page's order of job states (DataPage.tsx JOB_STATE): 4 or less needs attention. */
 const STATE_RANK: Record<JobStatus['state'], number> = { overdue: 0, failed: 1, frozen: 2, retrying: 3, 'stale copy': 4, running: 5, waiting: 6, ok: 7 };
-/** After time off: the first job of the latest gap (other than the brief's own) still running or due
- *  and not run since the gap's end. While there is one, the terminal is catching up. */
+/** After time off: the first job of the latest gap (other than the brief's own) whose catch-up run has
+ *  not ended (catchUpLeft) and that is running or due. Only a job that has had a good run counts: one
+ *  that never worked would hold every brief for the whole wait, and a job whose catch-up run already
+ *  failed is not waited for again while its retry runs. */
 export function othersCatchingUp(t: number): JobStatus | undefined {
   const g = gaps()[0];
   if (!g || g.caughtUpAt) return undefined;
-  const due = new Set(g.due);
-  return jobsStatus().find((j) => due.has(j.id) && j.id !== 'today-digest' && (j.running || (!!j.nextAt && Date.parse(j.nextAt) <= t && (!j.lastRunAt || j.lastRunAt < g.to))));
+  const left = new Set(catchUpLeft());
+  return jobsStatus().find((j) => left.has(j.id) && j.id !== 'today-digest' && !!j.lastOkAt && (j.running || (!!j.nextAt && Date.parse(j.nextAt) <= t)));
 }
 const GAP_WORDS = { 'not running': 'The terminal was not running', asleep: 'The computer was asleep', stalled: 'The terminal stalled' } as const;
 function dataSection(cx: Ctx, caps: Caps): TodaySection {
@@ -691,8 +693,10 @@ const WAIT_MAX = 10 * MIN;
 const KEEP_DAYS = 120;
 /** For the checks: queueing a brief throws in runs before this instant. */
 let failQueueBefore: number | undefined;
-/** What the briefs due are waiting for, and since when (words only: it never decides a send). */
-let waited: { what: string; from: number } | undefined;
+/** What the briefs due waited for: each job waited for and since when, in the order the waits began
+ *  (words only: it never decides a send). */
+interface Wait { id: string; what: string; from: number }
+let waits: Wait[] = [];
 
 /** Give each reader (or one) the rule "Daily brief" once, as alerts.ts ensureDefaultRules gives its
  *  rule: a rule the reader deleted stays deleted, and their brief is then off. */
@@ -737,8 +741,9 @@ export function nextDue(r: Schedule, t: number): number | undefined {
   return undefined;
 }
 /** What a due brief waits for, if anything: the calendar's first build since the start (without it Due
- *  would miss every item), then a job that fell due during the latest time off and has not run since
- *  (what it finds belongs in the brief). `id` and `label` name the job waited for (the run's waitingOn),
+ *  would miss every item), then a job that fell due during the latest time off, has worked before and
+ *  has not ended its catch-up run (what it finds belongs in the brief: othersCatchingUp). `id` and
+ *  `label` name the job waited for (the run's waitingOn),
  *  `of` what of that job (after the scheduler's "Waiting for <label>: "), `what` the words of the brief. */
 function waitFor(t: number): { id: string; label: string; of: string; what: string } | undefined {
   if (!calendarReady()) return { id: 'calendar', label: 'Economic and IGO calendar', of: 'its first build since the start', what: "the calendar's first build since the start" };
@@ -758,16 +763,26 @@ function datesWords(dates: string[], today: string) {
 }
 const NAMED_DATES = 7;
 const utcMinute = (ms: number) => `${iso(ms).slice(0, 16).replace('T', ' ')} UTC`;
+const WAITS_NAMED = 3;
+/** The waits in the order they began, each with its own time, three named at most: "for A from 07:30
+ *  UTC", "for A from 07:30 UTC and for B from 07:33 UTC", "for A …, for B … and for C …", and beyond
+ *  three "…, for C from 07:35 UTC and for 2 other jobs from 07:36 UTC" (the fourth wait's time). `at`
+ *  words a time: "07:30 UTC" in the head, "2027-03-27 07:30 UTC" in the detail. */
+function waitWords(ws: Wait[], at: (ms: number) => string): string {
+  const named = ws.slice(0, WAITS_NAMED).map((w) => `for ${w.what} from ${at(w.from)}`);
+  const rest = ws.length - named.length;
+  return andList(rest ? [...named, `for ${rest} other job${rest === 1 ? '' : 's'} from ${at(ws[WAITS_NAMED].from)}`] : named);
+}
 interface Late { since: number; why: LateWhy }
 /** Why a brief went late: the time off around its due time, or that the job could not queue it. */
 function lateWords(dueAt: number, late: Late, t: number): string {
-  const after = waited ? ` It then waited for ${waited.what} from ${utcWords(waited.from, t)} UTC.` : '';
+  const list = waits.length ? waitWords(waits, (ms) => `${utcWords(ms, t)} UTC`) : '';
   if (late.why.why !== 'unread') {
     const near = gaps().filter((g) => Date.parse(g.to) > late.since && Date.parse(g.from) < t);
     const g = near.find((x) => Date.parse(x.from) <= dueAt && dueAt <= Date.parse(x.to)) ?? near[0];
-    if (g) return `${GAP_WORDS[g.kind]} from ${utcWords(g.from)} to ${utcWords(g.to, g.from)} UTC.${after}`;
+    if (g) return `${GAP_WORDS[g.kind]} from ${utcWords(g.from)} to ${utcWords(g.to, g.from)} UTC.${list ? ` It then waited ${list}.` : ''}`;
   }
-  return waited ? `It waited for ${waited.what} from ${utcWords(waited.from, t)} UTC.` : `It could not be queued since ${utcWords(dueAt, t)} UTC.`;
+  return list ? `It waited ${list}.` : `It could not be queued since ${utcWords(dueAt, t)} UTC.`;
 }
 const shownIn = (s: TodaySection) => s.groups.reduce((n, g) => n + g.lines.length, 0);
 const bodyLine = (l: TodayLine, group: string): BodyLine => ({
@@ -808,7 +823,7 @@ function assembleBrief(r: ReaderRow, d: DueBrief, t: number, period: { from: str
   // calendar, or for the other jobs' catch-up) or could not queue it: no source went unread, so TODAY
   // says which, as the head does.
   const offLate = late && late.why.why !== 'unread' ? lateChange(base, late.since, late.why, BRIEF_IMPORTANCE) : undefined;
-  const why = waited ? `waited for ${waited.what} from ${utcMinute(waited.from)}` : `could not queue it since ${utcMinute(d.at)}`;
+  const why = waits.length ? `waited ${waitWords(waits, utcMinute)}` : `could not queue it since ${utcMinute(d.at)}`;
   const change = !late ? base : offLate ?? { ...base, detail: `${base.detail} Sent late: the daily-brief job ${why}.` };
   return { body, change, lines };
 }
@@ -884,7 +899,7 @@ async function runDigests(ctx: JobContext): Promise<JobResult> {
   if (wait) calendarWait.mark(t); else calendarWait.clear();
   const since = calendarWait.since();
   if (wait && due.length && since !== undefined && t - since < WAIT_MAX) {
-    waited = { what: wait.what, from: waited?.from ?? t };
+    if (!waits.some((w) => w.id === wait.id)) waits.push({ id: wait.id, what: wait.what, from: t });
     // A wait (JobResult.waitingOn): neither fresh nor failed, so the Data page shows 'waiting' and the
     // last fresh run stays (the late rule measures from it), as do its counts. The scheduler words
     // "Waiting for <label>: " and runs this job again within a second of that job's run ending, or in a
@@ -897,7 +912,7 @@ async function runDigests(ctx: JobContext): Promise<JobResult> {
     try { const sent = sendBrief(r, d, ctx, lateSince); if (sent) { queued++; if (sent.late) late++; } }
     catch (e: any) { if (!failed++) firstError = String(e?.message || e).slice(0, 200); }
   }
-  if (!failed) waited = undefined;
+  if (!failed) waits = [];
   // Deliveries within seconds rather than at the next minute.
   if (queued) runJobSoon('alert-delivery', 1000);
   let next: number | undefined;
@@ -1040,6 +1055,7 @@ export const _test = {
   /** Make queueing a brief throw in runs before `ms` (undefined: never). */
   failQueueUntil(ms: number | undefined) { failQueueBefore = ms; },
   /** Forget what the briefs waited for (as a new process would). */
-  resetWait() { waited = undefined; calendarWaitSince = undefined; },
+  resetWait() { waits = []; calendarWaitSince = undefined; },
+  waitWords,
   startedAt: () => STARTED_AT,
 };

@@ -227,6 +227,9 @@ function caughtUp(id: string, at: number) {
   catchUp.gap.caughtUpAt = at; catchUp = null;
   kvSet('sched:gaps', gapList);
 }
+/** The jobs of the latest gap whose catch-up run has not ended yet (`caughtUp` removes a job after a
+ *  run with any outcome); none once every one has. */
+export const catchUpLeft = (): string[] => (catchUp ? [...catchUp.left] : []);
 /** The recent gaps: periods the terminal was not running, was asleep or stalled (newest first). */
 export function gaps(): Gap[] {
   load();
