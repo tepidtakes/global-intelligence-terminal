@@ -314,6 +314,12 @@ failure. Any file that fails (an error, or a copy served instead) makes the curv
 and the file is named. The Treasury moved these paths twice in one week: after a 404 its
 TextView page is read, at most once a day, for where the files are now (its
 `data-dfu-textview-api-base` and `-chart-base`), and the file is asked there once.
+**Bank of England:** the market watch asks the Bank's database for the 10-year par yield alone
+(IUDMNPY) over the last 14 days, about 200 bytes, and merges it with the whole curve (six
+series over 380 days, read every 6 hours for the pages). Both requests go out under the
+terminal's own name. If the database answers with its "Access denied" page (it did once on
+2 Dec 2026; the same request worked 12 minutes later), the refusal is named, the curve is not
+current, and the whole curve's closes are used until the next round.
 
 ## Shipping lanes and ports
 

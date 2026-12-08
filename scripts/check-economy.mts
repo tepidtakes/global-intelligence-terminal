@@ -239,7 +239,8 @@ console.log('\nTreasury: current.json, the year archives and the current-month f
     constructor(...a: any[]) { if (a.length) super(...(a as [any])); else super(RealDate.now() + offset); }
     static now() { return RealDate.now() + offset; }
   }
-  const setClock = (iso: string) => { offset = RealDate.parse(iso) - RealDate.now(); };
+  // The network gate spaces requests by the clock: moved back, it would wait for the real time.
+  const setClock = (iso: string) => { offset = RealDate.parse(iso) - RealDate.now(); NETe.resetHosts(); };
   const KEYS = ['treasury:curve', 'treasury:current', 'treasury:current-month', 'treasury:curve:2025', 'treasury:curve:2026', 'treasury:curve:2027', 'treasury:curve:2028'];
   const forgetAll = async () => { await CAe.pendingWrites(); for (const k of KEYS) clearKey(k); CH.kvSet('treasury:paths', null); CH.kvSet('treasury:missing', null); CAe.retryFailedNow('treasury'); };
   const notFound = fx('budget', 'treasury-not-found.madeup.html');

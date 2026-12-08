@@ -1,0 +1,4 @@
+boe-iudmnpy-14d.csv is made up in the format of the Bank of England database's CSV for IUDMNPY over 14
+days, as the database answered on 7 Dec 2026 (header DATE,IUDMNPY, CRLF line ends, the same nine dates);
+the values are invented, not the Bank's. boe-access-denied.madeup.html is made up: only the words
+"Access denied." are those of the page the database answered with on 2 Dec 2026.

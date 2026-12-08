@@ -167,8 +167,21 @@ let yahooDown = false;
 let valetRecent: () => { d: string; v: number }[] = () => yd.map((d) => ({ d, v: 3 }));
 const bocAsked: string[] = []; const mofAsked: (string | undefined)[] = [];
 const jgbMonth = () => `Interest Rate\nDate,1Y,2Y,5Y,10Y,20Y,30Y\n${yd.map((d) => `${d.replaceAll('-', '/')},0.5,1.0,1.5,3,3.5,3.8`).join('\n')}\n`;
+// The UK's: IUDMNPY over 14 days from the Bank of England database, in its format (CRLF), by default the
+// closes of the curve held; the whole curve only where a case serves it (boeFull). Asked addresses and
+// User-Agents are kept.
+const boeDmy = (d: string) => `${d.slice(8, 10)} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`;
+const boeDefault = () => ({ status: 200, body: `DATE,IUDMNPY\r\n${yd.map((d) => `${boeDmy(d)},3.0000`).join('\r\n')}\r\n`, type: 'application/csv' });
+let boeRecent: () => { status: number; body: string; type: string } = boeDefault;
+let boeFull: (() => string) | null = null;
+const boeAsked: { url: string; ua?: string }[] = [];
 globalThis.fetch = (async (u: any, init?: any) => {
   const url = String(u?.url || u);
+  if (url.startsWith('https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?')) {
+    const ua = (init?.headers || {})['User-Agent'];
+    if (/SeriesCodes=IUDMNPY(&|$)/.test(url)) { boeAsked.push({ url, ua }); const a = boeRecent(); return new Response(a.body, { status: a.status, headers: { 'content-type': a.type } }); }
+    if (boeFull && /SeriesCodes=IUDSNPY,/.test(url)) { boeAsked.push({ url, ua }); return new Response(boeFull(), { status: 200, headers: { 'content-type': 'application/csv' } }); }
+  }
   if (url.startsWith('https://www.bankofcanada.ca/valet/observations/')) {
     bocAsked.push(url);
     if (url.startsWith('https://www.bankofcanada.ca/valet/observations/BD.CDN.10YR.DQ.YLD/json?recent=')) return new Response(JSON.stringify({ observations: valetRecent().map((o) => ({ d: o.d, 'BD.CDN.10YR.DQ.YLD': { v: String(o.v) } })) }), { status: 200, headers: { 'content-type': 'application/json' } });
@@ -276,6 +289,70 @@ const yen = [last3[1], last3[2]].map((d) => CH.getChange(`fx:JPY:${d}:down:1`));
 ok(yen.every((c, i) => c && /Found late: its source could not be read since/.test(c.detail || '') && c.at.startsWith([last3[1], last3[2]][i]) && /The change is between the two daily closes/.test(c.detail || '') && /weakened 1\.2%/.test(c.title)),
   'a currency’s missed days (the yen down 1.2% on each of two days) are recorded late, each by its own day, from the daily bars close to close (said so)', yen.map((c: any) => c && [c.key, c.title, c.at]));
 ok(!CH.recentChanges({ kinds: ['market'], limit: 500 }).some((c: any) => c.key.startsWith(`mkt:BZ=F:${last3[1]}`) || c.key.startsWith(`mkt:BZ=F:${last3[2]}`)), 'a future’s missed days are not walked back: a contract roll in its history is no move');
+// The UK's 10-year, hourly: IUDMNPY alone over 14 days (about 200 bytes) under the terminal's own name, merged
+// with the whole curve held (6 hours). On a pinned clock: 7 Dec 2026, the day the fixture's shape was read.
+{
+  const { USER_AGENT } = await imp('server/config.ts');
+  const fxMk = (f: string) => fs.readFileSync(path.join('scripts/fixtures/markets', f), 'utf8');
+  const ten = (c: any) => c?.points?.find((p: any) => p.years === 10)?.value;
+  const RealDate = Date; let offset = 0;
+  class PinnedDate extends RealDate {
+    constructor(...a: any[]) { if (a.length) super(...(a as [any])); else super(RealDate.now() + offset); }
+    static now() { return RealDate.now() + offset; }
+  }
+  // The network gate spaces requests by the clock: moved back, it would wait for the real time.
+  const setClock = (iso: string) => { offset = RealDate.parse(iso) - RealDate.now(); NET.resetHosts(); };
+  await CA.pendingWrites();
+  const heldFull = fs.readFileSync(cacheFile('curve:GBR:v2'), 'utf8');
+  (globalThis as any).Date = PinnedDate;
+  try {
+    setClock('2026-12-07T18:30:00Z'); clearKey('curve:GBR:v2'); clearKey('curve:GBR:recent');
+    boeFull = () => fxMk('boe.csv'); boeRecent = () => ({ status: 200, body: fxMk('boe-iudmnpy-14d.csv'), type: 'application/csv' });
+    await M.tenYearRecent('GBR', { maxAgeSec: 3300, grace: 0 });
+    // An hour on: the whole curve is held for its 6 hours; the round asks the 14-day file alone.
+    setClock('2026-12-07T19:31:00Z'); boeAsked.length = 0;
+    const g = await M.tenYearRecent('GBR', { maxAgeSec: 3300, grace: 0 }).catch((e: any) => ({ error: e.message }));
+    ok(boeAsked.length === 1 && /[?&]SeriesCodes=IUDMNPY&/.test(boeAsked[0].url) && /[?&]Datefrom=23\/Nov\/2026&/.test(boeAsked[0].url) && boeAsked[0].ua === USER_AGENT,
+      'the hourly round asks the Bank of England for IUDMNPY alone, from 14 days back (23/Nov/2026 on 7 Dec), under the terminal’s own User-Agent', boeAsked);
+    ok(!g.stale && !g.problem && g.latest?.date === '2026-12-03' && ten(g.latest) === 4.1402 && g.tenRecent?.length === 11 && g.tenRecent[0].value === 4.1402 && g.tenRecent.at(-1)?.date === '2026-10-31',
+      'the 14-day file’s closes are taken in (CRLF): the newest, 3 Dec 2026 at 4.1402, is the UK’s latest 10-year close; older days come from the whole curve held', { stale: g.stale, problem: g.problem, latest: g.latest?.date, tenRecent: g.tenRecent?.map((x: any) => `${x.date} ${x.value}`) });
+    // September: both reads write the month "Sep" (Node's en-GB short month is "Sept", which the database does not take).
+    setClock('2027-09-21T12:00:00Z'); clearKey('curve:GBR:v2'); clearKey('curve:GBR:recent'); boeAsked.length = 0;
+    await M.tenYearRecent('GBR', { maxAgeSec: 3300, grace: 0 }).catch(() => null);
+    ok(boeAsked.length === 2 && boeAsked.some((x) => /SeriesCodes=IUDMNPY&/.test(x.url) && /Datefrom=07\/Sep\/2027&/.test(x.url)) && boeAsked.some((x) => /SeriesCodes=IUDSNPY,/.test(x.url) && /Datefrom=06\/Sep\/2026&/.test(x.url)) && !boeAsked.some((x) => /Sept/.test(x.url)) && boeAsked.every((x) => x.ua === USER_AGENT),
+      'in September both reads (the 14-day file and the whole curve’s 380 days) write “Sep”, and both go out under the terminal’s User-Agent', boeAsked);
+  } finally {
+    (globalThis as any).Date = RealDate; NET.resetHosts();
+    await CA.pendingWrites(); clearKey('curve:GBR:recent'); clearKey('curve:GBR:v2'); fs.writeFileSync(cacheFile('curve:GBR:v2'), heldFull);
+    boeFull = null; boeRecent = boeDefault;
+  }
+  // The database's "Access denied" page (made up; it answered so on 2 Dec 2026): the round uses the whole
+  // curve's closes, is not current, and names the refusal, never "an older copy" (nit 17a).
+  const denied = fxMk('boe-access-denied.madeup.html');
+  boeRecent = () => ({ status: 200, body: denied, type: 'text/html' }); boeAsked.length = 0;
+  await MW.checkMarkets({ now: T0 + 61_000 + 42 * 60_000, maxAgeSec: 540 });
+  const ukProblems = MW._test.tally().problems.filter((p: string) => p.startsWith('GBR'));
+  const full = await M.yieldCurve('GBR');
+  const gDenied = await M.tenYearRecent('GBR', { maxAgeSec: 3300, grace: 0 });
+  ok(boeAsked.length === 1 && ukProblems.length === 1 && /^GBR 10-year yield: the Bank of England’s database refused the request \(Access denied\): the 10-year closes come from the whole curve, read \d{4}-\d\d-\d\d \d\d:\d\d UTC$/.test(ukProblems[0]) && !MW._test.tally().problems.some((p: string) => /older copy/.test(p)),
+    'the 14-day read answered with the database’s “Access denied” page: the round is not current and names the refusal, not “an older copy”', MW._test.tally().problems);
+  ok(gDenied.stale && JSON.stringify(gDenied.tenRecent) === JSON.stringify(full.tenRecent) && gDenied.latest.date === full.latest.date && /refused the request \(Access denied\)/.test(gDenied.problem || ''),
+    'its recent closes are the whole curve’s', { tenRecent: gDenied.tenRecent, full: full.tenRecent });
+  // Any other page is described by what came instead, in both reads' parsers too.
+  const other = '<!DOCTYPE html><html><head><title>Service unavailable</title></head><body><p>The service is busy. Please try again later.</p></body></html>';
+  clearKey('curve:GBR:recent'); boeRecent = () => ({ status: 200, body: other, type: 'text/html' });
+  const gOther = await M.tenYearRecent('GBR', { maxAgeSec: 3300, grace: 0 });
+  const thrown = (f: () => unknown) => { try { f(); return ''; } catch (e: any) { return e.message as string; } };
+  ok(gOther.stale && /^The Bank of England database answered with a web page instead of data \(Service unavailable\): the 10-year closes come from the whole curve/.test(gOther.problem || '')
+    && /^the Bank of England’s database refused the request \(Access denied\)$/.test(thrown(() => M.parseBoeCurve(denied))) && /^The Bank of England database answered with a web page instead of data \(Service unavailable\)$/.test(thrown(() => M.parseBoeSeries(other, 'IUDMNPY'))),
+    'another page is described in whatCameInstead’s words; the whole curve’s parser and the series parser say the same', { problem: gOther.problem, curve: thrown(() => M.parseBoeCurve(denied)), series: thrown(() => M.parseBoeSeries(other, 'IUDMNPY')) });
+  // Another table (the Bank Rate file a stub once served for every database address) is not the 10-year's.
+  clearKey('curve:GBR:recent'); boeRecent = () => ({ status: 200, body: fxMk('boe-iudbedr.csv'), type: 'application/csv' });
+  const gTable = await M.tenYearRecent('GBR', { maxAgeSec: 3300, grace: 0 });
+  ok(gTable.stale && /^The Bank of England database answered with another table \(DATE,IUDBEDR\), not IUDMNPY alone: the 10-year closes come from the whole curve/.test(gTable.problem || ''),
+    'a CSV of another series (Bank Rate) is not taken for the 10-year: the answer must start with the header DATE,IUDMNPY', gTable.problem);
+  boeRecent = boeDefault; clearKey('curve:GBR:recent');
+}
 // A normal night: the last check was ten minutes before midnight in London, when Yahoo's own change for the
 // day was −0.89%; the bars give that day −1.09% close to close (another close time). The first check after
 // midnight does not measure the watched day again from its bar: only days the checks never saw are walked back.
@@ -423,6 +500,8 @@ const routeOfficial = (url: string) => {
   if (url.includes('fredgraph.csv?id=DFEDTARL')) return { status: 200, body: fedL };
   if (url.includes('data-api.ecb.europa.eu/service/data/FM/D.U2.EUR.4F.KR.DFR.LEV')) return { status: 200, body: ecbCsv };
   if (url.includes('bankofcanada.ca/valet/observations/V39079')) return { status: 200, body: JSON.stringify(bocJson) };
+  // The market watch's UK 10-year reads (IUDMNPY, the whole curve) go to its own stub above; the Bank Rate file answers only Bank Rate.
+  if (url.includes('bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp') && !/SeriesCodes=IUDBEDR(&|$)/.test(url)) return undefined;
   if (url.includes('bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp')) return { status: 200, body: fxm('boe-iudbedr.csv') };
   if (url.includes('rba.gov.au/statistics/tables/csv/f1-data.csv')) return rbaStatus === 200 ? { status: 200, body: fxm('rba-f1.csv'), headers: { 'last-modified': 'Mon, 30 Nov 2026 21:59:26 GMT' } } : { status: rbaStatus, body: 'error' };
   return undefined;

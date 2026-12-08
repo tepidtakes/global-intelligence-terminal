@@ -12,7 +12,7 @@
 //                              Economic Projections (via FRED); fed funds futures (CBOT, delayed)
 //   Analyst consensus ........ Yahoo Finance quoteSummary (broker estimates, delayed)
 import { netFetch } from './net.js';
-import { cached, fetchJson, fetchText, fetchConditional, nameProvider, requireRows, NOT_MODIFIED, type Cached, type Conditional, type NotModified } from './cache.js';
+import { cached, cachedWhy, fetchJson, fetchText, fetchConditional, nameProvider, requireRows, whatCameInstead, oneLine, NOT_MODIFIED, type Cached, type Conditional, type NotModified } from './cache.js';
 import { USER_AGENT } from './config.js';
 import { kvGet, kvSet } from './changes.js';
 import { entities, getEntity } from './graph.js';
@@ -27,6 +27,7 @@ export async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T, i: nu
   return out;
 }
 const isoDate = (d: Date) => d.toISOString().slice(0, 10);
+const utcAt = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
 const daysAgo = (n: number, from = new Date()) => isoDate(new Date(from.getTime() - n * 86400_000));
 /** The first day of the month `n` months back: a start date for cached series that stays put for a month. */
 const monthsAgo = (n: number) => isoDate(new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - n, 1)));
@@ -488,9 +489,13 @@ export function parseRbaF1(csv: string, series = 'FIRMMCRTD'): [string, number][
   for (const r of rows) { const t = dayOfDmy(r[0] || ''); if (t && isNumber(r[ci])) out.push([t, Number(r[ci])]); }
   return out;
 }
+/** An answer of the Bank of England database that is not its CSV, as an error in words. Its "Access
+ *  denied" page (2 Dec 2026, after a redirect to ErrorPage.asp; the same request worked 12 minutes later)
+ *  is a refusal; anything else is described by what came instead. */
+export const boeNotCsv = (text: string) => new Error(/Access denied/i.test(text) ? 'the Bank of England’s database refused the request (Access denied)' : `The Bank of England database answered with ${whatCameInstead(text)}`);
 /** The Bank of England database's CSV (DATE, <series>; dates like "05 Nov 2026"). */
 export function parseBoeSeries(csv: string, series = 'IUDBEDR'): [string, number][] {
-  if (/^\s*</.test(csv)) throw new Error('The Bank of England database answered with a web page instead of its CSV (it does so at times)');
+  if (!/^\s*DATE,/.test(csv)) throw boeNotCsv(csv);
   const rows = parseCsv(csv); const h = (rows[0] || []).map((x) => x.trim());
   const vi = h.indexOf(series);
   if (h[0] !== 'DATE' || vi < 0) throw new Error(`The Bank of England answer has no DATE and ${series} columns`);
@@ -504,6 +509,12 @@ export interface OfficialRates { area: string; start: string; series: DailyRates
 export const OFFICIAL_LIMITS = { minDays: 100 };
 const officialStart = () => `${new Date().getUTCFullYear() - 1}-01-01`;
 const ddMonYyyy = (d: string) => { const [y, m, dd] = d.split('-'); return `${dd}/${Object.keys(MON)[Number(m) - 1]}/${y}`; };
+/** The Bank of England database's CSV of `codes` from the day of `from` (epoch ms) to now. The day is
+ *  dd/Mon/yyyy from the fixed month table: Node's en-GB short month is "Sept" for September. */
+export const boeCsvUrl = (codes: string, from: number) => `https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom=${ddMonYyyy(isoDate(new Date(from)))}&Dateto=now&SeriesCodes=${codes}&CSVF=TN&UsingCodes=Y&VPD=Y&VFD=N`;
+/** The UK's 10-year par yield (IUDMNPY) over the last 14 days: about 200 bytes, where the whole curve is
+ *  380 days of six series (about 14 KB). */
+export const boeTenYearUrl = (now = Date.now()) => boeCsvUrl('IUDMNPY', now - 14 * 86400_000);
 async function readOfficial(area: string, start: string, v?: Conditional): Promise<OfficialRates | NotModified> {
   let pts: [string, number][]; let upper: number | undefined, lower: number | undefined;
   if (area === 'US') {
@@ -850,7 +861,7 @@ const BOE_PAR: [string, string, number][] = [['IUDSNPY', '5 Yr', 5], ['IUDMNPY',
 const BOE_ZERO: [string, string, number][] = [['IUDSNZC', '5 Yr', 5], ['IUDMNZC', '10 Yr', 10], ['IUDLNZC', '20 Yr', 20]];
 export function parseBoeCurve(csv: string) {
   const rows = parseCsv(csv);
-  if (rows[0]?.[0] !== 'DATE') throw new Error('Bank of England data unavailable');
+  if (rows[0]?.[0]?.trim() !== 'DATE') throw boeNotCsv(csv);
   const h = rows[0].map((x) => x.trim());
   const build = (set: [string, string, number][]) => rows.slice(1).map((r) => ({
     date: isoDate(new Date(`${r[0]} UTC`)),
@@ -861,11 +872,9 @@ export function parseBoeCurve(csv: string) {
 }
 async function ukCurve(opts: LoadOpts = {}) {
   return cached('curve:GBR:v2', lifetime(6 * 3600, opts.maxAgeSec), async () => {
-    const from = new Date(Date.now() - 380 * 86400_000);
-    const fmt = (d: Date) => `${String(d.getUTCDate()).padStart(2, '0')}/${d.toLocaleString('en-GB', { month: 'short', timeZone: 'UTC' })}/${d.getUTCFullYear()}`;
     const codes = [...BOE_PAR, ...BOE_ZERO].map(([c]) => c).join(',');
-    const csv = await fetchText(`https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom=${fmt(from)}&Dateto=now&SeriesCodes=${codes}&CSVF=TN&UsingCodes=Y&VPD=Y&VFD=N`, BROWSER_UA, 25000);
-    const { rows, kind } = parseBoeCurve(csv);
+    // Under the terminal's own name (fetchText's User-Agent), as every request: never a browser's.
+    const { rows, kind } = parseBoeCurve(await fetchText(boeCsvUrl(codes, Date.now() - 380 * 86400_000), {}, 25000));
     return withComparisons(rows, kind === 'par' ? 'UK gilt nominal par yields' : 'UK gilt nominal zero-coupon yields', 'bank-of-england',
       kind === 'par' ? 'Nominal par yields at 5, 10 and 20 years (Bank of England yield-curve estimates) — comparable with quoted gilt yields.' : 'Fitted zero-coupon yields at 5, 10 and 20 years (par yields were unavailable).');
   }, { grace: opts.grace, maxAgeSec: opts.maxAgeSec });
@@ -893,14 +902,24 @@ export function curveAvailable(iso3: string) { return ['USA', 'CAN', 'JPN', 'GBR
 /** For the market watch, hourly: the 10-year yield's newest closes without the whole curve. The Bank of
  *  Canada's Valet gives the last 10 observations of the 10-year benchmark (about 2 KB, where the year of
  *  both groups the full curve reads is about 190 KB); the MOF's file of the month is asked with the ETag
- *  of the copy held (only the MOF sends validators) and downloaded only when it changed. Both are merged
- *  with the full curve, which keeps its 6-hour lifetime (what pages read). The US and UK curves are read
- *  whole, as before. */
+ *  of the copy held (only the MOF sends validators) and downloaded only when it changed; the Bank of
+ *  England's database gives IUDMNPY over 14 days (about 200 bytes, no validators). Each is merged with the
+ *  full curve, which keeps its 6-hour lifetime (what pages read). When the UK's 14-day read fails, the
+ *  full curve's closes are used, not current, with the failure named in `problem`. The US curve is read
+ *  whole: its current.json is the latest close alone (providers.ts). */
 export async function tenYearRecent(iso3: string, opts: LoadOpts = {}): Promise<(CurveResult & { fetchedAt: string; stale: boolean }) | null> {
-  if (iso3 !== 'CAN' && iso3 !== 'JPN') return yieldCurve(iso3, opts);
+  if (iso3 !== 'CAN' && iso3 !== 'JPN' && iso3 !== 'GBR') return yieldCurve(iso3, opts);
   const full = await yieldCurve(iso3).catch(() => null);
   const o = { grace: opts.grace, maxAgeSec: opts.maxAgeSec };
-  const r = iso3 === 'CAN'
+  let problem: string | undefined;
+  const uk = iso3 === 'GBR' ? await cachedWhy('curve:GBR:recent', lifetime(3600, opts.maxAgeSec), boeTenYear, o) : undefined;
+  if (uk && (!uk.got || uk.got.stale)) {
+    // Never "an older copy": the closes the round has, and what failed.
+    if (full) return { ...full, stale: true, problem: `${uk.why}: the 10-year closes come from the whole curve, read ${utcAt(full.fetchedAt)}` };
+    if (!uk.got) throw uk.error;
+    problem = `${uk.why}: the copy of the last 14 days read ${utcAt(uk.got.fetchedAt)} is in use`;
+  }
+  const r = uk ? uk.got! : iso3 === 'CAN'
     ? await cached('curve:CAN:recent', lifetime(3600, opts.maxAgeSec), async () => requireRows(parseValet(await fetchJson('https://www.bankofcanada.ca/valet/observations/BD.CDN.10YR.DQ.YLD/json?recent=10', {}, 20000), 'BD.CDN.10YR.DQ.YLD').map(([date, value]) => ({ date, value })), 1, 'Bank of Canada 10-year yield'), o)
     : await cached('curve:JPN:month', lifetime(3600, opts.maxAgeSec), async (v?: Conditional) => {
       const t = await fetchConditional(JGB_MONTH, v, {}, 25000);
@@ -912,8 +931,14 @@ export async function tenYearRecent(iso3: string, opts: LoadOpts = {}): Promise<
   const tenRecent = [...byDay].map(([date, value]) => ({ date, value })).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 15);
   const newest = tenRecent[0]; if (!newest) return full;
   const latest = full && full.latest.date >= newest.date ? full.latest : { date: newest.date, points: [{ label: '10 Yr', years: 10, value: newest.value }] };
-  const base = full || { name: iso3 === 'CAN' ? 'Government of Canada benchmark bond yields' : 'Japanese Government Bond yields', sourceId: iso3 === 'CAN' ? 'bank-of-canada' : 'mof-japan' };
-  return { ...base, latest, tenRecent, fetchedAt: r.fetchedAt, stale: r.stale } as CurveResult & { fetchedAt: string; stale: boolean };
+  const base = full || { CAN: { name: 'Government of Canada benchmark bond yields', sourceId: 'bank-of-canada' }, JPN: { name: 'Japanese Government Bond yields', sourceId: 'mof-japan' }, GBR: { name: 'UK gilt nominal par yields', sourceId: 'bank-of-england' } }[iso3]!;
+  return { ...base, latest, tenRecent, fetchedAt: r.fetchedAt, stale: r.stale, ...(problem ? { problem } : {}) } as CurveResult & { fetchedAt: string; stale: boolean };
+}
+/** The 14-day read: the answer must be the database's CSV of IUDMNPY alone (its header first, CRLF allowed). */
+async function boeTenYear() {
+  const text = await fetchText(boeTenYearUrl(), {}, 25000);
+  if (!/^DATE,IUDMNPY\r?\n/.test(text)) throw /^DATE,/.test(text) ? new Error(`The Bank of England database answered with another table (${oneLine(text.split(/\r?\n/)[0], 60)}), not IUDMNPY alone`) : boeNotCsv(text);
+  return requireRows(parseBoeSeries(text, 'IUDMNPY').map(([date, value]) => ({ date, value })), 1, 'The Bank of England’s 10-year par yield (IUDMNPY)');
 }
 
 /** `opts` (the market watch): the daily curves read with its age limit, so a new close is found within the hour. */

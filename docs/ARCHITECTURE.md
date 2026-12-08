@@ -309,7 +309,11 @@ mayors reconcile like national leaders (`VERIFIED_THROUGH`).
 **Rates resolver** (`tenYearBoard` in `server/markets.ts`): daily curve 10-year points (US,
 CAN, JPN, GBR par) > ECB IRS monthly > OECD monthly; `stale` by age. Used by the
 `bond10y` layer, `/rates/overview` and `/rates/:iso3` (`tenLatest`). The BoE curve now
-requests par (`IUD*NPY`) and zero-coupon (`IUD*NZC`) series and reads columns by code.
+requests par (`IUD*NPY`) and zero-coupon (`IUD*NZC`) series and reads columns by code. For
+the market watch, `tenYearRecent` reads only the newest closes each hour and merges them with
+the curve held: Canada's Valet `recent=10`, Japan's MOF file of the month (with its ETag), the
+UK's IUDMNPY over 14 days (`curve:GBR:recent`); the US curve is read whole from the Treasury's
+`current.json` and year archives. A part that failed is named in the curve's `problem`.
 
 **Performance.** The front end is split per page (`React.lazy`) with long-lived vendor chunks
 (react, maplibre, geo, editor); a profile needs ~100 KB of compressed JS, the map ~580 KB, and

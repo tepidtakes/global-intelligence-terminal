@@ -211,6 +211,18 @@ export async function cached<T>(key: string, ttlSec: number, fetcher: (v?: Condi
     throw err;
   }
 }
+/** cached(), and why a read failed: a copy served stale comes back with `why` (the fetcher's own error,
+ *  or the one remembered from moments ago, when the cache does not ask again); with no copy at all, `got`
+ *  is absent and `error` is the failure. For a round that names the part that failed (rule F6) instead of
+ *  calling the copy "older". */
+const whyFailed = new Map<string, string>();
+export async function cachedWhy<T>(key: string, ttlSec: number, fetcher: (v?: Conditional) => Promise<T | NotModified>, opts: CacheOpts = {}): Promise<{ got?: Cached<T>; why?: string; error?: unknown }> {
+  const words = (e: unknown) => String((e as any)?.message || e);
+  try {
+    const got = await cached<T>(key, ttlSec, async (v) => { try { return await fetcher(v); } catch (e) { whyFailed.set(key, words(e)); throw e; } }, opts);
+    return got.stale ? { got, why: whyFailed.get(key) ?? 'it could not be read again' } : { got };
+  } catch (e) { return { error: e, why: words(e) }; }
+}
 /** The copy held for `key` (memory, else disk) without fetching anything; undefined when none is held.
  *  For a list a job builds (writing it with cached() and maxAgeSec 0) that pages only read. */
 export async function heldCopy<T>(key: string): Promise<{ data: T; fetchedAt: string } | undefined> {

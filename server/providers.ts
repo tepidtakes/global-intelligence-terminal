@@ -1,6 +1,6 @@
 // External data adapters. Each returns provenance (source id, period, retrieval time)
 // alongside the values so the UI can always say where a number came from.
-import { cached, fetchJson, fetchText, fetchConditional, heldCopy, requireRows, whatItSaid, whatCameInstead, oneLine, NOT_MODIFIED, type Cached, type CacheOpts, type Conditional, type NotModified } from './cache.js';
+import { cached, cachedWhy, fetchJson, fetchText, fetchConditional, heldCopy, requireRows, whatItSaid, whatCameInstead, oneLine, NOT_MODIFIED, type Cached, type Conditional, type NotModified } from './cache.js';
 import { kvGet, kvSet, recordChange, lateChange } from './changes.js';
 import type { Indicator, Quote, SeriesPoint } from '../shared/types.js';
 import { USER_AGENT } from './config.js';
@@ -532,16 +532,6 @@ async function treasuryGet(what: string, file: (p: TreasuryPaths) => string, v: 
   }
 }
 
-/** cached() that also says why a read failed: a copy served stale comes with `why`; with no copy at all
- *  `got` is absent. A failure remembered from moments ago (the cache does not ask again) keeps its words. */
-const whyFailed = new Map<string, string>();
-async function readOrWhy<T>(key: string, ttlSec: number, fetcher: (v?: Conditional) => Promise<T | NotModified>, opts: CacheOpts): Promise<{ got?: Cached<T>; why?: string; error?: unknown }> {
-  try {
-    const got = await cached<T>(key, ttlSec, async (v) => { try { return await fetcher(v); } catch (e) { whyFailed.set(key, errText(e)); throw e; } }, opts);
-    return got.stale ? { got, why: whyFailed.get(key) ?? 'it could not be read again' } : { got };
-  } catch (e) { return { error: e, why: errText(e) }; }
-}
-
 type TreasuryRow = ReturnType<typeof parseTreasuryCsv>[number];
 /** The curve with what kept it from being current: a part that failed (`problem`), or how January's closes were found (`note`). */
 export type TreasuryCurve = ReturnType<typeof treasuryCurveFrom> & { problem?: string };
@@ -553,7 +543,7 @@ async function treasuryRound(): Promise<TreasuryCurve> {
   const problems: string[] = [];
   const heldCur = await heldCopy<TreasuryRow>('treasury:current');
   let currentNew = false;
-  const cur = await readOrWhy<TreasuryRow & { publishedAt?: string }>('treasury:current', 6 * 3600, async (v) => {
+  const cur = await cachedWhy<TreasuryRow & { publishedAt?: string }>('treasury:current', 6 * 3600, async (v) => {
     const t = await treasuryGet('The Treasury’s current.json', treasuryUrl.current, v, Number(heldCur?.data?.date?.slice(0, 4)) || new Date().getUTCFullYear());
     if (t === NOT_MODIFIED) return t;
     const row = parseTreasuryCurrent(t); currentNew = true; return row;
@@ -573,7 +563,7 @@ async function treasuryRound(): Promise<TreasuryCurve> {
   const failed = (r: { got?: Cached<unknown>; why?: string }) => `${r.why}${r.got ? `: its copy read ${utcAt(r.got.fetchedAt)} is in use` : ''}`;
 
   // Last year's archive changes only in the new year's first days: weekly, daily in January.
-  const prev = await readOrWhy<TreasuryRow[]>(`treasury:curve:${Y - 1}`, (jan ? 1 : 7) * 86400, archive(Y - 1), { conditional: true, grace: 0 });
+  const prev = await cachedWhy<TreasuryRow[]>(`treasury:curve:${Y - 1}`, (jan ? 1 : 7) * 86400, archive(Y - 1), { conditional: true, grace: 0 });
   if (!prev.got || prev.got.stale) problems.push(failed(prev));
 
   // This year's archive: asked when current.json had a new close or the copy held ends before it, and once
@@ -582,7 +572,7 @@ async function treasuryRound(): Promise<TreasuryCurve> {
   const ask = currentNew || (heldY ? !((heldY.data?.[0]?.date ?? '') >= eff) : !(missingOk && now - Date.parse(missing[Y] || '') < DAY_MS));
   let rows: TreasuryRow[] = [], fromMonth = missingOk && !ask, note: string | undefined;
   if (!fromMonth) {
-    const yr = await readOrWhy<TreasuryRow[]>(`treasury:curve:${Y}`, 86400, archive(Y), { conditional: true, grace: 0, ...(ask ? { maxAgeSec: 0 } : {}) });
+    const yr = await cachedWhy<TreasuryRow[]>(`treasury:curve:${Y}`, 86400, archive(Y), { conditional: true, grace: 0, ...(ask ? { maxAgeSec: 0 } : {}) });
     if (yr.got) { rows = yr.got.data; if (yr.got.stale) problems.push(failed(yr)); }
     else if (yr.error instanceof NotPublished) {
       fromMonth = true;
@@ -595,7 +585,7 @@ async function treasuryRound(): Promise<TreasuryCurve> {
   if (fromMonth) {
     const heldM = await heldCopy<TreasuryRow[]>('treasury:current-month');
     const askM = currentNew || !((heldM?.data?.[0]?.date ?? '') >= eff);
-    const m = await readOrWhy<TreasuryRow[]>('treasury:current-month', 86400, async (v) => {
+    const m = await cachedWhy<TreasuryRow[]>('treasury:current-month', 86400, async (v) => {
       const t = await treasuryGet('The Treasury’s current-month file', treasuryUrl.month, v, Y);
       return t === NOT_MODIFIED ? t : requireRows(parseTreasuryCsv(t), 1, 'The Treasury’s current-month file');
     }, { conditional: true, grace: 0, ...(askM ? { maxAgeSec: 0 } : {}) });
@@ -617,7 +607,7 @@ export async function usTreasuryCurve(opts: { grace?: number; maxAgeSec?: number
   // round's hour: the failed file is asked again, and the round is fresh once it answers (F6).
   const held = await heldCopy<TreasuryCurve>('treasury:curve');
   const maxAgeSec = held?.data?.problem ? Math.min(opts.maxAgeSec ?? 6 * 3600, 240) : opts.maxAgeSec;
-  const r = await readOrWhy<TreasuryCurve>('treasury:curve', Math.max(60, Math.min(6 * 3600, maxAgeSec ?? 6 * 3600)), () => treasuryRound(), { grace: opts.grace, maxAgeSec });
+  const r = await cachedWhy<TreasuryCurve>('treasury:curve', Math.max(60, Math.min(6 * 3600, maxAgeSec ?? 6 * 3600)), () => treasuryRound(), { grace: opts.grace, maxAgeSec });
   if (!r.got) throw r.error;
   return r.got.stale ? { ...r.got, data: { ...r.got.data, problem: `${r.why}: the curve read ${utcAt(r.got.fetchedAt)} is in use` } } : r.got;
 }
