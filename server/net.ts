@@ -3,19 +3,23 @@
 //     services such as Wikidata, UN Comtrade and the SEC, however many loaders run at once). A
 //     request is in flight until its whole answer has been read, not just the headers;
 //   • retries for 429/502/503/504 and dropped connections, honouring Retry-After (at least a quarter
-//     of a second), else exponential backoff with jitter. A Retry-After longer than half the
-//     request's own time limit, or than `maxRetryAfterMs`, is not waited out inside the request: the
-//     caller gets the answer and the host is skipped until then. Timeouts, refused connections and
-//     unknown host names are not retried;
+//     of a second), else exponential backoff with jitter. A Retry-After waited out inside the request
+//     pauses every request to that host until then, not only the one told. A Retry-After longer than
+//     half the request's own time limit, or than `maxRetryAfterMs`, is not waited out inside the
+//     request: the caller gets the answer and the host is skipped until then. Timeouts, refused
+//     connections and unknown host names are not retried;
 //   • a circuit breaker: after `failThreshold` consecutive failures the host is skipped (requests fail
 //     at once, including those already waiting for a slot) for a cool-down that doubles up to
 //     `maxCoolDownMs`; then a single trial request decides whether it is back. Requests sent before
 //     the host was skipped do not change that decision when they finish. Answers such as 400 or 404
 //     are not outages and never trip it.
 // Failures carry a readable reason ("api.worldbank.org: host name not found") instead of "fetch failed".
-// A background job's requests are counted for its run (server/runScope.ts): queued for a slot, or in
-// flight. A run whose every request waits in a queue is waiting, not working, for the scheduler.
-import { noteQueued, noteInFlight } from './runScope.js';
+// A background job's requests are counted for its run (server/runScope.ts): queued for a slot, in
+// flight, or sleeping through a pause the host asked for. A run whose every request waits in a queue is
+// waiting, not working, for the scheduler; one whose every request sleeps through such a pause (or waits
+// in the queue of a host in one) is backing off. Refusals of a skipped host, and other failures, are
+// noted for the run too: the scheduler brings a run refused by a host that asked to wait back after it.
+import { noteQueued, noteInFlight, notePausing, noteRefused, noteFailed, pauseStarted, setPauseProbe } from './runScope.js';
 
 export interface HostPolicy { concurrency: number; minGapMs: number; retries: number; failThreshold: number; coolDownMs: number; maxCoolDownMs: number; maxRetryAfterMs: number; }
 const DEFAULT: HostPolicy = { concurrency: 6, minGapMs: 0, retries: 2, failThreshold: 5, coolDownMs: 60_000, maxCoolDownMs: 15 * 60_000, maxRetryAfterMs: 60_000 };
@@ -46,6 +50,11 @@ interface Gate {
   /** Urgent requests waiting (served before `queue`), and whether the reserved slot is in use. */
   urgent: ((slot: Slot) => void)[]; reserved: number;
   failures: number; openUntil: number; openReason?: string; coolDown: number; trial: boolean;
+  /** Why the host is skipped: it asked us to wait (a long Retry-After), or it is not responding. */
+  openKind?: 'asked' | 'down';
+  /** A pause the host asked for (a Retry-After waited out in a request): no request to it starts before
+   *  `pausedUntil` (performance.now() ms; 0: none). `pausedTill` is the same moment on the wall clock, for words. */
+  pausedUntil: number; pausedTill: number;
   /** Raised each time the host starts being skipped. A request remembers the number it was sent
    *  under; if it has changed when the answer arrives, the answer is about an earlier state. */
   gen: number;
@@ -55,7 +64,7 @@ const gates = new Map<string, Gate>();
 const policyFor = (host: string): HostPolicy => ({ ...DEFAULT, ...(POLICIES[host] || {}) });
 function gate(host: string) {
   let g = gates.get(host);
-  if (!g) { const policy = policyFor(host); g = { host, policy, active: 0, queue: [], urgent: [], reserved: 0, lastStart: 0, failures: 0, openUntil: 0, coolDown: policy.coolDownMs, trial: false, gen: 0, stats: { requests: 0, ok: 0, failed: 0, retries: 0, fastFails: 0, totalMs: 0 } }; gates.set(host, g); }
+  if (!g) { const policy = policyFor(host); g = { host, policy, active: 0, queue: [], urgent: [], reserved: 0, lastStart: 0, failures: 0, openUntil: 0, coolDown: policy.coolDownMs, trial: false, gen: 0, pausedUntil: 0, pausedTill: 0, stats: { requests: 0, ok: 0, failed: 0, retries: 0, fastFails: 0, totalMs: 0 } }; gates.set(host, g); }
   return g;
 }
 /** Change a host's policy (configuration and tests). */
@@ -63,6 +72,20 @@ export function setHostPolicy(host: string, p: Partial<HostPolicy>) { POLICIES[h
 export function resetHosts() { gates.clear(); }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** A sleep through a pause the host asked for: counted for the run, which backs off meanwhile. */
+async function sleepPaused(host: string, ms: number) {
+  notePausing(1, host);
+  try { await sleep(ms); } finally { notePausing(-1, host); }
+}
+/** The host asked us to wait `ms` (a Retry-After waited out in a request): every request to it waits
+ *  until then, not only the one told. The later of the current and the new ends holds. */
+function pauseHost(g: Gate, ms: number) {
+  const until = performance.now() + ms;
+  if (until > g.pausedUntil) { g.pausedUntil = until; g.pausedTill = Date.now() + ms; }
+  pauseStarted(); // the runs with requests queued for this host now back off
+}
+// The runs a pause holds are backing off: runScope asks whether a host is paused, and until when (for words).
+setPauseProbe((h) => { const g = gates.get(h); return g && g.pausedUntil > performance.now() ? g.pausedTill : undefined; });
 /** Waits for a slot and for the host's minimum gap. `check` throws when the host is being skipped:
  *  it runs as soon as the slot is obtained, before a start time is reserved, so when the breaker
  *  opens everything in the queue fails at once instead of one request per gap. */
@@ -79,9 +102,12 @@ async function acquire(g: Gate, check: () => void, urgent = false): Promise<Slot
     check();
     // Measured on the monotonic clock: a wall clock set back (by hand, by a correction, or by an offline
     // check moving its pinned clock) never holds a request for the time it went back by.
-    const now = performance.now(); const startAt = Math.max(now, g.lastStart + g.policy.minGapMs);
+    // A pause the host asked for holds it as well: the run sleeping through one backs off meanwhile.
+    const now = performance.now(); const startAt = Math.max(now, g.lastStart + g.policy.minGapMs, g.pausedUntil);
     g.lastStart = startAt;
-    if (startAt > now) { await sleep(startAt - now); check(); } // it may have opened during the gap
+    if (startAt > now) { await (g.pausedUntil >= startAt ? sleepPaused(g.host, startAt - now) : sleep(startAt - now)); check(); } // it may have opened during the gap
+    // A pause another request was told of while this one slept its gap holds this one too.
+    while (g.pausedUntil > performance.now()) { g.lastStart = Math.max(g.lastStart, g.pausedUntil); await sleepPaused(g.host, g.pausedUntil - performance.now()); check(); }
   } catch (e) { release(g, slot); throw e; }
   return slot;
 }
@@ -100,10 +126,10 @@ function admit(g: Gate): boolean {
   if (!g.openUntil) return false;
   const now = Date.now();
   if (now < g.openUntil) {
-    g.stats.fastFails++;
+    g.stats.fastFails++; noteRefused(g.openUntil, g.openKind === 'asked');
     throw new NetError(`${g.host} ${g.openReason || 'is not responding'} — skipped until ${new Date(g.openUntil).toISOString().slice(11, 19)} UTC`, 'circuit');
   }
-  if (g.trial) { g.stats.fastFails++; throw new NetError(`${g.host} ${g.openReason || 'is not responding'} — being tested again, try shortly`, 'circuit'); }
+  if (g.trial) { g.stats.fastFails++; noteRefused(undefined, g.openKind === 'asked'); throw new NetError(`${g.host} ${g.openReason || 'is not responding'} — being tested again, try shortly`, 'circuit'); }
   g.trial = true; // half-open: this request decides
   return true;
 }
@@ -117,10 +143,10 @@ function succeeded(g: Gate, current: boolean) {
   if (current) { g.failures = 0; g.openUntil = 0; g.openReason = undefined; g.trial = false; g.coolDown = g.policy.coolDownMs; }
 }
 function failed(g: Gate, reason: string, isTrial: boolean, current: boolean) {
-  noteError(g, reason);
+  noteError(g, reason); noteFailed(); // a failure of the run's request, whatever it says about the host now
   if (!current) return;
   g.failures++;
-  const open = (ms: number) => { g.gen++; g.openUntil = Date.now() + ms; g.openReason = `is not responding (${g.failures} failure${g.failures === 1 ? '' : 's'} in a row; last: ${reason})`; };
+  const open = (ms: number) => { g.gen++; g.openUntil = Date.now() + ms; g.openKind = 'down'; g.openReason = `is not responding (${g.failures} failure${g.failures === 1 ? '' : 's'} in a row; last: ${reason})`; };
   if (isTrial) { g.trial = false; g.coolDown = Math.min(g.coolDown * 2, g.policy.maxCoolDownMs); open(g.coolDown); }
   else if (g.failures >= g.policy.failThreshold) open(g.coolDown);
 }
@@ -129,7 +155,7 @@ function failed(g: Gate, reason: string, isTrial: boolean, current: boolean) {
 function deferred(g: Gate, status: number, ms: number) {
   noteError(g, `${status} — asked to wait ${fmtWait(ms)}`);
   g.gen++; g.trial = false; g.openUntil = Math.max(g.openUntil, Date.now() + Math.min(ms, g.policy.maxCoolDownMs));
-  g.openReason = `asked us to wait (${status === 429 ? 'rate limit' : status})`;
+  g.openKind = 'asked'; g.openReason = `asked us to wait (${status === 429 ? 'rate limit' : status})`;
 }
 /** Retry-After as milliseconds (seconds or an HTTP date). */
 export function retryAfterMs(h: string | null | undefined) {
@@ -189,15 +215,18 @@ export async function netFetch(url: string, init: RequestInit & { timeoutMs?: nu
     const asked = res ? retryAfterMs(res.headers.get('retry-after')) : undefined;
     // A wait the caller's own time limit would not cover is not slept here: the caller gets the
     // answer now (and can fall back on a copy it holds) and the host is left alone until then.
-    if (res && asked != null && asked > Math.min(g.policy.maxRetryAfterMs, timeoutMs / 2)) { deferred(g, res.status, asked); return res; }
+    if (res && asked != null && asked > Math.min(g.policy.maxRetryAfterMs, timeoutMs / 2)) { deferred(g, res.status, asked); noteRefused(g.openUntil, true); return res; }
     if (!d.retry || attempt >= g.policy.retries) {
       failed(g, d.reason, trial, current);
       if (res) return res; // a 429/503 after retries: the caller sees the status
       throw new NetError(`${host}: ${d.reason}`, d.timeout ? 'timeout' : 'network');
     }
     g.stats.retries++;
-    // "Retry-After: 0" still gets a short pause: the host has just said it is busy.
-    await sleep(asked != null ? Math.max(asked, 250) : 400 * 2 ** attempt + Math.random() * 300);
+    // "Retry-After: 0" still gets a short pause: the host has just said it is busy. That pause holds every
+    // request to the host, and the run sleeping through it backs off. A backoff without Retry-After (under
+    // 2 s) pauses only this request, and its run counts as working.
+    if (asked != null) { const ms = Math.max(asked, 250); pauseHost(g, ms); await sleepPaused(host, ms); }
+    else await sleep(400 * 2 ** attempt + Math.random() * 300);
   }
 }
 
@@ -211,7 +240,8 @@ export function hostHealth() {
       active: g.active + g.reserved, queued: g.queue.length + g.urgent.length, requests: g.stats.requests, ok: g.stats.ok, failed: g.stats.failed, retries: g.stats.retries, fastFails: g.stats.fastFails,
       consecutiveFailures: g.failures, avgMs: g.stats.requests ? Math.round(g.stats.totalMs / g.stats.requests) : null,
       lastError: g.stats.lastError, lastErrorAt: g.stats.lastErrorAt, lastOkAt: g.stats.lastOkAt,
-      openUntil: open ? new Date(g.openUntil).toISOString() : undefined, policy: { concurrency: g.policy.concurrency, minGapMs: g.policy.minGapMs },
+      openUntil: open ? new Date(g.openUntil).toISOString() : undefined,
+      ...(g.pausedUntil > performance.now() ? { pausedUntil: new Date(g.pausedTill).toISOString() } : {}), policy: { concurrency: g.policy.concurrency, minGapMs: g.policy.minGapMs },
     };
   }).sort((a, b) => Number(b.state === 'open') - Number(a.state === 'open') || b.requests - a.requests);
 }

@@ -234,6 +234,52 @@ console.log('Network gate: retries');
   s.close();
 }
 {
+  // The pause holds the whole host: one request at a time, two sent together; the first is told
+  // "429, Retry-After: 1". The other is not sent until the pause is over either.
+  const hitAt: number[] = [];
+  const s = await serve((_q, res, n) => { hitAt.push(performance.now()); if (n === 1) { res.writeHead(429, { 'Retry-After': '1' }); res.end('slow down'); } else res.end('ok'); });
+  N.setHostPolicy(s.host, { concurrency: 1, minGapMs: 0 });
+  const both = Promise.all([N.netFetch(s.url), N.netFetch(s.url)].map((p) => p.then((r: Response) => r.status)));
+  let during: any;
+  for (let i = 0; i < 100 && !(during = health(s.host))?.pausedUntil; i++) await sleep(10);
+  const left = during?.pausedUntil ? Date.parse(during.pausedUntil) - Date.now() : NaN; // while it lasts
+  const statuses = await both;
+  const gap = hitAt.length > 1 ? Math.round(hitAt[1] - hitAt[0]) : null;
+  ok(statuses.every((x: number) => x === 200) && s.hits() === 3 && gap !== null && gap >= 950, 'a Retry-After waited out in one request pauses the whole host: the other request, sent with it, goes a second later too (both 200, three hits)', { statuses, hits: s.hits(), gap });
+  ok(Number.isFinite(left) && left > 0 && left <= 1000 && !health(s.host)?.pausedUntil, 'the health report shows the pause while it lasts (pausedUntil), and not once it is over', { during: during?.pausedUntil, after: health(s.host)?.pausedUntil });
+  s.close();
+}
+{
+  // Two at a time, 300 ms apart: the second request is already sleeping its gap when the first is told
+  // "429, Retry-After: 1". It is not sent inside the pause either.
+  const hits: { path: string; at: number }[] = [];
+  const s = await serve((q, res, n) => { hits.push({ path: q.url || '', at: performance.now() }); if (n === 1) { res.writeHead(429, { 'Retry-After': '1' }); res.end('slow down'); } else res.end('ok'); });
+  N.setHostPolicy(s.host, { concurrency: 2, minGapMs: 300 });
+  const statuses = await Promise.all([N.netFetch(`${s.url}a`), N.netFetch(`${s.url}b`)].map((p) => p.then((r: Response) => r.status)));
+  const b = hits.find((h) => h.path === '/b');
+  const gap = b ? Math.round(b.at - hits[0].at) : null;
+  ok(statuses.every((x: number) => x === 200) && gap !== null && gap >= 950, 'a request sleeping its gap when the pause is asked for waits for the pause too (a host that takes two at a time)', { statuses, gap, hits: hits.map((h) => h.path) });
+  s.close();
+}
+{
+  // Two background runs, one request each, one at a time: the first is told "429, Retry-After: 1"; the
+  // second's request then gets the host's slot and waits for the pause's end. Both runs back off meanwhile
+  // (the scheduler starts other jobs in their slots), each naming the host and the time it asked for.
+  const RS = await imp('server/runScope.ts');
+  const s = await serve((_q, res, n) => { if (n === 1) { res.writeHead(429, { 'Retry-After': '1' }); res.end('slow down'); } else res.end('ok'); });
+  N.setHostPolicy(s.host, { concurrency: 1, minGapMs: 0 });
+  const scope = (id: string) => ({ id, everyMs: 3600_000, startedAt: Date.now(), why: () => ({ why: 'unread', offMs: 0 }), queued: new Map<string, number>(), inFlight: 0 });
+  const told = scope('told'), next = scope('next');
+  const both = Promise.all([RS.inRun(told, () => N.netFetch(`${s.url}told`)), RS.inRun(next, () => N.netFetch(`${s.url}next`))]);
+  for (let i = 0; i < 100 && !health(s.host)?.pausedUntil; i++) await sleep(10);
+  await sleep(20);
+  const seen = [told, next].map((x) => ({ backingOff: RS.isBackingOff(x), waitingFor: RS.waitingFor(x) }));
+  await both;
+  ok(seen.every((x) => x.backingOff && new RegExp(`^127\\.0\\.0\\.1:\\d+ \\(asked to wait until \\d\\d:\\d\\d:\\d\\d UTC\\)$`).test(x.waitingFor || '')) && !RS.isBackingOff(told) && !RS.isBackingOff(next),
+    'during the pause both runs back off, the one told and the one whose request got the slot after it, each naming the host and the time it asked for; neither once it is over', seen);
+  s.close();
+}
+{
   const at: number[] = [];
   const s = await serve((_q, res) => { at.push(Date.now()); res.writeHead(503, { 'Retry-After': '0' }); res.end('busy'); });
   N.setHostPolicy(s.host, { retries: 2 });

@@ -24,7 +24,7 @@
 //   "source"; more than three of one kind in one clock hour become one summary change.
 import { kvGet, kvSet, recordChange, type Change } from './changes.js';
 import { run as dbRun } from './db.js';
-import { inRun, outsideRun, isWaiting, waitingFor, setWaitListener, type RunScope, type LateWhy } from './runScope.js';
+import { inRun, outsideRun, isWaiting, isBackingOff, waitingFor, setWaitListener, type RunScope, type LateWhy } from './runScope.js';
 
 export type JobGroup = 'news' | 'markets' | 'calendar' | 'politics' | 'world' | 'web' | 'lists' | 'delivery' | 'maintenance';
 export type RunReason = 'start' | 'regular' | 'retry' | 'catch-up' | 'manual' | 'soon';
@@ -138,7 +138,8 @@ export interface JobStatus {
   nextAt?: string; nextKind?: RunReason; retryAt?: string; retries: number;
   newest?: string; fetchedAt?: string; notRefreshed: boolean; counts?: Record<string, number>;
   overdueSince?: string; frozenSince?: string; runs: number; failures: number;
-  /** A run under way whose every request waits in a host's queue: the host(s). */
+  /** A run under way whose every request waits in a host's queue, or sleeps through a pause a host asked
+   *  for: the host(s), a paused one with the time it named ("query.wikidata.org (asked to wait until 07:57:31 UTC)"). */
   waitingFor?: string;
   /** The latest run waited for this job to run first (JobResult.waitingOn): the state is 'waiting'. */
   waitingOn?: { id: string; label: string };
@@ -390,12 +391,17 @@ export const onJobRun = (fn: RunListener) => { listeners.push(fn); };
 let lastStartAt = -Infinity;
 /** Offline checks: only these jobs may start from a tick (others registered by imported modules wait). */
 let onlyIds: Set<string> | null = null;
-/** Runs that count against the four for job `j`: every heavy run; for a job due every hour or more
- *  often, only working ones (a run whose every request waits in a host's queue is waiting, not
- *  working), so slow runs queued on one host (Wikidata answers one request at a time) do not hold
- *  frequent jobs back. Working runs may then briefly be more than four, when a waiting one gets its slot. */
-const heavyRunning = (j?: Job) => { const frequent = !!j && j.spec.everyMs <= HOUR; let n = 0; for (const x of jobs.values()) if (x.running && !x.spec.light && !(frequent && isWaiting(x.scope))) n++; return n; };
-// A run that starts waiting lets a frequent job start now (pumped once the current step is done).
+/** Runs that count against the four for job `j`: every heavy run, except one backing off (every request
+ *  it has out sleeps through a pause a host asked for, or waits in the queue of a host in such a pause),
+ *  which counts for no job. A run waiting in a host's queue behind other runs' queries still counts for
+ *  jobs due less often than hourly (3f442b5, owner decision 1): only for a job due every hour or more
+ *  often do working runs alone count, so slow runs queued on one host (Wikidata answers one request at a
+ *  time) do not hold frequent jobs back. When a pause ends, the runs that backed off work again and no
+ *  new heavy run starts until fewer than four are working: working runs may then briefly be more than
+ *  four, as when a waiting run gets its slot. */
+const heavyRunning = (j?: Job) => { const frequent = !!j && j.spec.everyMs <= HOUR; let n = 0; for (const x of jobs.values()) if (x.running && !x.spec.light && !isBackingOff(x.scope) && !(frequent && isWaiting(x.scope))) n++; return n; };
+// A run that starts waiting lets a frequent job start now, and one that starts backing off (or a host's
+// pause) any job (pumped once the current step is done).
 let pumpAsked = false;
 setWaitListener(() => { if (!started || pumpAsked) return; pumpAsked = true; queueMicrotask(() => { pumpAsked = false; outsideRun(pump); }); });
 const dueTime = (j: Job) => Math.min(j.dueAt ?? Infinity, j.soonAt ?? Infinity);
@@ -421,7 +427,7 @@ function launch(j: Job, reason: RunReason): Promise<JobStatus> {
     j.scope = scope;
     try { r = (await inRun(scope, () => j.spec.run(ctx))) || {}; } catch (e) { err = e ?? new Error('failed'); }
     j.scope = undefined;
-    try { finish(j, t0, r, err); } catch (e: any) { console.warn(`[schedule] ${j.spec.id}: could not record the run:`, e?.message || e); }
+    try { finish(j, t0, r, err, scope); } catch (e: any) { console.warn(`[schedule] ${j.spec.id}: could not record the run:`, e?.message || e); }
     j.running = undefined; j.runStartedAt = undefined;
     const s = statusOf(j);
     done(s);
@@ -442,7 +448,7 @@ export function takeWait(selfId: string, on: { id: string; label?: string }, det
   return { on: { id: on.id, label }, text: `Waiting for ${label}${detail ? `: ${detail}` : '.'}` };
 }
 
-function finish(j: Job, t0: number, r: JobResult | undefined, err: unknown) {
+function finish(j: Job, t0: number, r: JobResult | undefined, err: unknown, scope?: RunScope) {
   const end = wall(); const st = j.st; const every = j.spec.everyMs;
   st.runs++; st.lastEndAt = end; st.lastDurationMs = end - t0;
   let fresh = false;
@@ -484,11 +490,25 @@ function finish(j: Job, t0: number, r: JobResult | undefined, err: unknown) {
     j.dueAt = Math.max(t0 + Math.min(every, Math.max(1000, r?.nextInMs ?? every)), end + 1000); j.dueReason = 'regular';
   } else {
     const regularAt = (st.cycleAt ?? t0) + every;
-    const step = LADDER[st.retries] ?? quarter(every);
-    st.retries++;
-    let next = end + step;
-    if (r?.nextInMs != null) next = Math.min(next, t0 + Math.max(MIN, r.nextInMs));
-    if (next >= regularAt) { j.dueAt = Math.max(regularAt, end + MIN); j.dueReason = 'regular'; } else { j.dueAt = Math.max(next, end + MIN); j.dueReason = 'retry'; }
+    // A request a host refused without sending it (the host was being skipped): the run comes back once
+    // the host is tried again. `inMs` is measured on the network's clock (Date.now()), which an offline
+    // check may set apart from the scheduler's pinned one. A run that waited for another job ignores it.
+    const refused = waitOn ? undefined : scope?.refused;
+    const inMs = refused ? (refused.until !== undefined ? Math.max(0, refused.until - Date.now()) : MIN) : 0;
+    if (refused?.asked && !scope!.failedOther) {
+      // Every refusal was a host asking to wait, and nothing else failed: a second after the time it
+      // named, and the retry ladder does not move (the source did not fail).
+      j.dueAt = Math.max(end + inMs + 1000, end + MIN); j.dueReason = j.dueAt >= regularAt ? 'regular' : 'retry';
+    } else {
+      const step = LADDER[st.retries] ?? quarter(every);
+      st.retries++;
+      let next = end + step;
+      if (r?.nextInMs != null) next = Math.min(next, t0 + Math.max(MIN, r.nextInMs));
+      if (next >= regularAt) { j.dueAt = Math.max(regularAt, end + MIN); j.dueReason = 'regular'; } else { j.dueAt = Math.max(next, end + MIN); j.dueReason = 'retry'; }
+      // Never before a host that refused a request (not responding, or asked to wait while other
+      // requests failed) is tried again.
+      if (refused?.until !== undefined && end + inMs + 1000 > j.dueAt) { j.dueAt = end + inMs + 1000; if (j.dueAt >= regularAt) j.dueReason = 'regular'; }
+    }
   }
   st.nextDueAt = j.dueAt; st.nextKind = j.dueReason;
   // Frozen means the source answered but its newest data is old: judged on fresh runs only (an older

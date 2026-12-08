@@ -188,12 +188,14 @@ its premise, and the order in which they are being closed, is in
   on the computer's clock, with nobody opening a page: news every half hour, disaster alerts every
   15 minutes, travel advice, sanctions lists and tariffs every 6 hours, the knowledge web's
   connectors daily to weekly. A source that fails is tried again after 5, 15 and 45 minutes, then
-  regularly, and the last good copy stays in use, labelled with its date; after the computer was
-  off or asleep, whatever fell due runs once. A source that stops refreshing, or whose data stops
-  moving, is flagged on the Data page and sent to the change feed (alert kind *Data sources stopped
-  or recovered*). The Data page's **Sources** table shows each source's last success, last new
-  information, next run and newest data, the times the terminal was not running, the keys, and the
-  reference data fetched only when a page asks. Tested offline by `npm run check:schedule`.
+  regularly (one that asks the terminal to wait, a second after the time it named, and other
+  sources are read meanwhile), and the last good copy stays in use, labelled with its date; after
+  the computer was off or asleep, whatever fell due runs once. A source that stops refreshing, or
+  whose data stops moving, is flagged on the Data page and sent to the change feed (alert kind
+  *Data sources stopped or recovered*). The Data page's **Sources** table shows each source's last
+  success, last new information, next run and newest data, the times the terminal was not running,
+  the keys, and the reference data fetched only when a page asks. Tested offline by `npm run
+  check:schedule`.
 - **The knowledge web**: everything is one connected graph — countries, every international
   organization countries belong to (discovered from Wikidata, with join and leave dates),
   central banks and governors, listed companies with their executives, parents, industries
