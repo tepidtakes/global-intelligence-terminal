@@ -118,6 +118,7 @@ export interface JobStatus {
   id: string; label: string; group: JobGroup; everyMs: number; rhythm?: string; sourceIds: string[]; priority: number; light: boolean;
   expectNewestDays?: number; overdueMs: number;
   expectAheadDays?: number;
+  /** When this terminal began tracking the job (its first registration in this data folder). */ trackedSince?: string;
   state: 'waiting' | 'running' | 'ok' | 'stale copy' | 'retrying' | 'failed' | 'overdue' | 'frozen';
   running: boolean; runningSince?: string;
   lastRunAt?: string; lastReason?: RunReason; lastOutcome?: Outcome; lastDurationMs?: number;
@@ -539,6 +540,7 @@ function statusOf(j: Job): JobStatus {
     id: s.id, label: s.label, group: s.group, everyMs: s.everyMs, rhythm: s.rhythm, sourceIds: s.sourceIds, priority: s.priority ?? 2, light: !!s.light,
     expectNewestDays: s.expectNewestDays, overdueMs: overdueMsOf(s), state, running: !!j.running, runningSince: iso(j.runStartedAt),
     expectAheadDays: s.expectAheadDays,
+    trackedSince: iso(st.trackedSince),
     lastRunAt: iso(st.lastRunAt), lastReason: st.lastReason, lastOutcome: st.lastOutcome, lastDurationMs: st.lastDurationMs,
     lastOkAt: iso(st.lastOkAt), lastFreshAt: iso(st.lastFreshAt), lastNewAt: iso(st.lastNewAt),
     lastError: st.lastError, lastErrorAt: iso(st.lastErrorAt), detail: st.lastDetail,
