@@ -1084,8 +1084,8 @@ await world();
     'if it is never built, the brief goes at the first run 10 minutes after the first wait (06:58:48)', { waits, queued: b.row?.queued_at });
   ok(dueText(b)[0]?.startsWith('The calendar has not been built since the terminal started at ') && linesIn(b.body, 'Due today and tomorrow')[0]?.url === '/data' && b.body?.sections[0]?.empty === undefined,
     'with the line that says so first in Due, instead of "nothing is due"', dueText(b));
-  ok(b.row?.late_why === 'unread' && !!b.change?.detail.endsWith(`${ON_TIME} Sent late: the daily-brief job could not queue it since 2027-03-27 07:00 UTC. Importance lowered to 4.`)
-    && !!b.body?.head.some((h: string) => h.endsWith(" It waited for the calendar's first build since the start from 07:00 UTC.")), 'having waited more than an interval, it is late by the rule, and says what it waited for', { row: b.row, head: b.body?.head });
+  ok(b.row?.late_why === 'unread' && !!b.change?.detail.endsWith(`${ON_TIME} Sent late: the daily-brief job waited for the calendar's first build since the start from 2027-03-27 07:00 UTC. Importance lowered to 4.`)
+    && !!b.body?.head.some((h: string) => h.endsWith(" It waited for the calendar's first build since the start from 07:00 UTC.")), 'having waited more than an interval, it is late by the rule, and its detail and head say what it waited for', { row: b.row, detail: b.change?.detail, head: b.body?.head });
 }
 await world({ feed: 20_000 });
 {

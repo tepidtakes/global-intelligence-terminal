@@ -784,14 +784,16 @@ function assembleBrief(r: ReaderRow, d: DueBrief, t: number, period: { from: str
     detail: `${b.sections.map((s) => `${s.title} ${shownIn(s)}`).join(' · ')}. Period ${minute(period.from)} to ${minute(period.to)} UTC; times in ${zone}. Importance 5: the daily brief this reader set up.`,
     url: `${publicUrl() ?? ''}/today?brief=${d.date}`, sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(d.at),
   };
-  // Late after time off: the shared note (lateChange). Late because the job could not queue it: no
-  // source went unread, so TODAY says what happened, and lowers the importance by one as lateChange does.
-  // Either way the detail ends by saying so, since it began with "Importance 5".
+  // Late after time off: the shared note (lateChange). Late because the job waited (for the calendar,
+  // or for the other jobs' catch-up) or could not queue it: no source went unread, so TODAY says which,
+  // as the head does, and lowers the importance by one as lateChange does. Either way the detail ends by
+  // saying so, since it began with "Importance 5".
   const lowered = `Importance lowered to ${base.importance - 1}.`;
   const offLate = late && late.why.why !== 'unread' ? lateChange(base, late.since, late.why) : undefined;
+  const why = waited ? `waited for ${waited.what} from ${utcMinute(waited.from)}` : `could not queue it since ${utcMinute(d.at)}`;
   const change = !late ? base : offLate
     ? { ...offLate, detail: `${offLate.detail} ${lowered}` }
-    : { ...base, detail: `${base.detail} Sent late: the daily-brief job could not queue it since ${utcMinute(d.at)}. ${lowered}`, importance: base.importance - 1 };
+    : { ...base, detail: `${base.detail} Sent late: the daily-brief job ${why}. ${lowered}`, importance: base.importance - 1 };
   return { body, change, lines };
 }
 /** Queue one reader's brief, in one transaction: the row that says it was sent, its message and its
