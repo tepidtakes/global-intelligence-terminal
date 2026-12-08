@@ -1131,6 +1131,28 @@ await world({ feed: 20_000 });
     'the time-off line has the time the terminal recorded it (the start), and every line of the brief has its recorded time', { gapLine, missing: (b.body?.sections ?? []).flatMap((x: any) => x.lines.filter((l: any) => !l.recordedAt).map((l: any) => l.text)) });
 }
 
+await world();
+{
+  // Off from 06:55:59 to 07:30, across the 07:00 brief, with the job's last fresh run at 06:51, then 10
+  // minutes of waiting for the calendar after the start: more than an interval and 10 minutes of running
+  // time, so whyLate answers 'unread'. The brief was due while the terminal was off, and says so.
+  const E18 = await briefReader('e18', 'Europe/London', '07:00');
+  await runTo(Z('2027-03-27T06:50'));
+  clock = Z('2027-03-27T06:51'); SC._test.pin(clock); SC.runJobSoon('today-digest', 0);
+  await at(Z('2027-03-27T06:51'));
+  await at(Z('2027-03-27T06:55:59')); // the last tick before the stop
+  calReady = false;
+  await restart(Z('2027-03-27T07:30'));
+  await at(Z('2027-03-27T07:30:33')); await at(Z('2027-03-27T07:30:48'));
+  for (let i = 0; i < 20 && !briefOf(E18, '2027-03-27').row; i++) await nextRun();
+  const b = briefOf(E18, '2027-03-27'); const runAt = Date.parse(b.row?.queued_at); const since = Z('2027-03-27T06:51');
+  const note = CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, since, { why: 'not running', offMs: 0 }).detail;
+  ok(SC.whyLate(since, runAt, 5 * MIN).why === 'unread' && runAt >= Z('2027-03-27T07:40:48') && b.row?.late_since === iso(since) && b.row.late_why === 'not running' && b.change?.importance === 4
+    && !!b.change.detail.endsWith(`${ON_TIME} ${note} Importance lowered to 4.`)
+    && !!b.body?.head.some((h: string) => h.startsWith('Sent late: due Sat 27 Mar 07:00, sent 07:4') && h.endsWith(" The terminal was not running from 27 Mar 06:55 to 07:30 UTC. It then waited for the calendar's first build since the start from 07:30 UTC.")),
+    'off across its time, then 10 minutes of waiting: though whyLate answers "unread", the brief says the terminal was not running at its time, and that it then waited', { why: SC.whyLate(since, runAt, 5 * MIN), row: b.row, detail: b.change?.detail, head: b.body?.head });
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 console.log('\n15. No request on a page view or a run (the daily brief)');
 ok(requestsInRuns.length === 0 && calls.length === 0, 'no run of the brief’s job made a request, and nothing here asked for any address but the made-up destinations', { requestsInRuns, calls });

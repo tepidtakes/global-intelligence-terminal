@@ -799,13 +799,22 @@ function assembleBrief(r: ReaderRow, d: DueBrief, t: number, period: { from: str
     : { ...base, detail: `${base.detail} Sent late: the daily-brief job ${why}. ${lowered}`, importance: base.importance - 1 };
   return { body, change, lines };
 }
+/** Why a brief is late. whyLate answers for a source read every interval: 'unread' once the terminal
+ *  ran more than an interval and 10 minutes of the time since. A brief has a due instant: when the
+ *  terminal was off or asleep at that instant, that is why, even when the run before the stop and the
+ *  waits after the start (up to 10 minutes) make the running time longer. */
+function briefWhy(dueAt: number, why: LateWhy): LateWhy {
+  if (why.why !== 'unread') return why;
+  const g = gaps().find((x) => Date.parse(x.from) <= dueAt && dueAt <= Date.parse(x.to));
+  return g ? { why: g.kind === 'asleep' ? 'asleep' : 'not running', offMs: why.offMs } : why;
+}
 /** Queue one reader's brief, in one transaction: the row that says it was sent, its message and its
  *  change commit together or not at all. Undefined when that date was already sent. */
 function sendBrief(r: ReaderRow, d: DueBrief, ctx: JobContext, lateSince: number | undefined): { late: boolean } | undefined {
   const t = ctx.now; const zone = validZone(r.zone) ?? 'UTC';
   // Late: the job missed a whole interval (lateSinceOf) and so did this brief. Never ctx.gapMs > 0,
   // which a run a moment after its due time also has.
-  const late: Late | undefined = lateSince !== undefined && d.at <= t - EVERY ? { since: lateSince, why: ctx.behind ?? whyLate(lateSince, t, EVERY) } : undefined;
+  const late: Late | undefined = lateSince !== undefined && d.at <= t - EVERY ? { since: lateSince, why: briefWhy(d.at, ctx.behind ?? whyLate(lateSince, t, EVERY)) } : undefined;
   return tx(() => {
     const prev = get<{ period_to: string }>('SELECT period_to FROM today_digests WHERE user_id = ? ORDER BY local_date DESC LIMIT 1', r.user_id);
     // From the previous brief's end, so periods follow each other with no gap and no overlap; a first
