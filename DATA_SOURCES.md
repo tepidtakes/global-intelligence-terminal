@@ -1097,9 +1097,10 @@ each source was first read here, so a period that starts before a source was tra
 ("Tracked here only since after …"), names the sources not read yet, and says when it starts
 beyond the change feed's 120 days. Due reads the calendar in memory: until its first build
 after a start the page and a brief say so first in Due ("The calendar has not been built since
-the terminal started at …") instead of "nothing is due", and a due brief waits for that build
-10 minutes at most. A brief's message is kept with its change for 120 days and goes only to its
-reader's own inbox and the destinations of their rules.
+the terminal started at …") instead of "nothing is due" (the stored policy deadlines are listed
+all the same), and a due brief waits for that build 10 minutes at most. A brief's message is kept
+with its change for 120 days and goes only to its reader's own inbox and the destinations of their
+rules.
 
 **Leaders: live data vs. the hand-checked list.** When Wikidata says a different person took
 office *after* the June 2026 check, the app trusts the newer record: it closes the old term,
