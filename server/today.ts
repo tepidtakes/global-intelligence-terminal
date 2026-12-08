@@ -242,7 +242,7 @@ export interface EntityRef { id: string; type?: string; name: string; flag?: str
 export interface TodayLine {
   key: string; text: string; detail?: string; kind: string; kindLabel: string; importance?: number;
   /** The item's own time (an ISO instant, or a date for an all-day item). */ at: string;
-  /** When this terminal recorded it (a change), built the calendar, or last ran the job. */ recordedAt?: string;
+  /** When this terminal recorded it (a change, its own time off), built the calendar, last ran the job, or found what the line says (a job not run yet, the calendar not built). */ recordedAt?: string;
   /** `at` in the reader's zone: 'HH:MM' today, 'ddd HH:MM' within six days, 'D MMM' otherwise, 'all day'. */ when: string;
   sourceId: string; source: string;
   /** The item's own link; with none, its source's home page ('source'). */ url?: string; urlIs: 'item' | 'source' | 'none';
@@ -375,10 +375,10 @@ export const calendarWait = { ready: () => calendarReady(), since: () => calenda
 const BASIS_WORDS: Partial<Record<CalEvent['basis'], string>> = { 'official-page': ' — date as read from the bank’s page', reported: ' — date as reported in the news' };
 const isDate = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
 /** The line Due starts with while the calendar is not built. */
-export function calendarNotBuiltLine(cx: { zone: string; today: string }): TodayLine {
+export function calendarNotBuiltLine(cx: { zone: string; today: string; t: number }): TodayLine {
   return {
     key: 'calendar-not-built', text: `The calendar has not been built since the terminal started at ${iso(STARTED_AT).slice(0, 16).replace('T', ' ')} UTC: items due today and tomorrow may be missing.`,
-    kind: 'calendar', kindLabel: 'Calendar', at: iso(STARTED_AT), when: whenText(iso(STARTED_AT), cx.zone, cx.today), sourceId: 'terminal-audit', source: sourceName('terminal-audit'),
+    kind: 'calendar', kindLabel: 'Calendar', at: iso(STARTED_AT), recordedAt: iso(cx.t), when: whenText(iso(STARTED_AT), cx.zone, cx.today), sourceId: 'terminal-audit', source: sourceName('terminal-audit'),
     url: '/data', urlIs: 'item', entities: [],
   };
 }
@@ -520,7 +520,7 @@ function dataSection(cx: Ctx, caps: Caps): TodaySection {
     const at = j.overdueSince ?? j.frozenSince ?? j.lastErrorAt ?? j.lastRunAt ?? cx.period.to;
     const first = j.sourceIds[0];
     const line: TodayLine = {
-      key: `job:${j.id}`, text: `${j.label}: ${j.state}${why ? ` — ${why}` : ''}`, kind: 'job', kindLabel: 'Source states', at, ...(j.lastRunAt ? { recordedAt: j.lastRunAt } : {}),
+      key: `job:${j.id}`, text: `${j.label}: ${j.state}${why ? ` — ${why}` : ''}`, kind: 'job', kindLabel: 'Source states', at, recordedAt: j.lastRunAt ?? iso(cx.t),
       when: whenText(at, cx.zone, cx.today), sourceId: first ?? 'terminal-audit',
       source: first ? `${sourceName(first)}${j.sourceIds.length > 1 ? ` and ${j.sourceIds.length - 1} more` : ''}` : sourceName('terminal-audit'),
       ...(first ? linkOf(undefined, first) : { url: '/data', urlIs: 'item' as const }), entities: [],
@@ -532,7 +532,7 @@ function dataSection(cx: Ctx, caps: Caps): TodaySection {
   recent.filter((g) => g.to > cx.period.from && g.from < cx.period.to).forEach((g, i) => {
     const end = g.caughtUpAt ? `; caught up at ${utcWords(g.caughtUpAt, g.to)} UTC` : g === latest && othersCatchingUp(cx.t) ? '; catching up' : '';
     push({ key: `gap:${g.from}`, text: `${GAP_WORDS[g.kind]} from ${utcWords(g.from)} to ${utcWords(g.to, g.from)} UTC${end}`, kind: 'gap', kindLabel: 'Time off',
-      at: g.from, when: whenText(g.from, cx.zone, cx.today), sourceId: 'terminal-audit', source: sourceName('terminal-audit'), url: '/data', urlIs: 'item', entities: [] }, 1000 + i);
+      at: g.from, recordedAt: g.to, when: whenText(g.from, cx.zone, cx.today), sourceId: 'terminal-audit', source: sourceName('terminal-audit'), url: '/data', urlIs: 'item', entities: [] }, 1000 + i);
   });
   // 3. The reader's own delivery notices; 4. public notices graded 5 or more whose job is not
   // already listed above (the scheduler's keys are source:<state>:<job id>:<since>).

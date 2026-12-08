@@ -1086,6 +1086,8 @@ await world();
     'with the line that says so first in Due, instead of "nothing is due"', dueText(b));
   ok(b.row?.late_why === 'unread' && !!b.change?.detail.endsWith(`${ON_TIME} Sent late: the daily-brief job waited for the calendar's first build since the start from 2027-03-27 07:00 UTC. Importance lowered to 4.`)
     && !!b.body?.head.some((h: string) => h.endsWith(" It waited for the calendar's first build since the start from 07:00 UTC.")), 'having waited more than an interval, it is late by the rule, and its detail and head say what it waited for', { row: b.row, detail: b.change?.detail, head: b.body?.head });
+  const due0 = linesIn(b.body, 'Due today and tomorrow')[0];
+  ok(due0?.recordedAt === b.row?.queued_at, 'the line that says the calendar is not built has the time it was found, as every line has its recorded time', due0);
 }
 await world({ feed: 20_000 });
 {
@@ -1103,6 +1105,8 @@ await world({ feed: 20_000 });
     && b.row?.queued_at === sent.lastRunAt && sent.lastRunAt === '2027-03-27T09:01:51.000Z' && b.row.late_why === 'not running',
     'after time off, a due brief also waits while another job of the time off has not run since; then it goes', { detail: w.detail, queued: b.row?.queued_at });
   ok(!!gapLine && gapLine.text.endsWith('; caught up at 09:01 UTC') && !gapLine.text.includes('catching up'), 'and its Data warnings say the terminal caught up, not that it is catching up', gapLine?.text);
+  ok(gapLine?.recordedAt === '2027-03-27T09:00:00.000Z' && (b.body?.sections ?? []).every((x: any) => x.lines.every((l: any) => l.recordedAt)),
+    'the time-off line has the time the terminal recorded it (the start), and every line of the brief has its recorded time', { gapLine, missing: (b.body?.sections ?? []).flatMap((x: any) => x.lines.filter((l: any) => !l.recordedAt).map((l: any) => l.text)) });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
