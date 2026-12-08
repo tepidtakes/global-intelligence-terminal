@@ -29,6 +29,26 @@ const failed = new Map<string, { until: number; err: unknown }>();
 const failMemoryMs = (ttlSec: number) => Math.min(30_000, ttlSec * 250);
 
 const file = (key: string) => path.join(DATA_DIR, 'cache', crypto.createHash('sha1').update(key).digest('hex') + '.json');
+/** Each key's disk copies are written one after another: the write under way, and the newest copy
+ *  waiting for it (a newer copy replaces one still waiting). So a copy that lands late never overwrites a
+ *  later one, and the offline checks can wait for the writes (pendingWrites, _test.forget). */
+const writes = new Map<string, { busy: Promise<void>; next?: string }>();
+function writeCopy(key: string, text: string) {
+  const w = writes.get(key);
+  if (w) { w.next = text; return; }
+  const q: { busy: Promise<void>; next?: string } = { busy: Promise.resolve() };
+  writes.set(key, q);
+  q.busy = (async () => {
+    let t: string | undefined = text;
+    while (t !== undefined) {
+      try { await fs.promises.writeFile(file(key), t); } catch { /* the copy in memory stays in use; the next fetch writes again */ }
+      t = q.next; q.next = undefined;
+    }
+    writes.delete(key);
+  })();
+}
+/** Resolves once every disk copy written so far has landed (offline checks, before they remove files or exit). */
+export async function pendingWrites() { while (writes.size) await Promise.all([...writes.values()].map((w) => w.busy)); }
 
 export interface Cached<T> { data: T; fetchedAt: string; stale: boolean; }
 
@@ -139,7 +159,7 @@ export async function cached<T>(key: string, ttlSec: number, fetcher: (v?: Condi
           mem.set(key, e);
           const body = JSON.stringify(e.payload) ?? 'null';
           const validators = `${e.etag ? `,"etag":${JSON.stringify(e.etag)}` : ''}${e.lastModified ? `,"lastModified":${JSON.stringify(e.lastModified)}` : ''}`;
-          fs.writeFile(file(key), `{"fetchedAt":${JSON.stringify(e.fetchedAt)}${validators},"payload":${body}}`, () => {});
+          writeCopy(key, `{"fetchedAt":${JSON.stringify(e.fetchedAt)}${validators},"payload":${body}}`);
           h.lastOk = e.fetchedAt; touched();
           failed.delete(key);
           if (got === NOT_MODIFIED) return e;
@@ -191,6 +211,18 @@ export async function cached<T>(key: string, ttlSec: number, fetcher: (v?: Condi
     throw err;
   }
 }
+/** cached(), and why a read failed: a copy served stale comes back with `why` (the fetcher's own error,
+ *  or the one remembered from moments ago, when the cache does not ask again); with no copy at all, `got`
+ *  is absent and `error` is the failure. For a round that names the part that failed (rule F6) instead of
+ *  calling the copy "older". */
+const whyFailed = new Map<string, string>();
+export async function cachedWhy<T>(key: string, ttlSec: number, fetcher: (v?: Conditional) => Promise<T | NotModified>, opts: CacheOpts = {}): Promise<{ got?: Cached<T>; why?: string; error?: unknown }> {
+  const words = (e: unknown) => String((e as any)?.message || e);
+  try {
+    const got = await cached<T>(key, ttlSec, async (v) => { try { return await fetcher(v); } catch (e) { whyFailed.set(key, words(e)); throw e; } }, opts);
+    return got.stale ? { got, why: whyFailed.get(key) ?? 'it could not be read again' } : { got };
+  } catch (e) { return { error: e, why: words(e) }; }
+}
 /** The copy held for `key` (memory, else disk) without fetching anything; undefined when none is held.
  *  For a list a job builds (writing it with cached() and maxAgeSec 0) that pages only read. */
 export async function heldCopy<T>(key: string): Promise<{ data: T; fetchedAt: string } | undefined> {
@@ -198,8 +230,13 @@ export async function heldCopy<T>(key: string): Promise<{ data: T; fetchedAt: st
   if (!e) { try { e = JSON.parse(await fs.promises.readFile(file(key), 'utf8')); if (e) mem.set(key, e); } catch { return undefined; } }
   return e ? { data: e.payload, fetchedAt: e.fetchedAt } : undefined;
 }
-/** For tests: drop the in-memory copy of a key, so the next call reads the disk copy again. */
-export const _test = { forget: (key: string) => { mem.delete(key); sigs.delete(key); failed.delete(key); }, resetEpochs: () => { epochs = null; } };
+/** For tests: drop the in-memory copy of a key at once (so the next call reads the disk copy again) and
+ *  its disk write still waiting; the promise ends once a write already under way has landed, so a check
+ *  that then removes the file is not undone by it. */
+export const _test = {
+  forget: (key: string): Promise<void> => { mem.delete(key); sigs.delete(key); failed.delete(key); const w = writes.get(key); if (!w) return Promise.resolve(); w.next = undefined; return w.busy; },
+  resetEpochs: () => { epochs = null; },
+};
 /** Forget remembered failures (tests, and "run now" on the Data page: a person asked to try again). */
 export function retryFailedNow(prefix = '') { for (const k of [...failed.keys()]) if (k.startsWith(prefix)) failed.delete(k); }
 
@@ -235,13 +272,60 @@ registerJob({ id: 'cache-maintenance', label: 'Cache upkeep', group: 'maintenanc
 
 const sizeOf = (text: string) => { const n = Buffer.byteLength(text); return n < 1024 ? `${n} byte${n === 1 ? '' : 's'}` : `${Math.round(n / 1024).toLocaleString('en-US')} KB`; };
 const inWords = (s: string) => s.replace(/<[^>]*>/g, ' ').replace(/&(amp|quot|#39|apos|nbsp);/g, (_m, e: string) => ({ amp: '&', quot: '"', '#39': '\'', apos: '\'', nbsp: ' ' } as Record<string, string>)[e]).replace(/&[a-z#0-9]+;|[{}[\]<>;]/gi, ' ').replace(/\s+/g, ' ').trim();
+/** One line of at most `max` characters, cut at a word (and marked …), with no brace, bracket, angle
+ *  bracket or semicolon (run details are split on semicolons: one becomes a comma). */
+export function oneLine(s: string, max = 120) {
+  const t = s.replace(/;/g, ',').replace(/[{}[\]<>]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (t.length <= max) return t;
+  const cut = t.slice(0, max), sp = cut.lastIndexOf(' ');
+  return `${(sp >= max / 2 ? cut.slice(0, sp) : cut.slice(0, max - 1)).replace(/[\s,:–-]+$/, '')}…`;
+}
+const firstSentence = (s: string) => s.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s/)[0];
+const isWebPage = (t: string, ct: string) => (/html/.test(ct) && /<[a-z!]/i.test(t)) || /^<!doctype html|^<html[\s>]|<\/(head|body)>/i.test(t);
+/** A JSON answer's own words: `message`, `error_message` (FRED), `error.message` or `error`, a validation
+ *  error's title then its detail, or the first entry of an `errors` list or object (the Federal Register
+ *  answers {"errors":{"proclamation_number":"is not a valid field"}}: the field, then what is wrong). */
+function jsonSaid(j: any, depth = 0): string | undefined {
+  const s = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+  if (j == null || depth > 4) return undefined;
+  if (typeof j !== 'object') return s(j);
+  if (Array.isArray(j)) { for (const x of j) { const m = jsonSaid(x, depth + 1); if (m) return m; } return undefined; }
+  const title = s(j.title) ?? (depth ? s(j.key) : undefined), detail = s(j.detail) ?? (depth ? s(j.value) : undefined); // key and value: the World Bank's messages
+  const direct = s(j.message) ?? s(j.error_message) ?? s(j.error_description) ?? (title && detail && detail !== title ? `${title}: ${detail}` : detail ?? title);
+  if (direct) return direct;
+  for (const k of ['message', 'error', 'errors']) {
+    const v = j[k];
+    if (k === 'errors' && v && typeof v === 'object' && !Array.isArray(v)) {
+      for (const [field, e] of Object.entries(v)) { const m = jsonSaid(e, depth + 1); if (m) return m.toLowerCase().startsWith(field.toLowerCase()) ? m : `${field} ${m}`; }
+    } else { const m = jsonSaid(v, depth + 1); if (m) return m; }
+  }
+  return undefined;
+}
+/** What an answer said, in words, on one line of at most 120 characters (oneLine): a JSON answer's own
+ *  words (jsonSaid), an XML answer's message, a web page's title, or plain text's first sentence. For
+ *  refusals (refusedError); never the body itself. */
+export function whatItSaid(text: string, contentType?: string | null): string {
+  const t = text.trim(), ct = (contentType || '').toLowerCase();
+  if (!t) return 'an empty answer';
+  if (/json/.test(ct) || /^[[{]/.test(t)) {
+    try { const m = jsonSaid(JSON.parse(t)); return m ? oneLine(m) : 'an answer with no message'; } catch (e) { if (/^[[{]/.test(t)) return whatCameInstead(text, contentType, e); }
+  }
+  if (isWebPage(t, ct)) { const title = inWords(t.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || ''); return title ? oneLine(title) : 'a web page'; }
+  if (t.startsWith('<')) return oneLine(firstSentence(inWords(t.match(/<(?:[\w-]+:)?(?:message|error)\b[^>]*>([^<]+)</i)?.[1] || t))) || 'an answer with no message';
+  return oneLine(firstSentence(t));
+}
+/** The error for an answer whose status is not OK: "<status> from <host>: " and what it said (whatItSaid).
+ *  Modules read the status back from that prefix (newsroom.ts, predictionMarkets.ts, markets.ts,
+ *  providers.ts): keep it. */
+export const refusedError = (url: string, status: number, text: string, contentType?: string | null) => new Error(`${status} from ${new URL(url).host}: ${whatItSaid(text, contentType)}`);
 /** What came instead of data, in words: "an empty answer", "a web page instead of data (<its title>)",
- *  "the answer was cut off before the end (12 KB received)", or the content type. Never the answer
- *  itself, and no semicolon, brace or angle bracket (run details are split on semicolons). */
+ *  "the answer was cut off before the end (12 KB received)", or the content type, with a short plain-text
+ *  answer's first sentence. Never the answer itself, and no semicolon, brace or angle bracket (run details
+ *  are split on semicolons). */
 export function whatCameInstead(text: string, contentType?: string | null, parseError?: unknown) {
   const t = text.trim(); const ct = (contentType || '').split(';')[0].trim().toLowerCase().replace(/[^\w.+/-]/g, '');
   if (!t) return 'an empty answer';
-  if (/html/.test(ct) || /^<!doctype html|^<html[\s>]|<\/(head|body)>/i.test(t)) {
+  if (isWebPage(t, ct)) {
     const title = inWords(t.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || '').slice(0, 80).trim();
     return `a web page instead of data${title ? ` (${title})` : ''}`;
   }
@@ -250,14 +334,16 @@ export function whatCameInstead(text: string, contentType?: string | null, parse
     const cutOff = !m || /end of JSON input|Unterminated/i.test(m) || (Number.isFinite(pos) && pos >= text.trimEnd().length && !/after JSON/i.test(m));
     return cutOff ? `the answer was cut off before the end (${sizeOf(text)} received)` : `the answer is not valid data (${sizeOf(text)} received)`;
   }
-  return `an answer of type ${ct || 'unknown'} instead of data (${sizeOf(text)})`;
+  // A short answer in words (GDELT's "Please limit requests to one every 5 seconds…" comes as a 200): its first sentence.
+  const said = t.length <= 400 && !t.startsWith('<') ? oneLine(firstSentence(t)) : '';
+  return `an answer of type ${ct || 'unknown'} instead of data (${sizeOf(text)})${said ? `, saying “${said}”` : ''}`;
 }
 /** The error for an answer that is not JSON: "Non-JSON response from <host>: " and what came instead, in words. */
 export const notJsonError = (url: string, text: string, contentType?: string | null, parseError?: unknown) => new Error(`Non-JSON response from ${new URL(url).host}: ${whatCameInstead(text, contentType, parseError)}`);
 export async function fetchJson(url: string, headers: Record<string, string> = {}, timeoutMs = 20000, o: { urgent?: boolean } = {}) {
   const res = await netFetch(url, { headers: { 'User-Agent': USER_AGENT, ...headers }, timeoutMs, urgent: o.urgent });
   const text = await res.text();
-  if (!res.ok) throw new Error(`${res.status} from ${new URL(url).host}: ${text.slice(0, 160)}`);
+  if (!res.ok) throw refusedError(url, res.status, text, res.headers.get('content-type'));
   try { return JSON.parse(text); } catch (e) { throw notJsonError(url, text, res.headers.get('content-type'), e); }
 }
 

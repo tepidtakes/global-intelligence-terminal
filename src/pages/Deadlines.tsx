@@ -32,10 +32,10 @@ function SourceShort({ id, label }: { id: string; label: string }) {
   return s?.url ? <a href={s.url} target="_blank" rel="noreferrer" title={`${s.publisher ? `${s.publisher} — ` : ''}${s.name}${s.license ? ` · ${s.license}` : ''}`}>{label}</a> : <>{label}</>;
 }
 /** What the date means, in the source's own terms. */
-function ruleLine(e: any) {
+function ruleLine(e: any, today: string) {
   const d = e.deadline;
   if (d.src === 'eu') return <>Applies until <strong>{longDay(d.date)}</strong> unless renewed{d.adoptedBy && d.adoptedBy !== 'EU' ? <span className="muted"> · adopted by {d.adoptedBy}</span> : null}</>;
-  if (d.src === 'us') return <>Ends on <strong>{longDay(d.date)}</strong>, its anniversary, unless the President continues it · a continuation notice can be published from {longDay(d.windowOpens)}</>;
+  if (d.src === 'us') return <>Ends on <strong>{longDay(d.date)}</strong>, its anniversary, unless the President continues it · the 90-day window for a continuation notice {d.windowOpens < today ? 'opened' : 'opens'} on {longDay(d.windowOpens)}</>;
   return <>Runs until <strong>{longDay(d.date)}</strong>{d.expected === 'end' ? ': the Council called this extension final' : ' unless the Security Council renews it'}</>;
 }
 function Outcome({ e, today }: { e: any; today: string }) {
@@ -55,9 +55,11 @@ function DeadlineItem({ e, today }: { e: any; today: string }) {
           <Importance n={e.importance} why={e.importanceWhy} />
           <strong className="dueName">{d.name}</strong>
         </div>
-        <div className="small">{ruleLine(e)}</div>
-        {d.flags?.includes('far') && <div className="small dueFlag">To verify: more than 18 months ahead when read — EU regimes are usually renewed for 6 or 12 months; check the date against the Council decision.</div>}
+        <div className="small">{ruleLine(e, today)}</div>
+        {d.flags?.includes('far') && <div className="small dueFlag">To verify: more than 18 months ahead when read — EU regimes are usually renewed for 6 or 12 months; check the date against the Council decision.{d.verify ? ` ${d.verify}.` : ''}</div>}
+        {d.flags?.includes('confirmed') && d.confirmed && <div className="small">{d.confirmed.text}.{d.confirmed.url ? <> <a href={d.confirmed.url} target="_blank" rel="noreferrer">The act ↗</a></> : null}</div>}
         {d.flags?.includes('date-differs') && <div className="small dueFlag">To verify: the Federal Register dates the declaring order differently from the notice.</div>}
+        {d.flags?.includes('computed') && <div className="small dueFlag">To verify: the date is computed ({d.computed}); the title gives no end date.</div>}
         {d.measures?.length > 0 && <div className="tiny dueMeasures">Measures: <MeasureList list={d.measures} /></div>}
         <div className="tiny muted row wrap" style={{ gap: 6 }}>
           {e.places.filter((p: any) => p.id !== d.imposer).slice(0, 3).map((p: any) => <Link key={p.id} to={`/entity/${encodeURIComponent(p.id)}`}>{p.flag || TYPE_ICON[p.type]} {p.name}</Link>)}
@@ -141,7 +143,7 @@ export function DeadlinesView() {
       )}
       <div className="tiny muted dueFoot">
         {sources.map((s) => (
-          <p key={s.src}><strong>{SRC[s.src].long}.</strong> {s.rule} <SourceRef id={s.sourceId} prefix="" />: {s.readAt ? <>read {ago(s.readAt)}{s.fetchedAt && s.stale ? <span className="dueFlag"> (older copy of {longDay(s.fetchedAt)})</span> : null}{s.newest ? `, newest item ${longDay(s.newest)}` : ''}</> : 'not read yet'}{s.nextAt ? `, next read ${ahead(s.nextAt)}` : ''}.{s.error ? <span className="dueFlag"> Last attempt failed: {s.error}.</span> : null}{s.src === 'us' && s.noticeDays ? ` Notices read came ${s.noticeDays[0]} to ${s.noticeDays[1]} days before their anniversary.` : ''}{s.notes?.filter((n: string) => !/^The EU Sanctions Map is for information/.test(n)).map((n: string) => ` ${n}.`)}</p>
+          <p key={s.src}><strong>{SRC[s.src].long}.</strong> {s.rule} <SourceRef id={s.sourceId} prefix="" />: {s.readAt ? <>read {ago(s.readAt)}{s.fetchedAt && s.stale ? <span className="dueFlag"> (older copy of {longDay(s.fetchedAt)})</span> : null}{s.newest ? `, newest item ${longDay(s.newest)}` : ''}</> : 'not read yet'}{s.nextAt ? `, next read ${ahead(s.nextAt)}` : ''}.{s.error ? <span className="dueFlag"> Last attempt failed: {s.error}.</span> : null}{s.src === 'us' ? ' A new emergency is read from the order or proclamation that declares it, within about a week or two of being signed (the Federal Register publishes it 4 to 9 days after).' : ''}{s.src === 'us' && s.noticeDays ? ` Notices read came ${s.noticeDays[0]} to ${s.noticeDays[1]} days before their anniversary.` : ''}{s.notes?.filter((n: string) => !/^The EU Sanctions Map is for information/.test(n)).map((n: string) => ` ${n}.`)}</p>
         ))}
         <p>{status.data?.disclaimer} A warning is recorded in the change feed seven days before each deadline (kind “Policy deadlines”), and the outcome after it; set an alert rule to receive them.</p>
       </div>

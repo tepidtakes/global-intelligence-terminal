@@ -60,6 +60,7 @@ const LP = await imp('server/localPolitics.ts');
 const PM = await imp('server/predictionMarkets.ts');
 const SC = await imp('server/schedule.ts');
 const C = await imp('server/cache.ts');
+const DB = await imp('server/db.ts');
 const changes = (kind: string) => CH.recentChanges({ kinds: [kind], limit: 500 });
 const ctxOf = (everyMs: number, o: any = {}) => ({ reason: 'regular', gapMs: 0, maxAgeSec: SC.maxAgeSecOf(everyMs), now: Date.now(), ...o });
 
@@ -85,24 +86,29 @@ const wikidata: Stub = (url, init) => {
   const q = sparqlOf(url, init);
   if (/p:P35 \?st/.test(q) && /\?startPrec/.test(q)) return bindings(P35);
   if (/p:P6 \?st/.test(q) && /\?startPrec/.test(q)) return bindings(P6);
-  if (/p:P1906\/ps:P1906/.test(q)) return bindings(T35);
-  if (/p:P1313\/ps:P1313/.test(q)) return bindings(T6);
+  if (/p:P1906\/ps:P1906|p:P1313\/ps:P1313/.test(q) && titlesDown) return json({ message: 'Too many requests, please slow down.' }, 429);
+  if (/p:P1906\/ps:P1906/.test(q)) return bindings(TITLES.T35);
+  if (/p:P1313\/ps:P1313/.test(q)) return bindings(TITLES.T6);
   if (/VALUES \(\?prop \?p \?ps\)/.test(q)) return bindings(OFF);
   if (/wd:Q1093829|wdt:P36 \?city|\?city rdfs:label \?name/.test(q)) return bindings(/wdt:P36 \?city/.test(q) ? MAYORS : []);
   if (/BIND\("hos" AS \?o\)/.test(q)) return bindings(WATCH_ROWS);
   return bindings([]); // descriptions, governors, parties, other names, titles: none in these checks
 };
 let WATCH_ROWS: any[] = [];
+/** The office names per term (P39) the stub answers: the fixtures, or a copy edited in a check below. */
+let TITLES = { T35, T6 }; let titlesDown = false;
 const congressStub: Stub = (url, init) => {
   if (!url.startsWith('https://unitedstates.github.io/')) return undefined;
   const etag = `"${crypto.createHash('sha1').update(JSON.stringify(CONGRESS)).digest('hex').slice(0, 12)}"`;
   if (init?.headers?.['If-None-Match'] === etag) return new Response(null, { status: 304, headers: { etag } });
   return json(CONGRESS, 200, { etag });
 };
+/** Set: Wikipedia answers the list of current leaders with this instead (a refusal). */
+let headsDown: (() => Response) | null = null;
 const wikipedia: Stub = (url) => {
   if (!url.startsWith('https://en.wikipedia.org/')) return undefined;
   const u = new URL(url); const page = u.searchParams.get('page');
-  if (page === L.HEADS_PAGE) return json({ parse: { title: page, revid: HEADS.revid, wikitext: HEADS.wikitext } });
+  if (page === L.HEADS_PAGE) return headsDown ? headsDown() : json({ parse: { title: page, revid: HEADS.revid, wikitext: HEADS.wikitext } });
   return undefined;
 };
 stubs = [wikidata, congressStub, wikipedia];
@@ -124,8 +130,11 @@ ok(notMod === 2 && /members of Congress/.test(A.liveStatus.congress.detail), 'th
 moveClock(2 * HOUR);
 await live();
 ok(fetchesOf().leaders === 2 && fetchesOf().congress === 2, 'a run two hours later uses the copies it has (within the age limit): nothing is fetched twice in one interval', fetchesOf());
-ok(A.nextLiveRun({ a: new Date(Date.now() - 7 * HOUR).toISOString(), b: new Date().toISOString() }, Date.now()) === 5 * HOUR && A.nextLiveRun({ a: new Date().toISOString() }, Date.now()) === undefined,
-  'a run brought forward keeps the others on their rhythm: the next run is when the oldest copy is 12 hours old', A.nextLiveRun({ a: new Date(Date.now() - 7 * HOUR).toISOString() }, Date.now()));
+{ // One reading of the clock: it moves with real time, and two readings can fall in different milliseconds.
+  const now = Date.now();
+  ok(A.nextLiveRun({ a: new Date(now - 7 * HOUR).toISOString(), b: new Date(now).toISOString() }, now) === 5 * HOUR && A.nextLiveRun({ a: new Date(now).toISOString() }, now) === undefined,
+    'a run brought forward keeps the others on their rhythm: the next run is when the oldest copy is 12 hours old', A.nextLiveRun({ a: new Date(now - 7 * HOUR).toISOString() }, now));
+}
 { // An upgrade from before the rules of who is in office changed (an announced end now keeps a holder
   // until that day; a holder's own record ending the office sets a statement aside). The old producer's
   // record ('leaders') does not cover a long-standing holder the old rules hid: the new producer's first
@@ -138,6 +147,74 @@ ok(A.nextLiveRun({ a: new Date(Date.now() - 7 * HOUR).toISOString(), b: new Date
   stubs = [wikidata, congressStub, wikipedia]; moveClock(60_000);
   const up2 = await A.loadLeaders(ctxOf(12 * HOUR));
   ok(!up2.stale && (CH.kvGet('seen:leaders-in-office', null)?.keys?.length ?? 0) >= 20 && leadersNow() === before, 'the first run on a fresh copy is the silent baseline: no long-standing holder is announced as new', { stale: up2.stale, keys: CH.kvGet('seen:leaders-in-office', null)?.keys?.length, recorded: leadersNow() - before });
+}
+
+{ // Item 3: a reading that could not tell who is in office as a full one would (Wikipedia's list not read,
+  // here) records no holder and no departure; a holder the list confirms back is never announced as new
+  // because an earlier reading missed it. Written here, as the first build did: three holders' own
+  // Wikidata records end their office in May 2024 (Vladimir Putin, Mikhail Mishustin, Mia Mottley; the
+  // new spells missing from their records), so only Wikipedia's list of current leaders, which names
+  // them, puts them back.
+  const ends = new Map([['Q159-d3ea9c8b-4a26-46f4-2436-eeeb01e1b2d6', '2024-05-07'], ['Q159-a726adbd-48c7-7c89-61e0-13d785f38fd2', '2024-05-07'], ['Q244-f2de638a-4be9-bf69-3b31-d9a599ef7901', '2024-05-20']]);
+  const endIn = (rows: any[]) => rows.map((r: any) => { const e = ends.get(r.st.value.split('/').pop()); return e && !r.pe ? { ...r, pe: { type: 'literal', datatype: 'http://www.w3.org/2001/XMLSchema#dateTime', value: `${e}T00:00:00Z` } } : r; });
+  const THREE = ['holder:country:RUS:hos:Q7747', 'holder:country:RUS:hog:Q4298520', 'holder:country:BRB:hog:Q6827147'];
+  const holderChanges = () => [...changes('leader'), ...changes('leader-exit')];
+  const seenKeys = () => (CH.kvGet('seen:leaders-in-office', null)?.keys ?? null) as string[] | null;
+  TITLES = { T35: endIn(T35), T6: endIn(T6) };
+  const body = 'You are making too many requests to this service from your network address, so further requests are refused for a while, please slow down.\nSee the API etiquette page.';
+  const refusal = C.refusedError('https://en.wikipedia.org/w/api.php', 429, body, 'text/plain').message;
+  // A new install (nothing stored), as in the first attempt's review: the list answers 429 while Wikidata
+  // answers in full with the office names; then a full reading.
+  for (const k of ['seen:leaders-in-office', 'leaders:open-holders', 'leaders:full-read-at', 'seen:leader-exits']) CH.kvSet(k, null);
+  C.invalidate('wd:leaders:v3'); await C._test.forget('wp:heads-list'); fs.rmSync(path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update('wp:heads-list').digest('hex') + '.json'), { force: true });
+  headsDown = () => new Response(body, { status: 429, headers: { 'content-type': 'text/plain' } });
+  const before = holderChanges().length; moveClock(60_000);
+  const g1 = await A.loadLeaders(ctxOf(12 * HOUR));
+  ok(g1.stale && seenKeys() === null && CH.kvGet('leaders:open-holders', null) === null && CH.kvGet('leaders:full-read-at', null) === null && holderChanges().length === before && /no change in office recorded on this reading \(the list not read fresh\)/.test(g1.detail),
+    'the list answers 429 with Wikidata fresh and titled: the reading is degraded, records no holder or departure, takes no baseline and stores no holders (not fresh, retried)', { stale: g1.stale, seen: seenKeys()?.length, open: !!CH.kvGet('leaders:open-holders', null), detail: g1.detail });
+  ok(refusal.length > 120 && g1.detail.includes(`could not be read (${refusal})`), 'the refusal appears whole in the detail, on one line (nit 17(b): no 80-character cut)', { refusal, detail: g1.detail });
+  headsDown = null; C.retryFailedNow('wp:heads-list'); moveClock(60_000);
+  const g2 = await A.loadLeaders(ctxOf(12 * HOUR));
+  ok(!g2.stale && holderChanges().length === before && THREE.every((k) => seenKeys()?.includes(k)) && CH.kvGet('leaders:full-read-at', null) === g2.fetchedAt,
+    'then a full reading: the baseline, with the three holders the list confirms back; no leader change is recorded at all', { stale: g2.stale, recorded: holderChanges().slice(0, holderChanges().length - before).map((c: any) => [c.title, c.importance]), three: THREE.map((k) => !!seenKeys()?.includes(k)) });
+  // An install whose stored holders lack the three, as the earlier version stored them (its baseline was
+  // taken on a reading without the list): no full reading stored yet, the job's last success a day ago.
+  CH.kvSet('seen:leaders-in-office', { v: 2, keys: seenKeys()!.filter((k) => !THREE.includes(k)) }); CH.kvSet('leaders:full-read-at', null);
+  moveClock(13 * HOUR); const lastOk = Date.now() - DAY; const b3 = holderChanges().length;
+  const g3 = await A.loadLeaders(ctxOf(12 * HOUR, { lastSuccessAt: lastOk }));
+  const got3 = holderChanges().slice(0, holderChanges().length - b3);
+  const mish = got3.find((c: any) => c.key === 'holder:country:RUS:hog:Q4298520');
+  ok(!g3.stale && got3.length === 3 && got3.every((c: any) => THREE.includes(c.key) && c.importance === 3) && !got3.some((c: any) => c.importance >= 5),
+    'the next full reading records the three as “listed late” at 3, and nothing at 5 or more', got3.map((c: any) => [c.key, c.importance, c.title]));
+  ok(mish?.title === 'Russia: Mikhail Mishustin listed as Prime Minister of Russia (in office since 16 January 2020)' && mish.detail === `In office since 16 January 2020, before the terminal’s last full reading on ${new Date(lastOk).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}; listed now because Wikipedia’s list of current leaders confirms the holder whose own Wikidata record ends the office. Per Wikidata (community-maintained) — verify with an official source.`,
+    'the listed-late change says when the holder took office, the last full reading (here the job’s last success) and why it is listed now', mish && { title: mish.title, detail: mish.detail });
+  moveClock(60_000); const b4 = holderChanges().length;
+  await A.loadLeaders(ctxOf(12 * HOUR, { lastSuccessAt: lastOk }));
+  ok(holderChanges().length === b4, 'recorded once: the same key, nothing more on the next reading');
+  // The rule compares with the last full reading: a holder confirmed back who took office after it is news.
+  // (The three changes above are taken out of the feed first, as its 120-day pruning would: a key is
+  // recorded once.)
+  for (const t of ['change_entities WHERE change_key', 'change_feed WHERE key']) DB.run(`DELETE FROM ${t} IN (${THREE.map(() => '?').join(',')})`, ...THREE);
+  CH.kvSet('seen:leaders-in-office', { v: 2, keys: seenKeys()!.filter((k) => !THREE.includes(k)) }); CH.kvSet('leaders:full-read-at', '2019-06-01T00:00:00.000Z');
+  moveClock(13 * HOUR); const b5 = holderChanges().length;
+  await A.loadLeaders(ctxOf(12 * HOUR, { lastSuccessAt: lastOk }));
+  const got5 = holderChanges().slice(0, holderChanges().length - b5);
+  ok(got5.length === 3 && got5.find((c: any) => c.key === 'holder:country:RUS:hog:Q4298520')?.importance === 8 && /is now Prime Minister of Russia/.test(got5.find((c: any) => c.key === 'holder:country:RUS:hog:Q4298520')?.title)
+    && ['holder:country:RUS:hos:Q7747', 'holder:country:BRB:hog:Q6827147'].every((k) => got5.find((c: any) => c.key === k)?.importance === 3 && /before the terminal’s last full reading on 1 June 2019/.test(got5.find((c: any) => c.key === k)?.detail)),
+    'with the last full reading stored (1 June 2019): Mishustin, in office since January 2020, is announced as usual at 8; Putin (2012) and Mottley (2018) are listed late at 3', got5.map((c: any) => [c.key, c.importance]));
+  // The office names per term not read (Wikidata answering the rest): degraded too, and the copy without
+  // them is read again at the job's next try (5 minutes), not kept for the day.
+  titlesDown = true; moveClock(13 * HOUR); const b7 = holderChanges().length; const reads7 = count(/p:P35 \?st .*\?startPrec/);
+  const g7 = await A.loadLeaders(ctxOf(12 * HOUR, { lastSuccessAt: lastOk }));
+  titlesDown = false; moveClock(5 * 60_000 + 4000);
+  const g8 = await A.loadLeaders(ctxOf(12 * HOUR, { reason: 'retry', lastSuccessAt: lastOk }));
+  ok(g7.stale && /each term’s office name not read/.test(g7.detail) && count(/p:P35 \?st .*\?startPrec/) === reads7 + 2 && !g8.stale && !/no change in office/.test(g8.detail) && holderChanges().length === b7,
+    'office names not read: degraded, nothing recorded; the retry 5 minutes later reads Wikidata again (not the copy without names) and is a full reading', { g7: g7.detail.slice(-90), reads: count(/p:P35 \?st .*\?startPrec/) - reads7, g8: g8.stale });
+  // Back to the fixtures as they are, and a full reading so the stored holders match them.
+  TITLES = { T35, T6 }; C.invalidate('wd:leaders:v3'); moveClock(60_000);
+  const b6 = holderChanges().length;
+  await A.loadLeaders(ctxOf(12 * HOUR));
+  ok(holderChanges().length === b6, 'the fixtures as they are again: the three are in office by the country records alone, nothing recorded');
 }
 
 // ───────────────────────── 2. Congress: arrivals, departures, party balance ─────────────────────────
@@ -180,14 +257,19 @@ ok(changes('congress').length === 2, 'the next run records nothing again (keys p
 }
 
 { // Found late: after the terminal was off (a catch-up run), or while it ran but could not read its
-  // sources for longer than an interval; each says which, and matters one point less.
+  // sources for longer than an interval (never "any gap": a run a few seconds after its due time is on
+  // time); each says which, and matters one point less, and says so.
   const c0 = { key: 'k', kind: 'congress', entityIds: ['country:USA'], title: 't', detail: 'From the list.', sourceId: 'congress-legislators', quality: 'official', importance: 5, at: '2026-11-30T12:00:00Z' };
   const since = RealDate.parse('2026-11-30T10:00:00Z');
-  const behind = A.lateFound({ reason: 'retry', gapMs: 3 * HOUR, lastSuccessAt: since, maxAgeSec: 1, now: 0 }, c0, 'the Congress list');
+  const onTime = A.lateFound({ reason: 'regular', gapMs: 3000, everyMs: 30 * 60_000, lastSuccessAt: since, maxAgeSec: 1, now: 0 }, c0, 'the Congress list');
+  const behind = A.lateFound({ reason: 'retry', gapMs: 3 * HOUR, everyMs: 2 * HOUR, lastSuccessAt: since, maxAgeSec: 1, now: 0 }, c0, 'the Congress list');
+  const noEvery = A.lateFound({ reason: 'retry', gapMs: 3 * HOUR, lastSuccessAt: since, maxAgeSec: 1, now: 0 }, c0, 'the Congress list');
   const off = A.lateFound({ reason: 'catch-up', gapMs: 3 * HOUR, lastSuccessAt: since, maxAgeSec: 1, now: 0 }, c0, 'the Congress list');
-  const onTime = A.lateFound({ reason: 'regular', gapMs: 0, lastSuccessAt: since, maxAgeSec: 1, now: 0 }, c0, 'the Congress list');
-  ok(/Found late: the terminal had not read the Congress list in full since 2026-11-30 10:00 UTC/.test(behind.detail) && !/not running/.test(behind.detail) && behind.importance === 4
-    && /not running/.test(off.detail) && off.importance === 4 && onTime === c0, 'a change found late says why: the source unread while the terminal ran, or the terminal not running; one point less either way', [behind.detail, off.detail]);
+  ok(onTime === c0, 'a regular run 3 seconds after its due time (every 30 minutes) is on time: the change is as found', onTime.detail);
+  ok(behind.importance === 4 && behind.detail === 'From the list. Found late: the terminal had not read the Congress list in full since 2026-11-30 10:00 UTC. Importance lowered to 4: found late.',
+    'a retry 3 hours after its last success on a 2-hour interval is late: the source unread while the terminal ran, one point less, and the text says the importance kept', behind.detail);
+  ok(noEvery === c0, 'the same retry with no interval known (outside a run) is not judged late: then only a catch-up run is', noEvery.detail);
+  ok(/Found after the terminal was not running, since 2026-11-30 10:00 UTC\. Importance lowered to 4: found late\.$/.test(off.detail) && off.importance === 4, 'a catch-up run is late: “not running”, one point less', off.detail);
 }
 
 // ───────────────────────── 3. Mayors leaving office ─────────────────────────
@@ -527,6 +609,94 @@ G.setLiveRels('test-fr-odds', [{ from: fr.id, to: 'country:FRA', type: 'affects'
   refuse = undefined;
   ok(partUp.lastOutcome === 'stale' && /catalogue read part-way \(2 pages/.test(partUp.detail) && heldP.status.kalshi.ok && !heldP.status.kalshi.stale && heldP.markets.some((m: any) => m.platform === 'kalshi' && m.id === 'PRESFRANCE-27') && upP.recorded === 0,
     'a first catalogue after the upgrade that Kalshi stops part-way keeps the held list’s markets it has not reached: the French race stays, and no odds change', [partUp.lastOutcome, heldP.status.kalshi, upP.recorded]);
+
+  // The odds job: it waits for the lists job's first run since the start, never compares odds read from
+  // another set of platforms, and matching a long catalogue pauses so the server keeps answering.
+  console.log('Election odds: the lists first, one set of platforms, a long catalogue matched in parts');
+  SC._test.only([]); // nothing starts by itself here: each run is asked for
+  // Made-up prices for the French race (written for this check): Polymarket's, and Kalshi's once it lists the race.
+  const polyFr = { platform: 'polymarket', id: 'fr27-check', title: 'Who will win the 2027 French presidential election?', url: 'https://polymarket.com/event/fr27-check', volume: 900_000, volumeUnit: 'USD',
+    outcomes: [{ name: 'Jordan Bardella', probability: 0.36, volume: 500_000 }, { name: 'Édouard Philippe', probability: 0.30, volume: 400_000 }] };
+  let kalshiPrices: Record<string, number> | null = null; // null: Kalshi has no market for the race
+  const kalFrEvent = () => ({ event_ticker: 'PRESFRANCE-27', title: 'Who will win the 2027 French presidential election?', category: 'Elections',
+    markets: Object.entries(kalshiPrices || {}).map(([name, p]) => ({ yes_sub_title: name, last_price_dollars: String(p), volume_fp: '900000', status: 'active' })) });
+  const oddsRead = async (url: string) => {
+    if (url.startsWith('https://gamma-api.polymarket.com/events?id=')) return [{ id: polyFr.id, title: polyFr.title, slug: polyFr.id, volume: polyFr.volume, markets: polyFr.outcomes.map((o) => ({ outcomes: '["Yes","No"]', outcomePrices: JSON.stringify([String(o.probability), String(+(1 - o.probability).toFixed(2))]), groupItemTitle: o.name, volumeNum: o.volume })) }];
+    if (/^https:\/\/api\.elections\.kalshi\.com\/trade-api\/v2\/events\/PRESFRANCE-27\?/.test(url)) return { event: kalFrEvent() };
+    return undefined;
+  };
+  const oddsStub = async (url: string) => { const r = await oddsRead(url); return r ? json(r) : undefined; };
+  const reseed = async (key: string, payload?: unknown) => { await C._test.forget(key); fs.rmSync(cacheFile(key), { force: true }); if (payload) { seed(key, payload); await C._test.forget(key); } };
+  const setLists = async (withKalshi: boolean) => {
+    await reseed('pm:polymarket:lists:v2', { markets: [polyFr], truncated: false, pages: 1, events: 1 });
+    await reseed(PM.KALSHI_OLD_KEY);
+    await reseed(PM.KALSHI_LIST_KEY, withKalshi ? { markets: PM.normalizeKalshi([kalFrEvent()]), truncated: false, pages: 1, events: 1 } : undefined);
+  };
+  const frOdds = () => CH.kvGet('odds:state', {})[fr.id];
+  const oddsChanges = () => CH.recentChanges({ kinds: ['odds'], limit: 50 }).filter((c: any) => c.entityIds.includes(fr.id)).length;
+  {
+    CH.kvSet('odds:state', {}); const before = oddsChanges();
+    await setLists(false);
+    const d1 = await PM.refreshOdds(undefined, oddsRead); // first sight: Polymarket alone
+    const st1 = frOdds();
+    setClock('2027-01-17T20:00:00Z'); kalshiPrices = { 'Édouard Philippe': 0.6, 'Jordan Bardella': 0.2 }; await setLists(true);
+    const d2 = await PM.refreshOdds(undefined, oddsRead); // a day later Kalshi lists the race: the weighted price shifts
+    const st2 = frOdds();
+    setClock('2027-01-17T21:00:00Z'); kalshiPrices = null; await setLists(false);
+    const d3 = await PM.refreshOdds(undefined, oddsRead); // and its market is gone again
+    const st3 = frOdds();
+    ok(d1.recorded === 0 && d2.recorded === 0 && d3.recorded === 0 && oddsChanges() === before && st1?.platforms?.join() === 'polymarket' && st2?.platforms?.join() === 'kalshi,polymarket' && st2.names[st2.fav] === 'Édouard Philippe' && st3?.platforms?.join() === 'polymarket' && st3.names[st3.fav] === 'Jordan Bardella',
+      'a Kalshi market matched a day after the race was first seen (and gone again later) moves the weighted price but records no odds change: the reference is read again from the new set of platforms', { recorded: [d1.recorded, d2.recorded, d3.recorded], st1, st2, st3 });
+    ok(/Kalshi not compared \(/.test(d1.detail) && !/list unavailable/.test(d1.detail + d2.detail + d3.detail), 'without Kalshi’s list the detail says Kalshi was not compared, and why; never “list unavailable”', d1.detail);
+  }
+  { // After a restart, before the lists job's first run: waiting, nothing seeded; asked again once it has run.
+    PM._test.restart(); CH.kvSet('odds:state', {}); kalshiPrices = { 'Jordan Bardella': 0.34, 'Édouard Philippe': 0.27 }; await setLists(true);
+    stubs = [oddsStub, kalshiStub];
+    const w1 = await SC.runJobNow('prediction-markets');
+    const rest = String(w1.detail).replace('Waiting for Prediction-market lists: ', '');
+    ok(w1.state === 'waiting' && w1.lastOutcome === 'waiting' && w1.waitingOn?.id === 'market-lists' && String(w1.detail).split('Waiting for Prediction-market lists:').length === 2 && String(w1.detail).startsWith('Waiting for Prediction-market lists: ') && !/waiting for/i.test(rest) && !w1.lastError && !frOdds(),
+      'before the lists job’s first run since the start, the odds job is “waiting” (not failed), says so once, and seeds nothing', { state: w1.state, detail: w1.detail, seeded: !!frOdds() });
+    await SC.runJobNow('market-lists');
+    const asked = SC.jobStatus('prediction-markets');
+    const w2 = await SC.runJobNow('prediction-markets');
+    ok(asked.nextKind === 'soon' && Date.parse(asked.nextAt) - Date.now() <= 2000 && w2.lastOutcome === 'fresh' && !w2.waitingOn && frOdds()?.platforms?.join() === 'kalshi,polymarket',
+      'when the lists job’s run ends, the odds job is asked to run within a second, and its run compares both platforms', { asked: [asked.nextKind, asked.nextAt], w2: [w2.lastOutcome, w2.detail], odds: frOdds() });
+  }
+  { // A lists run that could not read Kalshi at all: the odds job does not wait for ever, and compares Polymarket alone.
+    PM._test.restart(); kalReset(); CH.kvSet('odds:state', {}); await setLists(false);
+    stubs = [oddsStub, kalshiStub]; refuse = () => '503 from api.elections.kalshi.com: service unavailable';
+    const lists = await SC.runJobNow('market-lists');
+    const f1 = await SC.runJobNow('prediction-markets');
+    refuse = undefined;
+    ok(/Kalshi unavailable/.test(lists.detail) && f1.lastOutcome === 'fresh' && /Kalshi not compared/.test(f1.detail) && frOdds()?.platforms?.join() === 'polymarket',
+      'after a lists run that could not read Kalshi, the odds job compares Polymarket alone (a Kalshi outage never stops the odds)', { lists: lists.detail, f1: [f1.lastOutcome, f1.detail], odds: frOdds() });
+  }
+  { // After a start the elections can come later than the first odds runs (live, 8 Dec 2026: Wikipedia asked
+    // the terminal to wait, 0 elections at 04:11 and every election's reference wiped). An election not
+    // loaded keeps its reference; one loaded and over drops it.
+    const past = G.upsertEntity({ id: 'event:test-odds-past', type: 'event', name: '2025 election (check)', depth: 'baseline', facts: [], attrs: { category: 'election', date: '2025-01-10', status: 'held' } });
+    const kept = { fav: 'a', favName: 'A', probs: { a: 0.6 }, names: { a: 'A' }, at: '2026-12-01T00:00:00Z', platforms: ['polymarket'], basis: { a: ['polymarket|M|A'] } };
+    CH.kvSet('odds:state', { ...CH.kvGet('odds:state', {}), 'event:test-odds-unloaded': kept, [past.id]: kept });
+    await PM.refreshOdds(undefined, oddsRead);
+    const s = CH.kvGet('odds:state', {});
+    ok(s['event:test-odds-unloaded']?.probs?.a === 0.6 && !s[past.id] && !!s[fr.id], 'an election not loaded (yet) keeps its odds reference through an odds run; one loaded and over drops it', Object.keys(s));
+  }
+  { // What the lists job says when nothing is matched.
+    const cat0 = { at: '2027-01-16T20:00:00Z', pages: 3, read: 353, kept: 152, truncated: false };
+    const said = (followed: number) => PM.kalshiDetail({ catalogue: cat0, step: 'complete', matched: 0, marketsRead: 0, neverRead: 0, followed });
+    ok(/; no election followed yet$/.test(said(0)) && /; none of the 12 elections followed has a Kalshi event$/.test(said(12)) && /; the election followed has no Kalshi event$/.test(said(1)) && ![0, 1, 12].some((n) => /0 of 0/.test(said(n))),
+      'nothing matched: “no election followed yet”, or “none of the N elections followed has a Kalshi event” (never “0 of 0 matched”)', [said(0), said(12)]);
+    kalReset();
+    const noRace = async (url: string) => { const u = new URL(url); if (u.pathname.endsWith('/events')) return { events: [...PAGES[''].events, ...PAGES.p2.events], cursor: '' }; throw new Error('404 from api.elections.kalshi.com: not found'); };
+    const k0 = await readK(noRace); const nf = PM.followedElections().length;
+    ok(k0.kalshi.matched === 0 && k0.kalshi.followed === nf && nf > 1 && detailOf(k0).endsWith(`; none of the ${nf} elections followed has a Kalshi event`), 'a catalogue with no event for the elections followed says so, with their number', detailOf(k0));
+  }
+  { // Matching a long catalogue pauses every 250 events (9,040 events live), and still finds the race.
+    const many = Array.from({ length: 9000 }, (_, i) => ({ t: `KXGAME-${i}`, title: `Who wins game ${i}?`, cat: 'Sports' }));
+    let pauses = 0;
+    const m9 = await PM.kalshiMatches([...many, { t: 'PRESFRANCE-27', title: 'Who will win the 2027 French presidential election?', cat: 'Elections' }], PM.followedElections().map((f: any) => f.input), async () => { pauses++; });
+    ok(pauses >= 36 && m9.join() === 'PRESFRANCE-27', 'matching 9,000 catalogue events pauses at least 36 times (every 250 events), and still finds the race', { pauses, m9 });
+  }
   stubs = []; SC._test.reset({ keepKv: true });
 }
 const cand = (name: string, p: number) => ({ name, combined: p, prices: [{ platform: 'polymarket', url: 'https://polymarket.com/event/x', market: 'm' }] });
@@ -538,6 +708,42 @@ ok(!o1.change && !o2.change && o3.change && /Édouard Philippe now the predictio
   'the first sight is a baseline; a one-point drift is nothing; a change of favourite is one change (election and place as entities, traders’ prices with platform and time); holding it is nothing more', { o3: o3.change?.title, o4: !!o4.change });
 const o5 = PM.oddsChange(fr, [cand('Édouard Philippe', 0.53), cand('Jordan Bardella', 0.32)], o4.next, '2027-01-17T09:00:00Z');
 ok(o5.change && /Édouard Philippe moved from 41% to 53% on prediction markets/.test(o5.change.title), 'a candidate 10 points or more from the last announced odds is a change too', o5.change?.title);
+{ // Outcomes matched to contenders once the elections are read again (live, 8 Dec 2026): a party's outcome
+  // counted under its leader is no trade. Made-up prices in the shape of that day's markets.
+  const c = (name: string, p: number, outs: [string, string, string][]) => ({ name, combined: p, prices: outs.map(([platform, market, outcome]) => ({ platform, url: `https://${platform}.example/x`, market, outcome })) });
+  const pmPM = 'Prime Minister after the election?', pmWin = 'Parliamentary election winner';
+  const e1 = PM.oddsChange(fr, [c('Centre Party', 0.50, [['kalshi', 'Winner?', 'Centre Party'], ['polymarket', pmWin, 'Centre Party']]), c('Urmas Reinsalu', 0.35, [['kalshi', pmPM, 'Urmas Reinsalu']]), c('Isamaa', 0.22, [['polymarket', pmWin, 'Isamaa']])], o5.next, '2027-01-17T09:15:00Z');
+  const e2 = PM.oddsChange(fr, [c('Centre Party', 0.50, [['kalshi', 'Winner?', 'Centre Party'], ['polymarket', pmWin, 'Centre Party']]), c('Urmas Reinsalu', 0.22, [['kalshi', pmPM, 'Urmas Reinsalu'], ['polymarket', pmWin, 'Isamaa']])], e1.next, '2027-01-17T09:30:00Z');
+  const e3 = PM.oddsChange(fr, [c('Centre Party', 0.48, [['kalshi', 'Winner?', 'Centre Party'], ['polymarket', pmWin, 'Centre Party']]), c('Urmas Reinsalu', 0.36, [['kalshi', pmPM, 'Urmas Reinsalu'], ['polymarket', pmWin, 'Isamaa']])], e2.next, '2027-01-17T09:45:00Z');
+  ok(!e1.change && !e2.change && e2.next.probs['urmas reinsalu'] === 0.22 && e3.change && /Urmas Reinsalu moved from 22% to 36%/.test(e3.change.title),
+    'a candidate whose price takes in another outcome (the party’s, once matched to its leader) is not a move: the reference takes the new price silently, and a later move of that price is announced', { e1: e1.change?.title, e2: e2.change?.title, ref: e2.next.probs, e3: e3.change?.title });
+  const d1 = PM.oddsChange(fr, [c('Dominica Labour Party', 0.97, [['polymarket', pmWin, 'Dominica Labour Party']]), c('DLP', 0.96, [['kalshi', 'Winner?', 'DLP']]), c('UWP', 0.04, [['kalshi', 'Winner?', 'UWP']])], undefined, '2027-01-17T10:00:00Z');
+  const d2 = PM.oddsChange(fr, [c('Dominica Labour Party', 0.97, [['polymarket', pmWin, 'Dominica Labour Party']]), c('DLP', 0.96, [['kalshi', 'Winner?', 'DLP']]), c('UWP', 0.04, [['kalshi', 'Winner?', 'UWP']])], d1.next, '2027-01-17T10:15:00Z');
+  const d3 = PM.oddsChange(fr, [c('Roosevelt Skerrit', 0.97, [['polymarket', pmWin, 'Dominica Labour Party']]), c('DLP', 0.96, [['kalshi', 'Winner?', 'DLP']]), c('UWP', 0.04, [['kalshi', 'Winner?', 'UWP']])], d2.next, '2027-01-17T10:30:00Z');
+  ok(!d2.change && !d3.change && d3.next.fav === 'roosevelt skerrit', 'the favourite’s outcome counted under another name (the party’s outcome matched to its leader) is no new favourite: the reference is read again silently', { d3: d3.change?.title, fav: d3.next.fav });
+  const g1 = PM.oddsChange(fr, [c('Roosevelt Skerrit', 0.60, [['polymarket', pmWin, 'Dominica Labour Party']]), c('UWP', 0.35, [['kalshi', 'Winner?', 'UWP']])], undefined, '2027-01-17T11:00:00Z');
+  const g2 = PM.oddsChange(fr, [c('UWP', 0.90, [['kalshi', 'Winner?', 'UWP']])], { ...g1.next, platforms: ['kalshi'] }, '2027-01-17T11:15:00Z');
+  ok(g2.change && /UWP now the prediction-market favourite \(90%, ahead of Roosevelt Skerrit at 0%\)/.test(g2.change.title), 'a favourite whose outcome is gone from the markets (no longer priced) still makes way for a new favourite', g2.change?.title);
+  const cp = (p: number) => c('Centre Party', p, [['kalshi', 'Winner?', 'Centre Party']]);
+  const ur = (p: number, outs: [string, string, string][] = [['kalshi', pmPM, 'Urmas Reinsalu'], ['polymarket', pmWin, 'Isamaa']]) => c('Urmas Reinsalu', p, outs);
+  const n1 = PM.oddsChange(fr, [cp(0.40), ur(0.30, [['kalshi', pmPM, 'Urmas Reinsalu']]), c('Isamaa', 0.20, [['polymarket', pmWin, 'Isamaa']])], undefined, '2027-01-17T12:00:00Z');
+  const n2 = PM.oddsChange(fr, [ur(0.45), cp(0.40)], n1.next, '2027-01-17T12:15:00Z');
+  const n3 = PM.oddsChange(fr, [ur(0.45), cp(0.40)], n2.next, '2027-01-17T12:30:00Z');
+  const n4 = PM.oddsChange(fr, [cp(0.55), ur(0.33)], n3.next, '2027-01-17T12:45:00Z');
+  ok(!n2.change && !n3.change && n3.next.fav === 'urmas reinsalu' && n4.change && /Centre Party now the prediction-market favourite \(55%, ahead of Urmas Reinsalu at 33%\)/.test(n4.change.title),
+    'a contender who leads only because his price took in another outcome is no new favourite, neither then nor a round later; a lead won back by trading is', { n2: n2.change?.title, n3: n3.change?.title, fav: n3.next.fav, n4: n4.change?.title });
+  const cp2 = (p: number) => c('Centre Party', p, [['kalshi', 'Winner?', 'Centre Party'], ['polymarket', pmWin, 'Centre Party']]);
+  const f1 = PM.oddsChange(fr, [ur(0.50), cp2(0.45)], undefined, '2027-01-17T13:15:00Z');
+  const f2 = PM.oddsChange(fr, [cp2(0.45), ur(0.35, [['kalshi', pmPM, 'Urmas Reinsalu']])], f1.next, '2027-01-17T13:30:00Z');
+  ok(!f2.change && f2.next.fav === 'centre party', 'a favourite whose price no longer takes in an outcome (and so falls behind a contender who did not move) is no change: the reference is read again silently', { f2: f2.change?.title, fav: f2.next.fav });
+  const dlp = (n: string, p: number, outs: [string, string, string][]) => c(n, p, outs), uwp = (p: number) => c('UWP', p, [['kalshi', 'Winner?', 'UWP']]);
+  const r1 = PM.oddsChange(fr, [dlp('Dominica Labour Party', 0.50, [['polymarket', pmWin, 'Dominica Labour Party']]), uwp(0.48)], undefined, '2027-01-17T13:45:00Z');
+  const r2 = PM.oddsChange(fr, [uwp(0.48), dlp('Roosevelt Skerrit', 0.45, [['polymarket', pmWin, 'Dominica Labour Party'], ['kalshi', pmPM, 'Roosevelt Skerrit']])], r1.next, '2027-01-17T14:00:00Z');
+  ok(!r2.change && r2.next.fav === 'uwp', 'a favourite whose outcome now counts under another name, whose price takes in another outcome too, is not left behind “at 0%” by a contender who did not move', { r2: r2.change?.title, fav: r2.next.fav });
+  const { basis: _kept, ...older } = n1.next; // a reference kept by an earlier version, before the outcomes were recorded
+  const nb = PM.oddsChange(fr, [cp(0.55), ur(0.30, [['kalshi', pmPM, 'Urmas Reinsalu']]), c('Isamaa', 0.20, [['polymarket', pmWin, 'Isamaa']])], older, '2027-01-17T13:00:00Z');
+  ok(!nb.change && nb.next.basis?.['centre party']?.join() === 'kalshi|Winner?|Centre Party' && nb.next.probs['centre party'] === 0.55, 'a reference kept before the outcomes were recorded (by an earlier version) is read again silently, outcomes and all', { nb: nb.change?.title, basis: nb.next.basis });
+}
 
 // ───────────────────────── 9. Event status at midnight ─────────────────────────
 console.log('Events past their date');

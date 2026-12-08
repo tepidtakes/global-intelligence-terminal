@@ -540,15 +540,19 @@ console.log('\n17b. A date with no time is shown as that day in every zone');
 const BRIEF_T0 = RealDate.parse('2027-03-26T12:00:00Z');
 const Z = (s: string) => RealDate.parse(s.endsWith('Z') ? s : `${s}Z`);
 let calReady = true; let briefEvents: any[] = [];
-function registerJobs(o: { feed?: number }) {
+function registerJobs(o: { feed?: number; calendar?: number }) {
   T.startToday();
   SC.registerJob({ id: 'alert-delivery', label: 'Alert deliveries (webhooks)', group: 'delivery', everyMs: MIN, firstDelayMs: 30_000, light: true, priority: 1, sourceIds: [],
     rhythm: 'as alerts arrive', run: async () => ({ detail: 'Made up: a stand-in; these checks flush the outbox themselves' }) });
   if (o.feed !== undefined) SC.registerJob({ id: 'test-feed', label: 'Made up: test feed', group: 'world', everyMs: HOUR, firstDelayMs: o.feed, sourceIds: ['gdacs'], run: async () => ({ detail: 'Made up: read' }) });
-  SC._test.only(['today-digest', 'alert-delivery', ...(o.feed !== undefined ? ['test-feed'] : [])]);
+  // A stand-in for the calendar's job (the server's is registered by startCalendar), which a brief waits
+  // for by its id. It runs only where a check gives its first delay (`calendar`): its run is the first build.
+  SC.registerJob({ id: 'calendar', label: 'Made up: calendar', group: 'calendar', everyMs: 6 * HOUR, firstDelayMs: o.calendar ?? 8000, sourceIds: [],
+    run: async () => { calReady = true; return { detail: 'Made up: a stand-in; built' }; } });
+  SC._test.only(['today-digest', 'alert-delivery', ...(o.feed !== undefined ? ['test-feed'] : []), ...(o.calendar !== undefined ? ['calendar'] : [])]);
   SC._test.setParallel(4);
 }
-async function world(o: { feed?: number } = {}) {
+async function world(o: { feed?: number; calendar?: number } = {}) {
   SC._test.reset();
   for (const t of ['today_digests', 'today_readers', 'alert_bodies', 'alert_outbox', 'alert_matches', 'alert_events', 'alert_rules', 'change_entities', 'change_feed', 'sessions', 'watchlists', 'users']) DB.run(`DELETE FROM ${t}`);
   DB.run("DELETE FROM kv WHERE k LIKE 'today:%' OR k LIKE 'alerts:%'");
@@ -561,7 +565,7 @@ async function world(o: { feed?: number } = {}) {
   answer = ok200; delete process.env.TERMINAL_PUBLIC_URL;
 }
 /** As if the terminal stopped after its last tick and starts again at `t` on the same data folder. */
-async function restart(t: number, o: { feed?: number } = {}) {
+async function restart(t: number, o: { feed?: number; calendar?: number } = {}) {
   SC._test.reset({ keepKv: true });
   clock = t; SC._test.pin(t);
   registerJobs(o);
@@ -598,6 +602,8 @@ const briefOf = (u: Reader, date: string) => {
 };
 const sentRows = (u: Reader) => DB.all('SELECT local_date, queued_at, late_since FROM today_digests WHERE user_id = ? ORDER BY local_date', u.id);
 const ON_TIME = 'Importance 5: the daily brief this reader set up.';
+/** How often a detail says the importance was lowered: once in a late brief, whichever note it carries. */
+const loweredCount = (detail?: string) => (detail ?? '').split('Importance lowered').length - 1;
 const onTime = (b: ReturnType<typeof briefOf>) => !!b.row && b.row.late_since === null && b.change?.importance === 5 && !!b.change?.detail?.endsWith(ON_TIME) && !b.body?.head.some((h: string) => h.startsWith('Sent late'));
 const LONG = (i: number) => `long story ${i} ${'x'.repeat(170)}`.slice(0, 181); // with "Made up: ", 190 characters
 const linesIn = (body: any, title: string) => body?.sections?.find((s: any) => s.title === title)?.lines ?? [];
@@ -762,7 +768,8 @@ await world({ feed: 20_000 });
     'its head names the dates not sent; its period starts where the 27 Mar brief’s ended', { head: b.body?.head, from: b.row?.period_from, prev: first.row?.period_to });
   const lateSince = Date.parse(lastFresh);
   const note = CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, lateSince, SC.whyLate(lateSince, runAt, 5 * MIN)).detail;
-  ok(!!b.change?.detail.endsWith(`${ON_TIME} ${note} Importance lowered to 4.`) && b.change.importance === 4, 'its detail ends with the note lateChange gives for that time off and says the importance was lowered; its importance is 4', { detail: b.change?.detail, note });
+  ok(!!b.change?.detail.endsWith(`${ON_TIME} ${note}`) && b.change.importance === 4, 'its detail ends with the note lateChange gives for that time off, which says the importance was lowered; its importance is 4', { detail: b.change?.detail, note });
+  ok(loweredCount(b.change?.detail) === 1 && loweredCount(note) === 1, 'it says once that the importance was lowered (lateChange’s note says it; TODAY adds nothing after it)', b.change?.detail);
   ok(!!b.body?.head.some((h: string) => h.startsWith('Sent late: due Tue 30 Mar 07:00, sent 10:00. The terminal was not running from 27 Mar ') && h.endsWith(' to 30 Mar 09:00 UTC.')), 'its head says when it was due and sent, and the time off', b.body?.head);
   await runTo(Z('2027-03-31T06:10'));
   const next = briefOf(A11, '2027-03-31');
@@ -1053,7 +1060,11 @@ await world();
 
 // ─────────────────────────────────────────────────────────────────────────────
 console.log('\n18. After a start, a due brief waits for the calendar’s first build and the other jobs’ catch-up, 10 minutes at most');
-const WAIT_CAL = "Waiting for the calendar's first build since the start";
+// A run that waits returns waitingOn (fixes2's item 8b): the job is "waiting", the scheduler words the
+// detail "Waiting for <label>: <what the job says>" once, and the job's last fresh run stays.
+const WAIT_ON_CAL = { id: 'calendar', label: 'Economic and IGO calendar' };
+const WAIT_CAL = 'Waiting for Economic and IGO calendar: its first build since the start';
+const saidOnce = (detail: string | undefined, words: string) => (detail ?? '').split(words).length === 2;
 const dueText = (b: ReturnType<typeof briefOf>) => linesIn(b.body, 'Due today and tomorrow').map((l: any) => l.text);
 await world();
 {
@@ -1066,9 +1077,12 @@ await world();
   await at(Z('2027-03-27T06:58:33')); await at(Z('2027-03-27T06:58:48'));
   const startRun = digestJob();
   const waiting = await nextRun();
-  ok(startRun.lastRunAt === '2027-03-27T06:58:48.000Z' && startRun.lastOutcome === 'fresh' && waiting.lastRunAt === '2027-03-27T07:00:03.000Z' && !briefOf(A18, '2027-03-27').row && waiting.state === 'stale copy'
-    && waiting.detail === `${WAIT_CAL}: 1 brief due, sent by 27 Mar 07:08 UTC at the latest` && waiting.lastFreshAt === startRun.lastFreshAt,
-    'with the calendar not built, the brief due at 07:00 is not queued; the job says it waits, and its last fresh run stays', { detail: waiting.detail, state: waiting.state, fresh: [startRun.lastFreshAt, waiting.lastFreshAt], start: [startRun.lastRunAt, startRun.lastOutcome], at: waiting.lastRunAt });
+  ok(startRun.lastRunAt === '2027-03-27T06:58:48.000Z' && startRun.lastOutcome === 'fresh' && waiting.lastRunAt === '2027-03-27T07:00:03.000Z' && !briefOf(A18, '2027-03-27').row
+    && waiting.state === 'waiting' && waiting.lastOutcome === 'waiting' && same(waiting.waitingOn, WAIT_ON_CAL)
+    && waiting.detail === `${WAIT_CAL}; 1 brief due, sent by 27 Mar 07:08 UTC at the latest` && saidOnce(waiting.detail, 'Waiting for') && waiting.lastFreshAt === startRun.lastFreshAt,
+    'with the calendar not built, the brief due at 07:00 is not queued: the job is "waiting" for the calendar, says so once, and its last fresh run stays', { detail: waiting.detail, state: waiting.state, on: waiting.waitingOn, fresh: [startRun.lastFreshAt, waiting.lastFreshAt], start: [startRun.lastRunAt, startRun.lastOutcome], at: waiting.lastRunAt });
+  ok(!waiting.overdueSince && !waiting.lastError && waiting.nextKind === 'retry' && waiting.nextAt === '2027-03-27T07:01:03.000Z',
+    'a waiting run is neither failed nor overdue, and looks again a minute later at the latest', { overdue: waiting.overdueSince, error: waiting.lastError, next: [waiting.nextKind, waiting.nextAt] });
   await nextRun();
   calReady = true; // the calendar's first build ends
   const sent = await nextRun(); const b = briefOf(A18, '2027-03-27');
@@ -1097,8 +1111,8 @@ await world();
   calReady = true;
   const sent = await nextRun(); const b = briefOf(B18, '2027-03-27'); const runAt = Date.parse(sent.lastRunAt);
   const note = CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, Date.parse(lastFresh), SC.whyLate(Date.parse(lastFresh), runAt, 5 * MIN)).detail;
-  ok(w.lastReason === 'catch-up' && !!w.detail?.startsWith(WAIT_CAL) && !none && b.row?.queued_at === '2027-03-27T09:01:51.000Z' && b.row.late_since === lastFresh && b.row.late_why === 'not running'
-    && b.change?.importance === 4 && !!b.change.detail.endsWith(`${ON_TIME} ${note} Importance lowered to 4.`) && !!b.body?.head.some((h: string) => h.startsWith('Sent late: due Sat 27 Mar 07:00, sent 09:01. The terminal was not running from 26 Mar ') && h.endsWith(` UTC. It then waited for the calendar's first build since the start from 09:00 UTC.`)),
+  ok(w.lastReason === 'catch-up' && w.state === 'waiting' && same(w.waitingOn, WAIT_ON_CAL) && !!w.detail?.startsWith(WAIT_CAL) && !none && b.row?.queued_at === '2027-03-27T09:01:51.000Z' && b.row.late_since === lastFresh && b.row.late_why === 'not running'
+    && b.change?.importance === 4 && !!b.change.detail.endsWith(`${ON_TIME} ${note}`) && loweredCount(b.change.detail) === 1 && !!b.body?.head.some((h: string) => h.startsWith('Sent late: due Sat 27 Mar 07:00, sent 09:01. The terminal was not running from 26 Mar ') && h.endsWith(` UTC. It then waited for the calendar's first build since the start from 09:00 UTC.`)),
     'after a long time off the catch-up waits too; once the calendar is built the brief goes, late by the rule (the time off), and says it waited', { detail: w.detail, row: b.row, head: b.body?.head });
   ok(b.row?.skipped === null && !b.body?.head.some((h: string) => h.includes(' not sent')), 'it names no date as not sent: the reader signed up after 26 Mar’s time (07:00)', { skipped: b.row?.skipped, head: b.body?.head });
 }
@@ -1121,6 +1135,27 @@ await world();
   const due0 = linesIn(b.body, 'Due today and tomorrow')[0];
   ok(!!due0?.recordedAt && due0.recordedAt === b.row?.queued_at, 'the line that says the calendar is not built has the time it was found, as every line has its recorded time', due0);
 }
+await world();
+{
+  // The calendar's first build (the stand-in's run) ends at 07:00:30 while the brief due at 07:00 waits
+  // for it: the scheduler runs the brief's job again within a second, not at its retry a minute on.
+  const F18 = await briefReader('f18', 'Europe/London', '07:00');
+  await runTo(Z('2027-03-27T06:55:30'));
+  calReady = false;
+  await restart(Z('2027-03-27T06:58'), { calendar: 150_000 }); // the calendar's first run at 07:00:30
+  await at(Z('2027-03-27T06:58:33')); await at(Z('2027-03-27T06:58:48'));
+  const waiting = await nextRun();
+  await at(Z('2027-03-27T07:00:30'));
+  const cal = SC.jobStatus('calendar'); const woken = digestJob();
+  await at(Z('2027-03-27T07:00:31'));
+  const sent = digestJob(); const b = briefOf(F18, '2027-03-27');
+  ok(waiting.lastRunAt === '2027-03-27T07:00:03.000Z' && waiting.state === 'waiting' && same(waiting.waitingOn, WAIT_ON_CAL) && waiting.nextAt === '2027-03-27T07:01:03.000Z'
+    && cal.lastRunAt === '2027-03-27T07:00:30.000Z' && cal.lastOutcome === 'fresh' && woken.nextKind === 'soon' && woken.nextAt === '2027-03-27T07:00:31.000Z',
+    'while it waits, the calendar’s first build ends at 07:00:30 and the brief’s job is due again a second later, not at 07:01:03', { waiting: [waiting.lastRunAt, waiting.state, waiting.nextAt], cal: [cal.lastRunAt, cal.lastOutcome], woken: [woken.nextKind, woken.nextAt] });
+  ok(sent.lastRunAt === '2027-03-27T07:00:31.000Z' && sent.lastReason === 'soon' && sent.state === 'ok' && !sent.waitingOn && b.row?.queued_at === sent.lastRunAt && onTime(b)
+    && sentRows(F18).length === 1 && !dueText(b).some((x: string) => x.startsWith('The calendar has not been built')),
+    'that run sends the brief once, on time, with the calendar built; the job is no longer waiting', { run: [sent.lastRunAt, sent.lastReason, sent.state, sent.waitingOn], row: b.row, due: dueText(b) });
+}
 await world({ feed: 20_000 });
 {
   const D18 = await briefReader('d18', 'Europe/London', '07:00');
@@ -1131,11 +1166,13 @@ await world({ feed: 20_000 });
   const w = digestJob(); const none = briefOf(D18, '2027-03-27').row;
   SC._test.setParallel(4);
   await at(Z('2027-03-27T09:01:00')); // the test feed's catch-up
+  const woken = digestJob();
   const sent = await nextRun(); const b = briefOf(D18, '2027-03-27');
   const gapLine = linesIn(b.body, 'Data warnings').find((l: any) => l.text.startsWith('The terminal was not running'));
-  ok(w.detail?.startsWith('Waiting for Made up: test feed to catch up after the time off: 1 brief due') && !none && SC.jobStatus('test-feed').lastRunAt === '2027-03-27T09:01:00.000Z'
-    && b.row?.queued_at === sent.lastRunAt && sent.lastRunAt === '2027-03-27T09:01:51.000Z' && b.row.late_why === 'not running',
-    'after time off, a due brief also waits while another job of the time off has not run since; then it goes', { detail: w.detail, queued: b.row?.queued_at });
+  ok(w.detail?.startsWith('Waiting for Made up: test feed: its catch-up after the time off; 1 brief due') && w.state === 'waiting' && same(w.waitingOn, { id: 'test-feed', label: 'Made up: test feed' })
+    && !none && SC.jobStatus('test-feed').lastRunAt === '2027-03-27T09:01:00.000Z' && woken.nextKind === 'soon' && woken.nextAt === '2027-03-27T09:01:01.000Z'
+    && b.row?.queued_at === sent.lastRunAt && sent.lastRunAt === '2027-03-27T09:01:04.000Z' && sent.lastReason === 'soon' && b.row.late_why === 'not running',
+    'after time off, a due brief also waits while another job of the time off has not run since; then it goes, due a second after that job’s catch-up (ticked 3 s after), not at its retry', { detail: w.detail, woken: [woken.nextKind, woken.nextAt], run: [sent.lastRunAt, sent.lastReason], queued: b.row?.queued_at });
   ok(!!gapLine && gapLine.text.endsWith('; caught up at 09:01 UTC') && !gapLine.text.includes('catching up'), 'and its Data warnings say the terminal caught up, not that it is catching up', gapLine?.text);
   ok(gapLine?.recordedAt === '2027-03-27T09:00:00.000Z' && (b.body?.sections ?? []).every((x: any) => x.lines.every((l: any) => l.recordedAt)),
     'the time-off line has the time the terminal recorded it (the start), and every line of the brief has its recorded time', { gapLine, missing: (b.body?.sections ?? []).flatMap((x: any) => x.lines.filter((l: any) => !l.recordedAt).map((l: any) => l.text)) });
@@ -1158,7 +1195,7 @@ await world();
   const b = briefOf(E18, '2027-03-27'); const runAt = Date.parse(b.row?.queued_at); const since = Z('2027-03-27T06:51');
   const note = Number.isFinite(runAt) ? CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, since, { why: 'not running', offMs: 0 }).detail : 'not sent';
   ok(SC.whyLate(since, runAt, 5 * MIN).why === 'unread' && runAt >= Z('2027-03-27T07:40:48') && b.row?.late_since === iso(since) && b.row.late_why === 'not running' && b.change?.importance === 4
-    && !!b.change.detail.endsWith(`${ON_TIME} ${note} Importance lowered to 4.`)
+    && !!b.change.detail.endsWith(`${ON_TIME} ${note}`) && loweredCount(b.change.detail) === 1
     && !!b.body?.head.some((h: string) => h.startsWith('Sent late: due Sat 27 Mar 07:00, sent 07:4') && h.endsWith(" The terminal was not running from 27 Mar 06:55 to 07:30 UTC. It then waited for the calendar's first build since the start from 07:30 UTC.")),
     'off across its time, then 10 minutes of waiting: though whyLate answers "unread", the brief says the terminal was not running at its time, and that it then waited', { why: SC.whyLate(since, runAt, 5 * MIN), row: b.row, detail: b.change?.detail, head: b.body?.head });
 }

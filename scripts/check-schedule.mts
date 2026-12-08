@@ -11,6 +11,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import crypto from 'node:crypto';
+// A fixed clock, the morning the scheduler's own fixtures start from (1 December 2026); its blocks pin the scheduler to their own days: the check gives the same answer whatever day it runs (scripts/clock.mts).
+(await import(pathToFileURL(path.resolve('scripts/clock.mts')).href)).pinClock('2026-12-01T12:00:00Z');
 import { execFileSync } from 'node:child_process';
 
 process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-schedule-check-'));
@@ -259,6 +261,70 @@ job('old-copy', { everyMs: H, firstDelayMs: 0, label: 'Check source old-copy', b
 await tick(T5 + 2 * H + 5000);
 const oc = status('old-copy');
 ok(oc.state === 'ok' && oc.notRefreshed && oc.nextKind === 'regular' && Date.parse(oc.nextAt!) - Date.parse(oc.lastRunAt!) === H, 'an ok run on a copy older than its interval stays "ok", is marked "did not refresh", and is not retried early', oc);
+// The rule a job was judged frozen by is kept beside frozenSince (fixes2 item 8a, F7, correction 6): a
+// job marked frozen under another rule is judged under its current one, silently.
+{
+  const TF = at('2026-12-20T06:00:00Z');
+  const cal = (id: string, o: { ahead?: number; newestDays?: number; newest: () => string }) => SC.registerJob({ id, label: `Check calendar ${id}`, group: 'calendar', everyMs: 6 * H, firstDelayMs: 0, sourceIds: [], expectAheadDays: o.ahead, expectNewestDays: o.newestDays, run: async () => ({ fresh: true, newest: o.newest() }) });
+  const queued = (id: string) => CH.kvGet('sched:pending-source', []).filter((p: any) => p.id === id);
+  /** As if the terminal restarted at `t` with the job registered by `register`; `edit` changes its saved state first. */
+  const restart = async (t: number, id: string, register: () => void, edit?: (st: any) => void) => {
+    SC._test.reset({ keepKv: true });
+    if (edit) { const st = CH.kvGet(`sched:${id}`, null); edit(st); CH.kvSet(`sched:${id}`, st); }
+    SC._test.pin(t); register(); SC.startScheduler(); await tick(t);
+  };
+  // Frozen under 45 days ahead, its alarm still queued, then the rule becomes −40 within the hour.
+  SC._test.reset(); SC._test.pin(TF);
+  cal('rule-q', { ahead: 45, newest: () => '2026-12-31' });
+  SC.startScheduler(); await tick(TF);
+  ok(status('rule-q').state === 'frozen' && queued('rule-q').length === 1 && SC._test.state('rule-q').frozenRule === 'ahead:45', 'a calendar listing 11 days ahead, under a 45-day rule: frozen, its alarm queued for the end of the hour, the rule kept', { state: status('rule-q').state, queued: queued('rule-q').length, rule: SC._test.state('rule-q')?.frozenRule });
+  await restart(TF + 10 * M, 'rule-q', () => cal('rule-q', { ahead: -40, newest: () => '2026-12-31' }));
+  for (let t = TF + 15 * M; t <= TF + 2 * H; t += 15 * M) await tick(t);
+  ok(status('rule-q').state === 'ok' && !queued('rule-q').length && sourceChanges('rule-q').length === 0 && SC._test.state('rule-q').frozenRule === 'ahead:-40', 'its rule changed to −40 (a yearly calendar): cleared on the next fresh run, and nothing is recorded: no "Calendar extended", and the queued "Calendar not extended" is dropped (F7)', { state: status('rule-q').state, queued: queued('rule-q'), changes: sourceChanges('rule-q').map((c: any) => c.title) });
+  // The same alarm queued, the terminal stopped within that hour, and the new version started after the
+  // hour ended (from a state with the old rule kept, or with none kept, as the main branch saves it): the
+  // first tick does not record it; the job's first run drops it.
+  for (const edit of [undefined, (st: any) => { delete st.frozenRule; }]) {
+    SC._test.reset(); SC._test.pin(TF);
+    cal('rule-h', { ahead: 45, newest: () => '2026-12-31' });
+    SC.startScheduler(); await tick(TF);
+    const was = queued('rule-h').length;
+    await restart(TF + 70 * M, 'rule-h', () => SC.registerJob({ id: 'rule-h', label: 'Check calendar rule-h', group: 'calendar', everyMs: 6 * H, firstDelayMs: 30_000, sourceIds: [], expectAheadDays: -40, run: async () => ({ fresh: true, newest: '2026-12-31' }) }), edit);
+    const atStart = { recorded: sourceChanges('rule-h').length, queued: queued('rule-h').length };
+    for (let t = TF + 70 * M + 35_000; t <= TF + 3 * H; t += 15 * M) await tick(t);
+    ok(was === 1 && atStart.recorded === 0 && atStart.queued === 1 && sourceChanges('rule-h').length === 0 && !queued('rule-h').length && status('rule-h').state === 'ok',
+      `an alarm queued under the old rule by a version stopped within the hour (${edit ? 'no rule kept' : 'its rule kept'}), the new version started after the hour: not recorded at the first tick, dropped by the job’s first run`, { was, atStart, after: sourceChanges('rule-h').map((c: any) => c.title), queued: queued('rule-h').length, state: status('rule-h').state });
+  }
+  // Frozen long ago (its alarm recorded), then the rule changes: cleared silently.
+  SC._test.reset(); SC._test.pin(TF);
+  cal('rule-r', { ahead: 45, newest: () => '2026-12-17' });
+  SC.startScheduler(); for (let t = TF; t <= TF + 2 * H; t += 30 * M) await tick(t);
+  const alarm = sourceChanges('rule-r');
+  await restart(TF + 3 * H, 'rule-r', () => cal('rule-r', { ahead: -40, newest: () => '2026-12-17' }));
+  for (let t = TF + 3 * H + 30 * M; t <= TF + 5 * H; t += 30 * M) await tick(t);
+  ok(alarm.length === 1 && /^Calendar not extended: Check calendar rule-r lists nothing after 2026-12-17$/.test(alarm[0].title) && status('rule-r').state === 'ok' && sourceChanges('rule-r').length === 1, 'frozen under 45 with its alarm recorded, then judged under −40: "ok", with no "Calendar extended"', sourceChanges('rule-r').map((c: any) => c.title));
+  // State saved before the rule was kept (as the main branch saves it), the same rule, still frozen.
+  SC._test.reset(); SC._test.pin(TF);
+  let oldNewest = '2026-12-01';
+  cal('rule-old', { newestDays: 7, newest: () => oldNewest });
+  SC.startScheduler(); for (let t = TF; t <= TF + 2 * H; t += 30 * M) await tick(t);
+  const since = status('rule-old').frozenSince;
+  await restart(TF + 3 * H, 'rule-old', () => cal('rule-old', { newestDays: 7, newest: () => oldNewest }), (st) => { delete st.frozenRule; });
+  for (let t = TF + 3 * H + 30 * M; t <= TF + 5 * H; t += 30 * M) await tick(t);
+  ok(status('rule-old').state === 'frozen' && status('rule-old').frozenSince === since && sourceChanges('rule-old').length === 1 && SC._test.state('rule-old').frozenRule === 'newest:7', 'state saved without the rule, still frozen under the same rule: frozen since the same time, no second alarm, and the rule now kept (correction 6)', { state: status('rule-old').state, since, now: status('rule-old').frozenSince, changes: sourceChanges('rule-old').map((c: any) => c.key) });
+  // State saved without the rule, and no longer frozen: cleared, with no "updating again".
+  oldNewest = '2026-12-20';
+  await restart(TF + 6 * H, 'rule-old', () => cal('rule-old', { newestDays: 7, newest: () => oldNewest }), (st) => { delete st.frozenRule; });
+  for (let t = TF + 6 * H + 30 * M; t <= TF + 8 * H; t += 30 * M) await tick(t);
+  ok(status('rule-old').state === 'ok' && sourceChanges('rule-old').length === 1, 'state saved without the rule, no longer frozen: cleared, with no "updating again" (a recovery in that one run goes unsaid)', sourceChanges('rule-old').map((c: any) => c.title));
+  // A yearly calendar (−40): frozen only once its last date passed more than 40 days ago, and the alarm says so.
+  SC._test.reset(); SC._test.pin(TF);
+  cal('rule-late', { ahead: -40, newest: () => '2026-11-09' }); // 41 days before 20 Dec
+  cal('rule-quiet', { ahead: -40, newest: () => '2026-11-11' }); // 39 days before
+  SC.startScheduler(); for (let t = TF; t <= TF + 2 * H; t += 30 * M) await tick(t);
+  const late = sourceChanges('rule-late');
+  ok(status('rule-late').state === 'frozen' && status('rule-quiet').state === 'ok' && late.length === 1 && /^This calendar’s last date passed more than 40 days ago and no new calendar is listed\. Until it is extended/.test(late[0].detail), 'under −40, a calendar whose last date passed 41 days ago is frozen and says its last date passed more than 40 days ago; one at 39 days is ok', { late: status('rule-late').state, quiet: status('rule-quiet').state, detail: late[0]?.detail });
+}
 
 // ───────────────────────── 8. Never twice at once ─────────────────────────
 console.log('A run longer than its interval');
@@ -289,6 +355,114 @@ await SC._test.tick(tS + 11_000);
 ok(soonRuns === 2 && status('soon').running, 'the second ask started a run that is still going', soonRuns);
 hold.fn?.(); await SC._test.idle(); await tick(tS + 15_000);
 ok(soonRuns === 3, 'an ask during a run means one more run once it ends', soonRuns);
+// A run that starts after the ask answers it (fixes2 item 7). Live on 1 Dec, live-data asked market-lists
+// at 22:30:33 to run within 60 s; its first-delay run started at 22:31:06, took 163 s, and ran again at
+// once as "soon", reading every list a second time. Ticks every 4 s, so the run starts at +93 s, a few
+// seconds after it is due, as it does live.
+{
+  SC._test.reset();
+  const TR = at('2026-12-13T06:00:00Z');
+  SC._test.pin(TR);
+  const sec = () => (SC._test.now() - TR) / 1000;
+  const holds: { until: number; r: () => void }[] = [];
+  const holdFor = (ms: number) => new Promise<void>((r) => holds.push({ until: SC._test.now() + ms, r }));
+  const runs: Record<string, { t: number; reason: string }[]> = { repro: [], during: [], self: [] }; const asked: Record<string, number> = {};
+  const soonJob = (id: string, firstDelayMs: number, behave: (n: number) => Promise<void>) => SC.registerJob({ id: `soon-${id}`, label: `Check soon ${id}`, group: 'politics', everyMs: 6 * H, firstDelayMs, sourceIds: [],
+    run: async (ctx: Ctx) => { runs[id].push({ t: (ctx.now - TR) / 1000, reason: ctx.reason }); await behave(runs[id].length); return { fresh: true }; } });
+  const ask = (id: string, ms: number) => { asked[id] = sec(); SC.runJobSoon(`soon-${id}`, ms); };
+  soonJob('repro', 90_000, () => holdFor(163_000));
+  soonJob('during', 300_000, async (n) => { if (n === 1) { await holdFor(4_000); ask('during', 120_000); await holdFor(16_000); } }); // asks, mid-run, for a run 2 minutes later
+  soonJob('self', 600_000, async (n) => { if (n === 1) ask('self', 120_000); }); // as outbreaks.ts asks for itself while pages are left
+  SC.startScheduler();
+  const tickTo = async (endS: number, from = 1) => {
+    for (let s = from; s <= endS; s += 4) {
+      await SC._test.tick(TR + s * 1000);
+      if (s === 57) ask('repro', 60_000); // asked 33 s before its first-delay run, to run within a minute
+      for (const h of holds.filter((x) => x.until <= TR + s * 1000)) { holds.splice(holds.indexOf(h), 1); h.r(); }
+      for (let k = 0; k < 4; k++) await new Promise((r) => setImmediate(r));
+    }
+  };
+  await tickTo(300);
+  ok(runs.repro.length === 1 && runs.repro[0].t === 93 && runs.repro[0].reason === 'start', 'asked at +57 s to run within a minute, a job whose first-delay run starts at +93 s and takes 163 s runs once by +300 s: that run answered the ask', runs.repro);
+  await tickTo(1100, 301);
+  const after = (id: string) => (runs[id][1] ? runs[id][1].t - asked[id] : undefined);
+  ok(runs.during.length === 2 && runs.during[1].reason === 'soon' && after('during')! >= 120 && after('during')! < 124, 'an ask made during a run gives exactly one more run, at the time asked (2 minutes after the ask)', { runs: runs.during, asked: asked.during });
+  ok(runs.self.length === 2 && runs.self[1].reason === 'soon' && after('self')! >= 120 && after('self')! < 124, 'a job that asks for itself during its run (as outbreaks.ts does) gets exactly one more run, 2 minutes later', { runs: runs.self, asked: asked.self });
+  for (const h of holds.splice(0)) h.r();
+  await SC._test.idle();
+}
+
+// ───────────────────────── 8b. Waiting for another job ─────────────────────────
+// fixes2 item 8b: a job that can do nothing until another job has run returns waitingOn. It is
+// 'waiting' (never 'failed' or 'overdue') while that job has had no fresh run, runs again within seconds
+// of that job's run ending, and follows the normal overdue rule once that job has run fresh.
+console.log('Waiting for another job');
+{
+  SC._test.reset();
+  const TW = at('2026-12-14T00:00:00Z');
+  SC._test.pin(TW);
+  let orgsData = true, eventsStuck = false;
+  const orgs = job('wt-orgs', { everyMs: H, firstDelayMs: 60_000, label: 'Check organizations', behave: () => { if (!orgsData) throw new Error('down'); return { fresh: true }; } });
+  const waitOn = { id: 'wt-orgs', label: 'Check organizations' };
+  const events = job('wt-events', { everyMs: 30 * M, firstDelayMs: 10_000, label: 'Check events', behave: () => (orgs.length && orgsData && !eventsStuck ? { fresh: true, detail: 'events read' } : { waitingOn: waitOn, detail: 'the organizations are not read yet' }) });
+  SC.startScheduler();
+  const states = new Set<string>(); let statesFrom = 0; // the states seen once the events job has run that many times
+  const tickTo = async (from: number, to: number) => { for (let t = from; t <= to; t += 5000) { await tick(t); if (events.length > statesFrom) states.add(status('wt-events').state); } };
+  await tickTo(TW, TW + 30_000);
+  const w1 = status('wt-events');
+  ok(w1.state === 'waiting' && w1.lastOutcome === 'waiting' && w1.failures === 0 && w1.waitingOn?.id === 'wt-orgs' && w1.waitingOn?.label === 'Check organizations', 'run before the job it needs: "waiting", with what it waits for, and no failure counted', w1);
+  ok(w1.detail === 'Waiting for Check organizations: the organizations are not read yet' && (w1.detail.match(/Waiting for/g) || []).length === 1, 'the detail reads "Waiting for <label>: <detail>", the prefix exactly once', w1.detail);
+  await tickTo(TW + 35_000, TW + 2 * H);
+  const firstOrgs = orgs[0].now, afterOrgs = events.find((r) => r.now >= firstOrgs);
+  ok(!!afterOrgs && afterOrgs.now - firstOrgs <= 10_000 && status('wt-events').state === 'ok' && !status('wt-events').waitingOn, 'it runs within seconds of that job’s run ending, and is "ok" once it has what it needs', { orgs: (firstOrgs - TW) / 1000, events: events.map((r) => (r.now - TW) / 1000).slice(0, 4) });
+  // The organizations are lost and the source fails for 5 hours: the events wait all that time.
+  const freshBefore = status('wt-events').lastFreshAt!, okBefore = status('wt-events').lastOkAt!;
+  orgsData = false; states.clear();
+  const nBefore = events.length, orgsBefore = orgs.length; statesFrom = nBefore;
+  await tickTo(TW + 2 * H + 5000, TW + 7 * H);
+  const w2 = status('wt-events'), waitRuns = events.slice(nBefore);
+  ok([...states].every((x) => x === 'waiting' || x === 'running') && !w2.overdueSince && w2.failures === 0 && sourceChanges('wt-events').length === 0, 'its prerequisite failing for 5 hours (beyond its own 2-hour overdue time): "waiting" from its first run after that, never "failed" or "overdue", nothing recorded', { states: [...states], overdueSince: w2.overdueSince, failures: w2.failures });
+  ok(status('wt-orgs').state === 'overdue' && sourceChanges('wt-orgs').length === 1, 'the wait that does not end is reported on the prerequisite itself: it is the one overdue', status('wt-orgs').state);
+  ok(w2.lastFreshAt === freshBefore && w2.lastOkAt === okBefore && waitRuns.length > 0 && waitRuns.every((r) => r.lastSuccessAt === Date.parse(freshBefore)), 'waiting runs do not move lastFreshAt or lastOkAt: the next run still measures what is new from the last run that read', { freshBefore, fresh: w2.lastFreshAt, ok: w2.lastOkAt, since: waitRuns.map((r) => r.lastSuccessAt).slice(0, 3) });
+  const orgsEnds = orgs.slice(orgsBefore).map((r) => r.now);
+  ok(orgsEnds.length >= 5 && orgsEnds.every((e) => events.some((r) => r.now > e && r.now - e <= 10_000)), 'each failed run of the prerequisite is followed within seconds by a run of the waiting job (fresh or not)', orgsEnds.map((e) => (e - TW) / 60_000));
+  // The organizations come back, but the events still wait (a fault of their own): the normal rule applies.
+  orgsData = true; eventsStuck = true;
+  await tickTo(TW + 7 * H + 5000, TW + 7 * H + 30 * M);
+  const w3 = status('wt-events');
+  ok(w3.state === 'overdue' && !!w3.overdueSince && Date.parse(w3.overdueSince) - Date.parse(status('wt-orgs').lastFreshAt!) <= 20_000, 'still waiting after the prerequisite’s fresh run, and past its overdue time: "overdue" at once', { state: w3.state, overdueSince: w3.overdueSince, orgsFresh: status('wt-orgs').lastFreshAt });
+  eventsStuck = false;
+  await tickTo(TW + 7 * H + 30 * M + 5000, TW + 8 * H + 10 * M);
+  ok(status('wt-events').state === 'ok' && sourceChanges('wt-events').length === 2, 'reading again: "ok", with one change in and one out', sourceChanges('wt-events').map((c: any) => c.key));
+  // An id that is no job: not waiting (it would hold the overdue clock for ever), and the detail names it.
+  job('wt-unknown', { everyMs: H, firstDelayMs: 0, label: 'Check unknown', behave: () => ({ waitingOn: { id: 'no-such-job', label: 'No such job' }, detail: 'nothing to read' }) });
+  await tick(TW + 8 * H + 15 * M);
+  const u = status('wt-unknown');
+  ok(u.state === 'failed' && !u.waitingOn && u.lastOutcome === 'failed' && /unknown job, “no-such-job”: nothing to read/.test(u.detail || ''), 'waiting for an id that is no job is not waiting: the run failed, and the detail names the id', u);
+  await SC._test.idle();
+}
+// A wait kept for a job that is no longer registered (a later version dropped it) holds nothing either
+// (nit 17c): if the waiting job's next run never ends, it is reported at its own overdue time.
+console.log('Waiting for a job that is no longer registered');
+{
+  SC._test.reset();
+  const TG = at('2026-12-15T00:00:00Z');
+  SC._test.pin(TG);
+  let orphanRuns = 0, release = () => { /* set by the run that never ends */ };
+  job('wt-gone', { everyMs: H, firstDelayMs: D, label: 'Check gone' });
+  job('wt-orphan', { everyMs: 30 * M, firstDelayMs: 10_000, label: 'Check orphan', behave: () => (++orphanRuns === 1 ? { waitingOn: { id: 'wt-gone', label: 'Check gone' }, detail: 'not read yet' } : new Promise((r) => { release = () => r({ fresh: true }); })) });
+  SC.startScheduler();
+  await tick(TG + 15_000);
+  const w = status('wt-orphan');
+  SC.removeJob('wt-gone');
+  // Its run from +10 minutes on never ends (the tick helper would wait for it): tick without waiting.
+  for (let t = TG + 5 * M; t <= TG + 2 * H + 10 * M; t += 5 * M) { await SC._test.tick(t); for (let k = 0; k < 4; k++) await new Promise((r) => setImmediate(r)); }
+  const o = status('wt-orphan');
+  ok(w.state === 'waiting' && w.waitingOn?.id === 'wt-gone' && orphanRuns === 2 && o.running && !!o.overdueSince && Date.parse(o.overdueSince) - TG <= 2 * H + 5 * M,
+    'a wait kept for a job no longer registered holds nothing: the next run, never ending, is reported overdue at the job’s own time (2 hours)', { first: w.state, runs: orphanRuns, overdueSince: o.overdueSince });
+  release();
+  await SC._test.idle();
+}
 
 // ───────────────────────── 9. A connector re-reading its cache ─────────────────────────
 console.log('Connectors: a re-read is no news');
@@ -338,8 +512,8 @@ await new Promise((r) => realSetTimeout(r, 15));
 LV.flush();
 const c2 = await condRead();
 const evCond = LV.flush();
-await new Promise((r) => realSetTimeout(r, 100)); // the disk copy is written in the background
-const disk = JSON.parse(fs.readFileSync(cacheFile('tst:cond'), 'utf8'));
+await CA.pendingWrites(); // the disk copy is written in the background
+const disk = (() => { try { return JSON.parse(fs.readFileSync(cacheFile('tst:cond'), 'utf8')); } catch (e: any) { return { error: e.message }; } })();
 ok(c1.data.rows.length === 2 && !asked[0]['if-none-match'] && asked[1]['if-none-match'] === '"v1"' && asked[1]['if-modified-since'] === 'Mon, 30 Nov 2026 08:00:00 GMT', 'the held copy’s ETag and Last-Modified are sent', asked);
 ok(JSON.stringify(c2.data) === JSON.stringify(c1.data) && c2.fetchedAt > c1.fetchedAt && !c2.stale, 'a 304 keeps the payload and advances fetchedAt', [c1.fetchedAt, c2.fetchedAt]);
 ok(!evCond && disk.etag === '"v1"' && disk.fetchedAt === c2.fetchedAt && disk.payload.rows.length === 2, 'and publishes nothing; the disk copy has the new time and keeps its validators', { evCond, disk });
@@ -371,7 +545,7 @@ const notJson: [string, string, string, RegExp][] = [
   ['cut off', '{"head": {"vars": ["item"]}, "results": {"bindings": [' + '{"item": {"type": "uri", "value": "http://www.wikidata.org/entity/Q1"}}, '.repeat(600), 'application/sparql-results+json', /^Non-JSON response from query\.wikidata\.org: the answer was cut off before the end \(4\d KB received\)$/],
   ['a web page', '<!DOCTYPE html><html><head><title>Just a moment...</title></head><body>Checking your browser; please wait {x}</body></html>', 'text/html; charset=UTF-8', /^Non-JSON response from query\.wikidata\.org: a web page instead of data \(Just a moment\.\.\.\)$/],
   ['empty', '', 'application/json', /^Non-JSON response from query\.wikidata\.org: an empty answer$/],
-  ['plain text', 'Service temporarily unavailable; try again later', 'text/plain; charset=utf-8', /^Non-JSON response from query\.wikidata\.org: an answer of type text\/plain instead of data \(48 bytes\)$/],
+  ['plain text', 'Service temporarily unavailable; try again later', 'text/plain; charset=utf-8', /^Non-JSON response from query\.wikidata\.org: an answer of type text\/plain instead of data \(48 bytes\), saying “Service temporarily unavailable, try again later”$/],
   ['broken data', '{"a": 1}x', 'application/json', /^Non-JSON response from query\.wikidata\.org: the answer is not valid data \(9 bytes received\)$/],
 ];
 for (const [what, body, type, re] of notJson) {
@@ -379,9 +553,35 @@ for (const [what, body, type, re] of notJson) {
   let msg = ''; try { await CA.fetchJson('https://query.wikidata.org/sparql?query=x'); } catch (e: any) { msg = e.message; }
   ok(re.test(msg) && !/[{}<>;]/.test(msg), `an answer that is not JSON (${what}) is described in words: no braces, angle brackets or semicolons`, msg);
 }
+// A refusal says what the answer said, in words, on one line (fixes2 item 11): the status and host first, as
+// several modules read them back (newsroom.ts, predictionMarkets.ts, markets.ts, providers.ts).
+const refusals: [string, string, number, string, string, RegExp][] = [
+  ['an HTML 503 with a title', 'https://www.example.org/data.json', 503, '<!DOCTYPE html><html><head><title>Down for maintenance</title></head><body><h1>Back soon</h1><p>We are upgrading; {sorry}.</p></body></html>', 'text/html', /^503 from www\.example\.org: Down for maintenance$/],
+  ['FRED’s error_message (made up)', 'https://api.stlouisfed.org/fred/series/observations?series_id=XYZ', 400, '{"error_code":400,"error_message":"Bad Request.  The series does not exist."}', 'application/json', /^400 from api\.stlouisfed\.org: Bad Request\. The series does not exist\.$/],
+  ['a validation error with its title (made up)', 'https://www.federalregister.gov/api/v1/documents.json', 400, '{"errors":[{"status":"400","title":"Invalid parameter","detail":"conditions[signing_date] must be a date"}]}', 'application/json', /^400 from www\.federalregister\.gov: Invalid parameter: conditions signing_date must be a date$/],
+  ['the Federal Register’s errors object (its shape on 7 Dec 2026)', 'https://www.federalregister.gov/api/v1/documents.json', 400, '{"errors":{"proclamation_number":"is not a valid field"}}', 'application/json', /^400 from www\.federalregister\.gov: proclamation_number is not a valid field$/],
+  ['a multi-line 429 (as Wikipedia’s)', 'https://en.wikipedia.org/w/api.php', 429, 'You are making too many requests to the API.\nPlease slow down, and see the etiquette page.\nIf you are unsure how, ask.', 'text/plain', /^429 from en\.wikipedia\.org: You are making too many requests to the API\.$/],
+  ['a 429 in words (as GDELT’s)', 'https://api.gdeltproject.org/api/v2/doc/doc', 429, 'Please limit requests to one every 5 seconds or contact the GDELT team for larger queries.', 'text/plain', /^429 from api\.gdeltproject\.org: Please limit requests to one every 5 seconds or contact the GDELT team for larger queries\.$/],
+  ['a long sentence', 'https://www.example.org/data.json', 503, `The service is unavailable while ${'the nightly maintenance of every regional database '.repeat(4)}finishes.`, 'text/plain', /^503 from www\.example\.org: The service is unavailable while the nightly maintenance of every regional database the nightly maintenance of every…$/],
+];
+for (const [what, url, status, body, type, re] of refusals) {
+  globalThis.fetch = (async () => new Response(body, { status, headers: { 'content-type': type } })) as typeof fetch;
+  let msg = ''; try { await CA.fetchJson(url); } catch (e: any) { msg = e.message; }
+  const said = msg.replace(/^\d{3} from [^\s:]+: /, '');
+  ok(re.test(msg) && !/[{}<>;\n]/.test(msg) && said.length <= 120 && said !== msg, `a refusal (${what}) is one line: its status and host, then what it said in at most 120 characters`, msg);
+}
+// The readers of those words: index.ts:928 tells GDELT's rate limit by /limit requests/, as a 429 and as a 200 in
+// plain text; elections.ts:75 tells Wikipedia's by /too many requests/.
+const gdelt = 'Please limit requests to one every 5 seconds or contact the GDELT team for larger queries.';
+const refusedWith = async (status: number, body: string, url: string) => { globalThis.fetch = (async () => new Response(body, { status, headers: { 'content-type': 'text/plain; charset=utf-8' } })) as typeof fetch; try { await CA.fetchJson(url); return ''; } catch (e: any) { return e.message as string; } };
+const g429 = await refusedWith(429, gdelt, 'https://api.gdeltproject.org/api/v2/doc/doc?query=x'), g200 = await refusedWith(200, gdelt, 'https://api.gdeltproject.org/api/v2/doc/doc?query=x');
+const w429 = await refusedWith(429, refusals[4][3], 'https://en.wikipedia.org/w/api.php');
+ok(/limit requests/i.test(g429) && /limit requests/i.test(g200) && /^Non-JSON response from api\.gdeltproject\.org: an answer of type text\/plain instead of data \(\d+ bytes\), saying “Please limit requests/.test(g200), 'GDELT’s sentence, as a 429 and as a 200 in plain text, still reads as its rate limit (index.ts:928)', [g429, g200]);
+ok(/^429\b|rate limit|too many requests/i.test(w429) && /too many requests/i.test(w429), 'Wikipedia’s 429 still reads as “too many requests” (elections.ts:75)', w429);
 globalThis.fetch = offline;
-const quoting = ['server/cache.ts', 'server/releaseCalendars.ts', 'server/tariffs.ts'].filter((f) => /Non-JSON response from[^\n]*text\.slice/.test(fs.readFileSync(f, 'utf8')));
-ok(!quoting.length, 'no module that reads JSON itself quotes the answer in its error (the release calendars and the Census read use the same words)', quoting);
+const quoting = ['server/cache.ts', 'server/releaseCalendars.ts', 'server/tariffs.ts', 'server/travelAdvice.ts', 'server/hazards.ts', 'server/providers.ts']
+  .flatMap((f) => fs.readFileSync(f, 'utf8').split('\n').map((l, i) => [f, i + 1, l] as const)).filter(([, , l]) => /(new Error|throw)[^\n]*\$\{(text|t|body)\.(slice|replace)\(|JSON\.stringify\(json\)\?\.slice/.test(l)).map(([f, n]) => `${f}:${n}`);
+ok(!quoting.length, 'no error quotes the answer itself: the lines item 11 names use whatItSaid, refusedError or whatCameInstead', quoting);
 // The hourly upkeep removes cache files neither written nor read for 90 days; a copy still read stays.
 const longAgo = new Date(Date.now() - 200 * D).toISOString(), written = new Date(Date.now() - 120 * D);
 seed('tst:kept-read', { v: 1 }, longAgo); seed('tst:never-read', { v: 1 }, longAgo);
@@ -393,6 +593,30 @@ ok(keptRead.data.v === 1 && fs.existsSync(cacheFile('tst:kept-read')) && !fs.exi
 ok(CA.providerHealth().some((h: any) => h.provider === 'tst'), 'provider health counts these reads');
 CA.saveHealth();
 ok((CH.kvGet('cache:health', []) as any[]).some((h) => h.provider === 'tst'), 'provider health is kept in the key-value store (it survives a restart)');
+// Disk copies on a busy machine (fixes2 item 12): writes are delayed here as a slow disk delays them. A key's
+// writes land in order, and forget waits for the write under way, so a check that then removes the file is
+// not undone by it (check:lists failed at random that way).
+{
+  const realWrite = fs.promises.writeFile, realWriteCb = fs.writeFile;
+  const delays: number[] = []; const later = (ms: number) => new Promise((r) => realSetTimeout(r, ms));
+  (fs.promises as any).writeFile = async (...a: any[]) => { await later(delays.shift() ?? 0); return (realWrite as any)(...a); };
+  (fs as any).writeFile = (...a: any[]) => { realSetTimeout(() => (realWriteCb as any)(...a), delays.shift() ?? 0); };
+  try {
+    let n = 0;
+    const readOne = () => CA.cached('tst:slow-one', 3600, async () => `copy ${++n}`, { maxAgeSec: 3600 });
+    delays.push(200); await readOne();
+    await CA._test.forget('tst:slow-one'); fs.rmSync(cacheFile('tst:slow-one'), { force: true });
+    await later(300); // other work meanwhile: a write still on its way would land now
+    const again = await readOne();
+    ok(again.data === 'copy 2' && n === 2, 'writes taking 200 ms: a key forgotten, its file removed, is fetched again (forget waited for the write under way)', { data: again.data, fetches: n });
+    delays.push(200, 0);
+    await CA.cached('tst:slow-two', 3600, async () => 'first', { maxAgeSec: 0 });
+    await CA.cached('tst:slow-two', 3600, async () => 'second', { maxAgeSec: 0 });
+    await CA.pendingWrites(); await later(300);
+    const held = JSON.parse(fs.readFileSync(cacheFile('tst:slow-two'), 'utf8')).payload;
+    ok(held === 'second', 'two copies of one key, the first written slowly: they land in order, and the disk holds the second', held);
+  } finally { (fs.promises as any).writeFile = realWrite; (fs as any).writeFile = realWriteCb; }
+}
 
 // ───────────────────────── 11. emitNew ─────────────────────────
 console.log('emitNew: baselines and trimming');
@@ -411,7 +635,15 @@ ok(n1.baseline && n2.recorded === 1, 'minBaseline 0: "nothing now" is a real fir
 CH.kvSet('seen:chk-legacy', ['x', 'y']);
 ok(CH.emitNew('chk-legacy', ['x', 'y', 'z'].map(item)).recorded === 1, 'a list stored by the earlier version is read too');
 const late = CH.lateChange({ ...item('late'), importance: 6, detail: 'Released' }, '2026-11-29T01:10:00Z');
-ok(late.importance === 5 && /^Released\. Found after the terminal was not running, since 2026-11-29 01:10 UTC\.$/.test(late.detail!), 'lateChange: says so and is one less important', late);
+ok(late.importance === 5 && /^Released\. Found after the terminal was not running, since 2026-11-29 01:10 UTC\. Importance lowered to 5: found late\.$/.test(late.detail!), 'lateChange: says so and is one less important, and says the importance it keeps', late);
+// The importance a late change keeps is the one its text states (fixes2 item 15, F3): no note when it cannot drop.
+const lowest = CH.lateChange({ ...item('lowest'), importance: 1 }, '2026-12-05T00:00:00Z');
+const floored = CH.lateChange({ ...item('floored'), importance: 5, detail: 'Lowered to normal precautions' }, '2026-12-05T00:00:00Z', undefined, 5);
+const under = CH.lateChange({ ...item('under'), importance: 7 }, '2026-12-05T00:00:00Z', undefined, 5);
+const above = CH.lateChange({ ...item('above'), importance: 4 }, '2026-12-05T00:00:00Z', undefined, 5);
+ok(lowest.importance === 1 && lowest.detail === 'Found after the terminal was not running, since 2026-12-05 00:00 UTC.' && floored.importance === 5 && floored.detail === 'Lowered to normal precautions. Found after the terminal was not running, since 2026-12-05 00:00 UTC.',
+  'a late change whose importance cannot drop (importance 1, or held by its floor) keeps it, and its text says nothing about lowering', [lowest, floored]);
+ok(under.importance === 6 && /Importance lowered to 6: found late\.$/.test(under.detail!) && above.importance === 4 && !/lowered/.test(above.detail!), 'a floor below the importance lowers it by one as usual; a floor above it never raises it', [under, above]);
 
 // ───────────────────────── 12. The audit in the feed ─────────────────────────
 console.log('The audit in the change feed');
@@ -437,30 +669,77 @@ const TW = at('2026-12-05T00:00:00Z');
 let whyMode: 'ok' | 'throw' = 'ok'; const said: { behind?: any; detail: string }[] = [];
 const whyJob = () => SC.registerJob({ id: 'why', label: 'Check why', group: 'maintenance', everyMs: H, firstDelayMs: 0, sourceIds: [], run: async (ctx: any) => {
   if (whyMode === 'throw') throw new Error('source down');
-  if (ctx.gapMs > 0) said.push({ behind: ctx.behind, detail: CH.lateChange({ ...item('why'), importance: 5 }, ctx.lastSuccessAt).detail });
+  if (SC.lateSinceOf(ctx, ctx.everyMs) !== undefined) said.push({ behind: ctx.behind, detail: CH.lateChange({ ...item('why'), importance: 5 }, ctx.lastSuccessAt).detail });
   return { fresh: true };
 } });
 const restartAt = async (t: number) => { SC._test.reset({ keepKv: true }); SC._test.pin(t); whyJob(); SC.startScheduler(); await tick(t); };
 SC._test.pin(TW); whyJob(); SC.startScheduler(); await tick(TW);
 await restartAt(TW + 5 * H); // the terminal was stopped for 5 hours
-ok(said.length === 1 && said[0].behind?.why === 'not running' && said[0].detail === 'Found after the terminal was not running, since 2026-12-05 00:00 UTC.', 'after 5 hours not running: “Found after the terminal was not running, since …”, and ctx.behind says so', said[0]);
+ok(said.length === 1 && said[0].behind?.why === 'not running' && said[0].detail === 'Found after the terminal was not running, since 2026-12-05 00:00 UTC. Importance lowered to 4: found late.', 'after 5 hours not running: “Found after the terminal was not running, since …”, and ctx.behind says so', said[0]);
 await tick(TW + 10 * H, SC._test.mono() + M); // asleep: the wall clock moved 5 hours, the process’s own clock a minute
-ok(said.length === 2 && said[1].behind?.why === 'asleep' && said[1].detail === 'Found after the computer was asleep, since 2026-12-05 05:00 UTC.', 'after 5 hours asleep: “Found after the computer was asleep, since …”', said[1]);
+ok(said.length === 2 && said[1].behind?.why === 'asleep' && said[1].detail === 'Found after the computer was asleep, since 2026-12-05 05:00 UTC. Importance lowered to 4: found late.', 'after 5 hours asleep: “Found after the computer was asleep, since …”', said[1]);
 whyMode = 'throw';
 for (let t = TW + 10 * H + 5 * M; t <= TW + 15 * H; t += 5 * M) await tick(t); // five hours of failed runs, the terminal running
 whyMode = 'ok';
 for (let i = 0; i < 6 && said.length === 2; i++) await tick(Math.max(SC._test.now() + 5 * M, Date.parse(status('why').nextAt!)));
-ok(said.length === 3 && said[2].behind?.why === 'unread' && said[2].behind.offMs === 0 && said[2].detail === 'Found late: its source could not be read since 2026-12-05 10:00 UTC.', 'after 5 hours of failed reads with the terminal running: “Found late: its source could not be read since …”', said[2]);
+ok(said.length === 3 && said[2].behind?.why === 'unread' && said[2].behind.offMs === 0 && said[2].detail === 'Found late: its source could not be read since 2026-12-05 10:00 UTC. Importance lowered to 4: found late.', 'after 5 hours of failed reads with the terminal running: “Found late: its source could not be read since …”', said[2]);
 const fresh3 = Date.parse(status('why').lastFreshAt!);
 whyMode = 'throw';
 for (let t = fresh3 + 5 * M; t <= fresh3 + 3 * H; t += 5 * M) await tick(t); // three hours failing…
 whyMode = 'ok';
 await restartAt(fresh3 + 7 * H); // …then four hours not running
-ok(said.length === 4 && said[3].behind?.why === 'unread' && said[3].detail === `Found late: its source could not be read since ${new Date(fresh3).toISOString().slice(0, 16).replace('T', ' ')} UTC (the terminal was also not running for 4 hours of that time).`, 'three hours failing, then four hours not running: “could not be read since … (the terminal was also not running for 4 hours of that time)”', said[3]);
+ok(said.length === 4 && said[3].behind?.why === 'unread' && said[3].detail === `Found late: its source could not be read since ${new Date(fresh3).toISOString().slice(0, 16).replace('T', ' ')} UTC (the terminal was also not running for 4 hours of that time). Importance lowered to 4: found late.`, 'three hours failing, then four hours not running: “could not be read since … (the terminal was also not running for 4 hours of that time)”', said[3]);
 ok(SC.whyLate(fresh3, fresh3 + 7 * H, 6 * H).why === 'not running', 'for a job due every 6 hours, the same time reads as “not running” (its running time is within one interval and 10 minutes)', SC.whyLate(fresh3, fresh3 + 7 * H, 6 * H));
 const direct = CH.lateChange({ ...item('direct'), importance: 5 }, '2026-12-05T00:00:00Z');
 const given = CH.lateChange({ ...item('given'), importance: 5 }, '2026-12-05T00:00:00Z', { why: 'asleep', offMs: 3 * H });
-ok(direct.detail === 'Found after the terminal was not running, since 2026-12-05 00:00 UTC.' && direct.importance === 4 && /^Found after the computer was asleep/.test(given.detail!), 'a direct call outside any run keeps today’s sentence; a reason passed in is used', [direct.detail, given.detail]);
+ok(direct.detail === 'Found after the terminal was not running, since 2026-12-05 00:00 UTC. Importance lowered to 4: found late.' && direct.importance === 4 && /^Found after the computer was asleep/.test(given.detail!), 'a direct call outside any run keeps today’s sentence; a reason passed in is used', [direct.detail, given.detail]);
+
+// lateFound in a real job every 30 minutes: ticked a few seconds after its due time it marks nothing;
+// its source failing for longer than an interval, then answering, marks the change late (and says the
+// importance kept).
+const AU = await imp('server/augment.ts');
+SC._test.reset();
+const TL = at('2026-12-06T00:00:00Z');
+let lateMode: 'ok' | 'throw' = 'ok'; const lateSaid: any[] = [];
+SC._test.pin(TL);
+SC.registerJob({ id: 'late-found', label: 'Check late found', group: 'maintenance', everyMs: 30 * M, firstDelayMs: 0, sourceIds: [], run: async (ctx: any) => {
+  if (lateMode === 'throw') throw new Error('source down');
+  lateSaid.push(AU.lateFound(ctx, { ...item('late-found'), importance: 5, detail: 'Read.' }, 'the check source'));
+  return { fresh: true };
+} });
+SC.startScheduler(); await tick(TL);
+for (let i = 1; i <= 4; i++) await tick(TL + i * 30 * M + 3000 * i); // each run a few seconds after its due time
+ok(lateSaid.length === 5 && lateSaid.every((c) => c.importance === 5 && c.detail === 'Read.'), 'a job every 30 minutes whose runs start a few seconds after their due time: lateFound marks nothing late', lateSaid.map((c) => [c.importance, c.detail]));
+const freshL = Date.parse(status('late-found').lastFreshAt!);
+lateMode = 'throw';
+for (let t = freshL + 30 * M + 2000; t <= freshL + 80 * M; t += 5 * M) await tick(t); // its source down for 50 minutes, the terminal running
+lateMode = 'ok';
+for (let i = 0; i < 6 && lateSaid.length === 5; i++) await tick(Math.max(SC._test.now() + 5 * M, Date.parse(status('late-found').nextAt!)));
+ok(lateSaid.length === 6 && lateSaid[5].importance === 4 && lateSaid[5].detail === `Read. Found late: the terminal had not read the check source in full since ${new Date(freshL).toISOString().slice(0, 16).replace('T', ' ')} UTC. Importance lowered to 4: found late.`,
+  'the same job after its source failed for longer than an interval: the change found when it answers again is late, one point less, and says so', lateSaid.slice(5).map((c) => [c.importance, c.detail]));
+SC._test.reset();
+
+// The newsroom's gate: ctx.gapMs > 0 only lets it look for time off, which must then exceed 2 hours. A
+// regular run a few seconds after its due time searches nothing.
+{
+  const NRg = await imp('server/newsroom.ts');
+  (await imp('server/net.ts')).setHostPolicy('news.google.com', { minGapMs: 0, concurrency: 6 });
+  const asked: string[] = [];
+  const rss = (url: string) => { const h = crypto.createHash('sha1').update(url).digest('hex').slice(0, 10); return `<?xml version="1.0"?><rss version="2.0"><channel><title>Check feed</title><item><title>Check headline ${h} about the harbour works</title><link>https://example.org/news/${h}</link><pubDate>${new Date(Date.now() - 10 * M).toUTCString()}</pubDate></item></channel></rss>`; };
+  globalThis.fetch = (async (u: any) => { const url = String(u); asked.push(url); return new Response(rss(url), { status: 200, headers: { 'content-type': 'application/rss+xml' } }); }) as typeof fetch;
+  const TN = at('2026-12-06T06:00:00Z');
+  SC._test.pin(TN); SC._test.setSpacing(0); SC._test.only(['news']);
+  NRg.startNews(); SC.startScheduler();
+  await tick(TN + 3000); // the run at start
+  const first = status('news');
+  const searches = () => asked.filter((u) => /after:/.test(decodeURIComponent(u))).length;
+  await tick(Date.parse(first.nextAt!) + 4000); // the regular run, 4 seconds after its due time
+  const second = status('news');
+  ok(first.lastOutcome === 'fresh' && second.runs === 2 && second.lastReason === 'regular' && second.lastOutcome === 'fresh' && searches() === 0 && !NRg.newsStatus().backfill,
+    'news: a regular run 4 seconds after its due time (a gap of seconds) searches no time off', { first: [first.lastOutcome, first.detail], second: [second.runs, second.lastReason, second.lastOutcome], searches: searches() });
+  await NRg.newsSaved(); await (await imp('server/cache.ts')).pendingWrites(); // on disk before the folder goes at the end
+  SC._test.reset(); SC._test.only(null); SC._test.setSpacing(3000); globalThis.fetch = offline; // the scheduler's own spacing again
+}
 
 // ───────────────────────── 12c. Slots: frequent jobs start on time ─────────────────────────
 console.log('Frequent jobs start on time while slow jobs wait for Wikidata');

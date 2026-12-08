@@ -9,6 +9,12 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import crypto from 'node:crypto';
+// A fixed clock, the day after the fixtures' newest date (30 November 2026): the check gives the same answer whatever day it runs (scripts/clock.mts).
+const CLOCK = (await import(pathToFileURL(path.resolve('scripts/clock.mts')).href)).pinClock('2026-12-01T12:00:00Z');
+// No network from the first line: a request not answered by the stub below fails (the calendar's build,
+// started by the modules imported here, used to reach the central banks' pages and the Federal Register).
+const realFetch = globalThis.fetch; let stub: (url: string, init?: any) => Response | undefined = () => undefined;
+globalThis.fetch = (async (u: any, init?: any) => { const r = stub(String(u), init); if (r) return r; throw new Error(`network call in an offline check: ${String(u).slice(0, 120)}`); }) as any;
 
 process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-web-check-'));
 const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
@@ -28,6 +34,8 @@ const CN = await imp('server/web/connections.ts');
 const EC = await imp('server/econCalendar.ts');
 const S = await imp('server/sanctions.ts');
 const CH = await imp('server/changes.ts');
+const SC = await imp('server/schedule.ts');
+const CUR = await imp('server/web/currencies.ts');
 
 let failures = 0;
 const ok = (cond: unknown, label: string, detail?: unknown) => { console.log(`${cond ? '  ✓' : '  ✗'} ${label}${!cond && detail !== undefined ? ` — got ${JSON.stringify(detail)}` : ''}`); if (!cond) failures++; };
@@ -69,6 +77,10 @@ const banks = W.parseBanks(rows('banks'));
 const coMap = new Map(cos.map((c: any) => [c.qid, c])); W.parseCompanyDetails(rows('companyDetails'), coMap);
 seed('wd:countries:v2', { names, details: det });
 seed('wd:cities:v1', cities);
+// The dates of the population figures, as a made-up answer: Lagos's figure dated 2022, Munich's undated
+// (each kept with the figure it dates).
+const popDates = { Q8673: { pop: 15388000, at: '2022-01-01T00:00:00Z' }, Q1726: { pop: 1512491, at: null } };
+seed('wd:cities:pop-dates:v2', popDates);
 seed('wd:organizations:v2', { memberships: mem.filter((m: any) => orgIds.includes(m.org)), orgs, leaders: W.parseHolders(rows('orgLeaders'), 'org') });
 seed('wd:central-banks:v2', { banks, heads: W.parseHolders(rows('bankHeads'), 'bank') });
 seed('wd:companies:25:v2', [...coMap.values()]);
@@ -77,9 +89,31 @@ seed('wd:companies:25:v2', [...coMap.values()]);
 // the new keys must not announce every membership and governor again.
 CH.kvSet('seen:wikidata-memberships', { v: 2, keys: mem.filter((m: any) => !m.end).map((m: any) => `joined:${m.iso3}:${m.org}`) });
 CH.kvSet('seen:central-bank-heads', { v: 2, keys: W.parseHolders(rows('bankHeads'), 'bank').map((h: any) => `governor:${h.of}:${h.person}`) });
+// Connectors that need another job first say "waiting" (not "failed") until it has run: on the
+// Sources table, the knowledge-web card and the background loaders alike.
+console.log('\nConnectors that wait for another job');
+// No job starts by itself in this check: one woken after the job it waited for would read the network.
+SC._test.only([]);
+S.startSanctions(); // the lists job sanctions-web waits for (registered here, never run)
+seed('iso4217:list-one', CUR.parseIsoList(fs.readFileSync('scripts/fixtures/markets/iso4217-list-one.xml', 'utf8')));
+const webRow = (id: string) => CON.connectorsStatus().find((c: any) => c.id === id);
+for (const [id, on, label] of [['wikidata-events', 'wikidata-organizations', 'Wikidata — organizations & memberships'], ['currencies', 'wikidata-countries', 'Wikidata — countries'], ['sanctions-web', 'sanctions', 'Sanctions lists (OFAC, EU, UK, UN)']]) {
+  await CON.runConnector(id);
+  const row = webRow(id), job = SC.jobStatus(id);
+  ok(row.waiting === true && row.waitingOn?.id === on && row.status?.waiting === true && row.status.ok === false && job.state === 'waiting' && job.waitingOn?.id === on && job.retries <= 1 && !job.lastError,
+    `${id} before ${on} has run: its connector row and its job say “waiting”, not “failed”`, { row, state: job.state, lastError: job.lastError });
+  ok(job.detail.startsWith(`Waiting for ${label}: `) && job.detail.split('Waiting for').length === 2 && row.status.detail === job.detail,
+    `${id}: the detail names what it waits for, once, in the same words on the knowledge-web card`, { job: job.detail, card: row.status?.detail });
+}
 for (const id of ['wikidata-countries', 'wikidata-cities', 'wikidata-organizations', 'wikidata-central-banks', 'wikidata-companies']) {
   const st = await CON.runConnector(id);
   ok(st?.ok, `${id}: ${st?.detail}`, st);
+}
+{
+  const ev = SC.jobStatus('wikidata-events'), cur = SC.jobStatus('currencies');
+  const inSec = (j: any) => (Date.parse(j.nextAt) - Date.now()) / 1000;
+  ok(ev.nextKind === 'soon' && inSec(ev) <= 2 && cur.nextKind === 'soon' && inSec(cur) <= 2 && webRow('sanctions-web').waiting,
+    'once the job a connector waits for has run, the connector runs again within a second or two (here nothing starts by itself); sanctions-web still waits for the lists', { events: [ev.nextKind, inSec(ev)], currencies: [cur.nextKind, inSec(cur)] });
 }
 ok(!CH.recentChanges({ kinds: ['igo', 'leader'] }).length, 'the first run after the upgrade (new keys with start dates) records nothing: memberships, governors, organisation heads and chairs are a silent baseline', CH.recentChanges({ kinds: ['igo', 'leader'] }).map((c: any) => c.key));
 ok(G.countryIdByName('Allemagne') === 'country:DEU' && G.countryIdByName('Vereinigte Staaten') === 'country:USA', 'names in other languages resolve to the country (used by every source reader)');
@@ -111,6 +145,34 @@ ok(G.relsOfType('igo:eu', 'central_bank_of', 'in')[0]?.from === 'institution:wd-
 ok(G.relsOfType('institution:wd-q8901', 'leads', 'in').some((r: any) => G.getEntity(r.from).name === 'Christine Lagarde') && G.geoAnchor('institution:wd-q53536') === 'country:USA', 'governors linked; a central bank sits in its country on the map');
 ok(G.getEntity('city:berlin').attrs.wikidata === 'Q64' && !G.getEntity('city:wd-q64') && G.getEntity('city:wd-q8673')?.attrs.tier === 1, 'cities: Berlin matched, Lagos added (tier 1: over 10 million)');
 ok(rel('city:berlin', 'country:DEU', 'capital_of')[0]?.alsoIn?.includes('wikidata-cities'), 'capital confirmed by a second source');
+{
+  const pop = (id: string) => G.getEntity(id)?.facts?.find((f: any) => f.label === 'Population');
+  const base = 'The largest population figure Wikidata records for the city';
+  const q = W.POP_DATES_QUERY([{ qid: 'Q8673', pop: 15388000 }, { qid: 'Q999201', pop: 2000000 }]);
+  const ans = W.parsePopDates([{ city: { value: 'http://www.wikidata.org/entity/Q8673' }, at: { value: '2022-01-01T00:00:00Z' } }, { city: { value: 'http://www.wikidata.org/entity/Q999201' } }]);
+  ok(/VALUES \(\?city \?want\) \{ \(wd:Q8673 15388000\) \(wd:Q999201 2000000\) \}/.test(q) && /\?st ps:P1082 \?p \. FILTER\(\?p = \?want\) OPTIONAL \{ \?st pq:P585 \?when \}/.test(q) && ans.Q8673 === '2022-01-01T00:00:00Z' && ans.Q999201 === null,
+    'the date of each figure chosen is asked for that figure (its statement’s point in time, P585); a statement without one is answered undated', { q, ans });
+  const lagos = pop('city:wd-q8673');
+  ok(lagos?.value === 15388000 && lagos.asOf === '2022' && lagos.note === `${base}.` && /; 1 of 2 population figures dated$/.test(SC.jobStatus('wikidata-cities')?.detail || ''),
+    'a city added from Wikidata shows its population figure as of the figure’s date (Lagos: 2022, in a made-up answer); the connector says how many figures are dated', { lagos, detail: SC.jobStatus('wikidata-cities')?.detail });
+  // Made-up cities: one whose figure has no date in Wikidata, one added while the dates could not be read.
+  const made = (qid: string, label: string, lon: number, n = 2000000) => ({ qid, label, iso3: 'NGA', pop: n, coord: [lon, 6.6], capitalOf: [], sitelinks: 40 });
+  W.applyCities([...cities, made('Q999201', 'Made-up City', 3.5)], new Date().toISOString(), { ...popDates, Q999201: { pop: 2000000, at: null } });
+  const undated = pop('city:wd-q999201');
+  W.applyCities([...cities, made('Q999201', 'Made-up City', 3.5), made('Q999202', 'Made-up Town', 3.6)], new Date().toISOString(), undefined);
+  ok(undated?.note === `${base}; year not stated.` && !undated?.asOf && pop('city:wd-q999202')?.note === `${base}; the year of that figure was not read.` && !pop('city:wd-q999202')?.asOf,
+    'a figure Wikidata gives no date for says “year not stated”; one whose date could not be read says so', [undated, pop('city:wd-q999202')]);
+  // A later run restates the cities the connector added. The retry reads the dates: the town added without them
+  // gets its figure's year. The city's new figure (2,100,000) is not dated by the year kept for its old one (a
+  // copy of the dates older than the figures, as one kept after a failed read is).
+  W.applyCities([...cities, made('Q999201', 'Made-up City', 3.5, 2100000), made('Q999202', 'Made-up Town', 3.6)], new Date().toISOString(),
+    { ...popDates, Q999201: { pop: 2000000, at: '2021-01-01T00:00:00Z' }, Q999202: { pop: 2000000, at: '2024-01-01T00:00:00Z' } });
+  const city201 = G.getEntity('city:wd-q999201');
+  ok(pop('city:wd-q999202')?.asOf === '2024' && pop('city:wd-q999202')?.note === `${base}.` && pop('city:wd-q999201')?.value === 2100000 && !pop('city:wd-q999201')?.asOf
+    && pop('city:wd-q999201')?.note === `${base}; the year of that figure was not read.` && /; population 2,100,000 \(Wikidata\)\.$/.test(city201?.summary || ''),
+    'a later run restates a city the connector added: the town added while the dates could not be read gets its figure’s year (2024) from the retry; the city’s new figure shows in its fact and summary, not dated by the year read for its old one', [pop('city:wd-q999201'), pop('city:wd-q999202'), city201?.summary]);
+  W.applyCities(cities, new Date().toISOString(), popDates); // the links back to the sample's cities
+}
 ok(G.getEntity('company:apple').attrs.wikidata === 'Q312' && !G.getEntity('company:wd-q312'), 'Apple matched to the hand-checked company by its ticker');
 ok((G.getEntity('company:apple').attrs.leaderNotes || []).some((n: string) => /John Ternus/.test(n) && /Tim Cook/.test(n)) && !G.relsOfType('company:apple', 'leads', 'in').some((r: any) => r.origin), 'a different CEO on Wikidata is flagged for checking, not added beside the hand-checked one');
 ok(G.getEntity('company:siemens').attrs.wikidata === 'Q81230' && G.getEntity('company:hsbc').attrs.wikidata === 'Q190464' && G.getEntity('company:siemens').attrs.quoteSymbol === 'SIE.DE', 'hand-checked companies matched by their quote symbols (Siemens, HSBC), their data kept');
@@ -248,8 +310,6 @@ const NET = await imp('server/net.ts');
 const CACHE = await imp('server/cache.ts');
 const CP = await imp('server/web/curatedPolitics.ts');
 for (const h of ['query.wikidata.org', 'comtradeapi.un.org']) NET.setHostPolicy(h, { retries: 0, failThreshold: 100000, minGapMs: 0 });
-const realFetch = globalThis.fetch; let stub: (url: string, init?: any) => Response | undefined = () => undefined;
-globalThis.fetch = (async (u: any, init?: any) => { const r = stub(String(u), init); if (r) return r; throw new Error(`network call in an offline check: ${String(u).slice(0, 120)}`); }) as any;
 const bindings = (rows: any[]) => new Response(JSON.stringify({ results: { bindings: rows } }), { status: 200, headers: { 'content-type': 'application/json' } });
 const retryInMin = (id: string) => Math.round((Date.parse(SCH.jobStatus(id).retryAt) - Date.now()) / 60_000);
 
@@ -295,6 +355,58 @@ ok(fresh.length === 2 && fresh.some((c: any) => c.key === 'orgleader:Q1065:Q9990
   && G.relsOfType('igo:un', 'leads', 'in').filter((r: any) => r.origin === 'wikidata-org-leaders').map((r: any) => G.getEntity(r.from)?.name).join() === 'Successor Example', '1 January 2027: the successor takes office and the member joins, each announced once on the day', fresh.map((c: any) => c.key));
 W.applyOrganizations({ memberships: [...memUN, ahead], orgs: orgsUN, leaders: leadersUN }, new Date().toISOString(), '2027-01-01');
 ok(CH.recentChanges({ kinds: ['leader', 'igo'] }).length === before + 2, 'the same day again: nothing new');
+// The UN's Secretary-General on the days themselves (Guterres's second term ends on 31 December 2026):
+// the connector runs on a clock moved to each day, against Wikidata's answer as it reads that day (its
+// query keeps a statement only while its end is ahead). Who leads the UN then comes from Wikidata; the
+// hand-checked link ends on the day its row gives (an end date is the first day out of office, for
+// Wikidata's statements too); the successor is announced once, dated by the source. Successors made up.
+{
+  const CONS = await imp('server/consistency.ts');
+  const sample = W.parseHolders(rows('orgLeaders'), 'org');
+  const guterres = (end?: string) => row('Q1065', 'Q1146', 'António Guterres', 'Secretary-General', '2017-01-01', end);
+  const readOn = async (iso: string, extra: any[]) => {
+    CLOCK.setClock(iso); await CACHE._test.forget('wd:organizations:v2');
+    seed('wd:organizations:v2', { memberships: memUN, orgs: orgsUN, leaders: [...sample, ...W.parseHolders(extra, 'org')] });
+    return CON.runConnector('wikidata-organizations');
+  };
+  const leadsNow = () => G.currentRels('igo:un', 'leads', 'in').map((r: any) => `${G.getEntity(r.from)?.name} (${r.origin || 'hand-checked'}${r.alsoIn?.length ? `, also ${r.alsoIn.join()}` : ''})`);
+  const handChecked = () => G.relsOfType('igo:un', 'leads', 'in').find((r: any) => !r.origin && G.getEntity(r.from)?.name === 'António Guterres');
+  const told = (qid: string) => CH.recentChanges({ kinds: ['leader'], limit: 500 }).filter((c: any) => c.key.startsWith(`orgleader:Q1065:${qid}:`)).map((c: any) => ({ key: c.key, title: c.title, at: c.at, importance: c.importance }));
+  const warnings = () => CONS.audit(true).filter((i: any) => i.severity !== 'info' && /igo:un|Guterres|Successor|United Nations/.test(JSON.stringify(i))).map((i: any) => i.message);
+  const successor = (qid: string, name: string) => row('Q1065', qid, name, 'Secretary-General', '2027-01-01');
+  const resumeAt = Date.now(), resumeReal = CLOCK.RealDate.now(); // where the clock goes back to afterwards
+  console.log('\nThe UN’s Secretary-General from 1 January 2027, on the days themselves');
+  // Wikidata on time: Guterres's term recorded to end on 31 December, his successor entered ahead.
+  await readOn('2026-12-30T12:00:05Z', [guterres('2026-12-31'), successor('Q999101', 'Successor One')]);
+  ok(leadsNow().join() === 'António Guterres (hand-checked, also wikidata-orgs)' && !told('Q999101').length && !warnings().length, '30 December 2026: Guterres leads the UN, his hand-checked link confirmed by Wikidata; the successor entered ahead is neither linked nor announced; no warning', { leads: leadsNow(), told: told('Q999101'), warnings: warnings() });
+  await readOn('2026-12-31T12:00:05Z', [successor('Q999101', 'Successor One')]);
+  const nextAt = SC.jobStatus('wikidata-organizations')?.nextAt;
+  ok(!leadsNow().length && handChecked()?.validTo === '2026-12-31' && !handChecked()?.disputes && !told('Q999101').length && !warnings().length && Math.abs(Date.parse(nextAt ?? '') - Date.parse('2027-01-01T00:05:00Z')) < 5000,
+    '31 December 2026: the hand-checked link ends that day, as its row gives, and Wikidata’s answer read that day no longer lists Guterres: no head is linked for that day, nothing is recorded or warned, and the connector runs again at 00:05 on 1 January', { leads: leadsNow(), validTo: handChecked()?.validTo, disputes: handChecked()?.disputes, told: told('Q999101'), warnings: warnings(), nextAt });
+  await readOn('2027-01-01T00:05:05Z', [successor('Q999101', 'Successor One')]);
+  const one = told('Q999101');
+  ok(leadsNow().join() === 'Successor One (wikidata-org-leaders)' && one.length === 1 && one[0].key === 'orgleader:Q1065:Q999101:2027-01-01' && one[0].at === '2027-01-01T00:00:00Z' && one[0].importance === 7 && /^United Nations: Successor One is secretary-general \(since 2027\), per Wikidata$/.test(one[0].title) && !warnings().length,
+    '1 January 2027, 00:05: the successor leads the UN, from Wikidata, announced once at importance 7 and dated 1 January (the source’s date); no warning', { leads: leadsNow(), told: one, warnings: warnings() });
+  await readOn('2027-01-02T12:00:05Z', [successor('Q999101', 'Successor One')]);
+  ok(leadsNow().join() === 'Successor One (wikidata-org-leaders)' && told('Q999101').length === 1 && handChecked()?.validTo === '2026-12-31' && !warnings().length, '2 January 2027: the same; the successor is not announced again, Guterres’s link stays ended on 31 December, no warning', { leads: leadsNow(), told: told('Q999101'), warnings: warnings() });
+  // Wikidata late: no end recorded for Guterres's term until 2 January, when his successor is entered.
+  await readOn('2026-12-30T12:00:10Z', [guterres()]);
+  ok(leadsNow().join() === 'António Guterres (hand-checked, also wikidata-orgs)' && !warnings().length, 'Wikidata late, 30 December: Guterres’s term has no end in Wikidata yet; both sources list him, no warning', { leads: leadsNow(), warnings: warnings() });
+  await readOn('2026-12-31T12:00:10Z', [guterres()]);
+  const disagree = warnings();
+  ok(!leadsNow().length && disagree.length === 1 && /wikidata-orgs lists this as current \(since 2017\)/.test(disagree[0]), 'Wikidata late, 31 December: the hand-checked link has ended while Wikidata still lists Guterres: the audit says once that the two sources disagree, naming Wikidata', { leads: leadsNow(), warnings: disagree });
+  await readOn('2027-01-02T12:00:10Z', [guterres('2026-12-31'), successor('Q999102', 'Successor Two')]);
+  const two = told('Q999102');
+  ok(leadsNow().join() === 'Successor Two (wikidata-org-leaders)' && two.length === 1 && two[0].at === '2027-01-01T00:00:00Z' && !warnings().length && !handChecked()?.disputes, 'Wikidata late, 2 January: once Wikidata ends the term and lists the successor, the successor leads the UN, announced once and dated 1 January (the source’s date, the day before it was read), and the disagreement is gone from the audit', { leads: leadsNow(), told: two, warnings: warnings() });
+  await readOn('2027-01-03T12:00:10Z', [successor('Q999102', 'Successor Two')]);
+  ok(told('Q999102').length === 1 && !warnings().length, 'Wikidata late, 3 January: nothing new, no warning', { told: told('Q999102'), warnings: warnings() });
+  // Back to December, where the clock would be had it not moved; the made-up successors' announcements
+  // (recorded in January) go, so the checks below see December's feed.
+  CLOCK.setClock(resumeAt + (CLOCK.RealDate.now() - resumeReal)); await CACHE._test.forget('wd:organizations:v2');
+  seed('wd:organizations:v2', { memberships: mem.filter((m: any) => orgIds.includes(m.org)), orgs, leaders: sample });
+  const DBM = await imp('server/db.ts');
+  DBM.run("DELETE FROM change_entities WHERE change_key LIKE 'orgleader:Q1065:Q99910_:%'"); DBM.run("DELETE FROM change_feed WHERE key LIKE 'orgleader:Q1065:Q99910_:%'");
+}
 W.applyOrganizations({ memberships: memUN, orgs, leaders: W.parseHolders(rows('orgLeaders'), 'org') }, new Date().toISOString()); // back to the sample data
 const banksBefore = CH.recentChanges({ kinds: ['leader'] }).length;
 const nagel = { of: 'Q153407', person: 'Q900077', name: 'Governor Example', role: 'Governor', start: '2022-01-01', from: '2022-01-01', to: '2027-12-31' };
@@ -402,6 +514,24 @@ const usaOnly = [G.getEntity('country:USA')];
 const later = CP.staleRatings(usaOnly, new Date('2027-08-01T00:00:00Z'));
 ok(!CP.staleRatings(usaOnly, new Date('2026-11-30T00:00:00Z')).length && later.length === 3 && later.some((i: any) => /S&P Global rating AA\+ \(rating action of 2011-08\) was last checked in June 2026, more than 12 months ago/.test(i.message)),
   'hand-kept credit ratings: none flagged while the June 2026 check is under a year old (an action of 2011 confirmed then is not stale); all flagged once it is', later.map((i: any) => i.message));
+{
+  // No copy of the dates of the cities' population figures, and Wikidata not answering (the fetch stub):
+  // the cities are still read, and the run is not fresh, so it is tried again. Last, as its failed
+  // request counts against Wikidata's host.
+  // First a copy of the dates older than the figures (it dates another figure for Lagos): the run restates
+  // Lagos without that figure's year, and counts only the figures it dates.
+  await CACHE._test.forget('wd:cities:pop-dates:v2');
+  seed('wd:cities:pop-dates:v2', { ...popDates, Q8673: { pop: 15000000, at: '2020-01-01T00:00:00Z' } });
+  const older = await CON.runConnector('wikidata-cities');
+  const lagosNow = G.getEntity('city:wd-q8673')?.facts?.find((f: any) => f.label === 'Population');
+  ok(older?.ok && /^6 cities \(0 new, 6 matched\); 0 of 2 population figures dated$/.test(older.detail) && lagosNow?.value === 15388000 && !lagosNow.asOf && lagosNow.note === 'The largest population figure Wikidata records for the city; the year of that figure was not read.',
+    'a copy of the dates read for older figures dates none of today’s: Lagos (15,388,000) is not shown as of the 2020 read for 15,000,000, and the run counts 0 figures dated', { detail: older?.detail, lagosNow });
+  await CACHE._test.forget('wd:cities:pop-dates:v2');
+  fs.rmSync(path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update('wd:cities:pop-dates:v2').digest('hex') + '.json'), { force: true });
+  const noDates = await CON.runConnector('wikidata-cities');
+  ok(noDates?.ok && noDates.stale === true && /^6 cities \(0 new, 6 matched\); the dates of the population figures were not read: query\.wikidata\.org: network call in an offline check: https:\/\/query\.wikidata\.org\//.test(noDates.detail) && SC.jobStatus('wikidata-cities')?.lastOutcome === 'stale',
+    'when the dates of the population figures cannot be read, the cities are still read and the run is not fresh, so it is tried again', noDates);
+}
 globalThis.fetch = realFetch;
 }
 

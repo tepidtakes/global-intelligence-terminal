@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "render_mode": "rate_type",
+  "source": "s3://daily-interest-rates-intake-prod",
+  "complete": true,
+  "rate_type": "par_yield_curve",
+  "legacy_type": "daily_treasury_yield_curve",
+  "slug": "par-yield-curve",
+  "title": "Daily Treasury Par Yield Curve CMT Rates",
+  "published_at": "2026-12-04T20:46:57.759Z",
+  "effective_date": "2026-12-04",
+  "current": {
+    "Date": "12/04/2026",
+    "1 Mo": "4.28",
+    "1.5 Month": "4.30",
+    "2 Mo": "4.34",
+    "3 Mo": "4.34",
+    "4 Mo": "4.44",
+    "6 Mo": "4.51",
+    "1 Yr": "4.67",
+    "2 Yr": "4.79",
+    "3 Yr": "4.81",
+    "5 Yr": "4.85",
+    "7 Yr": "4.91",
+    "10 Yr": "5.01",
+    "20 Yr": "5.42",
+    "30 Yr": "5.37"
+  },
+  "source_files": [
+    "interest-rates/current-month/par-yield-curve/csv/current-month.csv",
+    "interest-rates/current-month/par-yield-curve/xml/current-month.xml",
+    "interest-rates/current-month/par-yield-curve/view-xml/current-month.xml"
+  ]
+}

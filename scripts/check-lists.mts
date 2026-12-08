@@ -8,11 +8,18 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import crypto from 'node:crypto';
+// A fixed clock, two days after the newest list in the fixtures (the UN's, published 29 November 2026): the check gives the same answer whatever day it runs (scripts/clock.mts).
+(await import(pathToFileURL(path.resolve('scripts/clock.mts')).href)).pinClock('2026-12-01T12:00:00Z');
 
 process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-lists-check-'));
 // Nothing here may reach the network: a missing fixture must fail loudly.
 globalThis.fetch = (async (u: any) => { throw new Error(`offline check: no network (${u})`); }) as typeof fetch;
 const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
+// Disk copies are written as on a busy machine (fixes2 item 12): each write takes 200 ms, so a check that reads
+// or removes a cache file before its write has landed fails every time instead of now and then.
+const realWrite = fs.promises.writeFile, realWriteCb = fs.writeFile;
+(fs.promises as any).writeFile = async (...a: any[]) => { await new Promise((r) => setTimeout(r, 200)); return (realWrite as any)(...a); };
+(fs as any).writeFile = (...a: any[]) => { setTimeout(() => (realWriteCb as any)(...a), 200); };
 const fx = (dir: string, f: string) => fs.readFileSync(path.join('scripts/fixtures', dir, f), 'utf8');
 const seed = (key: string, payload: unknown, fetchedAt = new Date().toISOString()) => {
   const dir = path.join(process.env.TERMINAL_DATA_DIR!, 'cache'); fs.mkdirSync(dir, { recursive: true });
@@ -88,7 +95,7 @@ console.log('\nSanctions: checked every hour, downloaded only when a list change
 const CA = await imp('server/cache.ts');
 const SC = await imp('server/schedule.ts');
 const cacheFile = (key: string) => path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update(key).digest('hex') + '.json');
-const forget = (...keys: string[]) => { for (const k of keys) { CA._test.forget(k); try { fs.rmSync(cacheFile(k)); } catch { /* none */ } } };
+const forget = async (...keys: string[]) => { for (const k of keys) { await CA._test.forget(k); try { fs.rmSync(cacheFile(k)); } catch { /* none */ } } }; // after the write under way, if any
 const ukLines = fx('trade', 'uk-sanctions.csv').split('\n'); const ukHead = ukLines[1].split(','); const col = (n: string) => ukHead.indexOf(n);
 const ukRow = (id: string, name: string, country = 'Russia', regime = 'Russia') => { const r: string[] = new Array(ukHead.length).fill(''); r[col('Last Updated')] = '30/11/2026'; r[col('Unique ID')] = id; r[col('Name 6')] = name; r[col('Name type')] = 'Primary Name'; r[col('Regime Name')] = regime; r[col('Designation Type')] = 'Individual'; r[col('Address Country')] = country; r[col('Date Designated')] = '01/03/2022'; return r.join(','); };
 const ukCsv = (ids: number[], extra: string[] = []) => ['Report Date: 30-Nov-2026', ukLines[1], ...ids.map((n) => ukRow(`TST${String(n).padStart(4, '0')}`, `TEST PERSON ${n}`, n === 20 ? 'Atlantis' : 'Russia')), ...extra].join('\n');
@@ -124,7 +131,7 @@ const fresh = () => { reqs.length = 0; CA.retryFailedNow('sanctions'); return { 
 S._test.setMinEntries(1); S._test.reset();
 for (const id of S.LIST_IDS) CH.kvSet(`sanctions:records:${id}`, null);
 CH.kvSet('sanctions:counts', {}); CH.kvSet('sanctions:refused', {}); CH.kvSet('sanctions:firstSeen', null);
-forget(...S.LIST_IDS.map((id: string) => `sanctions:${id}:v2`));
+await forget(...S.LIST_IDS.map((id: string) => `sanctions:${id}:v2`));
 const sanc = () => CH.recentChanges({ kinds: ['sanctions'], limit: 500 });
 const before = sanc().length;
 const r1 = await S.refreshSanctions(fresh());
@@ -186,9 +193,9 @@ ok(js.everyMs === 3600_000 && js.state === 'ok' && js.newest === '2026-11-23T17:
 // "Last new information" on the Data page: only a publication that added or removed entries. A first
 // read, and a list re-dated with the same entries (a new ETag), are read but bring nothing new.
 {
-  const ageLists = async () => { await new Promise((r) => setTimeout(r, 150)); /* the disk copies are written in the background */ for (const id of S.LIST_IDS) { const f = cacheFile(`sanctions:${id}:v2`); try { const e = JSON.parse(fs.readFileSync(f, 'utf8')); e.fetchedAt = new Date(Date.now() - 2 * 3600_000).toISOString(); fs.writeFileSync(f, JSON.stringify(e)); } catch { /* none */ } CA._test.forget(`sanctions:${id}:v2`); } CA.retryFailedNow('sanctions'); };
+  const ageLists = async () => { await CA.pendingWrites(); /* the disk copies are written in the background */ for (const id of S.LIST_IDS) { const f = cacheFile(`sanctions:${id}:v2`); try { const e = JSON.parse(fs.readFileSync(f, 'utf8')); e.fetchedAt = new Date(Date.now() - 2 * 3600_000).toISOString(); fs.writeFileSync(f, JSON.stringify(e)); } catch { /* none */ } await CA._test.forget(`sanctions:${id}:v2`); } CA.retryFailedNow('sanctions'); };
   S._test.reset(); for (const id of S.LIST_IDS) CH.kvSet(`sanctions:records:${id}`, null);
-  forget(...S.LIST_IDS.map((id: string) => `sanctions:${id}:v2`));
+  await forget(...S.LIST_IDS.map((id: string) => `sanctions:${id}:v2`));
   SC._test.state('sanctions').lastNewAt = undefined;
   const first = await SC.runJobNow('sanctions');
   pub.UK = { ...pub.UK, etag: '"uk-redated"' }; await ageLists();
@@ -255,7 +262,7 @@ const CA = await imp('server/cache.ts');
 const SC = await imp('server/schedule.ts');
 const KEYS = await imp('server/keys.ts');
 const cacheFile = (key: string) => path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update(key).digest('hex') + '.json');
-const forget = (...keys: string[]) => { for (const k of keys) { CA._test.forget(k); try { fs.rmSync(cacheFile(k)); } catch { /* none */ } } };
+const forget = async (...keys: string[]) => { for (const k of keys) { await CA._test.forget(k); try { fs.rmSync(cacheFile(k)); } catch { /* none */ } } }; // after the write under way, if any
 const FR_KEYS = ['tariffs:federal-register:v2', 'tariffs:fr:recent:v1', 'tariffs:fr:inspection:v1', 'tariffs:fr:agencies:v1'];
 const NOW = Date.now(); const dayAt = (d: number) => new Date(NOW + d * 86400_000).toISOString().slice(0, 10);
 const USTR = { name: 'Trade Representative, Office of United States', slug: 'trade-representative-office-of-united-states' };
@@ -278,7 +285,7 @@ globalThis.fetch = (async (input: unknown) => {
   if (u.host === 'api.census.gov' && census) return census(u);
   throw new Error(`offline check: no network (${u})`);
 }) as typeof fetch;
-forget(...FR_KEYS); CH.kvSet('tariffs:seen', null); T._test.reset();
+await forget(...FR_KEYS); CH.kvSet('tariffs:seen', null); T._test.reset();
 const fr1 = await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
 ok(fr1 === undefined && CH.kvGet('tariffs:seen', []).length === 2 && sent.some((u) => /documents\.json/.test(u.pathname)), 'the first complete read of the year is a silent baseline', { recorded: fr1, seen: CH.kvGet('tariffs:seen', null) });
 const st1 = T.tariffsStatus().actions;
@@ -302,29 +309,29 @@ ok(T.tariffsStatus().actions.pending === 1 && T.tariffsFor('country:USA').action
 frDocs = [frDoc('2026-30004', dayAt(1), 'Adjusting Imports of Semiconductors Into the United States', { type: 'Presidential Document', subtype: 'Proclamation', agencies: [EOP] }), ...frDocs]; piDocs = [];
 ok((await T._test.refreshActions({ maxAgeSec: 0, now: NOW + 86400_000 })) === 0 && T.tariffsFor('country:USA').actions.some((a: any) => a.id === '2026-30004' && !a.pending), 'published the next day under the same number: not recorded again, and no longer marked as filed');
 // The weekly check of the agencies: one searched agency is no longer in the Federal Register's list.
-agencySlugs = agencySlugs.filter((x) => x !== 'commerce-department'); forget('tariffs:fr:agencies:v1');
+agencySlugs = agencySlugs.filter((x) => x !== 'commerce-department'); await forget('tariffs:fr:agencies:v1');
 await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
-forget('tariffs:fr:agencies:v1'); await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
+await forget('tariffs:fr:agencies:v1'); await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
 const gone = CH.recentChanges({ kinds: ['data'] }).filter((c: any) => c.key === 'data:federal-register:agency-missing:commerce-department');
 ok(gone.length === 1 && gone[0].importance === 5 && T.tariffsStatus().actions.missingAgencies.join() === 'commerce-department', 'an agency the terminal searches that the Federal Register no longer lists: one “data” change, and the job says so', gone.map((c: any) => c.title));
 // After five days off: the documents of those days are recorded once, marked as found late; older ones in one summary.
 frDocs = [frDoc('2026-30006', dayAt(-2), 'Notice of Action: Section 301 Tariffs on Vessels From China'), frDoc('2026-30007', dayAt(-45), 'Tariff-Rate Quota for Raw Cane Sugar'), ...frDocs];
-forget('tariffs:federal-register:v2');
+await forget('tariffs:federal-register:v2');
 const fr6 = await T._test.refreshActions({ maxAgeSec: 0, now: NOW, lastSuccessAt: NOW - 5 * 86400_000, gapMs: 4 * 86400_000 });
 const vessels = CH.getChange('tariff:2026-30006'); const backlog = CH.recentChanges({ kinds: ['tariff'] }).filter((c: any) => c.key.startsWith('tariff:backlog:'));
 ok(fr6 === 2 && vessels && /Found after the terminal was not running/.test(vessels.detail) && vessels.importance === 6 && backlog.length === 1 && /1 more US tariff action in the Federal Register not seen before/.test(backlog[0].title), 'after five days off: the week’s new document once with the late note (one point less); a 45-day-old one only in a summary', { fr6, vessels: vessels?.detail, backlog: backlog.map((c: any) => c.title) });
 // Later the same day another old document appears: its own summary, not lost under the first one's key.
-frDocs = [frDoc('2026-30008', dayAt(-60), 'Tariff-Rate Quota for Refined Sugar'), ...frDocs]; forget('tariffs:federal-register:v2');
+frDocs = [frDoc('2026-30008', dayAt(-60), 'Tariff-Rate Quota for Refined Sugar'), ...frDocs]; await forget('tariffs:federal-register:v2');
 await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
 const backlog2 = CH.recentChanges({ kinds: ['tariff'] }).filter((c: any) => c.key.startsWith('tariff:backlog:'));
 ok(backlog2.length === 2 && backlog2.some((c: any) => /Refined Sugar/.test(c.detail)), 'a second summary of the same size on the same day is recorded too (each is keyed by its documents)', backlog2.map((c: any) => c.key));
 // The upgrade: the version before read only the newest 300 documents of each search. On the first read of the
 // whole year, an older tariff action it could not see is history, taken in silently; after that, as before.
-{ CH.kvSet('tariffs:wholeYear', null); frDocs = [frDoc('2026-30009', dayAt(-80), 'Notice of Tariff Modification on Imports of Lumber'), ...frDocs]; forget('tariffs:federal-register:v2');
+{ CH.kvSet('tariffs:wholeYear', null); frDocs = [frDoc('2026-30009', dayAt(-80), 'Notice of Tariff Modification on Imports of Lumber'), ...frDocs]; await forget('tariffs:federal-register:v2');
   const n0 = CH.recentChanges({ kinds: ['tariff'], limit: 500 }).length;
   await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
   ok(CH.recentChanges({ kinds: ['tariff'], limit: 500 }).length === n0 && CH.kvGet('tariffs:seen', []).includes('2026-30009') && CH.kvGet('tariffs:wholeYear', null) === true, 'the first read of the whole year after the upgrade records nothing: older documents the version before could not see are history');
-  frDocs = [frDoc('2026-30010', dayAt(-70), 'Notice of Tariff Modification on Imports of Copper Wire'), ...frDocs]; forget('tariffs:federal-register:v2');
+  frDocs = [frDoc('2026-30010', dayAt(-70), 'Notice of Tariff Modification on Imports of Copper Wire'), ...frDocs]; await forget('tariffs:federal-register:v2');
   await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
   ok(CH.recentChanges({ kinds: ['tariff'], limit: 500 }).filter((c: any) => c.key.startsWith('tariff:backlog:') && /Copper Wire/.test(c.detail)).length === 1, 'after it, an older document listed late is summarised as before'); }
 // The whole year: 1,000 documents a page, every page (the busiest search has about 1,600 a year). A search with more
@@ -339,14 +346,14 @@ ok(backlog2.length === 2 && backlog2.some((c: any) => /Refined Sugar/.test(c.det
     }
     return pagedFetch(input as any);
   }) as typeof fetch;
-  sent.length = 0; forget('tariffs:federal-register:v2');
+  sent.length = 0; await forget('tariffs:federal-register:v2');
   await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
   const yearDuties = sent.filter((u) => u.searchParams.get('conditions[term]') === 'duties' && u.searchParams.get('conditions[publication_date][gte]') === yearSince);
   ok(yearDuties.length === 2 && yearDuties.every((u) => u.searchParams.get('per_page') === '1000') && T.tariffsStatus().actions.count >= 1500 && !T.tariffsStatus().actions.yearCut, 'the whole year is read: 1,000 documents a page, every page (1,500 for “duties” in two requests)', { requests: yearDuties.map((u) => [u.searchParams.get('per_page'), u.searchParams.get('page')]), count: T.tariffsStatus().actions.count });
-  T._test.setYearPages(1); forget('tariffs:federal-register:v2');
+  T._test.setYearPages(1); await forget('tariffs:federal-register:v2');
   await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
   ok(/^duties \(1,5\d\d documents\)$/.test(T.tariffsStatus().actions.yearCut?.join() || ''), 'a search with more documents than the pages read is cut, and named (never silently)', T.tariffsStatus().actions.yearCut);
-  T._test.setYearPages(5); forget('tariffs:federal-register:v2');
+  T._test.setYearPages(5); await forget('tariffs:federal-register:v2');
   await T._test.refreshActions({ maxAgeSec: 0, now: NOW });
   ok(!T.tariffsStatus().actions.yearCut, 'read whole again: the note goes');
   globalThis.fetch = pagedFetch; }
@@ -361,7 +368,7 @@ globalThis.fetch = keepFetch; CA.retryFailedNow('tariffs');
 
 // Census duties need a free key: without one no request is sent, and the sentence names the key.
 const months = [1, 2, 3, 4].map((k) => T._test.monthsBack(k)); const yaM = `${Number(months[0].slice(0, 4)) - 1}${months[0].slice(4)}`;
-forget(...[...months, yaM].map((m) => `tariffs:census:${m}:v1`));
+await forget(...[...months, yaM].map((m) => `tariffs:census:${m}:v1`));
 delete process.env.CENSUS_API_KEY; T._test.reset(); sent.length = 0;
 await T._test.refreshDuties({ maxAgeSec: 0 });
 ok(!sent.some((u) => u.host === 'api.census.gov') && T._test.dutyError() === T.censusNoKey() && T._test.dutyError().startsWith(KEYS.needsKey('CENSUS_API_KEY')) && /api\.census\.gov\/data\/key_signup\.html/.test(T._test.dutyError()) && /It unlocks US duties by country of origin: the effective US tariff on each country’s goods/.test(T._test.dutyError()) && /sends no request/.test(T._test.dutyError()), 'no CENSUS_API_KEY: no request to the Census, and the sentence names the key, where to get it and what it unlocks', T._test.dutyError());
@@ -377,7 +384,7 @@ await T._test.refreshDuties({ maxAgeSec: 0 });
 ok(!T._test.dutyError() && T.tariffsStatus().duties?.month === months[0], 'with a good key the latest month is read', T.tariffsStatus().duties);
 
 // The two jobs, started by the scheduler with no page open.
-delete process.env.CENSUS_API_KEY; T._test.reset(); forget(...[...months, yaM].map((m) => `tariffs:census:${m}:v1`)); sent.length = 0;
+delete process.env.CENSUS_API_KEY; T._test.reset(); await forget(...[...months, yaM].map((m) => `tariffs:census:${m}:v1`)); sent.length = 0;
 SC._test.reset(); const T0 = Date.now(); SC._test.pin(T0); SC._test.only(['tariffs', 'census-duties']); T.startTariffs(); SC.startScheduler();
 await SC._test.tick(T0 + 30_000); await SC._test.tick(T0 + 34_000); await SC._test.idle();
 const jt = SC.jobStatus('tariffs'); const jc = SC.jobStatus('census-duties');
@@ -385,13 +392,14 @@ ok(jt.everyMs === 3600_000 && jt.state === 'ok' && jt.newest === dayAt(1) && /Fe
 ok(jc.state === 'ok' && /^Needs CENSUS_API_KEY/.test(jc.detail) && /no request is sent without it/.test(jc.detail) && !sent.some((u) => u.host === 'api.census.gov') && jc.everyMs === 6 * 3600_000, 'the Census job without a key: it says so on the Data page, sends nothing, and is not retried as a failure', jc);
 // The year is read every six hours by design: an hourly run while the year's copy is three hours old has read the
 // week and the next issue afresh, so it is not a run that "did not refresh"; pages still show the oldest copy's time.
-{ const yr = cacheFile('tariffs:federal-register:v2'); const held = JSON.parse(fs.readFileSync(yr, 'utf8')); const old = new Date(Date.now() - 3 * 3600_000).toISOString();
-  fs.writeFileSync(yr, JSON.stringify({ ...held, fetchedAt: old })); CA._test.forget('tariffs:federal-register:v2');
+{ await CA.pendingWrites(); const yr = cacheFile('tariffs:federal-register:v2'); const held = JSON.parse(fs.readFileSync(yr, 'utf8')); const old = new Date(Date.now() - 3 * 3600_000).toISOString();
+  fs.writeFileSync(yr, JSON.stringify({ ...held, fetchedAt: old })); await CA._test.forget('tariffs:federal-register:v2');
   await SC._test.tick(T0 + 3600_000 + 30_000); await SC._test.idle();
   const j2 = SC.jobStatus('tariffs');
   ok(j2.runs === 2 && j2.state === 'ok' && j2.notRefreshed === false && Date.parse(j2.fetchedAt) > Date.now() - 600_000 && T.tariffsFor('country:USA').actionsAt === old, 'an hourly run on a year’s copy three hours old (read every six hours by design) is not flagged “did not refresh”; the profile still shows the oldest copy’s time', { runs: j2.runs, notRefreshed: j2.notRefreshed, fetchedAt: j2.fetchedAt, actionsAt: T.tariffsFor('country:USA').actionsAt }); }
 SC._test.reset(); globalThis.fetch = (async (u: any) => { throw new Error(`offline check: no network (${u})`); }) as typeof fetch;
 
+await CA.pendingWrites(); (fs.promises as any).writeFile = realWrite; (fs as any).writeFile = realWriteCb;
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll list checks passed');
 process.exitCode = failures ? 1 : 0;

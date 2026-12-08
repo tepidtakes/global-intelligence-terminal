@@ -6,6 +6,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import crypto from 'node:crypto';
+// A fixed clock, the day after the newest result the fixtures read (28 November 2026): the check gives the same answer whatever day it runs (scripts/clock.mts).
+(await import(pathToFileURL(path.resolve('scripts/clock.mts')).href)).pinClock('2026-11-29T12:00:00Z');
 
 process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-parsers-check-'));
 const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
@@ -98,6 +100,7 @@ const paEl = G.upsertEntity({ id: 'event:test-pa-gov', type: 'event', name: '202
 G.setLiveRels('test-pa', [{ from: paEl.id, to: 'state:US-PA', type: 'affects' }]);
 const pmk = PM.marketsForElection(paEl, [...poly, ...kal]);
 ok(pmk.markets.length === 1 && pmk.candidates[0]?.name === 'Josh Shapiro' && near(pmk.candidates[0].combined, 0.93), 'state race matched; party outcome mapped to the party’s candidate', pmk.candidates);
+ok(pmk.candidates[0]?.prices?.[0]?.outcome === 'Democratic', 'the price keeps the name of the market outcome it was read from (“Democratic”), so the odds job can tell an outcome matched anew from a trade', pmk.candidates[0]?.prices);
 ok(!PM.marketsForElection(frEl, poly.filter((m: any) => m.id === '9002')).markets.length, 'a Pennsylvania market never matches a French election');
 
 console.log('\nLocal politics (Wikidata mayors)');

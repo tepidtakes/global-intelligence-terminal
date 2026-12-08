@@ -1126,7 +1126,8 @@ export function calendarFor(o: { from?: string; to?: string; place?: string; min
   const fromD = new Date(Date.now() - 45 * DAY), toD = new Date(Date.now() + 120 * DAY);
   // A summit that is both a curated event in the web and a calendar entry is listed once.
   const graph = graphEvents(fromD, toD).filter((g) => !calendar.some((c) => c.id === g.id || (g.kind === 'igo' && c.kind === 'igo' && sameMeeting(c, g))));
-  return [...calendar, ...graph].sort((a, b) => a.start.localeCompare(b.start)).filter((e) => (!o.from || (e.end || e.start).slice(0, 10) >= o.from) && (!o.to || e.start.slice(0, 10) <= o.to) && e.importance >= (o.minImportance || 1)
+  const due = lastBuild ? [] : deadlineEvents().filter((d) => !calendar.some((c) => c.id === d.id)); // no build since this start (about a minute): the stored deadlines all the same
+  return [...calendar, ...due, ...graph].sort((a, b) => a.start.localeCompare(b.start)).filter((e) => (!o.from || (e.end || e.start).slice(0, 10) >= o.from) && (!o.to || e.start.slice(0, 10) <= o.to) && e.importance >= (o.minImportance || 1)
     && (!o.kinds?.length || o.kinds.includes(e.kind)) && (!places.size || e.placeIds.some((p) => places.has(p) && (e.kind !== 'deadline' || p === o.place))));
 }
 /** Places with events (for the per-country / per-organisation picker). */

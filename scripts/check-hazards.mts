@@ -14,6 +14,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import http from 'node:http';
+// A fixed clock, the day after the fixtures' newest date (29 November 2026; the answers were read on 28 November): the check gives the same answer whatever day it runs (scripts/clock.mts).
+(await import(pathToFileURL(path.resolve('scripts/clock.mts')).href)).pinClock('2026-11-30T12:00:00Z');
 
 process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-hazards-check-'));
 // Nothing here may reach the network: a missing fixture must fail loudly.
@@ -563,6 +565,18 @@ asked2.length = 0; Cache.retryFailedNow('gdacs'); H._test.resetBlockFailure();
 script = () => new Response('', { status: 200 });
 await H._test.loadGreenBlocks();
 ok(asked2.length === 1 && Object.keys(Ch.kvGet(H._test.blocksKv, {})).length === 2 && /not a list of events: an empty answer/.test(H._test.lastBlockError() || ''), 'an empty 200 answer is a failure, not “no alerts”', { asked: asked2.map(blockOf), err: H._test.lastBlockError() });
+// GDACS refusing with a web page, or sending one instead of data: said in words on one line, never quoted (fixes2
+// item 11). The pages are made up.
+for (const [status, page, re, what] of [
+  [503, '<!DOCTYPE html><html><head><title>Service Unavailable</title></head><body><h1>Busy</h1><p>The server is busy; try again {later}.</p></body></html>', /503 from www\.gdacs\.org: Service Unavailable\b/, 'GDACS refusing with a web page: its status, then the page’s title'],
+  [200, '<!DOCTYPE html><html><head><title>GDACS maintenance</title></head><body><p>Back soon; {x}</p></body></html>', /GDACS’s search answered something that is not a list of events: a web page instead of data \(GDACS maintenance\)/, 'a web page instead of a list of events: said in words'],
+] as [number, string, RegExp, string][]) {
+  asked2.length = 0; Cache.retryFailedNow('gdacs'); H._test.resetBlockFailure();
+  script = () => new Response(page, { status, headers: { 'content-type': 'text/html; charset=utf-8' } });
+  await H._test.loadGreenBlocks();
+  const err = H._test.lastBlockError() || '';
+  ok(re.test(err) && !/[<>{}\n]|try again/.test(err) && Object.keys(Ch.kvGet(H._test.blocksKv, {})).length === 2, `${what}, never the page itself`, err);
+}
 // GDACS answers again: the eight missing blocks load, the two held are not asked for again.
 asked2.length = 0; Cache.retryFailedNow('gdacs'); H._test.resetBlockFailure();
 script = () => new Response(null, { status: 204 });

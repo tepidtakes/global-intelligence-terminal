@@ -724,11 +724,12 @@ export function nextDue(r: Schedule, t: number): number | undefined {
 }
 /** What a due brief waits for, if anything: the calendar's first build since the start (without it Due
  *  would miss every item), then a job that fell due during the latest time off and has not run since
- *  (what it finds belongs in the brief). `id` and `label` name the job waited for; `what` is the words. */
-function waitFor(t: number): { id: string; label: string; what: string } | undefined {
-  if (!calendarReady()) return { id: 'calendar', label: 'Economic and IGO calendar', what: "the calendar's first build since the start" };
+ *  (what it finds belongs in the brief). `id` and `label` name the job waited for (the run's waitingOn),
+ *  `of` what of that job (after the scheduler's "Waiting for <label>: "), `what` the words of the brief. */
+function waitFor(t: number): { id: string; label: string; of: string; what: string } | undefined {
+  if (!calendarReady()) return { id: 'calendar', label: 'Economic and IGO calendar', of: 'its first build since the start', what: "the calendar's first build since the start" };
   const j = othersCatchingUp(t);
-  return j ? { id: j.id, label: j.label, what: `${j.label} to catch up after the time off` } : undefined;
+  return j ? { id: j.id, label: j.label, of: 'its catch-up after the time off', what: `${j.label} to catch up after the time off` } : undefined;
 }
 
 const andList = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
@@ -787,16 +788,16 @@ function assembleBrief(r: ReaderRow, d: DueBrief, t: number, period: { from: str
     detail: `${b.sections.map((s) => `${s.title} ${shownIn(s)}`).join(' · ')}. Period ${minute(period.from)} to ${minute(period.to)} UTC; times in ${zone}. Importance 5: the daily brief this reader set up.`,
     url: `${publicUrl() ?? ''}/today?brief=${d.date}`, sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(d.at),
   };
-  // Late after time off: the shared note (lateChange). Late because the job waited (for the calendar,
+  // Late after time off: the shared note (lateChange), which lowers the importance by one and ends by
+  // saying so ("Importance lowered to 4: found late."). Late because the job waited (for the calendar,
   // or for the other jobs' catch-up) or could not queue it: no source went unread, so TODAY says which,
   // as the head does, and lowers the importance by one as lateChange does. Either way the detail ends by
-  // saying so, since it began with "Importance 5".
+  // saying so once, since it began with "Importance 5".
   const lowered = `Importance lowered to ${base.importance - 1}.`;
   const offLate = late && late.why.why !== 'unread' ? lateChange(base, late.since, late.why) : undefined;
   const why = waited ? `waited for ${waited.what} from ${utcMinute(waited.from)}` : `could not queue it since ${utcMinute(d.at)}`;
   const change = !late ? base : offLate
-    ? { ...offLate, detail: `${offLate.detail} ${lowered}` }
-    : { ...base, detail: `${base.detail} Sent late: the daily-brief job ${why}. ${lowered}`, importance: base.importance - 1 };
+    ?? { ...base, detail: `${base.detail} Sent late: the daily-brief job ${why}. ${lowered}`, importance: base.importance - 1 };
   return { body, change, lines };
 }
 /** Why a brief is late. whyLate answers for a source read every interval: 'unread' once the terminal
@@ -871,9 +872,11 @@ async function runDigests(ctx: JobContext): Promise<JobResult> {
   const since = calendarWait.since();
   if (wait && due.length && since !== undefined && t - since < WAIT_MAX) {
     waited = { what: wait.what, from: waited?.from ?? t };
-    // Not fresh, so the Data page does not count this run as a success; looked at again in a minute.
-    return { detail: `Waiting for ${wait.what}: ${due.length} brief${s(due.length)} due, sent by ${utcWords(since + WAIT_MAX)} UTC at the latest`,
-      fresh: false, nextInMs: MIN, counts: { readers: readers.length, queued: 0, late: 0, failed: 0, waiting: due.length } };
+    // A wait (JobResult.waitingOn): neither fresh nor failed, so the Data page shows 'waiting' and the
+    // last fresh run stays (the late rule measures from it), as do its counts. The scheduler words
+    // "Waiting for <label>: " and runs this job again within a second of that job's run ending, or in a
+    // minute at the latest.
+    return { waitingOn: { id: wait.id, label: wait.label }, detail: `${wait.of}; ${due.length} brief${s(due.length)} due, sent by ${utcWords(since + WAIT_MAX)} UTC at the latest`, nextInMs: MIN };
   }
   const lateSince = lateSinceOf(ctx, EVERY);
   let queued = 0, late = 0, failed = 0, firstError = '';

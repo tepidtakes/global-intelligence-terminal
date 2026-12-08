@@ -1,7 +1,9 @@
 // Offline checks for policy deadlines (server/deadlines.ts, the DUE function and the calendar kind
 // 'deadline'): EU expiry dates read in Brussels time (no day-early dates), regime names, the 18-month
-// flag, the legal acts and measures; US national emergencies' anniversaries from their declaring
-// orders, and the 90-day window for a continuation notice; the UN title parser on real titles; the
+// flag and its confirmation in the Official Journal, the legal acts and measures, the grade of a regime
+// whose programme code another shares; US national emergencies' anniversaries from their declaring
+// orders and declarations, and the 90-day window for a continuation notice; the UN title parser on real
+// titles and the dates computed from a period of months; the
 // outcomes after a renewal, when no new date is read, when a regime loses its date or leaves the Map;
 // change keys and the seven-day warning; alert rules; grading; the calendar's place filter; and the
 // jobs on the scheduler with nobody looking: a first reading is silent, a renewal is recorded, a
@@ -12,9 +14,14 @@
 // Fixtures (scripts/fixtures/deadlines/), trimmed from the real answers of 1 December 2026: the EU
 // Sanctions Map's 55 regimes (the fields the module reads), the Federal Register's "Continuation of the
 // National Emergency" notices since 2024 (public domain) and its answer for four executive orders, and
-// the UN Digital Library's Security Council resolutions of 2025 and 2026 (MARCXML). Later readings (a
-// renewal, a regime losing its date, a new notice or resolution) are synthetic edits made below, and
-// say so. Run: npm run check:deadlines
+// the UN Digital Library's Security Council resolutions of 2025 and 2026 (MARCXML). From 7 December 2026
+// (public domain, see NOTICE there): the Register's declarations of a national emergency since 2024, the
+// joint notice 2026-00731 and the two notices of 3 December that the two-phrase search adds, and a
+// search by act; and Cellar's list of the acts amending Decision (CFSP) 2018/1544 with an excerpt of
+// Decision (CFSP) 2026/2286 (EU reuse with acknowledgement). A regime record in the Sanctions Map's format,
+// and Cellar's answers for Decision 2014/145/CFSP, are made up (invented names and acts). Later readings (a
+// renewal, a regime losing its date, a new notice or resolution) are synthetic edits made below, and say so.
+// Run: npm run check:deadlines
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -35,17 +42,25 @@ const FIX = 'scripts/fixtures/deadlines';
 const fx = (f: string) => fs.readFileSync(path.join(FIX, f), 'utf8');
 // Nothing here may reach the network: each address is answered from a fixture (a key ending in * is a
 // prefix), anything else fails loudly and is listed.
-type Route = { body: string; status?: number; type?: string };
+// A route may carry headers (a Location, an ETag): a request with the route's ETag in If-None-Match gets a 304,
+// and a redirect is followed, as fetch does, unless the request says redirect: 'manual'. Each request is logged
+// with the redirect mode it asked for.
+type Route = { body: string; status?: number; type?: string; headers?: Record<string, string> };
 const routes = new Map<string, Route>(); const requests: string[] = []; const unmatched: string[] = [];
-const serve = (url: string, body: string, status = 200, type = 'application/json') => routes.set(url, { body, status, type });
-globalThis.fetch = (async (input: any) => {
+const reqLog: { url: string; redirect?: string; inm?: string }[] = [];
+const serve = (url: string, body: string, status = 200, type = 'application/json', headers: Record<string, string> = {}) => routes.set(url, { body, status, type, headers });
+const stubFetch = async (input: any, init?: RequestInit): Promise<Response> => {
   const url = typeof input === 'string' ? input : String(input?.url ?? input);
-  requests.push(url);
+  const hdr = (n: string) => { const h: any = init?.headers || {}; const k = Object.keys(h).find((x) => x.toLowerCase() === n); return k ? String(h[k]) : undefined; };
+  requests.push(url); reqLog.push({ url, redirect: init?.redirect, inm: hdr('if-none-match') });
   const key = routes.has(url) ? url : [...routes.keys()].filter((k) => k.endsWith('*') && url.startsWith(k.slice(0, -1))).sort((a, b) => b.length - a.length)[0];
   if (!key) { unmatched.push(url); throw new Error(`offline check: no fixture for ${url}`); }
-  const r = routes.get(key)!;
-  return new Response(r.body, { status: r.status ?? 200, headers: { 'content-type': r.type ?? 'application/json' } });
-}) as typeof fetch;
+  const r = routes.get(key)!; const status = r.status ?? 200;
+  if (r.headers?.etag && hdr('if-none-match') === r.headers.etag) return new Response(null, { status: 304, headers: { etag: r.headers.etag } });
+  if (status >= 300 && status < 400 && r.headers?.location && init?.redirect !== 'manual') return stubFetch(new URL(r.headers.location, url).href, init);
+  return new Response(r.body, { status, headers: { 'content-type': r.type ?? 'application/json', ...(r.headers || {}) } });
+};
+globalThis.fetch = stubFetch as typeof fetch;
 
 const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
 const D = await imp('server/deadlines.ts');
@@ -58,9 +73,11 @@ const A = await imp('server/alerts.ts');
 const F = await imp('shared/functions.ts');
 const C = await imp('server/data/curated.ts');
 const G = await imp('server/graph.ts');
-const { all: dbAll } = await imp('server/db.ts');
+const { all: dbAll, run: dbRun } = await imp('server/db.ts');
 // A 503 or a dropped connection would be retried inside the request after a pause: these checks fail with a 500.
 for (const h of ['www.sanctionsmap.eu', 'www.federalregister.gov', 'digitallibrary.un.org']) NET.setHostPolicy(h, { retries: 0 });
+// deadlines.ts asks for a second between two requests to the Publications Office; here a failure is immediate and nothing waits.
+NET.setHostPolicy('publications.europa.eu', { retries: 0, minGapMs: 0 });
 
 let failures = 0;
 const ok = (cond: unknown, label: string, detail?: unknown) => { console.log(`${cond ? '  ✓' : '  ✗'} ${label}${!cond && detail !== undefined ? ` — got ${JSON.stringify(detail)?.slice(0, 900)}` : ''}`); if (!cond) failures++; };
@@ -72,8 +89,56 @@ const TODAY = '2026-12-01';
 
 // ───────────────────────── The fixtures, and the synthetic later readings ─────────────────────────
 const EU = JSON.parse(fx('eu-regime.json'));
-const FR = JSON.parse(fx('fr-continuations.json'));
+/** The one-phrase answer ("Continuation of the National Emergency"), as main's code asked it. */
+const FR1 = JSON.parse(fx('fr-continuations.json'));
+const PLURAL = JSON.parse(fx('fr-notices-plural.json')), DECL = JSON.parse(fx('fr-declarations.json')), PERACT = JSON.parse(fx('fr-per-act.json'));
+const JOINT = PLURAL.results.find((r: any) => r.document_number === '2026-00731');
+const newestFirst = (rows: any[]) => [...rows].sort((a, b) => b.publication_date.localeCompare(a.publication_date));
+/** The two-phrase answer as of 1 December 2026: the 123 notices and the joint one ("…of the National Emergencies…"). */
+const FR = { ...FR1, count: FR1.count + 1, results: newestFirst([...FR1.results, JOINT]) };
+/** A made-up answer in the Register's format for the proclamations the notices name: the search returns each
+ *  proclamation among others that cite it, so the job picks each by its presidential_document_number (a string). */
+const procRow = (n: string, signed: string, title: string, doc: string) => ({ document_number: doc, presidential_document_number: n, title, signing_date: signed, html_url: `https://www.federalregister.gov/documents/${signed.slice(0, 4)}/01/01/${doc}/made-up-for-the-offline-check` });
+const PROCS = { description: 'Made up for the offline check', count: 4, total_pages: 1, results: [
+  procRow('9999', '2018-02-22', 'Modifying and Continuing a National Emergency (made up: it cites Proclamation 6867)', '2018-99999'),
+  procRow('10371', '2022-04-21', 'Declaration of National Emergency Relating to Vessels (made up)', '2022-99371'),
+  procRow('7463', '2001-09-14', 'Declaration of National Emergency (made up)', '01-99463'),
+  procRow('6867', '1996-03-01', 'Declaration of a National Emergency Relating to Vessels (made up)', '96-99867'),
+] };
 const UN25 = fx('un-2025.xml'), UN26 = fx('un-2026.xml');
+/** A regime's own record in the Map's format: eu-regime-record.json is regime 35's, made up (invented names);
+ *  the others are made from it, with as many invented asset-freeze entries as asked. */
+const REC35 = JSON.parse(fx('eu-regime-record.json'));
+const mapRecord = (id: number, entries: number, code: string) => {
+  const j = structuredClone(REC35); j.data.id = id; j.data.programme = [code];
+  const af = j.data.measures.data[0], first = af.lists.data[0];
+  af.lists.data = [{ ...first, members: { data: Array.from({ length: entries }, (_x, i) => ({ data: { ...first.members.data[0].data, FSD_ID: 800000 + id * 10000 + i, name: `MADE-UP ENTRY ${id}-${i + 1}`, programme: code } })) } }];
+  return j;
+};
+/** The four regimes with an expiry date whose code another shares: Iran's 17 and 56, Ukraine's 35 and 36. */
+const serveRecords = () => { serve(D.euRecordUrl(17), JSON.stringify(mapRecord(17, 12, 'IRN'))); serve(D.euRecordUrl(35), JSON.stringify(REC35)); serve(D.euRecordUrl(36), JSON.stringify(mapRecord(36, 1234, 'UKR'))); serve(D.euRecordUrl(56), JSON.stringify(mapRecord(56, 9, 'IRN'))); };
+/** Cellar: the acts amending Decision 2018/1544 and 2026/2286's text as read on 7 December (an excerpt), and made-up
+ *  answers in the same formats for Decision 2014/145 (the acts 2026/9901 to 2026/9903 and their texts are invented). */
+const CELLAR_1544 = fx('cellar-amends-32018D1544.json'), TEXT_2286 = fx('cellar-32026D2286.excerpt.xhtml');
+const XHTML = 'application/xhtml+xml;charset=UTF-8';
+const sparqlRows = (rows: [string, string][]) => JSON.stringify({ head: { link: [], vars: ['celex', 'date'] }, results: { distinct: false, ordered: true, bindings: rows.map(([celex, date]) => ({ celex: { type: 'literal', datatype: 'http://www.w3.org/2001/XMLSchema#string', value: celex }, date: { type: 'literal', datatype: 'http://www.w3.org/2001/XMLSchema#date', value: date } })) } });
+const ojText = (n: string, day: string, body: string) => TEXT_2286.replace('COUNCIL DECISION (CFSP) 2026/2286', `COUNCIL DECISION (CFSP) ${n}`).replace('of 12 October 2026', `of ${day}`)
+  .replace(/<p class="oj-doc-ti">amending[\s\S]*<\/body>/, `<p class="oj-doc-ti">amending Decision 2014/145/CFSP concerning restrictive measures in respect of actions undermining or threatening the territorial integrity, sovereignty and independence of Ukraine (made up for the offline check)</p>\n${body}\n</body>`);
+const MADE_UP_145: [string, string, string][] = [
+  ['32026D9903', '2026-10-15', ojText('2026/9903', '15 October 2026', '<p class="oj-ti-art">Article 1</p>\n<p class="oj-normal">The Annex to Decision 2014/145/CFSP is amended as set out in the Annex to this Decision.</p>')],
+  ['32026D9902', '2026-09-10', ojText('2026/9902', '10 September 2026', '<p class="oj-ti-art">Article 1</p>\n<p class="oj-normal">In Article 6 of Decision 2014/145/CFSP, the second paragraph is replaced by the following:</p>\n<p class="oj-normal">‘This Decision shall apply until 15\u00a0March 2027.</p>')],
+  ['32026D9901', '2026-03-12', ojText('2026/9901', '12 March 2026', '<p class="oj-ti-art">Article 1</p>\n<p class="oj-normal">‘This Decision shall apply until 15\u00a0September 2026.</p>')],
+];
+const DOC_2286 = 'http://publications.europa.eu/resource/cellar/d729a933-c69e-11f1-bfcb-01aa75ed71a1.0006.03/DOC_1';
+const docOf = (celex: string) => (celex === '32026D2286' ? DOC_2286 : `http://publications.europa.eu/resource/cellar/made-up-${celex.toLowerCase()}.0006.03/DOC_1`);
+const serveCellar = () => {
+  serve(D.cellarSparqlUrl('32018D1544'), CELLAR_1544, 200, 'application/sparql-results+json');
+  serve(D.cellarSparqlUrl('32014D0145'), sparqlRows(MADE_UP_145.map(([c, d]) => [c, d])), 200, 'application/sparql-results+json');
+  for (const [c, text, etag] of [['32026D2286', TEXT_2286, '"Con-20261013031053000"'], ...MADE_UP_145.map(([c, , t]) => [c, t, `"made-up-${c}"`])]) {
+    serve(D.celexUrl(c), '', 303, XHTML, { location: docOf(c) }); // as Cellar answers: a 303 to the document over plain http
+    serve(docOf(c).replace(/^http:/, 'https:'), text, 200, XHTML, { etag });
+  }
+};
 const BXL = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Brussels', hour: '2-digit', hourCycle: 'h23' });
 /** The Sanctions Map's way of writing a day: seconds at midnight in Brussels. */
 const brusselsMidnight = (d: string) => { for (const h of [22, 23]) { const s = RealDate.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10)) - 1, h) / 1000; if (D.brusselsDay(s) === d && BXL.format(new RealDate(s * 1000)) === '00') return s; } throw new Error(d); };
@@ -121,6 +186,24 @@ ok(JSON.stringify(passed) === JSON.stringify(['eu:14', 'eu:25', 'eu:49', 'eu:51'
 ok(s1.noDeadline.length === 23 && s1.noDeadline.filter((x: any) => x.why === 'No EU expiry date: set by the UN').length === 17 && s1.noDeadline.find((x: any) => x.item === 'eu:1')?.why === 'No EU expiry date: set by the UN' && s1.noDeadline.find((x: any) => x.item === 'eu:10')?.why === 'No expiry date on the Sanctions Map',
   'the 23 regimes without an expiry say why: 17 adopted by the UN (or the UN and the EU) “set by the UN”, the others “no expiry date on the Sanctions Map”', s1.noDeadline.length);
 
+// ───────────────────────── EU: a regime's own list; far dates in the Official Journal ─────────────────────────
+console.log('EU: regimes sharing a programme code; far dates and the Official Journal');
+ok(D.assetFreezeCount(REC35) === 3 && D.assetFreezeCount(mapRecord(36, 1234, 'UKR')) === 1234 && JSON.stringify(D.sharedCodeRegimes(regimes).map((r: any) => r.id)) === '[17,35,36,56]'
+  && /^EU Sanctions Map record: .*, not a regime record; the last count stays in use$/.test((() => { try { D.assetFreezeCount({ message: 'Not found' }); return ''; } catch (e: any) { return e.message; } })()),
+  'a regime record counts the entries of the lists under its asset-freeze measure, each once (3 in the made-up record of regime 35: not its travel ban’s two, not the entry its second list repeats); the regimes with an expiry date whose code another shares: 17, 35, 36 and 56 (IRN’s 18 has no EU expiry); an answer that is no record is a failure',
+  [D.assetFreezeCount(REC35), D.sharedCodeRegimes(regimes).map((r: any) => r.id)]);
+const celexOf = (u: string) => JSON.stringify(D.baseCelex(u));
+ok(celexOf(reg(46).act.url) === '{"celex":"32018D1544"}' && celexOf(reg(36).act.url) === '{"celex":"32014D0145"}' && celexOf('https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32018D1544') === '{"celex":"32018D1544"}'
+  && celexOf('http://data.europa.eu/eli/dec/2014/145/oj') === '{"celex":"32014D0145"}' && /ELI number with a suffix \(2014\/119\(1\)/.test(celexOf('http://data.europa.eu/eli/dec/2014/119(1)/2026-03-03'))
+  && /an issue of the Official Journal \(OJ:L_202601541\)/.test(celexOf('https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=OJ:L_202601541')),
+  'the base decision’s CELEX: from the Map’s percent-encoded consolidated link (CELEX%3A02018D1544-20260703 → 32018D1544), a plain CELEX link, an ELI link (2014/145 → 32014D0145); none from an ELI number with a suffix (119(1)) or an Official Journal issue, saying why',
+  [celexOf(reg(46).act.url), celexOf(reg(36).act.url), celexOf('http://data.europa.eu/eli/dec/2014/119(1)/2026-03-03')]);
+const acts1544 = D.parseAmendingActs(JSON.parse(CELLAR_1544));
+ok(acts1544.length === 14 && acts1544[0].celex === '32026D2286' && acts1544[0].date === '2026-10-12' && D.appliesUntil(TEXT_2286) === '2031-10-30' && /30\u00a0October/.test(TEXT_2286) && D.actTitle(TEXT_2286) === 'Council Decision (CFSP) 2026/2286'
+  && D.appliesUntil(MADE_UP_145[0][2]) === undefined && D.appliesUntil(MADE_UP_145[1][2]) === '2027-03-15',
+  'Cellar’s answer: 14 acts amending 2018/1544, newest 2026/2286 of 12 October 2026; its text: “shall apply until 30 October 2031” across the no-break space, and its title; a listing amendment sets no date',
+  [acts1544.slice(0, 2), D.appliesUntil(TEXT_2286), D.actTitle(TEXT_2286)]);
+
 // ───────────────────────── EU: later readings ─────────────────────────
 console.log('EU: renewals, dates passing, a date removed, a regime leaving the Map');
 const s2 = D.mergeEu(s1, D.parseEuRegimes(euWith({ 44: { expiration: brusselsMidnight('2028-01-10'), amendment: brusselsMidnight('2026-12-09') } })), '2026-12-10');
@@ -152,7 +235,7 @@ ok(ven3.length === 2 && ven3[0].date === '2027-01-10' && !ven3[0].outcome && ven
 // ───────────────────────── US: anniversaries and the 90-day window ─────────────────────────
 console.log('US national emergencies: anniversaries from the declaring orders, the 90-day window');
 const notices = D.parseNotices(FR);
-ok(notices.length === 123 && notices.every((n: any) => n.order), 'all 123 notices since 2024 name their declaring order in their own summary', notices.filter((n: any) => !n.order).map((n: any) => n.doc));
+ok(notices.length === 124 && notices.every((n: any) => n.order), 'all 124 notices since 2024 (the joint one included) name their declaring order in their own summary', notices.filter((n: any) => !n.order).map((n: any) => n.doc));
 ok(JSON.stringify(D.declaringOrder('On November 14, 1979, by Executive Order 12170, the President declared a national emergency with respect to Iran')) === '{"type":"Executive Order","number":"12170","declared":"1979-11-14"}'
   && D.declaringOrder('On March 8, 2015, the President issued Executive Order 13692, declaring a national emergency with respect to the situation in Venezuela')?.number === '13692'
   && D.declaringOrder('I am continuing for 1 year the national emergency previously declared on September 14, 2001, in Proclamation 7463, with respect to the terrorist attacks')?.type === 'Proclamation'
@@ -183,6 +266,53 @@ ok(JSON.stringify(gone) === JSON.stringify(['us:EO-13338', 'us:EO-13936', 'us:EO
 ok(usOpen('us:Proc-10371')?.targets.join() === 'country:RUS' && usOpen('us:EO-13848')?.targets.length === 0 && usOpen('us:EO-14257')?.targets.length === 0 && us.deadlines.every((d: any) => !d.targets.includes('country:USA')),
   'targets from the title: Russian-affiliated vessels are Russia’s; the United States sets these deadlines and is never their target (its elections, its trade deficits)');
 ok(D.DUE_SOURCES.us.rule.includes('50 U.S.C. 1622(d)') && /90 days before it/.test(D.DUE_SOURCES.us.rule) && D.usSince(RealDate.parse('2026-12-01T00:00:00Z')) === '2024-01-01', 'the rule is stated (the Act, the anniversary, the 90 days); notices are read from two years before the current one, computed when the job runs');
+
+// ───────────────────────── US: declarations, joint notices, the search by act ─────────────────────────
+console.log('US: new emergencies from their declarations, joint notices, the search by act');
+ok(D.frNoticesUrl('2024-01-01').includes('&conditions%5Bterm%5D=%22Continuation+of+the+National+Emergency%22+%7C+%22Continuation+of+the+National+Emergencies%22&')
+  && JSON.stringify(D.parseNotices(PLURAL).map((n: any) => n.doc)) === '["2026-24615","2026-24614","2026-00731"]' && D.parseNotices(FR1).length === 123 && JSON.stringify(D.parseNotices(PERACT).map((n: any) => n.doc)) === '["2026-00731"]',
+  'the notices are searched by both phrases; the joint notice (“…of the National Emergencies…”, 2026-00731) is kept with all 123 singular titles; “Notice on Declaring a National Emergency…” (2025-14789) is no continuation');
+const decls = D.parseDeclarations(DECL);
+const declNo = (d: any) => `${d.type === 'Proclamation' ? 'P' : 'EO'}${d.number}`;
+ok(JSON.stringify(decls.map(declNo)) === '["EO14421","EO14380","EO14373","EO14323","EO14257","EO14203","EO14157","EO14156","P10886","EO14115"]' && ['10946', '10913', '14195', '14194', '14193'].every((n) => !decls.some((d: any) => d.number === n)) && DECL.results.length === 15,
+  'of 15 orders and proclamations found, the ten that declare an emergency are kept (eight by “hereby declare a national emergency”, EO 14421 and Proclamation 10886 by their title); the five that only mention one are dropped', decls.map(declNo));
+ok(D.frDeclarationsUrl('2024-01-01').includes('%22declare+that+a+national+emergency+exists%22+%7C+%22Declaration+of+National+Emergency%22+%7C+%22Declaration+of+a+National+Emergency%22')
+  && D.parseDeclarations({ results: [{ ...DECL.results[0], document_number: 'x', subtype: 'Proclamation', executive_order_number: null, presidential_document_number: '6867', title: 'Declaration of a National Emergency and Invocation of Emergency Authority Relating to the Regulation of the Anchorage and Movement of Vessels', excerpts: '' },
+    { ...DECL.results[1], subtype: 'Proclamation', executive_order_number: null, presidential_document_number: '9844', title: 'A Made-Up Proclamation Whose Title Says Nothing of It', excerpts: 'I hereby <span class="match">declare that a national emergency exists</span> at the southern border' },
+    { ...DECL.results[1], title: 'Termination of Emergency With Respect to Something (made up)', excerpts: 'the national emergency declared in Executive Order 13466 (the <span class="match">Declaration of National Emergency</span>) is terminated' }] }).map(declNo).join() === 'P6867,P9844',
+  'proclamations titled “Declaration of (a) National Emergency …” and the form “hereby declare that a national emergency exists” are declarations too; a termination citing one is not (made-up rows)');
+const usD = D.usDeadlines(notices, TODAY, orderLinks, decls);
+const eo14373 = usD.deadlines.find((d: any) => d.item === 'us:EO-14373' && !d.outcome);
+const eo14373Url = DECL.results.find((r: any) => r.executive_order_number === '14373').html_url;
+ok(eo14373?.date === '2027-01-09' && eo14373.act?.label === 'Declared by Executive Order 14373 of 9 January 2026' && eo14373.act.url === eo14373Url && eo14373.name === 'Safeguarding Venezuelan Oil Revenue for the Good of the American and Venezuelan People'
+  && eo14373.targets.join() === 'country:VEN' && eo14373.declaredIn?.date === '2026-01-15' && eo14373.expected === 'renewal' && eo14373.last?.label === 'Published in the Federal Register' && usD.deadlines.filter((d: any) => d.item === 'us:EO-14373').length === 1,
+  'EO 14373, declared on 9 January 2026 and published on 15 January, with no notice yet: listed at its first anniversary, 9 January 2027, by its own title, linking its page', eo14373);
+ok(['us:EO-14380', 'us:EO-14421'].every((i) => usD.deadlines.some((d: any) => d.item === i && !d.outcome && d.date > TODAY)) && usD.deadlines.find((d: any) => d.item === 'us:EO-14156' && !d.outcome)?.name === 'National emergency with respect to Energy'
+  && usD.deadlines.find((d: any) => d.item === 'us:Proc-10886' && d.date === '2026-01-20')?.outcome?.url === JOINT.html_url && usD.deadlines.find((d: any) => d.item === 'us:Proc-10886' && !d.outcome)?.name === 'Declaring a National Emergency at the Southern Border of the United States',
+  'EO 14380 and 14421 are listed too; an emergency with notices keeps their name (EO 14156: “with respect to Energy”); Proclamation 10886, continued by the joint notice its summary names first, keeps its declaration’s title (the joint title names several)');
+const asked0 = D.perActAsks(usD.deadlines, TODAY, []);
+const actsAsked = asked0.map((a: any) => a.act);
+ok(asked0.find((a: any) => a.act === 'Executive Order 14157')?.date === '2026-01-20' && asked0.find((a: any) => a.act === 'Executive Order 14157').once && !actsAsked.includes('Proclamation 10886')
+  && asked0.some((a: any) => a.act === 'Executive Order 13818' && !a.once) && asked0.some((a: any) => a.act === 'Executive Order 14059' && !a.once) && !actsAsked.includes('Executive Order 14373'),
+  'the search by act asks once for EO 14157 (its 20 January 2026 passed with no notice tied), not for Proclamation 10886 (the joint notice resolves it); daily for EO 13818 and 14059, within 30 days of their anniversaries', asked0);
+const ties: any = {};
+const tied = D.tieNotices(asked0, D.parsePerAct(PERACT), ties);
+const usT = D.usDeadlines(notices, TODAY, orderLinks, decls, ties);
+const e14157 = usT.deadlines.filter((d: any) => d.item === 'us:EO-14157');
+ok(tied === 1 && e14157.length === 2 && e14157[0].date === '2026-01-20' && e14157[0].outcome?.kind === 'renewed' && e14157[0].outcome.url === JOINT.html_url && e14157[0].outcome.newDate === '2027-01-20' && e14157[1].date === '2027-01-20' && !e14157[1].outcome
+  && e14157.every((d: any) => d.name === 'Designating Cartels and Other Organizations as Foreign Terrorist Organizations and Specially Designated Global Terrorists') && !usT.noDeadline.some((x: any) => x.item === 'us:EO-14157') && usD.noDeadline.some((x: any) => x.item === 'us:EO-14157'),
+  'EO 14157’s 2026 anniversary is resolved by 2026-00731 (it highlights the act); its name stays its declaration’s title; the other notice found (“Notice on Declaring…”, 4 August 2025) is no continuation', e14157.map((d: any) => [d.date, d.outcome?.text, d.name]));
+{ // Made-up rows (invented document numbers): a notice found by act is tied only to the anniversary it continues,
+  // published in the 90 days before it or within 30 days after; one from months before, or a later year's, is not.
+  const actRow = (doc: string, published: string) => ({ doc, title: 'Continuation of the National Emergency With Respect to Somewhere (made up)', published, url: `https://www.federalregister.gov/d/${doc}`, acts: ['EO-14157'] });
+  const tiesW: any = {};
+  const nW = D.tieNotices([{ item: 'us:EO-14157', act: 'Executive Order 14157', date: '2026-01-20', declared: '2025-01-20', once: true }],
+    [actRow('2025-99905', '2025-09-01'), actRow('2026-99906', '2026-02-25'), actRow('2026-99907', '2026-01-10'), actRow('2026-99908', '2026-02-05')], tiesW);
+  ok(nW === 2 && tiesW['EO-14157']?.notices.map((x: any) => x.doc).join() === '2026-99907,2026-99908',
+    'a notice found by act is tied to the anniversary it continues (10 January, or 5 February: late, within 30 days), not one from 1 September before (more than 90 days ahead) nor 25 February (it continues 2027)', { nW, notices: tiesW['EO-14157']?.notices.map((x: any) => [x.doc, x.published]) });
+}
+ok(D.usDeadlines(notices, TODAY, { 'Proc-6867': { url: 'https://example.org/p6867' }, 6867: { url: 'https://example.org/wrong' } }).deadlines.find((d: any) => d.item === 'us:Proc-6867' && !d.outcome)?.act.url === 'https://example.org/p6867',
+  'a proclamation’s link is looked up under its key (Proc-6867), never under the bare number an executive order uses');
 
 // ───────────────────────── UN: the title parser on real titles ─────────────────────────
 console.log('UN Security Council: dates from the resolutions’ titles');
@@ -219,8 +349,22 @@ ok(unmhaCh && unmhaCh.importance === D.gradeDeadline(unmha).importance && /\(the
   'its change is graded as the deadline itself: an end the Council announced is the expected outcome, not a lapse one point higher', unmhaCh && [unmhaCh.importance, unmhaCh.detail]);
 ok(un.deadlines.find((d: any) => d.item === 'un:acr:MINURSO' && d.date === '2026-10-31' && !d.outcome) && un.deadlines.find((d: any) => d.item === 'un:acr:UNIFIL' && d.date === '2026-12-31')?.expected === 'end',
   'MINURSO’s 31 October 2026 has no later resolution in the library yet: open (“No new date read yet”); UNIFIL’s 31 December 2026 is expected to end');
-ok(un.noDeadline.some((x: any) => x.item === 'un:S/RES/2834 (2026)' && /^No date to read: “for a period of 12 months”/.test(x.why)) && !un.noDeadline.some((x: any) => x.item === 'un:S/RES/2795 (2025)') && JSON.stringify(un.noDeadline.map((x: any) => x.item).sort()) === '["un:S/RES/2816 (2026)","un:S/RES/2831 (2026)","un:S/RES/2834 (2026)"]',
-  'the resolutions of the last 12 months with no date are listed with the reason (last year’s EUFOR renewal, replaced by this year’s, is not)', un.noDeadline.map((x: any) => x.item));
+ok(un.noDeadline.length === 0, 'none left undated: the eight titles that give “for a period of N months” all have a vote date to count from', un.noDeadline.map((x: any) => x.item));
+// "For a period of N months": a computed date, flagged to verify, keyed as an "until" item from that title would be.
+const unChain = (item: string) => un.deadlines.filter((d: any) => d.item === item).map((d: any) => [d.date, d.flags.join(), d.computed, d.outcome?.text]);
+ok(JSON.stringify(unChain('un:acr:GSF')) === JSON.stringify([['2026-09-30', 'computed', '12 months from the adoption on 30 September 2025', 'Renewed until 31 March 2027 by S/RES/2829 (2026)'], ['2027-03-31', '', undefined, undefined]]),
+  'S/RES/2793 (2025), the Gang Suppression Force “for an initial period of 12 months”: computed 30 September 2026, then renewed to 31 March 2027 by S/RES/2829 (2026), its “until” date', unChain('un:acr:GSF'));
+const afg = un.deadlines.find((d: any) => d.item === 'un:sanctions:AFG' && !d.outcome);
+ok(afg?.date === '2027-02-12' && afg.flags.join() === 'computed' && D.computedNote(afg) === 'To verify: the date is computed (12 months from the adoption on 12 February 2026); the title gives no end date' && afg.act.label === 'S/RES/2816 (2026)',
+  'S/RES/2816 (2026), adopted 12 February 2026 “for a period of 12 months”: 12 February 2027, “To verify: the date is computed (12 months from the adoption on 12 February 2026); the title gives no end date”', afg);
+ok(JSON.stringify(unChain('un:acr:EUFOR ALTHEA')) === JSON.stringify([['2026-10-31', 'computed', '12 months from the adoption on 31 October 2025', 'Renewed until 31 October 2027 by S/RES/2834 (2026)'], ['2027-10-31', 'computed', '12 months from the end of the previous mandate on 31 October 2026', undefined]]),
+  'EUFOR ALTHEA, renewed the day before its computed date: the next 12 months count from the end of the previous mandate', unChain('un:acr:EUFOR ALTHEA'));
+const madeUpRes = (id: string, symbol: string, voted: string, inner: string) => ({ id, symbol, number: Number(symbol.slice(6, 10)), year: Number(voted.slice(0, 4)), voted, subjects: [], title: `Security Council resolution ${symbol.slice(6, 10)} (${voted.slice(0, 4)}) [${inner}]` });
+const twelve = D.unDeadlines([madeUpRes('9900001', 'S/RES/2901 (2026)', '2026-02-12', 'on extension of the mandate of the Panel of Experts on Mali for a period of twelve months (made up)')], TODAY).deadlines[0];
+const freedonia = D.unDeadlines([madeUpRes('9900002', 'S/RES/2902 (2025)', '2025-03-12', 'on extension of the mandate of the UN Mission in Freedonia (UNMIF) until 15 Mar. 2026'), madeUpRes('9900003', 'S/RES/2903 (2026)', '2026-03-10', 'on extension of the mandate of the UN Mission in Freedonia (UNMIF) for a period of 12 months')], TODAY).deadlines;
+ok(twelve?.date === '2027-02-12' && twelve.flags.join() === 'computed' && twelve.item === 'un:panel:MLI' && freedonia.length === 2 && freedonia[0].outcome?.text === 'Renewed until 15 March 2027 by S/RES/2903 (2026)' && freedonia[1].date === '2027-03-15' && freedonia[1].computed === '12 months from the end of the previous mandate on 15 March 2026'
+  && D.addMonths('2026-01-31', 1) === '2026-02-28' && D.addMonths('2027-08-31', 6) === '2028-02-29' && D.unDeadlines([{ ...madeUpRes('9900004', 'S/RES/2904 (2026)', '2026-02-12', 'on extension of the mandate of the Panel of Experts on Mali for a period of 12 months'), voted: undefined }], TODAY).noDeadline.length === 1,
+  'made-up records: “twelve months” from a vote on 12 February 2026 gives 12 February 2027; a renewal voted 10 March 2026 of a mandate ending 15 March 2026 gives 15 March 2027; months count in UTC to the month’s last day; a record with no vote date stays undated', [twelve, freedonia.map((d: any) => [d.date, d.outcome?.text, d.computed])]);
 
 // ───────────────────────── Grading ─────────────────────────
 console.log('Grading');
@@ -244,8 +388,15 @@ D._test.setListings(null);
 // ───────────────────────── The jobs, with nobody looking ─────────────────────────
 console.log('\nThe jobs on the scheduler’s clock: no page request involved');
 const FR_ORDERS = 'https://www.federalregister.gov/api/v1/documents.json?per_page=100&*';
+/** The search by act, whichever acts it names (the request log shows which). */
+const FR_PER_ACT = 'https://www.federalregister.gov/api/v1/documents.json?conditions%5Btype%5D%5B%5D=PRESDOCU&conditions%5Bpresidential_document_type%5D%5B%5D=notice&conditions%5Bpublication_date%5D*';
+const FR_PROCS = D.frProclamationsUrl(['6867', '7463', '10371']);
 serve(D.EU_MAP_URL, JSON.stringify(EU));
+serveRecords(); serveCellar();
 serve(D.frNoticesUrl('2024-01-01'), JSON.stringify(FR));
+serve(D.frDeclarationsUrl('2024-01-01'), JSON.stringify(DECL));
+serve(FR_PER_ACT, JSON.stringify(PERACT));
+serve(FR_PROCS, JSON.stringify(PROCS));
 serve(FR_ORDERS, fx('fr-orders.json'));
 serve(D.unUrl(2025), 'Internal Server Error', 500, 'text/plain'); // the library fails at first: retried within 5 minutes
 serve(D.unUrl(2026), UN26, 200, 'application/xml');
@@ -259,10 +410,35 @@ const js = (id: string) => SC.jobStatus(id);
 ok(['due-eu', 'due-us', 'due-un'].every((id) => js(id).runs === 1 && js(id).lastReason === 'start') && js('deadline-warnings').runs === 0 && requests.includes(D.EU_MAP_URL) && requests.includes(D.frNoticesUrl('2024-01-01')) && requests.some((u) => u.startsWith(FR_ORDERS.slice(0, -1))), 'within minutes of the start, with nobody looking, the three sources are read', [firstRun, ['due-eu', 'due-us', 'due-un'].map((id) => [id, js(id).runs, js(id).lastReason])]);
 ok(changes().length === 0 && D.dueState('eu')?.deadlines.length === 32 && D.dueState('us')?.deadlines.length > 40, 'the first reading of each source is a silent baseline: nothing recorded', changes().map((c: any) => c.key));
 ok(js('due-eu').state === 'ok' && js('due-eu').newest === '2026-10-26' && js('due-eu').expectNewestDays === 90 && js('due-eu').everyMs === 86400_000
-  && /^55 regimes, 32 with an expiry date; 7 past with no new date read yet; 2 more than 18 months ahead, to verify; last amendment 2026-10-26; first reading on this database: recorded silently$/.test(js('due-eu').detail),
-  'due-eu: daily, its newest date the latest amendment (26 October 2026), and the Data page’s line', js('due-eu'));
-ok(js('due-us').state === 'ok' && js('due-us').newest === '2026-11-05' && js('due-us').expectNewestDays === 75 && /^123 continuation notices since 2024-01-01; 42 emergencies continued to a coming anniversary; notices came 1 to 25 days before their anniversary; newest notice 2026-11-05/.test(js('due-us').detail),
-  'due-us: its newest date the latest notice (5 November 2026)', js('due-us').detail);
+  && /^55 regimes, 32 with an expiry date; 7 past with no new date read yet; 1 date confirmed in the Official Journal; 1 more than 18 months ahead, to verify; last amendment 2026-10-26; records read at \d\d:\d\d UTC for the own asset-freeze lists of regimes sharing a programme code: 17 \(12 entries\), 35 \(3\), 36 \(1,234\), 56 \(9\); first reading on this database: recorded silently$/.test(js('due-eu').detail),
+  'due-eu: daily, its newest date the latest amendment (26 October 2026), and the Data page’s line: the far dates confirmed or to verify, the records read for the regimes sharing a code', js('due-eu'));
+ok(/the declarations search \(about 4\.2 KB\)/.test(js('due-us').rhythm) && /the search by act/.test(js('due-us').rhythm) && /proclamation's link once per new proclamation/.test(js('due-us').rhythm)
+  && /a regime's own record when it is amended and its programme code is shared \(up to 2\.2 MB\)/.test(js('due-eu').rhythm) && /Cellar once per date more than 18 months ahead/.test(js('due-eu').rhythm)
+  && js('due-un').rhythm === 'about 45 Security Council resolutions a year, catalogued within days to weeks; read daily',
+  'the Data page’s rhythm names what each job reads: due-us the declarations search, the search by act and the proclamation links; due-eu the regime records and Cellar; due-un as before', [js('due-us').rhythm, js('due-eu').rhythm]);
+const usWin = (id: string) => D.deadlineEvents(Date.now()).find((e: any) => e.id === id)?.note || '';
+ok(usWin('due:us:EO-13692:2027-03-08').includes('The 90-day window for a continuation notice opens on 8 December 2026') && usWin('due:us:EO-14059:2026-12-15').includes('The 90-day window for a continuation notice opened on 16 September 2026')
+  && D.windowText('2026-12-15', '2026-09-16') === 'The 90-day window for a continuation notice opens on 16 September 2026' && !D.deadlineEvents(Date.now()).some((e: any) => /can be published/.test(e.note || '')),
+  'a notice can be published at any time; what the Act opens is a window: Venezuela’s (8 March 2027) opens on 8 December 2026, the drug-trade emergency’s (15 December) opened on 16 September (on the day itself it still “opens”)', [usWin('due:us:EO-13692:2027-03-08'), usWin('due:us:EO-14059:2026-12-15')]);
+const euAsked = reqLog.filter((x) => /sanctionsmap\.eu\/api\/v1\/regime\/|publications\.europa\.eu/.test(x.url));
+const celexAsked = euAsked.filter((x) => x.url.includes('/resource/celex/'));
+ok(JSON.stringify(euAsked.filter((x) => x.url.includes('sanctionsmap')).map((x) => x.url.split('/').pop())) === '["17","35","36","56"]' && celexAsked.length === 3 && celexAsked.every((x) => x.redirect === 'manual')
+  && !euAsked.some((x) => x.url.startsWith('http://')) && euAsked.findIndex((x) => x.url === DOC_2286.replace('http:', 'https:')) === euAsked.findIndex((x) => x.url === D.celexUrl('32026D2286')) + 1,
+  'the first reading also asks the records of the four regimes sharing a code (not 18’s), and Cellar: each act at its celex address without following the redirect, then the same path over https, never http', euAsked.map((x) => [x.url.slice(0, 90), x.redirect]));
+ok(js('due-us').state === 'ok' && js('due-us').newest === '2026-11-05' && js('due-us').expectNewestDays === 75 && /^124 continuation notices and 10 declarations since 2024-01-01; 47 emergencies with a coming anniversary \(3 the first anniversary of a declaration\); notices came 1 to 25 days before their anniversary; 7 acts searched for by number \(1 notice tied\); newest notice or declaration 2026-11-05; first reading on this database: recorded silently$/.test(js('due-us').detail),
+  'due-us: the notices and the declarations counted, the acts searched for by number, its newest date the latest notice (5 November 2026)', js('due-us').detail);
+// What the first reading asked the Federal Register, and what it kept.
+const frAsked = requests.filter((u) => u.startsWith('https://www.federalregister.gov/'));
+const perActAsked = frAsked.filter((u) => u.startsWith(FR_PER_ACT.slice(0, -1)));
+const linksKept = CH.kvGet('due:us:order-links', {} as any);
+const usOpenJob = (item: string) => D.dueState('us')?.deadlines.find((d: any) => d.item === item && !d.outcome);
+ok(frAsked.includes(D.frDeclarationsUrl('2024-01-01')) && frAsked.includes(FR_PROCS) && perActAsked.length === 1 && perActAsked[0].includes('%22Executive+Order+14157%22') && !perActAsked[0].includes('Proclamation+10886')
+  && perActAsked[0].includes('%22Executive+Order+13818%22') && perActAsked[0].includes('%22Executive+Order+14059%22') && perActAsked[0].includes('conditions%5Bpublication_date%5D%5Bgte%5D=2025-10-22&'),
+  'the first reading asks the Register for the declarations, once for the proclamations the notices name, and once by act: EO 14157 (not Proclamation 10886) and the acts near their anniversary, from 90 days before the earliest anniversary asked', { perActAsked, procs: frAsked.includes(FR_PROCS) });
+ok(usOpenJob('us:EO-14373')?.date === '2027-01-09' && usOpenJob('us:EO-14373').act.url === eo14373Url && linksKept['14373']?.url === eo14373Url && !linksKept['EO-14373'] && linksKept['Proc-10886']?.url === DECL.results.find((r: any) => r.presidential_document_number === '10886').html_url
+  && linksKept['Proc-6867']?.url === PROCS.results[3].html_url && !linksKept['6867'] && !linksKept['Proc-9999'] && usOpenJob('us:Proc-6867')?.act.url === PROCS.results[3].html_url && usOpenJob('us:Proc-7463')?.act.url === PROCS.results[2].html_url && !usOpenJob('us:Proc-6867').flags.includes('date-differs')
+  && usOpenJob('us:EO-14157')?.date === '2027-01-20',
+  'links kept: an executive order under its number (14373, from its declaration), a proclamation under its key (Proc-10886 from its declaration; Proc-6867 from the search, picked by number among those citing it); the job lists EO 14373 and EO 14157 as the functions do', { l14373: linksKept['14373'], p6867: linksKept['Proc-6867'], act: usOpenJob('us:Proc-6867')?.act });
 const unFail = js('due-un');
 ok(unFail.state === 'failed' && /500 from digitallibrary\.un\.org/.test(unFail.lastError) && unFail.nextKind === 'retry' && RealDate.parse(unFail.nextAt) - RealDate.parse(unFail.lastRunAt) <= 5 * 60_000 + 2000 && D.dueState('un')?.error && !D.dueState('un')?.readAt,
   'the UN library answering 500 with no copy held: the run fails, says why, and is tried again within 5 minutes', unFail);
@@ -273,6 +449,10 @@ serve(D.unUrl(2025), UN25, 200, 'application/xml');
 const retried = await at(RealDate.parse(unFail.nextAt) + 1000);
 ok(js('due-un').runs === 2 && js('due-un').state === 'ok' && js('due-un').lastReason === 'retry' && js('due-un').newest === '2026-11-13' && /not in the library yet: S\/RES\/2830 \(2026\)/.test(js('due-un').detail) && changes().length === 0,
   'the retry reads it: newest vote 13 November 2026; S/RES/2830 named as not in the library yet; silent (a first reading)', js('due-un').detail);
+const afgEv = D.deadlineEvents(Date.now()).find((e: any) => e.id === 'due:un:sanctions:AFG:2027-02-12');
+ok(/; 0 left undated;/.test(js('due-un').detail) && /mandates and measures with a coming date, 3 of them computed from a period of months, to verify;/.test(js('due-un').detail)
+  && afgEv?.basis === 'to-verify' && /^To verify: the date is computed \(12 months from the adoption on 12 February 2026\); the title gives no end date/.test(afgEv.note) && afgEv.deadline?.computed === '12 months from the adoption on 12 February 2026',
+  'due-un says how many dates are computed and that none is left undated; the calendar gives a computed date “to verify”, with the note', [js('due-un').detail, afgEv?.basis, afgEv?.note]);
 await at(T0 + 67 * 60_000);
 ok(/3 sources seeded silently|1 source seeded silently/.test(js('deadline-warnings').detail) && changes().length === 0, 'an hour later the warnings seed the UN too, silently', js('deadline-warnings').detail);
 const reqBefore = requests.length;
@@ -478,10 +658,14 @@ ok(warn.key !== outcome.key && warn.grp !== outcome.grp, 'the warning and the ou
 // ───────────────────────── The calendar ─────────────────────────
 console.log('\nThe calendar: its own window, its own places');
 setClock('2026-12-11T06:00:00Z');
+// Right after a start, before the calendar's first build (about a minute): the stored deadlines are listed all the same.
+const unbuilt = EC.calendarFor({ kinds: ['deadline'] }).map((e: any) => e.id).sort();
+ok(EC.calendarStatus() === null && EC._test.calendar().length === 0 && unbuilt.length >= 30 && JSON.stringify(unbuilt) === JSON.stringify(D.deadlineEvents(Date.now()).map((e: any) => e.id).sort()) && unbuilt.includes('due:eu:44:2027-01-10'),
+  'before the first build since the start, the DUE view lists the stored deadlines', unbuilt.length);
 EC._test.setCalendar(D.deadlineEvents(Date.now()));
 const cal = (o: any) => EC.calendarFor({ kinds: ['deadline'], ...o }).map((e: any) => e.id);
 ok(cal({}).includes('due:eu:46:2031-10-30') && cal({}).includes('due:eu:36:2029-09-22'), 'deadlines run to the furthest date read (2031), not the calendar’s 120 days');
-ok(JSON.stringify(cal({ place: 'country:VEN' }).sort()) === JSON.stringify(['due:eu:44:2027-01-10', 'due:eu:44:2027-07-10', 'due:us:EO-13692:2027-03-08'].sort()), 'Venezuela’s: the EU regime (the renewed date and the new one) and the US emergency', cal({ place: 'country:VEN' }));
+ok(JSON.stringify(cal({ place: 'country:VEN' }).sort()) === JSON.stringify(['due:eu:44:2027-01-10', 'due:eu:44:2027-07-10', 'due:us:EO-13692:2027-03-08', 'due:us:EO-14373:2027-01-09'].sort()), 'Venezuela’s: the EU regime (the renewed date and the new one) and the two US emergencies (EO 14373 read from its declaration)', cal({ place: 'country:VEN' }));
 ok(cal({ place: 'country:DEU' }).length === 0 && cal({ place: 'igo:eu' }).length >= 30 && cal({ place: 'igo:eu' }).every((id: string) => id.startsWith('due:eu:')), 'Germany’s calendar (a euro member, which sees the EU’s events) has none of the EU’s deadlines; the EU’s has them all');
 ok(cal({ place: 'country:IRN' }).filter((id: string) => /2027/.test(id)).length >= 4, 'Iran’s: two US emergencies and the EU’s regimes on it', cal({ place: 'country:IRN' }));
 ok(EC.calendarSourceIds().includes('eu-sanctions-map') && EC.calendarSourceIds().includes('un-digital-library') && EC.calendarSourceIds().includes('federal-register-emergencies'), 'the calendar names the three sources for the data audit');
@@ -499,7 +683,7 @@ console.log('\nWhat the pages get');
 setClock('2026-12-11T06:00:00Z');
 const view = D.euRegimesView(Date.now());
 const vv = (id: number) => view.regimes.find((r: any) => r.id === id);
-ok(view.sourceId === 'eu-sanctions-map' && /only the Official Journal of the European Union contains the legally binding acts/.test(view.disclaimer) && vv(44).appliesUntil === '2027-07-10' && vv(1).noExpiry === 'No EU expiry date: set by the UN' && vv(36).toVerify && vv(51).passed && vv(51).pending === 'No new date read yet',
+ok(view.sourceId === 'eu-sanctions-map' && /only the Official Journal of the European Union contains the legally binding acts/.test(view.disclaimer) && vv(44).appliesUntil === '2027-07-10' && vv(1).noExpiry === 'No EU expiry date: set by the UN' && vv(36).toVerify && vv(46).toVerify === false && vv(51).passed && vv(51).pending === 'No new date read yet',
   'the sanctions sections get each regime: until when, or why there is no date, the flag, the measures and the Map’s own disclaimer', [vv(44), vv(1)?.noExpiry]);
 const status = D.deadlinesStatus(undefined, Date.now());
 ok(status.sources.length === 3 && status.sources.every((s: any) => s.readAt && s.sourceId && s.rule) && status.places.some((p: any) => p.id === 'igo:eu') && status.places.some((p: any) => p.id === 'country:RUS'),
@@ -525,7 +709,7 @@ ok(D.DEADLINE_SOURCE_IDS.every((id: string) => ids.has(id)) && Object.values(D.D
   'the EU Sanctions Map, the continuation notices (a row of their own, not the tariff notices’) and the UN Digital Library are in the source list');
 const docs = fs.readFileSync('DATA_SOURCES.md', 'utf8'), readme = fs.readFileSync('README.md', 'utf8'), arch = fs.readFileSync('docs/ARCHITECTURE.md', 'utf8');
 ok(/sanctionsmap\.eu/.test(docs) && /digitallibrary\.un\.org/.test(docs) && /\bDUE\b/.test(readme) && /deadlines\.ts/.test(arch), 'DATA_SOURCES.md, the README and ARCHITECTURE.md describe them');
-ok(!unmatchedByJobs.length && !unmatched.some((u) => /sanctionsmap|federalregister|digitallibrary/.test(u)), 'the jobs asked only the three sources, each from a fixture (only the calendar build’s own pages were refused offline)', { unmatchedByJobs, unmatched: unmatched.slice(0, 5) });
+ok(!unmatchedByJobs.length && !unmatched.some((u) => /sanctionsmap|federalregister|digitallibrary|publications\.europa/.test(u)), 'the jobs asked only the three sources (and Cellar), each from a fixture (only the calendar build’s own pages were refused offline)', { unmatchedByJobs, unmatched: unmatched.slice(0, 5) });
 
 // ───────────────────────── UN: reading a year page by page ─────────────────────────
 console.log('\nUN Digital Library: pages, cut answers, other pages');
@@ -567,6 +751,193 @@ await at(T9 + 16_000); await at(T9 + 50_000); const secondBuild = calendarBuilds
 await at(T9 + 3600_000 + 20_000);
 ok(firstBuild === 1 && secondBuild === 2 && calendarBuilds === 2, 'built at the start without the lists, built again within a minute of their first reading, and not again on the next hourly reading', { firstBuild, secondBuild, calendarBuilds });
 S._test.reset(); SC._test.reset({ keepKv: true });
+
+// ───────────────────────── US: the upgrade, a new declaration, an emergency kept beyond the years searched ─────────────────────────
+console.log('\nUS: the upgrade is silent once; a new declaration is told; EO 14157 stays listed from 2028');
+D._test.reset();
+// The database as main's code left it: its US state and the changes it had posted, read from the one-phrase
+// answer, and its copy of that answer under main's cache key (F8: the two-phrase query has a key of its own).
+for (const k of ['due:posted:due-us', 'due:state:us', 'due:us:declarations', 'due:us:per-act', 'due:us:order-links', 'due:us:declarations-v1']) dbRun('DELETE FROM kv WHERE k = ?', k);
+for (const k of ['due:fr-continuations:v2:2024-01-01', 'due:fr-declarations:2024-01-01']) { await CACHE._test.forget(k); fs.rmSync(cacheFile(k), { force: true }); }
+const UP = RealDate.parse('2026-12-02T10:00:00Z'); setClock(UP);
+NET.resetHosts(); // the clock went back four years: the hosts' last start times are in its future
+const mainUs = D.usDeadlines(D.parseNotices(FR1), '2026-12-01', orderLinks);
+CH.kvSet('due:posted:due-us', D.outcomeChanges('us', mainUs.deadlines).map((c: any) => c.key));
+CH.kvSet('due:state:us', { deadlines: mainUs.deadlines, noDeadline: mainUs.noDeadline, notes: [], counts: {}, readAt: '2026-12-01T10:00:00.000Z', fetchedAt: '2026-12-01T10:00:00.000Z' });
+await CACHE.cached('due:fr-continuations:2024-01-01', 86400, async () => D.parseNotices(FR1)); await settle();
+serve(D.frNoticesUrl('2024-01-01'), JSON.stringify(FR)); serve(D.frDeclarationsUrl('2024-01-01'), JSON.stringify(DECL)); serve(FR_PER_ACT, JSON.stringify(PERACT));
+/** A due-us run at that time (the clock moved there first: the cache and the module read it). */
+const usAt = (now: number) => { setClock(now); return D.runUs({ reason: 'manual', now, gapMs: 0, maxAgeSec: 60 }); };
+const nUp = changes().length, reqUp = requests.length;
+const up1 = await usAt(UP);
+const postedUp = CH.kvGet('due:posted:due-us', [] as string[]);
+ok(up1.fresh && up1.recorded === 0 && changes().length === nUp && CH.kvGet('due:us:declarations-v1', false) === true && postedUp.filter((k: string) => k.startsWith('deadline:new:us:')).length === 10
+  && ['deadline:new:us:EO-14373', 'deadline:new:us:Proc-10886', 'deadline:renewed:us:EO-14157:2026-01-20:2027-01-20', 'deadline:renewed:us:Proc-10886:2026-01-20:2027-01-20'].every((k) => postedUp.includes(k)),
+  'the first run after the upgrade records nothing: the ten emergencies read from their declarations, and the joint notice’s renewals of Proclamation 10886 and EO 14157, are added silently', { recorded: up1.recorded, detail: up1.detail });
+ok(requests.slice(reqUp).includes(D.frNoticesUrl('2024-01-01')), '(F8) with main’s copy of the one-phrase answer held, the first run asks the Register again with both phrases');
+// The next day the declarations answer comes back empty: a failure, not "no declaration".
+serve(D.frDeclarationsUrl('2024-01-01'), JSON.stringify({ description: 'Documents matching nothing (made up)', count: 0, total_pages: 0 }));
+const up2 = await usAt(UP + 86400_000);
+ok(up2.fresh === false && /declarations: older copy of 2026-12-02 \(Federal Register declarations of a national emergency: an empty answer, fewer than the 1 expected, the last good copy stays in use\)/.test(up2.detail) && D.dueState('us').deadlines.some((d: any) => d.item === 'us:EO-14373' && !d.outcome) && up2.recorded === 0,
+  'an empty declarations answer leaves the run not fresh (tried again soon), saying why; the emergencies read before stay listed', up2.detail);
+// Then the President declares a new emergency (made up: EO 14460, signed 28 November, published 4 December).
+const madeUpDecl = { document_number: '2026-99903', title: 'Declaring a National Emergency With Respect to Undersea Cables', publication_date: '2026-12-04', signing_date: '2026-11-28', executive_order_number: '14460', presidential_document_number: '14460', subtype: 'Executive Order',
+  html_url: 'https://www.federalregister.gov/documents/2026/12/04/2026-99903/made-up-for-the-offline-check', excerpts: 'Executive Order 14460 of November 28, 2026 <span class="match">Declaring a National Emergency</span> With Respect to Undersea Cables (made up)' };
+serve(D.frDeclarationsUrl('2024-01-01'), JSON.stringify({ ...DECL, count: DECL.count + 1, results: [madeUpDecl, ...DECL.results] }));
+const up3 = await usAt(UP + 3 * 86400_000);
+const newUs = changes('key LIKE ?', 'deadline:new:us:%');
+ok(up3.fresh && up3.recorded === 1 && newUs.length === 1 && newUs[0].key === 'deadline:new:us:EO-14460' && newUs[0].title === 'New deadline: US: Declaring a National Emergency With Respect to Undersea Cables (Executive Order 14460 of 28 November 2026) — ends on 28 November 2027 unless the President continues it'
+  && newUs[0].created_at && change('deadline:new:us:EO-14460')?.at === '2026-12-04' && change('deadline:new:us:EO-14460')?.url === madeUpDecl.html_url,
+  'a declaration published after the upgrade (made up): exactly one change, “New deadline”, dated by its publication and linking it', newUs.map((c: any) => [c.key, c.title]));
+// EO 14157 from 2028: its declaration has left the years searched; its notices are joint ones, tied by act.
+// 12 January 2027 (made up): the joint notice for 2027 names Proclamation 10886 first, then EO 14157.
+const joint27 = { ...JOINT, document_number: '2027-99904', publication_date: '2027-01-12', signing_date: '2027-01-08', html_url: 'https://www.federalregister.gov/documents/2027/01/12/2027-99904/made-up-for-the-offline-check', excerpts: String(JOINT.excerpts).replace('Notice of January 12, 2026', 'Notice of January 8, 2027') };
+const from = (rows: any[], day: string) => rows.filter((r: any) => r.publication_date >= day);
+serve(D.frNoticesUrl('2025-01-01'), JSON.stringify({ ...FR, results: newestFirst([joint27, ...from(FR.results, '2025-01-01')]) }));
+serve(D.frDeclarationsUrl('2025-01-01'), JSON.stringify({ ...DECL, results: from(DECL.results, '2025-01-01') }));
+serve(FR_PER_ACT, JSON.stringify({ count: 1, results: [{ ...PERACT.results[0], document_number: joint27.document_number, publication_date: '2027-01-12', signing_date: '2027-01-08', html_url: joint27.html_url }] }));
+const J27 = RealDate.parse('2027-01-14T10:00:00Z');
+const j27 = await usAt(J27);
+ok(D.dueState('us').deadlines.find((d: any) => d.item === 'us:EO-14157' && d.date === '2027-01-20')?.outcome?.url === joint27.html_url && D.dueState('us').deadlines.find((d: any) => d.item === 'us:Proc-10886' && d.date === '2027-01-20')?.outcome?.url === joint27.html_url,
+  'January 2027: the joint notice continues Proclamation 10886 (its summary names it) and, through the search by act, EO 14157', j27.detail);
+serve(D.frNoticesUrl('2026-01-01'), JSON.stringify({ ...FR, results: newestFirst([joint27, ...from(FR.results, '2026-01-01')]) }));
+serve(D.frDeclarationsUrl('2026-01-01'), JSON.stringify({ ...DECL, results: from(DECL.results, '2026-01-01') }));
+serve(FR_PER_ACT, JSON.stringify({ count: 0, description: 'nothing found (made up)' }));
+const J28 = RealDate.parse('2028-01-05T10:00:00Z'); const req28 = requests.length;
+await usAt(J28);
+const e14157in28 = D.dueState('us').deadlines.find((d: any) => d.item === 'us:EO-14157' && !d.outcome);
+const asked28 = requests.slice(req28).filter((u) => u.startsWith(FR_PER_ACT.slice(0, -1)));
+ok(!from(DECL.results, '2026-01-01').some((r: any) => r.executive_order_number === '14157') && e14157in28?.date === '2028-01-20' && e14157in28.name === 'Designating Cartels and Other Organizations as Foreign Terrorist Organizations and Specially Designated Global Terrorists' && e14157in28.declaredIn?.date === '2025-01-29'
+  && asked28.length === 1 && asked28[0].includes('%22Executive+Order+14157%22') && CH.kvGet('due:us:declarations', {} as any)['EO-14157'],
+  '5 January 2028: the declarations searched (from 2026) lack EO 14157, yet it is listed for 20 January 2028 by its own title, from the declaration kept, and asked by act in its window', { e14157in28, asked28 });
+
+// ───────────────────────── UN: the upgrade to computed dates ─────────────────────────
+console.log('\nUN: the upgrade to computed dates is silent once; a period resolution voted afterwards is told');
+// The database as main's code left it: the UN reading without computed dates, and the changes it had posted.
+D._test.reset();
+for (const k of ['due:posted:due-un', 'due:state:un', 'due:un:periods-v1']) dbRun('DELETE FROM kv WHERE k = ?', k);
+for (const k of ['due:un-res:2025', 'due:un-res:2026']) { await CACHE._test.forget(k); fs.rmSync(cacheFile(k), { force: true }); }
+const UNUP = RealDate.parse('2026-12-02T11:00:00Z'); setClock(UNUP);
+NET.resetHosts();
+const unRecs = [...u25.records, ...u26.records];
+const mainUn = D.unDeadlines(unRecs, '2026-12-01', { periods: false });
+CH.kvSet('due:posted:due-un', D.outcomeChanges('un', mainUn.deadlines).map((c: any) => c.key));
+CH.kvSet('due:state:un', { deadlines: mainUn.deadlines, noDeadline: mainUn.noDeadline, notes: [], counts: {}, readAt: '2026-12-01T11:00:00.000Z', fetchedAt: '2026-12-01T11:00:00.000Z' });
+serve(D.unUrl(2025), UN25, 200, 'application/xml'); serve(D.unUrl(2026), UN26, 200, 'application/xml');
+const unAt = (now: number) => { setClock(now); return D.runUn({ reason: 'manual', now, gapMs: 0, maxAgeSec: 60 }); };
+const nUn = changes().length;
+const unUp = await unAt(UNUP);
+const postedUn = CH.kvGet('due:posted:due-un', [] as string[]);
+ok(unUp.fresh && unUp.recorded === 0 && changes().length === nUn && CH.kvGet('due:un:periods-v1', false) === true && ['deadline:new:un:acr:EUFOR ALTHEA', 'deadline:new:un:sanctions:AFG', 'deadline:renewed:un:acr:GSF:2026-09-30:2027-03-31', 'deadline:renewed:un:authorization:LBY:2025-11-29:2026-05-29'].every((k) => postedUn.includes(k)),
+  'the first run after the upgrade records nothing: the computed dates’ new items and renewals (S/RES/2780’s 29 November 2025 among them) are added silently', { recorded: unUp.recorded, detail: unUp.detail });
+// A resolution voted afterwards gives a period (made up: S/RES/2840 (2026), 3 December 2026).
+serve(D.unUrl(2026), unWith(UN26, { id: '4199903', symbol: 'S/RES/2840 (2026)', voted: '2026-12-03', subject: 'MALI SITUATION', title: 'Security Council resolution 2840 (2026) [on extension of the mandate of the Panel of Experts on Mali for a period of twelve months]' }), 200, 'application/xml');
+const unUp2 = await unAt(UNUP + 2 * 86400_000);
+const newUn = changes('key LIKE ?', 'deadline:new:un:%').filter((c: any) => c.created_at >= new RealDate(UNUP).toISOString());
+ok(unUp2.recorded === 1 && newUn.length === 1 && newUn[0].key === 'deadline:new:un:panel:MLI' && /To verify: the date is computed \(12 months from the adoption on 3 December 2026\); the title gives no end date\./.test(newUn[0].detail) && /until 3 December 2027 unless renewed$/.test(newUn[0].title),
+  'a period resolution voted afterwards (made up): exactly one “New deadline”, its computed date said to be computed', [unUp2.recorded, unUp2.detail, newUn.map((c: any) => [c.key, c.title, c.detail])]);
+
+// ───────────────────────── EU: own lists and the Official Journal, run by run ─────────────────────────
+console.log('\nEU: graded by their own lists; far dates confirmed in the Official Journal, kept, asked again only when needed');
+D._test.reset();
+const EU_KV = ['due:state:eu', 'due:posted:due-eu', 'due:eu:regimes', 'due:eu:listings', 'due:eu:confirmed', 'due:eu:oj-acts'];
+const euClean = async () => { for (const k of EU_KV) dbRun('DELETE FROM kv WHERE k = ?', k); await CACHE._test.forget('due:eu-regimes'); fs.rmSync(cacheFile('due:eu-regimes'), { force: true }); };
+await euClean();
+const EUP = RealDate.parse('2026-12-02T09:00:00Z'); setClock(EUP); NET.resetHosts();
+serve(D.EU_MAP_URL, JSON.stringify(EU)); serveRecords(); serveCellar();
+/** A due-eu run at that time (the clock moved there first); maxAgeSec 60 reads a new copy of the Map, a day serves the copy held. */
+const euAt = (now: number, maxAgeSec = 60) => { setClock(now); return D.runEu({ reason: 'manual', now, gapMs: 0, maxAgeSec }); };
+const euItem = (id: number) => D.dueState('eu').deadlines.find((d: any) => d.item === `eu:${id}` && !d.outcome);
+const toCellar = (from: number) => reqLog.slice(from).filter((x) => x.url.includes('publications.europa.eu'));
+const toRecords = (from: number) => reqLog.slice(from).filter((x) => /sanctionsmap\.eu\/api\/v1\/regime\/\d/.test(x.url));
+const CONFIRMED_46 = 'Confirmed in Council Decision (CFSP) 2026/2286 of 12 October 2026 (Official Journal text from the Publications Office, read 2 December 2026)';
+const DIFFERS_36 = 'The Official Journal gives another date: Council Decision (CFSP) 2026/9902 of 10 September 2026 says it applies until 15 March 2027, not 22 September 2029 as the Map shows (Official Journal text from the Publications Office, read 2 December 2026)';
+const e1 = await euAt(EUP);
+const ev = (id: string) => D.deadlineEvents(Date.now()).find((e: any) => e.id === id);
+const ev46 = ev('due:eu:46:2031-10-30'), ev36 = ev('due:eu:36:2029-09-22'), view1 = D.euRegimesView(Date.now());
+ok(e1.fresh && JSON.stringify(euItem(46).flags) === '["confirmed"]' && euItem(46).confirmed?.text === CONFIRMED_46 && euItem(46).confirmed?.url === 'https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:32026D2286'
+  && view1.regimes.find((r: any) => r.id === 46).toVerify === false && ev46?.basis === 'official-live' && !/check the date/.test(ev46.note) && ev46.note.includes(CONFIRMED_46)
+  && /^55 regimes, 32 with an expiry date; 7 past with no new date read yet; 1 date confirmed in the Official Journal; 1 more than 18 months ahead, to verify;/.test(e1.detail) && e1.counts.confirmed === 1 && e1.counts.toVerify === 1,
+  'chemical weapons (30 October 2031, act 2018/1544): confirmed in Council Decision (CFSP) 2026/2286, not “to verify” anywhere: the flag, the regimes view, the calendar’s basis and note, the detail and its counts', [euItem(46), ev46?.basis, ev46?.note, e1.detail]);
+ok(JSON.stringify(euItem(36).flags) === '["far"]' && euItem(36).verify === DIFFERS_36 && view1.regimes.find((r: any) => r.id === 36).toVerify === true && ev36?.basis === 'to-verify' && ev36.note.includes(DIFFERS_36)
+  && D.dueState('eu').notes.some((n: string) => n.includes(`(22 September 2029: ${DIFFERS_36})`)),
+  'Ukraine’s territorial integrity (22 September 2029, made-up acts of 2014/145): the newest act that sets a date says 15 March 2027, so it stays to verify, naming both dates (the listing amendment read before it sets none)', [euItem(36)?.verify, ev36?.note]);
+D._test.setListings((d: any) => (d.src === 'eu' && d.codes?.includes('UKR') ? { n: 2400, what: 'entries on the EU consolidated list under UKR' } : undefined));
+const g35 = D.gradeDeadline(euItem(35)), g36 = D.gradeDeadline(euItem(36));
+ok(JSON.stringify(D._test.listingsOf(euItem(35))) === JSON.stringify({ n: 3, what: 'asset-freeze entries in the Sanctions Map\'s record of Misappropriation of state funds of Ukraine, read 2 December 2026' })
+  && !g35.importanceWhy.some((w: string) => /2,400|UKR/.test(w)) && g36.importanceWhy.includes('1,234 asset-freeze entries in the Sanctions Map\'s record of Restrictive measures in respect of actions undermining or threatening the territorial integrity, sovereignty and independence of Ukraine, read 2 December 2026: +2')
+  && g35.importance < g36.importance,
+  'regime 35 is graded on the 3 entries of its own record, not on the 2,400 the EU list counts under UKR; regime 36 on its own 1,234', [g35.importanceWhy, g36.importanceWhy]);
+D._test.setListings(null);
+// The next day: a new copy of the Map, nothing amended. Nothing goes to Cellar or to the records.
+const n2 = reqLog.length;
+const e2 = await euAt(EUP + 86400_000);
+ok(e2.fresh && D.dueState('eu').fetchedAt.startsWith('2026-12-03') && !toCellar(n2).length && !toRecords(n2).length && JSON.stringify(euItem(46).flags) === '["confirmed"]' && euItem(36).verify === DIFFERS_36
+  && /; 4 regimes sharing a programme code graded by their own asset-freeze lists, none amended since read/.test(e2.detail),
+  'a second run (a new copy of the Map, no regime amended) sends nothing to Cellar and asks no record; the answers kept still apply', { cellar: toCellar(n2).map((x) => x.url), records: toRecords(n2).map((x) => x.url), detail: e2.detail });
+
+// (C2) A database main's code left: 46's date stored with 'far', the answers kept. A run on the same copy, and one on a
+// new copy the next day, each show it confirmed without asking Cellar.
+const mainEu = () => { const st = D.mergeEu(null, D.parseEuRegimes(EU), '2026-12-03'); return { ...st, readAt: '2026-12-03T09:00:00.000Z', fetchedAt: D.dueState('eu').fetchedAt }; };
+const kept = CH.kvGet('due:eu:confirmed', {} as any);
+ok(kept['eu:46:2031-10-30']?.kind === 'confirmed' && kept['eu:36:2029-09-22']?.kind === 'differs', 'the answers are kept by deadline and date', Object.keys(kept));
+CH.kvSet('due:state:eu', mainEu());
+ok(JSON.stringify(euItem(46).flags) === '["far"]', '(as main stores it: flagged far)');
+const n3 = reqLog.length;
+const same = await euAt(EUP + 86400_000 + 3600_000, 86400);
+ok(same.fresh && D.dueState('eu').fetchedAt.startsWith('2026-12-03') && JSON.stringify(euItem(46).flags) === '["confirmed"]' && euItem(46).confirmed?.text === CONFIRMED_46 && !toCellar(n3).length,
+  '(i) a run on the same copy (a restart or a retry the same day) applies the kept answer: confirmed, nothing sent to Cellar', { flags: euItem(46).flags, cellar: toCellar(n3).map((x) => x.url) });
+CH.kvSet('due:state:eu', mainEu());
+const n4 = reqLog.length;
+const next = await euAt(EUP + 2 * 86400_000);
+ok(next.fresh && D.dueState('eu').fetchedAt.startsWith('2026-12-04') && JSON.stringify(euItem(46).flags) === '["confirmed"]' && !toCellar(n4).length,
+  '(ii) a run on a new copy the next day (the same date read again) shows it confirmed too, nothing sent to Cellar', { flags: euItem(46).flags, cellar: toCellar(n4).map((x) => x.url) });
+
+// 5 December: regimes 35 and 36 amended (the same dates). Regime 35's record and Cellar's query for 2014/145 fail.
+const amended5 = brusselsMidnight('2026-12-04');
+serve(D.EU_MAP_URL, JSON.stringify(euWith({ 35: { amendment: amended5 }, 36: { amendment: amended5 } })));
+serve(D.euRecordUrl(35), 'Server error', 500, 'text/html'); serve(D.cellarSparqlUrl('32014D0145'), 'Server error', 500, 'text/html');
+const e5 = await euAt(RealDate.parse('2026-12-05T09:00:00Z'));
+ok(!e5.fresh && /the Map's record of regime 35 not read \(500 from www\.sanctionsmap\.eu[^)]*\): its count of 3, read 2 December 2026, stays in use/.test(e5.detail)
+  && /; regime 36's 22 September 2029 not checked in the Official Journal \(500 from publications\.europa\.eu[^)]*\)$/.test(e5.detail)
+  && /read 2 December 2026$/.test((D._test.listingsOf(euItem(35)) as any)?.what || '') && JSON.stringify(euItem(46).flags) === '["confirmed"]' && euItem(36).verify === DIFFERS_36
+  && D.dueState('eu').notes.some((n: string) => /^The Sanctions Map's record of Misappropriation of state funds of Ukraine could not be read \(500 from www\.sanctionsmap\.eu/.test(n))
+  && D.dueState('eu').notes.some((n: string) => /^Restrictive measures in respect of actions undermining or threatening the territorial integrity, sovereignty and independence of Ukraine \(22 September 2029\) not checked in the Official Journal: 500 from publications\.europa\.eu/.test(n)),
+  'a failed record read keeps the last count with its date, a failed Cellar read keeps the last answer: the run is not fresh, and the detail and the DUE view say what failed', e5.detail);
+serve(D.euRecordUrl(35), JSON.stringify(REC35)); serveCellar();
+const n6 = reqLog.length;
+const e6 = await euAt(RealDate.parse('2026-12-05T09:05:00Z'));
+const cellar6 = toCellar(n6);
+ok(e6.fresh && toRecords(n6).map((x) => x.url.split('/').pop()).join() === '35' && /read 5 December 2026$/.test((D._test.listingsOf(euItem(35)) as any)?.what || '')
+  && cellar6.some((x) => x.url === D.cellarSparqlUrl('32014D0145')) && !cellar6.some((x) => x.url === D.cellarSparqlUrl('32018D1544'))
+  && cellar6.filter((x) => /made-up-32026d990[23]/.test(x.url)).every((x) => x.inm === `"made-up-${x.url.match(/32026d990\d/)![0].toUpperCase()}"`) && cellar6.filter((x) => /made-up-32026d990[23]/.test(x.url)).length === 2 && euItem(36).verify === DIFFERS_36.replace('read 2 December', 'read 5 December'),
+  'the retry reads regime 35’s record again and asks Cellar only for the date it did not confirm (regime 36, amended since), its act texts read again with their ETags (304), never 46’s', { records: toRecords(n6).map((x) => x.url), cellar: cellar6.map((x) => [x.url.slice(0, 100), x.inm]) });
+
+// (C2) The first run after the upgrade is a same-copy run (readDaily serves the day's copy): main's code left the
+// dates flagged 'far' and no answer, no act and no own list kept. That run asks Cellar and reads the records.
+for (const k of ['due:eu:confirmed', 'due:eu:oj-acts', 'due:eu:listings']) dbRun('DELETE FROM kv WHERE k = ?', k);
+CH.kvSet('due:state:eu', mainEu());
+const n7 = reqLog.length;
+const up7 = await euAt(RealDate.parse('2026-12-05T10:00:00Z'), 86400);
+const cellar7 = toCellar(n7).map((x) => x.url);
+ok(up7.fresh && D.dueState('eu').fetchedAt.startsWith('2026-12-05T09:05') && cellar7.includes(D.cellarSparqlUrl('32018D1544')) && cellar7.includes(D.cellarSparqlUrl('32014D0145')) && up7.counts.journalAsked === 2
+  && JSON.stringify(euItem(46).flags) === '["confirmed"]' && euItem(36).verify === DIFFERS_36.replace('read 2 December', 'read 5 December') && toRecords(n7).map((x) => x.url.split('/').pop()).sort().join() === '17,35,36,56',
+  'the first run after the upgrade, on the same copy of the Map, asks Cellar for both far dates (46 confirmed, 36 differs) and reads the four regimes’ own records, without waiting for the next day’s copy', { fetchedAt: D.dueState('eu').fetchedAt, cellar: cellar7, records: toRecords(n7).map((x) => x.url), flags46: euItem(46)?.flags, detail: up7.detail });
+// A confirmed date is settled: regime 46 amended again with the same end date is not asked about again.
+serve(D.EU_MAP_URL, JSON.stringify(euWith({ 35: { amendment: amended5 }, 36: { amendment: amended5 }, 46: { amendment: brusselsMidnight('2026-12-05') } })));
+const n8 = reqLog.length;
+const e8 = await euAt(RealDate.parse('2026-12-06T09:00:00Z'));
+ok(e8.fresh && euItem(46).last?.date === '2026-12-05' && JSON.stringify(euItem(46).flags) === '["confirmed"]' && euItem(46).confirmed?.text === CONFIRMED_46.replace('read 2 December', 'read 5 December') && !toCellar(n8).some((x) => x.url === D.cellarSparqlUrl('32018D1544')),
+  'regime 46 amended again (5 December, the same 30 October 2031): its confirmed date stays confirmed and Cellar is not asked about it again', { last: euItem(46)?.last, flags: euItem(46)?.flags, cellar: toCellar(n8).map((x) => x.url) });
+// Cellar's 303 pointing to another host (here EUR-Lex, which no job reads) is a failed read: nothing is asked there.
+const answers9 = CH.kvGet('due:eu:confirmed', {} as any); delete answers9['eu:36:2029-09-22']; CH.kvSet('due:eu:confirmed', answers9);
+serve(D.celexUrl('32026D9903'), '', 303, XHTML, { location: 'https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32026D9903' });
+const n9 = reqLog.length;
+const e9 = await euAt(RealDate.parse('2026-12-06T10:00:00Z'), 86400);
+ok(!e9.fresh && /; regime 36's 22 September 2029 not checked in the Official Journal \(Publications Office: 32026D9903 points to another host \(eur-lex\.europa\.eu\)\)$/.test(e9.detail)
+  && !reqLog.slice(n9).some((x) => new URL(x.url).host !== 'publications.europa.eu' && !/sanctionsmap\.eu$/.test(new URL(x.url).host)) && JSON.stringify(euItem(46).flags) === '["confirmed"]',
+  'a 303 from Cellar to another host (EUR-Lex) is not followed: the date is not checked, the run is not fresh, and nothing is asked of that host', { detail: e9.detail, hosts: [...new Set(reqLog.slice(n9).map((x) => new URL(x.url).host))] });
+serveCellar();
 
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
 if (failures) { console.log(`\n${failures} deadline check${failures === 1 ? '' : 's'} failed`); process.exit(1); }

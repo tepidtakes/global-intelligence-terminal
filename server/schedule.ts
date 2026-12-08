@@ -38,6 +38,7 @@ export interface JobContext {
   /** How far behind the job is: time since its last fresh run beyond one interval (0 when on time
    *  or on a first run). */
   gapMs: number;
+  /** The job's interval (ms). With gapMs it tells whether this run missed a whole interval: lateSinceOf. */ everyMs?: number;
   /** Read with cached(key, ttl, fetch, { maxAgeSec: ctx.maxAgeSec, grace: 0 }) so every run fetches
    *  what is due: the interval less a margin of 10% (at most 10 minutes). */
   maxAgeSec: number;
@@ -63,6 +64,11 @@ export interface JobResult {
   counts?: Record<string, number>;
   /** Run again sooner than the interval (results due within the hour, say). */
   nextInMs?: number;
+  /** The run could do nothing until another job has run: that job's id, and its label as the Data page
+   *  shows it. Such a run is neither fresh nor failed: the job is "waiting", its detail reads "Waiting for
+   *  <label>: <detail>" (the scheduler adds that prefix, so the job's own detail never says it), and it
+   *  runs again within seconds of that job's next run ending, or at the retry ladder if that is sooner. */
+  waitingOn?: { id: string; label: string };
 }
 export interface JobSpec {
   id: string;
@@ -78,7 +84,7 @@ export interface JobSpec {
   rhythm?: string;
   /** The newest date the source carries may be at most this many days old; older is "frozen". */
   expectNewestDays?: number;
-  /** A calendar: the last date it lists (`newest`) must be at least this many days ahead (0: today or later); nearer is "frozen": nobody extended it. */
+  /** A calendar: the last date it lists (`newest`) must be at least this many days ahead (0: today or later; −40: passed by at most 40 days, for a calendar published once a year); nearer is "frozen": nobody extended it. */
   expectAheadDays?: number;
   /** No fresh run for this long (running time) is "overdue". Default 2 × everyMs + 1 h. */
   overdueMs?: number;
@@ -87,7 +93,7 @@ export interface JobSpec {
   run: (ctx: JobContext) => Promise<JobResult | void>;
 }
 
-type Outcome = 'fresh' | 'stale' | 'failed';
+type Outcome = 'fresh' | 'stale' | 'failed' | 'waiting';
 /** What is kept per job in the key-value store (`sched:<id>`), times in ms. */
 interface JobState {
   trackedSince: number;
@@ -100,6 +106,10 @@ interface JobState {
   retries: number;
   newest?: string; fetchedAt?: string; notRefreshed?: boolean; counts?: Record<string, number>;
   overdueSince?: number; frozenSince?: number;
+  /** Set while the latest run waited for another job (JobResult.waitingOn), from the first of those runs. */
+  waitingOn?: { id: string; label: string }; waitingSince?: number;
+  /** The rule frozenSince was judged by ('newest:14', 'ahead:-40'): frozenRuleOf. Missing in state saved before it was kept. */
+  frozenRule?: string;
   /** The downtime counter when the overdue clock started (last fresh run, or tracking start). */
   downAt: number;
   runs: number; failures: number;
@@ -107,6 +117,7 @@ interface JobState {
 interface Job {
   spec: JobSpec; st: JobState;
   dueAt?: number; dueReason?: RunReason; soonAt?: number;
+  /** When the latest runJobSoon request was made: any run that starts at or after it answers it. */ soonAskedAt?: number;
   running?: Promise<JobStatus>; runStartedAt?: number;
   /** The run under way: its requests waiting in a host's queue or in flight (server/runScope.ts). */
   scope?: RunScope;
@@ -129,6 +140,8 @@ export interface JobStatus {
   overdueSince?: string; frozenSince?: string; runs: number; failures: number;
   /** A run under way whose every request waits in a host's queue: the host(s). */
   waitingFor?: string;
+  /** The latest run waited for this job to run first (JobResult.waitingOn): the state is 'waiting'. */
+  waitingOn?: { id: string; label: string };
 }
 
 const MIN = 60_000, HOUR = 3600_000, DAY = 86400_000;
@@ -161,6 +174,12 @@ function load() {
 
 export const overdueMsOf = (s: JobSpec) => s.overdueMs ?? 2 * s.everyMs + HOUR;
 export const maxAgeSecOf = (everyMs: number) => Math.max(1, Math.round(everyMs / 1000 - Math.min(600, everyMs / 10_000)));
+/** The late rule. The time of the last fresh run when this run missed at least one whole interval
+ *  (`everyMs`) beyond the regular one (the terminal was off, or the source failed for that long), else
+ *  undefined. A run that starts seconds or minutes after it was due (timer slack, the four-at-a-time
+ *  queue) is on time: ctx.gapMs is almost never exactly 0, so "any gap" would mark everything found on
+ *  a regular run as found late. (server/reserves.ts re-exports it under the same name.) */
+export const lateSinceOf = (ctx: { gapMs?: number; lastSuccessAt?: number }, everyMs: number) => (ctx.lastSuccessAt != null && (ctx.gapMs ?? 0) >= everyMs ? ctx.lastSuccessAt : undefined);
 
 /** Register a background job. Registering the same id again (same label) keeps the first. */
 export function registerJob(spec: JobSpec) {
@@ -236,6 +255,11 @@ export const catchingUp = () => !!catchUp && [...catchUp.left].some((id) => { co
 interface PendingSource { state: 'overdue' | 'frozen' | 'overdue-ended' | 'frozen-ended'; id: string; label: string; at: number; since: number; title: string; detail: string; sourceIds: string[]; }
 const PENDING = 'sched:pending-source';
 function queueSource(p: PendingSource) { kvSet(PENDING, [...kvGet<PendingSource[]>(PENDING, []), p]); }
+/** Drop a job's entries of one kind still queued (not yet recorded) from sched:pending-source. */
+function dropQueued(id: string, state: PendingSource['state']) {
+  const pending = kvGet<PendingSource[]>(PENDING, []), keep = pending.filter((p) => !(p.id === id && p.state === state));
+  if (keep.length !== pending.length) kvSet(PENDING, keep);
+}
 const fmtWhen = (ms?: number) => (ms === undefined ? 'never' : `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`);
 const fmtEvery = (ms: number) => (ms >= DAY ? `${+(ms / DAY).toFixed(1)} days` : ms >= HOUR ? `${+(ms / HOUR).toFixed(1)} hours` : `${Math.round(ms / MIN)} minutes`);
 
@@ -244,9 +268,18 @@ function isOverdue(j: Job, now: number) {
   if (!st.lastRunAt) return false; // never tried: nothing to judge yet
   const lastGapEnd = gapList.at(-1)?.to ?? 0;
   if (st.lastRunAt < lastGapEnd) return false; // not tried since the terminal came back: downtime is no alarm
+  if (waitHeld(j)) return false; // waiting for a job with no fresh run since: that job is the one reported
   const base = st.lastFreshAt ?? st.trackedSince;
   const up = now - base - (downtime - st.downAt);
   return up > overdueMsOf(j.spec);
+}
+/** True while the job's latest run waited for another job that has had no fresh run since the wait
+ *  began: its overdue clock is held (a wait that never ends shows as that job being overdue). Once that
+ *  job has run fresh, a job still waiting follows the normal rule. A job that is not registered holds nothing. */
+function waitHeld(j: Job) {
+  const st = j.st; if (st.lastOutcome !== 'waiting' || !st.waitingOn) return false;
+  const p = jobs.get(st.waitingOn.id);
+  return !!p && !(p.st.lastFreshAt !== undefined && p.st.lastFreshAt >= (st.waitingSince ?? Infinity));
 }
 function enterOverdue(j: Job, now: number) {
   const st = j.st; st.overdueSince = now;
@@ -256,12 +289,34 @@ function enterOverdue(j: Job, now: number) {
     title: `Data source stopped: ${j.spec.label} has not refreshed ${since}`,
     detail: `It is due every ${fmtEvery(j.spec.everyMs)}.${next}${st.lastOutcome === 'failed' && st.lastError ? ` Last error: ${st.lastError}.` : ''}${st.fetchedAt ? ` The last good copy (retrieved ${fmtWhen(Date.parse(st.fetchedAt))}) stays in use, labelled with its date.` : ' There is no earlier copy to show.'} Importance 5: a source the terminal depends on stopped.` });
 }
+/** The rule a job is judged frozen by, kept beside frozenSince (JobState.frozenRule). */
+const frozenRuleOf = (s: JobSpec) => [s.expectNewestDays !== undefined ? `newest:${s.expectNewestDays}` : '', s.expectAheadDays !== undefined ? `ahead:${s.expectAheadDays}` : ''].filter(Boolean).join(' ');
+/** A job marked frozen under another rule than its current one (the rule changed, or the state was saved
+ *  before rules were kept) is judged under the current rule, silently: still frozen, frozenSince and its
+ *  alarm stay and nothing is queued; not frozen, frozenSince is cleared with no "updating again" or
+ *  "Calendar extended", and its alarm still queued is dropped (F7). True when it decided this run. */
+function frozenUnderOtherRule(j: Job, frozen: boolean) {
+  const st = j.st, rule = frozenRuleOf(j.spec);
+  const other = st.frozenSince !== undefined && st.frozenRule !== rule;
+  st.frozenRule = rule;
+  if (!other) return false;
+  if (!frozen) { st.frozenSince = undefined; dropQueued(j.spec.id, 'frozen'); }
+  return true;
+}
+/** A "frozen" alarm still queued for a job last judged by another rule than its current one (by an
+ *  earlier version, stopped within that hour) waits for the job's next fresh run, which keeps or drops it
+ *  (F7): the first tick after an upgrade does not record it. */
+function heldForRule(p: PendingSource) {
+  const j = p.state === 'frozen' ? jobs.get(p.id) : undefined;
+  return !!j && j.st.frozenRule !== frozenRuleOf(j.spec);
+}
 function evaluateFrozen(j: Job, t0: number) {
   const st = j.st; const days = j.spec.expectNewestDays;
   if (days === undefined || !st.newest) return;
   const newest = Date.parse(st.newest);
   if (!Number.isFinite(newest)) return;
   const frozen = t0 - newest > days * DAY;
+  if (frozenUnderOtherRule(j, frozen)) return;
   if (frozen && st.frozenSince === undefined) {
     st.frozenSince = t0;
     queueSource({ state: 'frozen', id: j.spec.id, label: j.spec.label, at: t0, since: t0, sourceIds: j.spec.sourceIds,
@@ -281,11 +336,12 @@ function evaluateAhead(j: Job, t0: number) {
   const last = Date.parse(st.newest.length === 10 ? `${st.newest}T23:59:59Z` : st.newest);
   if (!Number.isFinite(last)) return;
   const frozen = last - t0 < days * DAY;
+  if (frozenUnderOtherRule(j, frozen)) return;
   if (frozen && st.frozenSince === undefined) {
     st.frozenSince = t0;
     queueSource({ state: 'frozen', id: j.spec.id, label: j.spec.label, at: t0, since: t0, sourceIds: j.spec.sourceIds,
       title: `Calendar not extended: ${j.spec.label} lists nothing after ${st.newest.slice(0, 10)}`,
-      detail: `This calendar normally lists dates at least ${days} day${days === 1 ? '' : 's'} ahead. Until it is extended, later dates are placed by the agency’s usual timing and labelled so. Importance 5: new information has stopped arriving.` });
+      detail: `${days < 0 ? `This calendar’s last date passed more than ${-days} day${days === -1 ? '' : 's'} ago and no new calendar is listed.` : `This calendar normally lists dates at least ${days} day${days === 1 ? '' : 's'} ahead.`} Until it is extended, later dates are placed by the agency’s usual timing and labelled so. Importance 5: new information has stopped arriving.` });
   } else if (!frozen && st.frozenSince !== undefined) {
     queueSource({ state: 'frozen-ended', id: j.spec.id, label: j.spec.label, at: t0, since: st.frozenSince, sourceIds: j.spec.sourceIds,
       title: `Calendar extended: ${j.spec.label} now lists dates to ${st.newest.slice(0, 10)}`, detail: `It listed nothing far enough ahead since ${fmtWhen(st.frozenSince)}. Importance 3: a recovery.` });
@@ -304,7 +360,7 @@ function flushSource(now: number) {
   const hourOf = (t: number) => Math.floor(t / HOUR);
   const keep: PendingSource[] = []; const groups = new Map<string, PendingSource[]>();
   for (const p of pending) {
-    if (hourOf(p.at) >= hourOf(now)) { keep.push(p); continue; }
+    if (hourOf(p.at) >= hourOf(now) || heldForRule(p)) { keep.push(p); continue; }
     const k = `${p.state}|${hourOf(p.at)}`; (groups.get(k) || groups.set(k, []).get(k)!).push(p);
   }
   if (keep.length === pending.length) return;
@@ -343,13 +399,14 @@ const dueTime = (j: Job) => Math.min(j.dueAt ?? Infinity, j.soonAt ?? Infinity);
 
 function launch(j: Job, reason: RunReason): Promise<JobStatus> {
   const t0 = wall(); const st = j.st; const every = j.spec.everyMs;
-  if (j.soonAt !== undefined && j.soonAt <= t0) j.soonAt = undefined;
+  if (j.soonAt !== undefined && t0 >= (j.soonAskedAt ?? -Infinity)) j.soonAt = j.soonAskedAt = undefined; // this run answers every request made before it started
   if (reason !== 'soon' && reason !== 'manual') j.dueAt = undefined; // a soon or manual run leaves the plan; the result sets the next
   if (reason === 'start' || reason === 'catch-up' || reason === 'manual') st.retries = 0; // a new series of quick retries
   if (reason === 'start' || reason === 'catch-up' || reason === 'regular' || st.cycleAt === undefined) st.cycleAt = t0;
   st.lastRunAt = t0; st.lastReason = reason; j.runStartedAt = t0;
   save(j);
   const ctx: JobContext = { reason, lastSuccessAt: st.lastFreshAt ?? st.lastOkAt, gapMs: st.lastFreshAt ? Math.max(0, t0 - st.lastFreshAt - every) : 0, maxAgeSec: maxAgeSecOf(every), now: t0 };
+  ctx.everyMs = every;
   if (ctx.gapMs > 0 && st.lastFreshAt !== undefined) ctx.behind = whyLate(st.lastFreshAt, t0, every);
   const scope: RunScope = { id: j.spec.id, everyMs: every, startedAt: t0, why: (since) => whyLate(since, t0, every), queued: new Map(), inFlight: 0 };
   let done!: (s: JobStatus) => void;
@@ -371,14 +428,37 @@ function launch(j: Job, reason: RunReason): Promise<JobStatus> {
   return p;
 }
 
+/** A wait a run of `selfId` asked for (JobResult.waitingOn), as the scheduler takes it: the job waited
+ *  for, with its label, and the words stored for the run ("Waiting for <label>: <detail>"; the job never
+ *  writes this prefix itself). An id that is no other registered job is no wait (it would hold the overdue
+ *  clock for ever): `error` says so, and that run failed. Connectors show the same words (web/connectors.ts). */
+export function takeWait(selfId: string, on: { id: string; label?: string }, detail?: string): { on: { id: string; label: string }; text: string } | { error: string } {
+  const p = on.id !== selfId ? jobs.get(on.id) : undefined;
+  if (!p) return { error: `${on.id === selfId ? `Waits for itself (“${on.id}”)` : `Waits for an unknown job, “${on.id}”`}${detail ? `: ${detail}` : ''}` };
+  const label = on.label || p.spec.label;
+  return { on: { id: on.id, label }, text: `Waiting for ${label}${detail ? `: ${detail}` : '.'}` };
+}
+
 function finish(j: Job, t0: number, r: JobResult | undefined, err: unknown) {
   const end = wall(); const st = j.st; const every = j.spec.everyMs;
   st.runs++; st.lastEndAt = end; st.lastDurationMs = end - t0;
   let fresh = false;
+  // A run that waits for another job (JobResult.waitingOn) is neither fresh nor failed.
+  const wait = err === undefined && r?.waitingOn ? takeWait(j.spec.id, r.waitingOn, r.detail) : undefined;
+  if (wait && 'error' in wait) err = new Error(wait.error);
+  const waitOn = wait && 'on' in wait ? wait.on : undefined;
   if (err !== undefined) {
     st.failures++; st.lastOutcome = 'failed';
     st.lastError = String((err as any)?.message || err).slice(0, 300); st.lastErrorAt = end; st.lastDetail = st.lastError;
     if (!/^offline check/.test(st.lastError)) console.warn(`[schedule] ${j.spec.id} failed: ${st.lastError}`);
+  } else if (wait && 'on' in wait) {
+    // Nothing read: the copy, its dates and counts stay those of the last run that worked, and so do
+    // lastOkAt and lastFreshAt (the next run measures what is new from there).
+    st.lastOutcome = 'waiting';
+    st.lastDetail = wait.text.slice(0, 600);
+    if (st.waitingOn?.id !== wait.on.id || st.waitingSince === undefined) st.waitingSince = t0;
+    st.waitingOn = wait.on;
+    if (r?.changed || (r?.recorded ?? 0) > 0) st.lastNewAt = t0;
   } else {
     const res = r || {};
     fresh = res.fresh !== false;
@@ -394,6 +474,7 @@ function finish(j: Job, t0: number, r: JobResult | undefined, err: unknown) {
     st.notRefreshed = Number.isFinite(fetched) && t0 - fetched > every + 10 * MIN;
     if (res.changed || (res.recorded ?? 0) > 0) st.lastNewAt = t0;
   }
+  if (!waitOn) st.waitingOn = st.waitingSince = undefined;
   if (fresh) {
     st.lastFreshAt = t0; st.retries = 0; st.cycleAt = t0; st.downAt = downtime;
     // nextInMs can only bring the next run forward: never later than the regular interval.
@@ -416,8 +497,15 @@ function finish(j: Job, t0: number, r: JobResult | undefined, err: unknown) {
       title: `Data source back: ${j.spec.label} refreshed again`, detail: `Marked as stopped at ${fmtWhen(st.overdueSince)}; read afresh at ${fmtWhen(t0)}. Importance 3: a recovery.` });
     st.overdueSince = undefined;
   } else if (!fresh && st.overdueSince === undefined && isOverdue(j, end)) enterOverdue(j, end);
+  // Waiting: run again within a second when the job waited for ended a run during this one (it may
+  // have what this run lacked).
+  const prereq = waitOn && jobs.get(waitOn.id);
+  if (prereq && (prereq.st.lastEndAt ?? -Infinity) >= t0 && prereq.st.lastOutcome !== 'waiting') askSoon(j, 1000);
   save(j);
   caughtUp(j.spec.id, end);
+  // Jobs whose latest run waited for this one run again within a second, whatever this run found (not
+  // after a run that itself only waited: two jobs waiting for each other would wake each other for ever).
+  if (!waitOn) for (const w of jobs.values()) if (w !== j && !w.running && w.st.lastOutcome === 'waiting' && w.st.waitingOn?.id === j.spec.id) askSoon(w, 1000);
 }
 
 /** Start whatever is due: jobs more than 10 minutes past due first (so none starves behind frequent
@@ -510,12 +598,15 @@ export function runJobNow(id: string): Promise<JobStatus> {
   const j = jobs.get(id); if (!j) return Promise.reject(new Error(`Unknown job ${id}`));
   return j.running || launch(j, 'manual');
 }
-/** Run a job within `ms` (several asks within that time make one run). A job running at that time
- *  runs again as soon as it ends. */
+/** Run a job within `ms` (several asks within that time make one run). Any run that starts after the
+ *  ask answers it (a regular run included); an ask made while a run is under way means one more run. */
 export function runJobSoon(id: string, ms = 1000) {
-  const j = jobs.get(id); if (!j) return;
-  const at = wall() + Math.max(0, ms);
+  const j = jobs.get(id); if (j) askSoon(j, ms);
+}
+function askSoon(j: Job, ms: number) {
+  const now = wall(), at = now + Math.max(0, ms);
   if (j.soonAt === undefined || at < j.soonAt) j.soonAt = at;
+  j.soonAskedAt = now;
   wake(j.soonAt);
 }
 
@@ -534,7 +625,7 @@ function statusOf(j: Job): JobStatus {
   const nextKind = j.soonAt !== undefined && j.soonAt <= (j.dueAt ?? Infinity) ? 'soon' : started ? j.dueReason : st.nextKind;
   // "Did not refresh" (an ok run on a copy older than the interval) is a note beside the state, not a
   // state: such a run is not tried again soon, so it must not read as "stale copy" or "retrying".
-  const state: JobStatus['state'] = j.running ? 'running' : st.overdueSince !== undefined ? 'overdue' : st.frozenSince !== undefined ? 'frozen' : !st.lastRunAt || !st.lastOutcome ? 'waiting'
+  const state: JobStatus['state'] = j.running ? 'running' : st.overdueSince !== undefined ? 'overdue' : st.frozenSince !== undefined ? 'frozen' : !st.lastRunAt || !st.lastOutcome || st.lastOutcome === 'waiting' ? 'waiting'
     : st.lastOutcome === 'failed' ? (st.lastOkAt ? 'retrying' : 'failed') : st.lastOutcome === 'stale' ? 'stale copy' : 'ok';
   return {
     id: s.id, label: s.label, group: s.group, everyMs: s.everyMs, rhythm: s.rhythm, sourceIds: s.sourceIds, priority: s.priority ?? 2, light: !!s.light,
@@ -548,6 +639,7 @@ function statusOf(j: Job): JobStatus {
     newest: st.newest, fetchedAt: st.fetchedAt, notRefreshed: !!st.notRefreshed, counts: st.counts,
     overdueSince: iso(st.overdueSince), frozenSince: iso(st.frozenSince), runs: st.runs, failures: st.failures,
     ...(j.running && waitingFor(j.scope) ? { waitingFor: waitingFor(j.scope) } : {}),
+    ...(st.lastOutcome === 'waiting' && st.waitingOn ? { waitingOn: st.waitingOn } : {}),
   };
 }
 /** Every job, as the Data page's Sources table shows it. */

@@ -25,7 +25,7 @@ import { getEntity, membersByName } from './graph.js';
 import { countryIso } from './sanctions.js';
 import { USER_AGENT } from './config.js';
 import { wbCountrySeries, RESERVE_INDICATORS } from './providers.js';
-import { registerJob } from './schedule.js';
+import { registerJob, lateSinceOf } from './schedule.js';
 import { registerKey } from './keys.js';
 
 // ───────────────────────── Zip files, read as a stream of lines ─────────────────────────
@@ -402,11 +402,9 @@ const monthWords = (ym: string) => new Date(`${ym}-15T12:00:00Z`).toLocaleDateSt
 /** A release found by a round that ran later than its interval after the last fresh one (the terminal
  *  was off or the source failed): said so, one point less important (rule 5). `lateSince`: that fresh run. */
 const recordRelease = (c: Change, lateSince?: number) => (recordChange(lateSince != null ? lateChange(c, lateSince) : c) ? 1 : 0);
-/** The time of the last fresh run when this round missed at least one whole interval (`everyMs`) beyond the
- *  regular one (the terminal was off, or the source failed for that long), else undefined. A round that
- *  starts seconds or minutes after it was due (timer slack, the scheduler's queue) is on time: ctx.gapMs
- *  is almost never exactly 0, so "any gap" would mark every release as found late. */
-export const lateSinceOf = (ctx: { gapMs?: number; lastSuccessAt?: number }, everyMs: number) => (ctx.lastSuccessAt != null && (ctx.gapMs ?? 0) >= everyMs ? ctx.lastSuccessAt : undefined);
+/** The late rule lives in server/schedule.ts (lateSinceOf: a round is late only when it missed a whole
+ *  interval beyond the regular one); re-exported here under the same name for the modules that import it from here. */
+export { lateSinceOf };
 /** Both reserves jobs ask every 3 hours whether their files changed. */
 const EVERY_3H = 3 * 3600_000;
 /** When a release came out: its file's own date, else (a file that carries none) when it was read, said. */

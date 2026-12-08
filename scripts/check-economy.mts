@@ -2,7 +2,8 @@
 // Treasury Statement, the IMF general-government table, Eurostat COFOG, JODI oil and USDA grain
 // files (zip streaming), EIA, AGSI+ and the strategic-reserve notes; and how they keep themselves
 // current with stubbed answers and no page request: COFOG's newest year with figures, the Treasury's
-// empty new-year file, the World Bank's series range and editions, the release watch (World Bank,
+// own files (current.json, the year archives, January's current-month file, the TextView page after a
+// 404, on a pinned clock), the World Bank's series range and editions, the release watch (World Bank,
 // IMF Outlook, FOMC projections, income groups), JODI and USDA asked conditionally, the SPR from the
 // EIA's keyless weekly table, and the key gas storage needs. Fixtures in
 // scripts/fixtures/{budget,reserves,worldbank,markets} (real answers of 1 Dec 2026 where named).
@@ -12,6 +13,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import crypto from 'node:crypto';
+// A fixed clock, the day after the newest close in the fixtures (the Treasury's 7 December 2026); the Treasury blocks move it: the check gives the same answer whatever day it runs (scripts/clock.mts).
+(await import(pathToFileURL(path.resolve('scripts/clock.mts')).href)).pinClock('2026-12-08T12:00:00Z');
 
 process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-economy-check-'));
 // Nothing here may reach the network: a missing fixture must fail loudly.
@@ -114,7 +117,7 @@ ok((await R.reservesLayer('grain-sorghum')).error === 'Unknown layer' && (await 
 
 
 // ───────────────────────── Keeping itself current: stubbed answers, no page request ─────────────────────────
-const NETe = await imp('server/net.ts'); const LIVE = await imp('server/live.ts'); const P = await imp('server/providers.ts');
+const NETe = await imp('server/net.ts'); const LIVE = await imp('server/live.ts'); const P = await imp('server/providers.ts'); const { USER_AGENT } = await imp('server/config.ts');
 const RW = await imp('server/releaseWatch.ts'); const Mk = await imp('server/markets.ts'); const We = await imp('server/web/weights.ts');
 const cacheFile = (key: string) => path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update(key).digest('hex') + '.json');
 const clearKey = (key: string) => { CAe._test.forget(key); fs.rmSync(cacheFile(key), { force: true }); };
@@ -213,17 +216,172 @@ let thrown = ''; try { P.treasuryCurveFrom([], [], 2027, 0); } catch (e: any) { 
 ok(/hold no yields/.test(thrown), 'with neither year’s rows it fails (the last good copy stays)', thrown);
 let midYear = ''; try { P.treasuryCurveFrom([], t26, 2027, 5); } catch (e: any) { midYear = e.message; }
 ok(/held no yields: an empty answer outside January/.test(midYear), 'in any other month an empty file for this year is a failure, not last December’s curve passing for a fresh one', midYear);
-// Through the loader: this year's file answers empty (200, no bytes) while a good copy is held.
+// The Treasury's own files, through the loader, on a pinned clock (the days are the fixtures'):
+// current.json every round, the year's archive only when it can hold something new, last year's weekly,
+// the current-month file in January only, and the TextView page after a 404, at most once a day.
+console.log('\nTreasury: current.json, the year archives and the current-month file');
 {
-  const yNow = new Date().getUTCFullYear(), jan = new Date().getUTCMonth() === 0;
-  const held = P.treasuryCurveFrom(t26, [], 2026, 11);
-  clearKey('treasury:curve'); seed('treasury:curve', held, new Date(Date.now() - 2 * 3600_000).toISOString());
-  seed(`treasury:curve:${yNow - 1}`, t26);
-  route(/home\.treasury\.gov\/resource-center\/data-chart-center\/interest-rates\/daily-treasury-rates\.csv\//, (url) => ({ body: url.includes(`/${yNow}/all?`) ? '' : fx('budget', 'treasury-2026.csv'), headers: { 'content-type': 'text/csv' } }));
-  const tr = await P.usTreasuryCurve({ maxAgeSec: 600, grace: 0 });
-  ok(jan ? !tr.stale && /no close for/.test(tr.data.note || '') : tr.stale && tr.data.latest.date === held.latest.date && !tr.data.note,
-    jan ? 'in January the loader falls back to last year’s rows, said so' : 'outside January the loader keeps the last good copy, labelled stale, when this year’s file comes back empty', { stale: tr.stale, latest: tr.data.latest.date, note: tr.data.note });
-  routes.shift(); clearKey('treasury:curve');
+  const curFx = fx('budget', 'treasury-current.json'), cur0 = JSON.parse(curFx);
+  const pc = P.parseTreasuryCurrent(curFx);
+  ok(pc.date === '2026-12-04' && pc.points.length === 13 && pc.points.find((p: any) => p.years === 10)?.value === 5.01 && !pc.points.some((p: any) => /1\.5/.test(p.label)) && pc.publishedAt === '2026-12-04T20:46:57.759Z',
+    'current.json (4 Dec 2026): the close of the effective date, the strings read as numbers, “1.5 Month” left out as in the archives', pc);
+  const why = (j: unknown) => { try { P.parseTreasuryCurrent(JSON.stringify(j)); return ''; } catch (e: any) { return e.message as string; } };
+  const noTen = { ...cur0, current: { ...cur0.current, '10 Yr': 'N/A' } };
+  ok(/says its close for 2026-12-04 is not complete/.test(why({ ...cur0, complete: false })) && /not the par yield curve/.test(why({ ...cur0, legacy_type: 'daily_treasury_bill_rates' })) && /no effective date/.test(why({ ...cur0, effective_date: '12/04/2026' })) && /has no 10-year yield/.test(why(noTen)),
+    'current.json is used only when it says it is complete, is the par curve’s, has a date and a 10-year number (as the Treasury’s own page requires)');
+  const tvFx = fx('budget', 'treasury-textview.madeup.html');
+  const tv = P.parseTreasuryTextView(tvFx);
+  const tvQuoted = P.parseTreasuryTextView('<div data-dfu-textview-api-base="/api/v2/rates/" data-dfu-textview-chart-base=\'/rates/charts\'>');
+  const tvAway = P.parseTreasuryTextView('<div data-dfu-textview-api-base=//elsewhere.example/api data-dfu-textview-chart-base=https://elsewhere.example/x>');
+  ok(tv.apiBase === '/api/rates' && tv.chartBase === '/resource-center/data-chart-center/interest-rates' && tvQuoted.apiBase === '/api/v2/rates' && tvQuoted.chartBase === '/rates/charts' && !tvAway.apiBase && !tvAway.chartBase,
+    'the TextView page’s two bases, quoted or not; a place on another site is not taken', { tv, tvQuoted, tvAway });
+
+  const RealDate = Date; let offset = 0;
+  class PinnedDate extends RealDate {
+    constructor(...a: any[]) { if (a.length) super(...(a as [any])); else super(RealDate.now() + offset); }
+    static now() { return RealDate.now() + offset; }
+  }
+  // The network gate spaces requests by the clock: moved back, it would wait for the real time.
+  const setClock = (iso: string) => { offset = RealDate.parse(iso) - RealDate.now(); NETe.resetHosts(); };
+  const KEYS = ['treasury:curve', 'treasury:current', 'treasury:current-month', 'treasury:curve:2025', 'treasury:curve:2026', 'treasury:curve:2027', 'treasury:curve:2028'];
+  const forgetAll = async () => { await CAe.pendingWrites(); for (const k of KEYS) clearKey(k); CH.kvSet('treasury:paths', null); CH.kvSet('treasury:missing', null); CAe.retryFailedNow('treasury'); };
+  const notFound = fx('budget', 'treasury-not-found.madeup.html');
+  const DEFAULT = { api: '/api/rates', chart: '/resource-center/data-chart-center/interest-rates' };
+  type TsyFile = { status: number; body: string; etag?: string; type?: string } | undefined;
+  /** What the stub serves: the bases the files are under now, each file (with its ETag), and the TextView page
+   *  (at its public address only). */
+  const tsy = { bases: { ...DEFAULT }, current: undefined as TsyFile, archives: {} as Record<string, TsyFile>, month: undefined as TsyFile, textView: tvFx, legacy: 0 };
+  const log: { url: string; status: number; inm?: string; ua?: string }[] = [], all: string[] = [];
+  route(/^https:\/\/home\.treasury\.gov\//, (url, init) => {
+    const p = new URL(url).pathname;
+    const answer = (f: TsyFile): Answer => {
+      if (!f || f.status === 404) return { status: 404, body: notFound, headers: { 'content-type': 'text/html' } };
+      if (f.status !== 200) return { status: f.status, body: 'Internal Server Error', headers: { 'content-type': 'text/plain' } };
+      if (f.etag && hdr(init, 'If-None-Match') === f.etag) return { status: 304, body: '', headers: { etag: f.etag } };
+      return { body: f.body, headers: { 'content-type': f.type || 'text/csv', ...(f.etag ? { etag: f.etag } : {}) } };
+    };
+    const arch = p.match(/^(.*)\/daily-treasury-rate-archives\/par-yield-curve-rates-(\d{4})\.csv$/);
+    const a: Answer = /daily-treasury-rates\.csv/.test(url) ? (tsy.legacy++, answer(undefined))
+      : p === `${tsy.bases.api}/daily_treasury_yield_curve/current.json` ? answer(tsy.current && { ...tsy.current, type: 'application/json' })
+      : arch && arch[1] === tsy.bases.chart ? answer(tsy.archives[arch[2]])
+      : p === `${tsy.bases.chart}/current-month/par-yield-curve/csv/current-month.csv` ? answer(tsy.month)
+      : p === `${DEFAULT.chart}/TextView` ? { body: tsy.textView, headers: { 'content-type': 'text/html' } }
+      : answer(undefined);
+    log.push({ url, status: a.status ?? 200, inm: hdr(init, 'If-None-Match'), ua: hdr(init, 'User-Agent') }); all.push(url);
+    return a;
+  });
+  const asks = (re: RegExp) => log.filter((x) => re.test(x.url)).length;
+  const ten = (c: any) => c?.points?.find((p: any) => p.years === 10)?.value;
+  /** current.json for another day: the fixture with its dates and 10-year value changed (made up). */
+  const curFor = (day: string, tenYr: string, extra: Record<string, unknown> = {}) => JSON.stringify({ ...cur0, published_at: `${day}T20:46:57.759Z`, effective_date: day, current: { ...cur0.current, Date: `${day.slice(5, 7)}/${day.slice(8, 10)}/${day.slice(0, 4)}`, '10 Yr': tenYr }, ...extra });
+  const a26 = fx('budget', 'treasury-par-yield-curve-rates-2026.csv');
+  const [head26, ...rows26] = a26.trim().split('\n');
+  const file = (...lines: string[]) => `${lines.join('\n')}\n`;
+  const ETAG = '"265ea5ecad68777ac77f18e5a49e2851"';
+  /** A read that throws (with no copy to fall back on) counts as a failed check, not a crash. */
+  const threw = (e: any) => ({ stale: true, problem: `threw: ${e?.message || e}`, latest: {} as any, data: { latest: {} as any, problem: `threw: ${e?.message || e}` } });
+  const usT = (o: object): Promise<any> => P.usTreasuryCurve(o).catch(threw);
+  const usY = (o: object): Promise<any> => Mk.yieldCurve('USA', o).catch(threw);
+  (globalThis as any).Date = PinnedDate;
+  try {
+    await forgetAll();
+    setClock('2026-12-07T21:00:00Z');
+    tsy.current = { status: 200, body: curFx, etag: ETAG };
+    tsy.archives['2026'] = { status: 200, body: file(head26, ...rows26.filter((l) => !l.startsWith('12/04/2026'))), etag: 'W/"355b3fd0-a"' };
+    tsy.archives['2025'] = { status: 200, body: fx('budget', 'treasury-par-yield-curve-rates-2025.madeup.csv'), etag: 'W/"2025-a"' };
+    const ra = await usT({ maxAgeSec: 3300, grace: 0 });
+    ok(!ra.stale && !ra.data.problem && ra.data.latest.date === '2026-12-04' && ten(ra.data.latest) === 5.01 && ra.data.previous?.date === '2026-12-03' && ten(ra.data.previous) === 5.08 && ra.data.yearAgo?.date === '2025-12-04' && asks(/par-yield-curve-rates-2026\.csv/) === 1 && asks(/current\.json/) === 1,
+      '(a) the 2026 archive ends at 3 Dec and current.json says 4 Dec: the archive is asked, and current.json’s close is the latest (5.01) against 3 Dec’s 5.08; a year earlier comes from 2025’s file', { latest: ra.data.latest?.date, ten: ten(ra.data.latest), previous: ra.data.previous?.date, yearAgo: ra.data.yearAgo?.date, problem: ra.data.problem, log });
+
+    // The next round, a few minutes on: the archive still ends before current.json's close, so it is asked again (now with 4 Dec).
+    setClock('2026-12-07T21:04:00Z'); log.length = 0;
+    tsy.archives['2026'] = { status: 200, body: a26, etag: 'W/"355b3fd0-b"' };
+    const ra2 = await usT({ maxAgeSec: 120, grace: 0 });
+    ok(!ra2.stale && ra2.data.latest.date === '2026-12-04' && log.length === 2 && asks(/par-yield-curve-rates-2026\.csv/) === 1 && log.find((x) => /current\.json/.test(x.url))?.status === 304,
+      '(a′) the next round asks the 2026 archive again, as it ended before current.json’s close (current.json answers 304); it now holds 4 Dec', log.map((x) => `${x.status} ${x.url.slice(-40)}`));
+
+    // (b) An hour on (past market-watch's 3300 s): one request, answered 304.
+    setClock('2026-12-07T22:01:00Z'); log.length = 0;
+    const rb = await usT({ maxAgeSec: 3300, grace: 0 });
+    ok(log.length === 1 && log[0].url === `https://home.treasury.gov${DEFAULT.api}/daily_treasury_yield_curve/current.json` && log[0].inm === ETAG && log[0].status === 304 && log[0].ua === USER_AGENT && !rb.stale && JSON.stringify(rb.data) === JSON.stringify(ra2.data),
+      '(b) an hour on, exactly one request: current.json with If-None-Match "265ea5ec…" and the terminal’s User-Agent, answered 304; no archive asked, the same curve', log);
+
+    // (g) current.json says its close is not complete: the read fails, the curve held stays in use, and the reason is named.
+    setClock('2026-12-07T22:10:00Z'); log.length = 0;
+    tsy.current = { status: 200, body: curFor('2026-12-07', '5.03', { complete: false }), etag: '"g-incomplete"' };
+    const rg = await usT({ maxAgeSec: 300, grace: 0 });
+    const ug = await usY({ maxAgeSec: 300, grace: 0 });
+    ok(rg.stale && rg.data.latest.date === '2026-12-04' && /current\.json says its close for 2026-12-07 is not complete: the curve read 2026-12-07 22:01 UTC is in use/.test(rg.data.problem || '') && ug.stale && ug.problem === rg.data.problem && ug.latest.date === '2026-12-04',
+      '(g) current.json with complete: false is not used: the curve held stays in use, labelled stale, and the reason is named (also through yieldCurve)', { stale: rg.stale, problem: rg.data.problem, ugProblem: ug.problem });
+
+    // (f) (F6) Last year's archive, due again (its copy is over a week old), answers 500: the round is not fresh and names 2025.
+    tsy.current = { status: 200, body: curFx, etag: ETAG };
+    await ageCopy('treasury:curve:2025', 8 * 86400_000).catch(() => { /* no copy: the checks below say so */ });
+    tsy.archives['2025'] = { ...tsy.archives['2025']!, status: 500 };
+    setClock('2026-12-07T23:00:00Z'); log.length = 0;
+    const rf = await usY({ maxAgeSec: 3300, grace: 0 });
+    ok(rf.stale && /The Treasury’s file for 2025 could not be read \(500 from home\.treasury\.gov\): its copy read 2026-11-29 \d\d:\d\d UTC is in use/.test(rf.problem || '') && rf.latest.date === '2026-12-04' && asks(/rates-2025\.csv/) === 1,
+      '(f) last year’s archive answers 500 while a copy is held: the curve is not current, and the problem names the file for 2025', { stale: rf.stale, problem: rf.problem, log: log.map((x) => `${x.status} ${x.url.slice(-30)}`) });
+    // Ten minutes on (the next market-watch round): the copy with a problem is not kept for the hour; 2025's file is asked again and answers.
+    tsy.archives['2025'] = { ...tsy.archives['2025']!, status: 200 };
+    setClock('2026-12-07T23:10:00Z'); log.length = 0;
+    const rf2 = await usY({ maxAgeSec: 3300, grace: 0 });
+    ok(!rf2.stale && !rf2.problem && asks(/rates-2025\.csv/) === 1,
+      '(f) ten minutes on, the next round asks 2025’s file again (a copy with a problem is kept four minutes at most), and once it answers the curve is current', { stale: rf2.stale, problem: rf2.problem, log: log.map((x) => `${x.status} ${x.url.slice(-30)}`) });
+
+    // (h) current.json answers 404 at the place held: the TextView page names new bases, and the file is asked there.
+    setClock('2026-12-08T21:00:00Z'); log.length = 0;
+    const MOVED = { api: '/api/v2/rates', chart: '/resource-center/data-chart-center/interest-rates/v2' };
+    tsy.bases = { ...MOVED };
+    tsy.textView = tvFx.replace(`=${DEFAULT.api} `, `=${MOVED.api} `).replace(`=${DEFAULT.chart}>`, `=${MOVED.chart}>`);
+    tsy.current = { status: 200, body: curFor('2026-12-07', '5.03'), etag: '"h-1207"' };
+    const rh = await usT({ maxAgeSec: 3300, grace: 0 });
+    const paths = CH.kvGet('treasury:paths', null) as any;
+    ok(!rh.stale && rh.data.latest.date === '2026-12-07' && rh.data.previous?.date === '2026-12-04' && asks(/\/TextView\?type=daily_treasury_yield_curve&field_tdr_date_value=2026$/) === 1
+      && log.some((x) => x.status === 404 && x.url.endsWith(`${DEFAULT.api}/daily_treasury_yield_curve/current.json`)) && log.some((x) => x.status === 200 && x.url.endsWith(`${MOVED.api}/daily_treasury_yield_curve/current.json`))
+      && asks(new RegExp(`${MOVED.chart.replace(/\//g, '\\/')}\\/daily-treasury-rate-archives\\/par-yield-curve-rates-2026\\.csv`)) === 1 && paths?.apiBase === MOVED.api && paths?.chartBase === MOVED.chart,
+      '(h) current.json answers 404 at the place held: the TextView page names new bases, they are kept, and current.json and the archive are read there (7 Dec’s close)', { latest: rh.data.latest?.date, problem: rh.data.problem, paths, log: log.map((x) => `${x.status} ${x.url.slice(25, 110)}`) });
+    // A second 404 the same day: the TextView page is not read again, and the round names the 404.
+    setClock('2026-12-08T21:30:00Z'); log.length = 0;
+    tsy.bases = { ...MOVED, api: '/api/v3/rates' };
+    const rh2 = await usT({ maxAgeSec: 60, grace: 0 });
+    ok(rh2.stale && asks(/TextView/) === 0 && /current\.json answered 404 \(not found\), and the Treasury’s TextView page, read 2026-12-08 21:00 UTC, is read again after a day/.test(rh2.data.problem || ''),
+      '(h) a second 404 the same day: the TextView page is not read again (once a day); the 404 is named and the curve held stays in use', { problem: rh2.data.problem, log: log.map((x) => `${x.status} ${x.url.slice(25, 110)}`) });
+    tsy.bases = { ...MOVED };
+
+    // (d) The turn of the year. 2 Jan 2027, current.json still at 31 Dec 2026: Y is 2026, nothing is asked for 2027.
+    setClock('2027-01-02T20:00:00Z'); log.length = 0;
+    const dec31 = '12/31/2026,4.31,4.31,4.33,4.35,4.41,4.49,4.62,4.70,4.72,4.75,4.83,4.94,5.36,5.31'; // made up
+    tsy.current = { status: 200, body: curFor('2026-12-31', '4.94'), etag: '"d-1231"' };
+    tsy.archives['2026'] = { status: 200, body: file(head26, dec31, ...rows26), etag: 'W/"355b3fd0-d"' };
+    const rd1 = await usY({ maxAgeSec: 3300, grace: 0 });
+    ok(!rd1.stale && rd1.latest.date === '2026-12-31' && ten(rd1.latest) === 4.94 && asks(/2027/) === 0 && asks(/rates-2026\.csv/) === 1,
+      '(d) 2 Jan 2027 with effective_date 31 Dec 2026: the year is 2026’s, and nothing is asked for 2027', { latest: rd1.latest?.date, problem: rd1.problem, log: log.map((x) => `${x.status} ${x.url.slice(25, 110)}`) });
+    // 4 Jan 2027, effective_date 4 Jan: the 2027 archive answers 404 (not posted yet), and the current-month file is still December's.
+    setClock('2027-01-04T20:30:00Z'); log.length = 0;
+    tsy.current = { status: 200, body: curFor('2027-01-04', '4.97'), etag: '"d-0104"' };
+    tsy.month = { status: 200, body: fx('budget', 'treasury-current-month-2026-12.csv'), etag: '"8407b670022b8c894a9248888a52eb94"' };
+    const rd2 = await usY({ maxAgeSec: 3300, grace: 0 });
+    ok(rd2.stale && /current-month file ends at 2026-12-04, not at its latest close \(2027-01-04\)/.test(rd2.problem || '') && asks(/rates-2027\.csv/) === 1 && log.find((x) => /rates-2027\.csv/.test(x.url))?.status === 404 && asks(/current-month\.csv/) === 1,
+      '(d) 4 Jan 2027: the 2027 archive answers 404, and a current-month file that does not end at effective_date (still December’s) is not used: not current, said so', { stale: rd2.stale, problem: rd2.problem, log: log.map((x) => `${x.status} ${x.url.slice(25, 110)}`) });
+    // Five minutes on, the current-month file holds 4 Jan only (made up): January's closes come from it.
+    setClock('2027-01-04T20:35:00Z'); log.length = 0;
+    tsy.month = { status: 200, body: file(head26, '01/04/2027,4.30,4.30,4.32,4.34,4.40,4.47,4.60,4.69,4.71,4.74,4.82,4.97,5.38,5.33'), etag: '"m-0104"' };
+    const rd3 = await usY({ maxAgeSec: 3300, grace: 0 });
+    ok(!rd3.stale && !rd3.problem && rd3.latest.date === '2027-01-04' && ten(rd3.latest) === 4.97 && rd3.previous?.date === '2026-12-31' && rd3.note === 'The Treasury’s file for 2027 is not published yet: January’s closes come from its current-month file.' && asks(/rates-2027\.csv/) === 0 && asks(/current-month\.csv/) === 1,
+      '(d) with the current-month file at 4 Jan: latest 4 Jan 2027 against 31 Dec 2026, current, with the January note; the 2027 archive’s 404 is remembered for a day, not asked again', { stale: rd3.stale, problem: rd3.problem, latest: rd3.latest?.date, previous: rd3.previous?.date, note: rd3.note, log: log.map((x) => `${x.status} ${x.url.slice(25, 110)}`) });
+
+    // (e) 2 Feb 2027: the 2027 archive still answers 404. Without January's closes the curve is not current, and 2027 is named.
+    setClock('2027-02-02T20:30:00Z'); log.length = 0;
+    tsy.current = { status: 200, body: curFor('2027-02-02', '5.02'), etag: '"e-0202"' };
+    const re = await usY({ maxAgeSec: 3300, grace: 0 });
+    ok(re.stale && /The Treasury’s file for 2027 answered 404 \(not found\), and the Treasury’s TextView page names the same place/.test(re.problem || '') && re.latest.date === '2027-01-04' && asks(/current-month\.csv/) === 0,
+      '(e) 2 Feb 2027, the 2027 archive still 404: not “not published yet” after January; the curve held stays in use, not current, and the problem names 2027', { stale: re.stale, problem: re.problem, log: log.map((x) => `${x.status} ${x.url.slice(25, 110)}`) });
+    ok(!all.some((u) => /2028/.test(u)) && all.length > 20 && tsy.legacy === 0, '(c) nothing is asked for a year after the effective date’s, nor at the old daily-treasury-rates.csv address (its stub answers 404)', { legacy: tsy.legacy, asked: all.length });
+  } finally {
+    (globalThis as any).Date = RealDate; NETe.resetHosts();
+    routes.shift(); await forgetAll();
+  }
 }
 
 console.log('\nWorld Bank series: the range and the editions');

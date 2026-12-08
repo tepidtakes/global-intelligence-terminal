@@ -109,6 +109,8 @@ export interface KalshiRead {
   part?: { pages: number; read: number; kept: number; error: string; since: string };
   /** Events matched to a followed election, markets read this run, matched events never read, and why the market pass stopped. */
   matched: number; marketsRead: number; neverRead: number; marketsError?: string;
+  /** The elections followed (not over yet) that the catalogue was matched against. */
+  followed: number;
 }
 export interface MarketList { markets: PredictionMarket[]; truncated: boolean; pages: number; events: number; kalshi?: KalshiRead; }
 type Get = (url: string) => Promise<any>;
@@ -193,10 +195,15 @@ export function followedElections(day = new Date().toISOString().slice(0, 10)) {
     .map((e) => ({ id: e.id, input: electionMatchInput(e) })).filter((x) => !!x.input.place && !!x.input.date);
 }
 const followedSig = (f: ReturnType<typeof followedElections>) => crypto.createHash('sha1').update(JSON.stringify(f.map((x) => [x.id, x.input.place?.id, x.input.officeText, x.input.date, x.input.endDate]))).digest('hex');
-/** The catalogue events whose title and sub-title pass scoreMarket's text tests for one of these elections. */
-export function kalshiMatches(events: CatalogueEvent[], inputs: ReturnType<typeof electionMatchInput>[]) {
-  const out: string[] = [];
+/** Let other work run (a page, another job) between parts of a long loop. */
+const nextTurn = () => new Promise<void>((r) => { setImmediate(r); });
+/** The catalogue events whose title and sub-title pass scoreMarket's text tests for one of these
+ *  elections. The catalogue holds thousands of events (9,040 live), 0.3–1.2 s of matching: it pauses
+ *  (`pause`) after every 250, so the server keeps answering meanwhile. */
+export async function kalshiMatches(events: CatalogueEvent[], inputs: ReturnType<typeof electionMatchInput>[], pause: () => Promise<void> = nextTurn) {
+  const out: string[] = []; let n = 0;
   for (const ev of events) {
+    if (++n % 250 === 0) await pause();
     if (!ELECTION_WORDS.test(`${ev.title} ${ev.sub || ''}`)) continue; // with no outcomes yet, scoreMarket needs election words
     const m: PredictionMarket = { platform: 'kalshi', id: ev.t, title: ev.title, subtitle: ev.sub, url: '', outcomes: [] };
     if (inputs.some((i) => scoreMarket(m, i) !== undefined)) out.push(ev.t);
@@ -242,7 +249,7 @@ export async function readKalshi(fetchPage: Get = get, o: { cap?: number; perRun
   for (const e of c.part?.events || []) events.set(e.t, e);
   if (!events.size) throw new Error(`Kalshi’s catalogue could not be read (${c.part?.error || 'no answer'}); it is continued on the retry`);
   const followed = followedElections();
-  const matched = kalshiMatches([...events.values()], followed.map((f) => f.input));
+  const matched = await kalshiMatches([...events.values()], followed.map((f) => f.input));
   kvSet(FOLLOWED_KV, followedSig(followed));
   const before = (await heldCopy<MarketList>(KALSHI_LIST_KEY))?.data ?? (await heldCopy<MarketList>(KALSHI_OLD_KEY))?.data;
   const r = await readMatchedMarkets(matched, before?.markets || [], fetchPage, o.perRun ?? KALSHI_MARKETS_PER_RUN, c.held ? undefined : (id) => !events.has(id));
@@ -251,7 +258,7 @@ export async function readKalshi(fetchPage: Get = get, o: { cap?: number; perRun
     markets: r.markets, truncated: !!cat?.truncated, pages: cat?.pages ?? c.part?.pages ?? 0, events: cat?.read ?? c.part?.read ?? 0,
     kalshi: { catalogue: { at: cat?.at, pages: cat?.pages ?? 0, read: cat?.read ?? 0, kept: cat?.events.length ?? 0, truncated: !!cat?.truncated }, step: c.step,
       ...(c.part ? { part: { pages: c.part.pages, read: c.part.read, kept: c.part.events.length, error: c.part.error, since: c.part.since } } : {}),
-      matched: matched.length, marketsRead: r.readCount, neverRead: r.neverRead, ...(r.error ? { marketsError: r.error } : {}) },
+      matched: matched.length, marketsRead: r.readCount, neverRead: r.neverRead, ...(r.error ? { marketsError: r.error } : {}), followed: followed.length },
   };
 }
 /** The market-lists job's Kalshi step: read, then keep the list for pages and the odds job. */
@@ -268,6 +275,8 @@ export function kalshiDetail(k: KalshiRead) {
     : k.step === 'not due' ? `catalogue of ${utc(c.at)} (${counts})`
     : `catalogue read part-way (${k.part!.pages} page${k.part!.pages === 1 ? '' : 's'}, ${n(k.part!.read)} events since ${utc(k.part!.since)}; stopped: ${k.part!.error}), continued from there on the retry; matched meanwhile against ${c.at ? `the catalogue of ${utc(c.at)} (${counts})` : 'no complete catalogue yet'} and the ${n(k.part!.kept)} events read so far`;
   const rest = k.matched - k.marketsRead;
+  // Nothing matched: say why (no election followed, or none of them on Kalshi), not "0 of 0".
+  if (!k.matched) return `Kalshi: ${cat}; ${!k.followed ? 'no election followed yet' : k.followed === 1 ? 'the election followed has no Kalshi event' : `none of the ${n(k.followed)} elections followed has a Kalshi event`}`;
   return `Kalshi: ${cat}; markets read for ${n(k.marketsRead)} of ${n(k.matched)} matched${rest > 0 ? (k.marketsError ? ` (stopped: ${k.marketsError}; the rest on the retry)` : '; the rest next run') : ''}`;
 }
 /** Kalshi's list as the market-lists job last built it (pages never read Kalshi's catalogue themselves);
@@ -390,7 +399,7 @@ export function marketsForElection(e: Entity, markets: PredictionMarket[]) {
   if (!input.date) return { markets: [], candidates: [] };
   const matched = markets.map((m) => ({ m, score: scoreMarket(m, input) })).filter((x) => x.score != null).sort((a, b) => b.score! - a.score! || (b.m.volume || 0) - (a.m.volume || 0)).slice(0, 8);
   // Per-candidate: each platform's best-matching market price; combined = volume-weighted mean.
-  const per = new Map<string, { name: string; personId?: string; party?: string; prices: { platform: string; probability: number; volume?: number; url: string; market: string }[] }>();
+  const per = new Map<string, { name: string; personId?: string; party?: string; prices: { platform: string; probability: number; volume?: number; url: string; market: string; outcome: string }[] }>();
   for (const { m } of matched) {
     const seenPlatform = new Set<string>();
     for (const o of m.outcomes) {
@@ -400,7 +409,7 @@ export function marketsForElection(e: Entity, markets: PredictionMarket[]) {
       const row = per.get(key) || per.set(key, { name: c?.name || c?.party || o.name, personId: c?.personId, party: c?.party, prices: [] }).get(key)!;
       if (row.prices.some((p) => p.platform === m.platform) || seenPlatform.has(`${m.platform}|${key}`)) continue;
       seenPlatform.add(`${m.platform}|${key}`);
-      row.prices.push({ platform: m.platform, probability: o.probability, volume: o.volume ?? m.volume, url: m.url, market: m.title });
+      row.prices.push({ platform: m.platform, probability: o.probability, volume: o.volume ?? m.volume, url: m.url, market: m.title, outcome: o.name });
     }
   }
   const candidates = [...per.values()].map((r) => {
@@ -420,21 +429,49 @@ export function marketsForElection(e: Entity, markets: PredictionMarket[]) {
 // new reference. The first sight of an election is a silent baseline.
 const ODDS_KV = 'odds:state';
 const WINDOW_DAYS = 120;
-export interface OddsState { fav: string; favName: string; probs: Record<string, number>; names: Record<string, string>; at: string; }
-type Cand = { name: string; combined: number; personId?: string; prices: { platform: string; url: string; market: string }[] };
+export interface OddsState {
+  fav: string; favName: string; probs: Record<string, number>; names: Record<string, string>; at: string;
+  /** The platforms the reference was read from. The combined price is weighted across platforms, so odds
+   *  read from another set (a Kalshi market matched later, or one gone) are never compared with it. */
+  platforms?: string[];
+  /** Per candidate, the market outcomes its price is made of ('platform|market|outcome'). A contender's price
+   *  made of other outcomes than the reference's (a party's outcome matched to its leader once the elections
+   *  were read again) is not compared with it. */
+  basis?: Record<string, string[]>;
+}
+type Cand = { name: string; combined: number; personId?: string; prices: { platform: string; url: string; market: string; outcome?: string }[] };
+const outcomesOf = (c: Cand) => c.prices.map((p) => `${p.platform}|${p.market}|${p.outcome ?? c.name}`).sort();
 const pct = (p: number) => `${Math.round(p * 100)}%`;
 const slug = (s: string) => normName(s).replace(/\s+/g, '-').slice(0, 40);
 export function oddsChange(e: Entity, cands: Cand[], prev: OddsState | undefined, at: string): { change?: import('./changes.js').Change; next: OddsState } {
-  const now: OddsState = { fav: cands[0] ? normName(cands[0].name) : '', favName: cands[0]?.name || '', probs: Object.fromEntries(cands.map((c) => [normName(c.name), c.combined])), names: Object.fromEntries(cands.map((c) => [normName(c.name), c.name])), at };
+  const readFrom = [...new Set(cands.flatMap((c) => c.prices.map((p) => p.platform)))].sort();
+  const now: OddsState = { fav: cands[0] ? normName(cands[0].name) : '', favName: cands[0]?.name || '', probs: Object.fromEntries(cands.map((c) => [normName(c.name), c.combined])), names: Object.fromEntries(cands.map((c) => [normName(c.name), c.name])), at, platforms: readFrom, basis: Object.fromEntries(cands.map((c) => [normName(c.name), outcomesOf(c)])) };
   if (!prev || !cands.length) return { next: prev && !cands.length ? prev : now };
+  // Read from another set of platforms than the reference (or one kept before platforms were recorded):
+  // a shift of the weighted price is no move. The reference is read again from these, silently.
+  if ((prev.platforms ?? []).join() !== readFrom.join()) return { next: now };
+  // The same goes for the outcomes a price is made of. Once the elections are read again, a party's
+  // outcome can be matched to its leader: the leader's price then takes in the party's, or the party's
+  // outcome reappears under the leader's name, with no trade at all (live, 8 Dec 2026: "Urmas Reinsalu
+  // moved from 35% to 22%", "Roosevelt Skerrit now the favourite … ahead of Dominica Labour Party at 0%").
+  // Only candidates made of the same outcomes as in the reference are compared. When the favourite's
+  // outcomes changed or count under another name, or the leader is made of other outcomes than in the
+  // reference (or is new to it), the reference is read again silently (so the new leader is not announced a
+  // round later either), as it is when it was kept before the outcomes were recorded.
+  if (!prev.basis) return { next: now };
+  const same = (k: string) => !!prev.basis![k] && !!now.basis![k] && prev.basis![k].join() === now.basis![k].join();
+  const renamed = (k: string) => (prev.basis![k] || []).some((o) => Object.entries(now.basis!).some(([n, list]) => n !== k && list.includes(o)));
+  if ((now.basis![prev.fav] && !same(prev.fav)) || renamed(prev.fav)) return { next: now };
   const lead = cands[0]; const k = normName(lead.name);
+  if (k !== prev.fav && !same(k)) return { next: now };
   const oldNow = now.probs[prev.fav] ?? 0;
   const favChanged = k !== prev.fav && lead.combined - oldNow >= 0.02;
-  const moves = cands.map((c) => ({ c, from: prev.probs[normName(c.name)] })).filter((x) => x.from != null && Math.abs(x.c.combined - x.from) >= 0.10).sort((a, b) => Math.abs(b.c.combined - b.from!) - Math.abs(a.c.combined - a.from!));
+  const moves = cands.map((c) => ({ c, from: prev.probs[normName(c.name)] })).filter((x) => x.from != null && same(normName(x.c.name)) && Math.abs(x.c.combined - x.from) >= 0.10).sort((a, b) => Math.abs(b.c.combined - b.from!) - Math.abs(a.c.combined - a.from!));
   if (!favChanged && !moves.length) {
-    // Nothing to announce: the reference stays, and candidates seen for the first time join it.
-    const add = cands.filter((c) => prev.probs[normName(c.name)] == null);
-    return { next: add.length ? { ...prev, probs: { ...prev.probs, ...Object.fromEntries(add.map((c) => [normName(c.name), c.combined])) }, names: { ...prev.names, ...Object.fromEntries(add.map((c) => [normName(c.name), c.name])) } } : prev };
+    // Nothing to announce: the reference stays; candidates seen for the first time, or made of other
+    // outcomes now, are taken as they are.
+    const add = cands.filter((c) => prev.probs[normName(c.name)] == null || !same(normName(c.name)));
+    return { next: add.length ? { ...prev, probs: { ...prev.probs, ...Object.fromEntries(add.map((c) => [normName(c.name), c.combined])) }, names: { ...prev.names, ...Object.fromEntries(add.map((c) => [normName(c.name), c.name])) }, basis: { ...prev.basis, ...Object.fromEntries(add.map((c) => [normName(c.name), outcomesOf(c)])) } } : prev };
   }
   const place = relsOfType(e.id, 'affects', 'out').map((r) => r.to)[0];
   const main = (favChanged ? lead : moves[0].c).prices[0];
@@ -482,13 +519,19 @@ export async function refreshOdds(ctx?: JobContext, read: Get = get) {
     next[e.id] = o.next;
     if (o.change && recordChange(lateFound(ctx, o.change, 'the markets’ prices'))) recorded++;
   }
+  // An election not loaded (yet) keeps its reference: after a start the elections can come later than the
+  // first odds runs (when Wikipedia asks the terminal to wait). One loaded and over is dropped.
+  for (const [id, s] of Object.entries(state)) if (!(id in next) && !getEntity(id)) next[id] = s;
   kvSet(ODDS_KV, next);
-  const listNote = Object.entries(lists.status).map(([k, s]) => `${PLATFORM[k as PredictionMarket['platform']].name} ${s.ok ? `${s.count} markets${s.truncated ? ' (list cut at its page cap)' : ''}${s.stale ? ' (older list)' : ''}` : 'list unavailable'}`).join(', ');
+  const listNote = Object.entries(lists.status).map(([k, s]) => `${PLATFORM[k as PredictionMarket['platform']].name} ${s.ok ? `${s.count} markets${s.truncated ? ' (list cut at its page cap)' : ''}${s.stale ? ' (older list)' : ''}` : `not compared (${s.error})`}`).join(', ');
   return { detail: `${ahead.length} elections within ${WINDOW_DAYS} days, ${watched.size} matched markets${pricesAt === at ? ' re-read' : ''}; ${listNote}${recorded ? `; ${recorded} odds change${recorded === 1 ? '' : 's'} recorded` : ''}${problem ? `; ${problem}` : ''}`,
     fresh: !problem, fetchedAt: watched.size ? pricesAt : Object.values(lists.status).map((s) => s.fetchedAt).filter((x): x is string => !!x).sort()[0], recorded, changed: recorded > 0, counts: { elections: ahead.length, watched: watched.size } };
 }
 
 let listening = false;
+/** The market-lists job ended a run since this start (whatever it found). Until then the odds job waits
+ *  for it: its first comparison has Kalshi's list of this start, or knows that none could be built. */
+let listsRan = false;
 export function startPredictionMarkets() {
   registerJob({
     id: 'market-lists', label: 'Prediction-market lists (Polymarket, Kalshi)', group: 'politics', everyMs: 6 * 3600_000, firstDelayMs: 90_000, sourceIds: ['polymarket', 'kalshi'],
@@ -511,10 +554,19 @@ export function startPredictionMarkets() {
   });
   // A live-data run that changes the elections followed: match Kalshi's catalogue again soon (the
   // catalogue held is used; only the markets of newly matched events are read).
-  if (!listening) { listening = true; onJobRun((st) => { if (st.id === 'live-data' && st.lastOutcome !== 'failed' && followedSig(followedElections()) !== kvGet<string | null>(FOLLOWED_KV, null)) runJobSoon('market-lists', 60_000); }); }
+  if (!listening) {
+    listening = true;
+    onJobRun((st) => {
+      if (st.id === 'market-lists') listsRan = true;
+      if (st.id === 'live-data' && st.lastOutcome !== 'failed' && followedSig(followedElections()) !== kvGet<string | null>(FOLLOWED_KV, null)) runJobSoon('market-lists', 60_000);
+    });
+  }
   registerJob({
     id: 'prediction-markets', label: 'Election odds (prediction markets within 120 days)', group: 'politics', everyMs: 15 * 60_000, firstDelayMs: 4 * 60_000, sourceIds: ['polymarket', 'kalshi'],
     rhythm: 'traded continuously: prices of markets matched to elections within 120 days, every 15 minutes',
-    run: (ctx) => refreshOdds(ctx),
+    // The scheduler adds "Waiting for Prediction-market lists: " and runs it again as soon as that job ends a run.
+    run: async (ctx) => (listsRan ? refreshOdds(ctx) : { detail: 'its first run since the start builds Kalshi’s list, and no odds are compared before it', waitingOn: { id: 'market-lists', label: 'Prediction-market lists' } }),
   });
 }
+/** For tests: as after a restart, the market-lists job has not run yet. */
+export const _test = { restart: () => { listsRan = false; } };

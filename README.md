@@ -137,6 +137,9 @@ central-bank dates read from the banks' pages, meetings from Wikidata; offline) 
 offline) · `npm run check:monitors` (share-index board, currency cross table, table export;
 offline) · `npm run check:map` (points on the map: the registry, the earthquake feed parser, dot
 colours and sizes; offline).
+Every offline suite gives the same answer whatever day it runs (its clock is pinned to its
+fixtures' dates); `DATE_SHIFT_DAYS=400 NODE_OPTIONS="--require ./scripts/shift-date.cjs" npm run
+check:<name>` runs one with the clock moved 400 days ahead, to find a check tied to the day.
 
 ## Working like a terminal
 
@@ -323,6 +326,9 @@ its premise, and the order in which they are being closed, is in
   own ("Leaders leaving office"), not only the arrival of a successor. From Wikidata's head of
   state and head of government statements (community-edited, CC0), checked against the
   hand-checked records.
+  A reading with part of its inputs missing records no change in office, and a holder in office
+  since before the last full reading who appears only now is listed as such, not announced as
+  a new leader.
 - **Country risk inputs** (`RISK`, page `/risk`; `VEN RISK` opens Venezuela's profile at its
   *Risk inputs* card): for every country, the inputs a country-risk assessment starts from, side
   by side, each with its own source, date and scale, and never added into a score: the six World
@@ -344,13 +350,16 @@ its premise, and the order in which they are being closed, is in
   for one country or organisation): the dates on which policies lapse unless renewed. The EU's
   sanctions regimes, each by its full name, with the date it applies until (read in Brussels time
   from the EU Sanctions Map: Venezuela's to 10 January 2027), the measures it imposes and its
-  Council Decision on EUR-Lex; a date more than 18 months ahead is marked "to verify", and a regime
-  the UN set says "no EU expiry date: set by the UN". The US national emergencies behind most US
-  sanctions programmes, each at its anniversary, with its declaring executive order and its last
-  continuation notice in the Federal Register (an emergency ends on its anniversary unless the
-  President publishes a continuation notice in the 90 days before it). UN Security Council
-  mandates and sanctions renewals, at the date each resolution's title sets (a resolution with no
-  date says so). Each date is a calendar event of the kind *Policy deadlines*, graded 1–10 by a
+  Council Decision on EUR-Lex; a date more than 18 months ahead is checked in the Official Journal
+  (through the Publications Office's Cellar: confirmed, or marked "to verify" with the reason), and a
+  regime the UN set says "no EU expiry date: set by the UN". The US national emergencies behind most
+  US sanctions programmes, each at its anniversary, with its declaring executive order or
+  proclamation and its last continuation notice in the Federal Register (an emergency ends on its
+  anniversary unless the President publishes a continuation notice in the 90 days before it); a new
+  emergency is listed from its declaration, within about a week or two of being signed. UN Security
+  Council mandates and sanctions renewals, at the date each resolution's title sets (a title that
+  gives a period of months gets a computed date, marked "to verify"). Each date is a calendar event
+  of the kind *Policy deadlines*, graded 1–10 by a
   stated rule, on the calendar of the country it concerns and of the EU, the United States or the
   UN; a warning is recorded seven days before, and the outcome once the source shows it ("renewed
   until …", "continued until …", or "no new date read yet": never "lapsed" unless the source says

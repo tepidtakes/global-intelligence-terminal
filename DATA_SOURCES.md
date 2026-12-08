@@ -27,7 +27,7 @@ Missing values are shown as "—" or "no data", never as 0.
 | IMF growth, inflation, unemployment, debt forecasts | IMF World Economic Outlook (DataMapper) | 24 h | Free reuse with attribution |
 | Central-bank policy rates | Bank for International Settlements | 6 h | Free reuse with attribution |
 | 10-year government bond yields | Daily: US Treasury, Bank of Canada, Japan MOF, Bank of England (par yields). Monthly: ECB convergence yields (all EU members), OECD via FRED (others) | 6–24 h | Free with attribution / OECD terms |
-| Daily yield curves | US Treasury · European Central Bank · Bank of England · Japan Ministry of Finance · Bank of Canada | 6 h | Public / free with attribution |
+| Daily yield curves | US Treasury (its own files: `current.json` and one CSV a year, asked with their ETags — [details below](#rates-one-number-per-country)) · European Central Bank · Bank of England · Japan Ministry of Finance · Bank of Canada | 6 h | Public / free with attribution |
 | Earthquakes on the map (magnitude 4.5+, past 7 days) | U.S. Geological Survey real-time GeoJSON feed. The feed changes every minute; recent magnitudes and locations are automatic solutions and are revised, and each dot says whether a seismologist has reviewed it. The impact alert is USGS PAGER's estimate of losses; the "ocean event" flag only says the quake was large and at sea, not that a tsunami happened. | 10 min | Public domain |
 | Central banks: policy-rate moves day by day; hiking, holding or cutting (`CBANK`, the rate-cycle map layer, central banks' own profiles) | Bank for International Settlements, daily policy rates (WS_CBPOL) from 1 January three years back, and the last ten days of each series: the day each new rate took effect, as the BIS dates it — [details below](#central-banks) | Checked every 3 hours by a background job: the BIS is asked whether it has released anything since (it publishes about weekly), and only a new release is downloaded; *Sources* on the Data page shows when it last refreshed | Free reuse with attribution |
 | Year-on-year consumer price inflation for real policy rates (`CBANK`, the real-rate map layer) | IMF CPI dataset through the IMF's SDMX API (dataflow `IMF.STA:CPI`, no key): the national CPI each month, the HICP where that is all the IMF has, quarterly for New Zealand; about 170 economies, the last 13 months. Cross-checked with the BIS long consumer-price series (WS_LONG_CPI, year-on-year change), which also stands in, marked, where the IMF has nothing from the last six months. The real rate is the terminal's own calculation | Checked once a day the same way (monthly figures) | IMF terms for statistical data: free reuse with attribution, figures unaltered · BIS: free reuse with attribution |
@@ -64,11 +64,12 @@ Missing values are shown as "—" or "no data", never as 0.
 | Economic & IGO calendar — US release dates | BLS release calendar (iCalendar); with `FRED_API_KEY`, the FRED release calendar | 6 h | Public domain / FRED terms |
 | Central-bank decision dates, summits, assemblies and votes | Fed, ECB, Bank of England, Bank of Japan, Bank of Canada schedules; UN, EU, G20, IMF and World Bank, APEC, ASEAN, OPEC+ announcements — entered by hand, checked against several sources where there are several (a date from a single source is labelled "to verify") | Edited in `server/econCalendar.ts`; meetings are added once their dates are announced | Official publications |
 | Release results | FRED (BLS, BEA, Census series) · Eurostat HICP · BIS policy rates | 15 min after an event | Public domain / free with attribution |
-| Sanctions | US OFAC SDN list · UN Security Council consolidated list · EU financial sanctions file · UK Sanctions List (FCDO) | Checked every 6 h by a background job; *Sources* on the Data page shows when it last refreshed | Public domain · UN terms · EU reuse · OGL v3 |
+| Sanctions | US OFAC SDN list · UN Security Council consolidated list · EU financial sanctions file · UK Sanctions List (FCDO) | Checked every 6 h by a background job; *Sources* on the Data page shows when it last refreshed | Public domain · UN terms of use (personal, non-commercial use; no redistribution, compilation or derivative works without permission: [un.org/en/about-us/terms-of-use](https://www.un.org/en/about-us/terms-of-use)) · EU reuse · OGL v3 |
 | US tariff actions | Federal Register API (proclamations, executive orders, USTR, Commerce, CBP) | Checked every 6 h by a background job; *Sources* on the Data page shows when it last refreshed | Public domain |
-| Policy deadlines — EU sanctions regimes: full names, measures, legal acts, last amendment and expiry dates (`DUE`, the calendar, the sanctions sections) | EU Sanctions Map API (`www.sanctionsmap.eu/api/v1/regime`, no key). Expiry dates are midnight in Brussels and are read in Brussels time | 24 h, by a background job | Free reuse with acknowledgement (Commission Decision 2011/833/EU); only the Official Journal of the EU is legally binding |
-| Policy deadlines — US national emergencies' anniversaries (`DUE`) | Federal Register API: the President's "Continuation of the National Emergency" notices since January two years back (no key) | 24 h, by a background job | Public domain |
-| Policy deadlines — UN Security Council mandates and sanctions renewals (`DUE`) | UN Digital Library, Security Council voting data (`digitallibrary.un.org`, MARCXML, no key): each resolution's title, symbol, subjects and vote date, this year's and last year's | 24 h, by a background job | UN terms of use (free reuse with attribution) |
+| Policy deadlines — EU sanctions regimes: full names, measures, legal acts, last amendment and expiry dates (`DUE`, the calendar, the sanctions sections) | EU Sanctions Map API (`www.sanctionsmap.eu/api/v1/regime`, no key). Expiry dates are midnight in Brussels and are read in Brussels time. A regime whose programme code another shares: its own record (`…/regime/<id>`), for its asset-freeze entries | 24 h, by a background job; a regime's record again only when it is amended | Free reuse with acknowledgement (Commission Decision 2011/833/EU); only the Official Journal of the EU is legally binding |
+| Policy deadlines — EU dates more than 18 months ahead, confirmed in the Official Journal (`DUE`) | Publications Office of the EU, Cellar (`publications.europa.eu`, no key): one SPARQL query for the acts amending the regime's Council Decision, then their texts in XHTML. EUR-Lex is never read | Once per far date (again only if the Journal did not confirm it and the regime is amended since); one request a second; a text read before costs a 304 | Free reuse with acknowledgement (Commission Decision 2011/833/EU) |
+| Policy deadlines — US national emergencies' anniversaries (`DUE`) | Federal Register API (no key): the President's "Continuation of the National Emergency" (or "Emergencies") notices and the executive orders and proclamations declaring a national emergency, since January two years back; near an anniversary with no notice tied, a search of the notices by the act's number | 24 h, by a background job | Public domain |
+| Policy deadlines — UN Security Council mandates and sanctions renewals (`DUE`) | UN Digital Library, Security Council voting data (`digitallibrary.un.org`, MARCXML, no key): each resolution's title, symbol, subjects and vote date, this year's and last year's | 24 h, by a background job | UN terms of use: personal, non-commercial use; no redistribution, compilation or derivative works without permission ([un.org/en/about-us/terms-of-use](https://www.un.org/en/about-us/terms-of-use)) |
 | US duties by country of origin | US Census Bureau international trade API (calculated duties, imports for consumption) | Checked every 6 h by a background job; *Sources* on the Data page shows when it last refreshed; needs a free `CENSUS_API_KEY` | Public domain |
 | Tariffs each country applies | World Bank WDI (UNCTAD TRAINS / WTO) | When a page asks (a copy is kept a day) | CC BY 4.0 |
 | US federal debt, interest, average rates | US Treasury Fiscal Data (Debt to the Penny, interest expense, average interest rates) | Checked every 6 h by a background job; *Sources* on the Data page shows when it last refreshed | Public domain |
@@ -177,7 +178,13 @@ different office, year or place is never attached. The profile lists every match
 and combines them into one market-implied chance per candidate (weighted by trading volume).
 Markets with less than $25,000 traded are marked **thin**. These prices are what traders pay
 for "this candidate wins" — useful as a live read of expectations, not a poll, and not a
-forecast by the terminal.
+forecast by the terminal. An odds change is recorded only against odds read from the same
+platforms: when Kalshi lists a race later (or a market closes), the combined price shifts with
+the weights, so the reference is taken again without an alert. After a start the odds wait for
+the first reading of the market lists.
+The same holds when the elections are read again and a party's outcome is matched to its leader
+(the leader's price then takes in the party's): a price is compared only with one made of the same
+market outcomes.
 
 **Local politics.** Mayors (or a city's head of government, e.g. the Governor of Tokyo) come
 from Wikidata for every national capital, every US city over 250,000 people and every curated
@@ -196,7 +203,7 @@ code. Each **connector** (listed on the Data page with what it adds and when it 
 | Countries | Wikidata | Wikidata ids, names in 11 languages (so other sources' spellings match), currency, form of government | 3 days |
 | Organizations & memberships | Wikidata | Every organization 3+ countries belong to: members with join/leave dates, seat, leader | 2 days |
 | Central banks | Wikidata | Each country's central bank (the ECB for the euro area) and its governor | 3 days |
-| Capitals & big cities | Wikidata | Every capital and city of 1M+ people, with population and location | 7 days |
+| Capitals & big cities | Wikidata | Every capital and city of 1M+ people, with population (the largest figure recorded, with its date, or "year not stated") and location | 7 days |
 | Listed companies | Wikidata | Companies known in 25+ Wikipedia languages: tickers → live quotes, head office, industry, parent, CEO and chair | 3 days |
 | Trade web | UN Comtrade | Goods trade between the 40 largest economies (by IMF GDP) and their top 30 partners, as each reports it | checked weekly (see *Sources*) |
 | Sanctions web | OFAC, EU, UK, UN lists | Imposer → country, for programmes aimed at the country | with the lists |
@@ -210,6 +217,14 @@ already has, the link shows **✓ 2 sources**; when it disagrees (another end da
 CEO), the link is marked **⚠** and the disagreement is listed in the audit — neither side is
 silently overwritten. Wikidata is community-maintained: links from it are labelled with their
 source on hover.
+
+**Dates ahead and end dates.** A membership or an organization's leader that Wikidata lists
+ahead of its start is linked on its start day, and announced once, dated by the source; the
+connector runs again a few minutes after midnight UTC on such a day. A term's end date is read as
+its first day out of office, for Wikidata's statements and the hand-checked rows alike: a term
+recorded as ending on 31 December shows no holder on that day unless the successor's term starts
+then. When the hand-checked link has ended and Wikidata still lists the holder as current, the
+audit lists the disagreement until Wikidata catches up.
 
 **Still entered by hand.** Central-bank meeting dates and summit dates (no open
 machine-readable source), the trust tier of each news outlet (an editorial judgement), which
@@ -259,6 +274,16 @@ secretariat, the host government…) and only once a date is announced: a meetin
 is not out yet is added when it is, and the Data page warns 60 days before the list runs
 out. Meanwhile a date found in Wikidata is shown, labelled as such.
 
+Each calendar the terminal reads is one background job, listed in the Data page's Sources table
+with its rhythm. A calendar that is no longer extended shows there as **frozen**, and an alert
+says so once ("Calendar not extended"): a calendar that normally lists dates months ahead when
+its dates reach less far than usual; a calendar published once a year (the BLS's iCalendar,
+China's NBS calendar, the European Parliament's sittings) only when its last date passed more
+than 40 days ago and no new calendar is listed. Their next year's dates come out between
+mid-December and early January, sometimes after the last date of the old calendar, so a quiet
+December is not an alarm; until then the job's detail says how many days ago the last date
+passed. The NBS calendar is read weekly, and daily in December and January.
+
 ## Sanctions and tariffs
 
 The four consolidated lists are read in full. A listing is **connected** to a country by
@@ -296,6 +321,27 @@ rates last reported more than 120 days ago are marked **stale** and left off the
 Bank "latest available" map layers leave out countries whose latest figure is more than six
 years old. Central-government debt (World Bank) and general-government debt (IMF) are labelled
 as such — they measure different things and are no longer both called "Govt debt".
+
+The daily closes are checked within the hour by the market watch. **US Treasury:** the
+terminal reads the Treasury's own files, as its TextView page does. `current.json`, the latest
+close (under 1 KB), is read every round and used only when it says it is complete and is the
+par curve's. The year's archive, `par-yield-curve-rates-<year>.csv`, is asked when
+`current.json` has a new close or the copy held ends before it, and at least once a day; last
+year's archive weekly (daily in January). Each request carries the copy's ETag and
+Last-Modified, so most rounds are one request answered "not modified". The year is the
+close's own, never the clock's. In January, until the Treasury posts the new year's archive,
+its 404 means "not published yet": January's closes come from the current-month CSV, used only
+when it ends at the latest close, and the curve says so. From February a missing archive is a
+failure. Any file that fails (an error, or a copy served instead) makes the curve not current,
+and the file is named. The Treasury moved these paths twice in one week: after a 404 its
+TextView page is read, at most once a day, for where the files are now (its
+`data-dfu-textview-api-base` and `-chart-base`), and the file is asked there once.
+**Bank of England:** the market watch asks the Bank's database for the 10-year par yield alone
+(IUDMNPY) over the last 14 days, about 200 bytes, and merges it with the whole curve (six
+series over 380 days, read every 6 hours for the pages). Both requests go out under the
+terminal's own name. If the database answers with its "Access denied" page (it did once on
+2 Dec 2026; the same request worked 12 minutes later), the refusal is named, the curve is not
+current, and the whole curve's closes are used until the next round.
 
 ## Shipping lanes and ports
 
@@ -694,6 +740,16 @@ when it appears (a clean-up, even of the holder shown until then) announces noth
 does a statement replaced by a successor who took office long ago, nor an answer from
 Wikidata that lists far fewer holders than the last one.
 
+**A reading with parts missing records no change in office.** When Wikipedia's list of
+current leaders could not be read, Wikidata's answer is an older copy than due, or the offices'
+names could not be read, who looks in office can differ for those reasons alone. Such a
+reading still updates the pages, but records no new leader and no one leaving office, and the
+next full reading compares with the last full one; the Data page says why the run was not
+complete, and it is tried again soon. A holder who has been in office since before the last
+full reading and appears in it only now (for example after a reading without the list) is
+recorded once as "listed as … (in office since …)" at a low importance (3), never announced as
+a new leader.
+
 **Gaps, shown not filled.** Acting and interim holders are marked as such. A term with no
 start date has no length ("not reported"), and the longest-in-office ranking names the
 holders it cannot rank for that reason (Brunei's sultan, in office since 1967, among them).
@@ -784,7 +840,10 @@ a same-day official reading of the same move is never repeated). What is new is 
 copy held at the last successful check, not from a fixed window: the BIS publishes days after the
 decisions, so a move can take effect before the last check and still be news. After time off, the
 first check catches up once: up to 20 moves one by one, marked "found late" with the day of the
-last check, and any older ones in one alert. A change to days the BIS had already published (a
+last check, and any older ones in one alert. The largest banks' own series (read hourly, so a move
+is announced the day it applies) catch up the same way, 12 moves one by one. Whichever of the two
+reads a move first, it is announced once: on its own, or inside one catch-up alert, never both
+(the moves told inside a catch-up alert are kept 400 days for this). A change to days the BIS had already published (a
 move re-dated, a gap filled in) is one correction per bank, up to five, the rest in one. The
 calendar posts each decision's result separately. (Before this, the market watch recorded these
 moves by the day it first saw them; it now only keeps the readings the calendar compares.)
@@ -890,8 +949,14 @@ is recorded from them here.
 or organisation, `/calendar?view=due&place=…`) lists the dates on which policies lapse unless
 renewed, as calendar events of the kind *Policy deadlines*. Three sources, each read once a day by
 its own background job with nobody looking. None of them sends an ETag or a Last-Modified date, so
-each job downloads its list (EU about 400 KB, Federal Register about 130 KB, UN two lists of about
-50 KB) and compares it with the last reading.
+each job downloads its lists (the EU Sanctions Map about 392 KB; the Federal Register's notices about
+16 KB compressed and its declarations about 4 KB; the UN library two lists of about 50 KB) and
+compares them with the last reading. Other reads come only when needed: an EU regime's own record
+when it is amended (up to 2.2 MB), the Official Journal for an EU date more than 18 months ahead (a
+3 KB query and 8 to 545 KB per act, a 304 when a text is unchanged), the Federal Register's search
+by act near an anniversary (under 1 KB) and a proclamation's link once. The Data page's line for
+each job names them. What was read is kept: right after a restart the tab lists the stored
+deadlines, before the calendar's first build (within about a minute).
 
 **EU sanctions regimes.** The EU Sanctions Map's API lists each restrictive-measures regime (55 on
 1 December 2026, 32 with an expiry date). Its timestamps are midnight in Brussels, so they are read
@@ -899,10 +964,23 @@ in Brussels time: Venezuela's regime "applies until 10 January 2027", not 9 Janu
 UTC would say. Each regime is named by its full specification (the regime on the internal
 situation in Russia, to 28 May 2027, is not the sectoral economic regime, to 31 July 2027) and
 links its consolidated Council Decision on EUR-Lex. A date more than 18 months ahead when read is
-marked "to verify" against the Council decision: EU regimes are usually renewed for 6 or 12
-months, and on 1 December 2026 the Map showed 22 September 2029 for the Ukraine
-territorial-integrity listings and 30 October 2031 for chemical weapons. Regimes the UN adopted
-have no EU expiry: "set by the UN". The Map is for information; the Official Journal holds the
+checked in the Official Journal, since EU regimes are usually renewed for 6 or 12 months (on
+1 December 2026 the Map showed 22 September 2029 for the Ukraine territorial-integrity listings and
+30 October 2031 for chemical weapons). The Publications Office's Cellar lists the acts amending the
+regime's Council Decision, newest first, and their texts are read, at most ten, until one says
+until when the regime "shall apply". The same date confirms it: chemical weapons' 30 October 2031
+reads "Confirmed in Council Decision (CFSP) 2026/2286 of 12 October 2026 (Official Journal text from
+the Publications Office, read …)" and is no longer marked "to verify". Another date leaves it "to
+verify", naming both dates; a Map link that gives no CELEX number (an issue of the Official Journal,
+or an ELI number with a suffix such as 2014/119(1)) leaves it "to verify" and says why. Each answer
+is kept, so the Journal is asked once per date. Cellar answers a CELEX address with a redirect to
+plain http: the terminal reads the same path over https instead. EUR-Lex itself is never read by a
+job (it answers robots with a challenge); its pages are only linked. Regimes the UN adopted have no
+EU expiry: "set by the UN". A regime whose programme code another regime shares (IRN: human rights,
+non-proliferation and Iran's drones; UKR: misappropriated state funds and territorial integrity) is
+graded by the asset-freeze entries of its own record on the Map, read again only when the regime is
+amended, not by the EU list's count for the code (thousands under UKR; the misappropriation regime
+lists 3). A record that cannot be read keeps the last count, with its date. The Map is for information; the Official Journal holds the
 binding acts, and the pages say so. A regime missing from two readings in a row (two copies read
 on different days: the same copy served again after a restart does not count) is "no longer on the
 EU Sanctions Map".
@@ -914,8 +992,15 @@ National Emergency" notices published since January two years back and ties each
 order from the notice's own summary ("On November 14, 1979, by Executive Order 12170…"). Two Iran
 emergencies share a title, so the order, not the title, identifies an emergency. Each emergency is
 shown at its next anniversary, with the order (on archives.gov before 1990, else on the Federal
-Register) and the last notice linked. Notices read came 1 to 25 days before their anniversary. An
-anniversary that passed with no notice read says so, and that under the Act the emergency ended
+Register) and the last notice linked. Notices read came 1 to 25 days before their anniversary; the
+calendar says when the Act's 90-day window for a notice opens, or opened. The job also reads the
+executive orders and proclamations that declare a national emergency, so a new emergency is listed
+from its order's publication (4 to 9 days after it is signed) at its first anniversary, and is
+recorded as a new deadline once. A joint notice ("Continuation of the National Emergencies …")
+continues every act it names; near an anniversary with no notice tied to it, the job searches the
+notices by the act's number (from 90 days before), which ties a joint notice to the acts its summary
+does not name first. Declarations are kept beyond the years searched while their emergency is open.
+An anniversary that passed with no notice read says so, and that under the Act the emergency ended
 then unless continued or ended sooner: the terminal does not write "lapsed" on its own.
 
 **UN Security Council.** The UN Digital Library's voting data gives each resolution's title, and
@@ -925,8 +1010,11 @@ two years (CTED's mandate runs to 5 January 2029 under S/RES/2810 (2025)) and, w
 resolution renews such a mandate, says "renewed until …" for it; each is linked to its record. The
 library's search answers 100 records a page and counts only the records on the page, so each year
 is read page by page until a page comes back short; an answer cut short, or a page that is not a
-record list, is a failure and the last good copy stays in use. A title with no date ("for a period
-of 12 months") is listed as such, with nothing computed in its place; a term of office
+record list, is a failure and the last good copy stays in use. A title that gives a period instead
+of a date ("for a period of 12 months") gets a computed date, marked "to verify" and saying how it
+was counted: the months from the vote (S/RES/2816 (2026), adopted 12 February 2026, gives
+12 February 2027), or from the end of the mandate it extends when it was voted within 30 days before
+that end (EUFOR ALTHEA). A record with no vote date stays undated; a term of office
 ("appointment of the Prosecutor … until …") is not a deadline; a resolution the library has not
 catalogued yet is named. A mandate set for longer by an older resolution whose title gives no date
 (the 1267 Monitoring Team's) is not read.
@@ -936,7 +1024,8 @@ emergency, a UN mission or sanctions: 4; a UN authorization 3; a panel of expert
 request 2) + how much the target's economy matters (never the weight of the EU, the UN or the
 United States, which set the deadline) + the largest of: the breadth of an EU regime's trade,
 finance and energy measures (+1 from three kinds, +2 from ten), the listings under it (+1 from 100,
-+2 from 1,000; for the UN, only for sanctions and their panels) and +1 for one that applies
++2 from 1,000; for an EU regime whose programme code another shares, its own record's asset-freeze
+entries; for the UN, only for sanctions and their panels) and +1 for one that applies
 worldwide; the calendar is graded again once the sanctions lists are read after a start. A warning
 is recorded seven days before each deadline, and the outcome once a later reading shows it:
 "renewed until …" (EU, UN), "continued until …" (US), "ended" (a UN extension called final), "no
@@ -983,9 +1072,10 @@ delays nothing); more than 20 outcomes in one reading are summarised in one chan
 
 **Checking freshness yourself.** The **Data** page (top bar, or <http://localhost:5180/data>)
 starts with **Sources**: every background job with its state (*ok*, *running*, *retrying*, *stale
-copy*, *overdue*, *frozen*, *failed*, *not run yet*), its last success and the age of the data in
-use, when it last brought something new, when it runs next (or is retried), the newest date the
-source's own data carries, and what the last run found or why it failed; signed in, *Run now*
+copy*, *overdue*, *frozen*, *failed*, or *waiting*: not run yet, or waiting for another source named
+in the detail), its last success and the age of the data in use, when it last brought something
+new, when it runs next (or is retried), the newest date the source's own data carries, and what
+the last run found or why it failed; signed in, *Run now*
 reads a source at once. These times are measured, not promised. A source is *overdue* after twice
 its interval and an hour without fresh data (counting only time the terminal was running) and
 *frozen* when it answers but its newest data is older than usual; both, and their recovery, also
@@ -1007,9 +1097,10 @@ each source was first read here, so a period that starts before a source was tra
 ("Tracked here only since after …"), names the sources not read yet, and says when it starts
 beyond the change feed's 120 days. Due reads the calendar in memory: until its first build
 after a start the page and a brief say so first in Due ("The calendar has not been built since
-the terminal started at …") instead of "nothing is due", and a due brief waits for that build
-10 minutes at most. A brief's message is kept with its change for 120 days and goes only to its
-reader's own inbox and the destinations of their rules.
+the terminal started at …") instead of "nothing is due" (the stored policy deadlines are listed
+all the same), and a due brief waits for that build 10 minutes at most. A brief's message is kept
+with its change for 120 days and goes only to its reader's own inbox and the destinations of their
+rules.
 
 **Leaders: live data vs. the hand-checked list.** When Wikidata says a different person took
 office *after* the June 2026 check, the app trusts the newer record: it closes the old term,

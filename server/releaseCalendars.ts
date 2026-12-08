@@ -12,11 +12,11 @@
 // What a reader covers is reported per indicator and month, so the calendar knows which months it
 // still has to place by the agency's usual timing, and says why.
 import crypto from 'node:crypto';
-import { cached, fetchConditional, nameProvider, requireRows, notJsonError, NOT_MODIFIED, type Conditional } from './cache.js';
+import { cached, fetchConditional, nameProvider, requireRows, notJsonError, refusedError, NOT_MODIFIED, type Conditional } from './cache.js';
 import { netFetch } from './net.js';
 import { USER_AGENT } from './config.js';
 import { kvGet, kvSet } from './changes.js';
-import { registerJob, runJobSoon, type JobContext, type JobResult } from './schedule.js';
+import { registerJob, runJobSoon, maxAgeSecOf, type JobContext, type JobResult } from './schedule.js';
 import { pageText } from './bankSchedules.js';
 import { registerKey } from './keys.js';
 
@@ -354,7 +354,9 @@ export interface ReaderDef {
   id: string; label: string; sourceId: string; url: string; everyMs: number; rhythm: string;
   /** How a sentence names it ("the Census Bureau’s calendar"). */ name: string;
   /** Calendar indicators (or 'meeting') it can list. */ indicators: string[];
-  /** The last date listed must be at least this many days ahead, else the calendar was not extended ("frozen"). */ aheadDays: number;
+  /** The last date listed must be at least this many days ahead, else the calendar was not extended ("frozen").
+   *  Negative for a calendar published once a year (−40): its last date may pass before the next year's
+   *  calendar is out, and it is frozen only when that date passed more than 40 days ago. */ aheadDays: number;
   /** Its parts are consecutive years (one page or answer per year): the reading reaches as far as the
    *  last of them. Otherwise its parts run side by side (one page per release), and it is as current
    *  as the page that ends first. */ yearly?: boolean;
@@ -376,7 +378,8 @@ export const READERS: ReaderDef[] = [
       return out;
     } },
   { id: 'bls', name: 'the BLS iCalendar', label: 'BLS release calendar (iCalendar)', sourceId: 'bls-schedule', url: 'https://www.bls.gov/schedule/news_release/bls.ics', everyMs: DAY, rhythm: 'updated as needed, at least a week before each release; next year’s dates added late in the year',
-    indicators: US_RELEASES.filter((r) => Object.values(BLS_PAGES).includes(r.indicator)).map((r) => r.indicator), aheadDays: 45,
+    // Next year's dates are added late in the year, sometimes after the last date of this one.
+    indicators: US_RELEASES.filter((r) => Object.values(BLS_PAGES).includes(r.indicator)).map((r) => r.indicator), aheadDays: -40,
     read: async (r) => (await r.page('ics', 'https://www.bls.gov/schedule/news_release/bls.ics', (t) => rowsOf<ReadDate>(10, 'BLS iCalendar')(usIcsDates(parseIcs(t), 'https://www.bls.gov/schedule/')), { conditional: true, headers: { Accept: 'text/calendar' } })) || [] },
   { id: 'bea', name: 'the BEA release schedule', label: 'BEA release schedule (GDP, personal income and outlays, trade)', sourceId: 'bea-schedule', url: 'https://www.bea.gov/news/schedule', everyMs: DAY, rhythm: 'the year ahead, edited a few times a year',
     indicators: ['us-gdp', 'us-pce', 'us-trade'], aheadDays: 45,
@@ -420,7 +423,8 @@ export const READERS: ReaderDef[] = [
     read: async (r) => (await r.page('upcoming', 'https://www150.statcan.gc.ca/n1/dai-quo/cal2-eng.htm', (t) => { const p = parseStatcanUpcoming(t); if (!p.through) throw new Error('Statistics Canada answered without its list of upcoming releases'); return p; })) || { dates: [] } },
   { id: 'nbs', name: 'the NBS release calendar', label: 'National Bureau of Statistics of China, release calendar', sourceId: 'nbs-china', url: 'https://www.stats.gov.cn/english/PressRelease/ReleaseCalendar/', everyMs: 7 * DAY, rhythm: 'one calendar a year, published in late December: read weekly, daily in December and January',
     nextInMs: (now) => ([11, 0].includes(new Date(now).getUTCMonth()) ? DAY : undefined),
-    indicators: ['cn-cpi', 'cn-activity'], aheadDays: 0, yearly: true,
+    // Each year's calendar has come out between 25 December and 6 January, after the last date of the old one.
+    indicators: ['cn-cpi', 'cn-activity'], aheadDays: -40, yearly: true,
     read: async (r) => {
       const base = 'https://www.stats.gov.cn/english/PressRelease/ReleaseCalendar/';
       const links = await r.page('index', base, (t) => requireRows(nbsCalendarLinks(t, base), 1, 'NBS calendar index'));
@@ -431,7 +435,8 @@ export const READERS: ReaderDef[] = [
       return out;
     } },
   { id: 'ep', name: 'the European Parliament’s open data', label: 'European Parliament open data: plenary sittings', sourceId: 'ep-open-data', url: 'https://data.europarl.europa.eu/en/developer-corner/opendata-api', everyMs: DAY, rhythm: 'this year’s sittings; next year’s once the Parliament loads them',
-    indicators: ['meeting'], aheadDays: 0, yearly: true,
+    // The last sitting of a year is in mid-December; the next year's are loaded around the turn of the year.
+    indicators: ['meeting'], aheadDays: -40, yearly: true,
     read: async (r) => {
       const y = new Date(r.ctx.now).getUTCFullYear(); const out: ReadDate[] = [];
       // A year the API has not loaded yet answers 204 (no content): not published, not a failure.
@@ -458,7 +463,7 @@ const iso = (ms: number) => new Date(ms).toISOString();
 async function postJson(url: string, body: string, timeoutMs = 30_000) {
   const res = await netFetch(url, { method: 'POST', headers: { 'User-Agent': USER_AGENT, 'Content-Type': 'application/json', Accept: 'application/json' }, body, timeoutMs } as any);
   const text = await res.text();
-  if (!res.ok) throw new Error(`${res.status} from ${new URL(url).host}: ${text.slice(0, 160)}`);
+  if (!res.ok) throw refusedError(url, res.status, text, res.headers.get('content-type'));
   try { return JSON.parse(text); } catch (e) { throw notJsonError(url, text, res.headers.get('content-type'), e); }
 }
 /** A JSON GET that tells "no content" (204) apart from an answer. */
@@ -466,7 +471,7 @@ async function getJson(url: string, allow204 = false, timeoutMs = 60_000) {
   const res = await netFetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/ld+json, application/json' }, timeoutMs });
   if (res.status === 204 && allow204) return { __noContent: true };
   const text = await res.text();
-  if (!res.ok) throw new Error(`${res.status} from ${new URL(url).host}: ${text.slice(0, 160)}`);
+  if (!res.ok) throw refusedError(url, res.status, text, res.headers.get('content-type'));
   if (!text.trim() && allow204) return { __noContent: true };
   try { return JSON.parse(text); } catch (e) { throw notJsonError(url, text, res.headers.get('content-type'), e); }
 }
@@ -478,7 +483,10 @@ export { postJson };
  *  from the reading, which the calendar then covers by usual timing and says so. */
 export async function runReader(def: ReaderDef, ctx: JobContext): Promise<JobResult> {
   const parts: Part[] = [];
-  const opts = { maxAgeSec: ctx.maxAgeSec, grace: 0 };
+  // A run brought forward (nextInMs: the NBS daily in December and January) reads a copy as old as its
+  // own interval allows, not the job's: else the daily runs read the weekly copy and never fetch.
+  const soon = def.nextInMs?.(ctx.now);
+  const opts = { maxAgeSec: soon ? Math.min(ctx.maxAgeSec ?? Infinity, maxAgeSecOf(soon)) : ctx.maxAgeSec, grace: 0 };
   const ttl = Math.round(def.everyMs / 1000);
   const take = async <T>(name: string, load: (v?: Conditional) => Promise<T | typeof NOT_MODIFIED>, conditional = false): Promise<T | undefined> => {
     const p: Part = { name }; parts.push(p);
@@ -530,8 +538,7 @@ export async function runReader(def: ReaderDef, ctx: JobContext): Promise<JobRes
   const keyless = def.id === 'fred' && !(process.env.FRED_API_KEY || '').trim();
   const detail = keyless ? 'Not read: needs FRED_API_KEY (free). Without it, the agencies’ own calendars are used.'
     : !dates.length && through ? `The list reaches ${through}; no release the calendar grades is in it yet${next.errors.length ? `; ${next.errors.join('; ')}` : ''}`
-    : `${dates.length} date${dates.length === 1 ? '' : 's'}${indicators.length > 1 ? ` for ${indicators.length} releases` : ''}${dates.length ? `, ${dates[0].date} to ${dates.at(-1)!.end || dates.at(-1)!.date}` : ''}${!def.yearly && ends.length > 1 && ends[0].last < ends.at(-1)!.last ? `; the ${ends[0].part} page ends first (${ends[0].last})` : ''}${ahead !== undefined && ahead < def.aheadDays ? `; the calendar reaches only ${ahead} days ahead` : ''}${next.errors.length ? `; ${next.errors.join('; ')}` : ''}`;
-  const soon = def.nextInMs?.(ctx.now);
+    : `${dates.length} date${dates.length === 1 ? '' : 's'}${indicators.length > 1 ? ` for ${indicators.length} releases` : ''}${dates.length ? `, ${dates[0].date} to ${dates.at(-1)!.end || dates.at(-1)!.date}` : ''}${!def.yearly && ends.length > 1 && ends[0].last < ends.at(-1)!.last ? `; the ${ends[0].part} page ends first (${ends[0].last})` : ''}${ahead === undefined ? '' : ahead < 0 ? `; its last date passed ${-ahead} day${ahead === -1 ? '' : 's'} ago` : ahead < def.aheadDays ? `; the calendar reaches only ${ahead} day${ahead === 1 ? '' : 's'} ahead` : ''}${next.errors.length ? `; ${next.errors.join('; ')}` : ''}`;
   return { detail: detail.slice(0, 600), fresh: !failed.length && !stale.length, fetchedAt: fetched[0], newest: keyless ? undefined : newest, changed, ...(soon ? { nextInMs: soon } : {}) };
 }
 

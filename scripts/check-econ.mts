@@ -128,7 +128,9 @@ const pages = RC.reading('bls-pages'), icsR = RC.reading('bls');
 const jan8 = pages.dates.find((d: any) => d.indicator === 'us-jobs' && d.date === '2027-01-08');
 ok(jan8 && jan8.time === '08:30' && jan8.period === '2026-12' && requests.slice(before).filter((r) => r.includes('www.bls.gov')).length === 9, 'BLS: the per-release pages list the jobs report of 8 January 2027 (December 2026 data, 08:30), one request per page and one for the iCalendar', jan8);
 ok(rPages.fresh === true && rPages.newest === '2027-10-29' && /the eci page ends first \(2027-10-29\)/.test(rPages.detail), 'the pages’ job reports newest = the last date of the page that ends first (ECI), and names it', rPages);
-ok(rIcs.newest === '2026-12-17' && /reaches only 16 days ahead/.test(rIcs.detail) && icsR.coverage['us-jobs'].to === '2026-12', 'the iCalendar ends in December 2026: its job says it reaches only 16 days ahead', rIcs);
+ok(rIcs.newest === '2026-12-17' && !/reaches only|passed/.test(rIcs.detail) && icsR.coverage['us-jobs'].to === '2026-12', 'the iCalendar ends in December 2026, 16 days ahead: one calendar a year whose next year comes late in the year, so its job says nothing about how far it reaches', rIcs);
+const ics45 = await RC._test.runReader({ ...reader('bls'), aheadDays: 45 }, ctxAt());
+ok(/; the calendar reaches only 16 days ahead$/.test(ics45.detail), 'the same iCalendar judged by a 45-day rule: “the calendar reaches only 16 days ahead”', ics45.detail);
 for (const id of ['bea', 'census', 'eurostat', 'ons', 'stat-japan', 'statcan', 'nbs', 'ep', 'wb-meetings']) await runReader(id);
 { // FRED's release calendar (with a key) gives at most 1,000 dates an answer and says how many it has
   // (count): it is read page after page to the end. Built here: 1,350 dates, a CPI release four months on
@@ -224,28 +226,82 @@ SC._test.only(calJobs.filter((id: string) => id !== 'cal-meeting-signals'));
 SC.startScheduler();
 for (let t = 1; t <= 4; t++) { setClock(new Date(T0 + t * 60_000).toISOString()); await SC._test.tick(T0 + t * 60_000); await SC._test.idle(); }
 const st = (id: string) => SC.jobStatus(id);
-ok(st('cal-bls').state === 'frozen' && st('cal-bls').newest === '2026-12-17' && st('cal-bls-pages').state === 'ok' && st('cal-eurostat').state === 'ok', 'a calendar that ends within 45 days (the BLS iCalendar) is frozen on the Data page; the release pages and Eurostat are ok', ['cal-bls', 'cal-bls-pages', 'cal-eurostat'].map((id) => [id, st(id).state, st(id).newest]));
+const pendingOf = (id: string) => CH.kvGet('sched:pending-source', []).filter((p: any) => p.id === id);
+const at = (isoT: string) => { setClock(isoT); SC._test.pin(Date.parse(isoT)); CACHE.retryFailedNow(); };
+ok(st('cal-bls').state === 'ok' && st('cal-bls').newest === '2026-12-17' && !pendingOf('cal-bls').length && st('cal-bls-pages').state === 'ok' && st('cal-eurostat').state === 'ok', 'the BLS iCalendar ends 16 days ahead in its quiet weeks (next year’s dates come late in the year): not frozen, nothing queued; the release pages and Eurostat are ok', ['cal-bls', 'cal-bls-pages', 'cal-eurostat'].map((id) => [id, st(id).state, st(id).newest, st(id).expectAheadDays]));
 ok(st('calendar').state === 'ok' && st('calendar').newest === '2027-12-08' && /Bank of Canada’s page ends first \(2027-12-08\)/.test(st('calendar').detail), 'the build reads the five banks’ pages: newest = the page that ends first, named', [st('calendar').newest, st('calendar').detail]);
-ok(st('cal-statcan').state === 'ok' && st('cal-nbs').state === 'ok' && st('cal-ep').state === 'ok', 'lists that reach only weeks ahead by nature (Statistics Canada) or end with the year (NBS, the Parliament) are not frozen while they still reach ahead', ['cal-statcan', 'cal-nbs', 'cal-ep'].map((id) => [id, st(id).state, st(id).newest]));
-// The NBS calendar after its last date, before next year's is out: frozen until it appears.
-setClock('2026-12-20T06:00:00Z'); SC._test.pin(Date.parse('2026-12-20T06:00:00Z')); CACHE.retryFailedNow();
-SC._test.only(['cal-nbs']); // only this job may run at that date
+ok(st('cal-statcan').state === 'ok' && st('cal-nbs').state === 'ok' && st('cal-ep').state === 'ok' && [st('cal-bls'), st('cal-nbs'), st('cal-ep')].every((s: any) => s.expectAheadDays === -40), 'lists that reach only weeks ahead by nature (Statistics Canada) or end with the year (the BLS iCalendar, NBS and the Parliament, judged by −40 days) are not frozen', ['cal-statcan', 'cal-nbs', 'cal-ep'].map((id) => [id, st(id).state, st(id).newest]));
+// The NBS job runs daily in December and January (nextInMs): such a run reads a copy no older than a
+// day, not the job's week, so the weekly copy read on 1 December does not stop it asking again.
+SC._test.only(['cal-nbs']); // only this job may run at these dates
+at('2026-12-03T06:00:05Z');
+const nbsAsked = requests.length;
 await SC.runJobNow('cal-nbs');
-ok(st('cal-nbs').state === 'frozen' && /lists nothing after 2026-12-15/.test(JSON.stringify(CH.kvGet('sched:pending-source', []))), 'once the NBS calendar’s last date has passed with no new year published, it is frozen and a “calendar not extended” change is queued', st('cal-nbs'));
+ok(st('cal-nbs').state === 'ok' && requests.slice(nbsAsked).filter((r) => r.includes('www.stats.gov.cn')).length === 2, 'a daily December run of the NBS job asks the NBS again (its index and the 2026 calendar), although the weekly copy read on 1 December is held', requests.slice(nbsAsked));
+// The 2026 calendar's last date is 15 December; next year's is published between 25 December and
+// 6 January. Until then the job is ok and says how long ago its last date passed.
+at('2026-12-16T06:00:05Z');
+await SC.runJobNow('cal-nbs');
+ok(st('cal-nbs').state === 'ok' && /; its last date passed 1 day ago$/.test(st('cal-nbs').detail), 'on 16 December, the day after the NBS calendar’s last date: ok, “its last date passed 1 day ago”', st('cal-nbs').detail);
+at('2026-12-20T06:00:05Z');
+await SC.runJobNow('cal-nbs');
+ok(st('cal-nbs').state === 'ok' && /; its last date passed 5 days ago$/.test(st('cal-nbs').detail) && !pendingOf('cal-nbs').length, 'on 20 December, next year’s NBS calendar not out yet: not frozen (a yearly calendar is frozen only 40 days after its last date), “its last date passed 5 days ago”, nothing queued', [st('cal-nbs').state, st('cal-nbs').detail, pendingOf('cal-nbs')]);
+// The BLS iCalendar and the Parliament's sittings both end on 17 December 2026.
+SC._test.only(['cal-bls', 'cal-ep']);
+await SC.runJobNow('cal-bls'); await SC.runJobNow('cal-ep');
+ok(['cal-bls', 'cal-ep'].every((id) => st(id).state === 'ok' && /; its last date passed 3 days ago$/.test(st(id).detail) && !pendingOf(id).length), 'on 20 December the BLS iCalendar and the Parliament’s sittings (both last on 17 December, next year’s not loaded) are ok: “its last date passed 3 days ago”, nothing queued', ['cal-bls', 'cal-ep'].map((id) => [st(id).state, st(id).detail]));
+SC._test.only(['cal-nbs']);
 // Next year's calendar is linked at the end of December. In January both years are read (this year's
-// and last year's): the job reaches to next December, not to the end of the old year, so it is no
-// longer frozen. (A made-up 2027 calendar: CPI on the 9th and activity data on the 16th, weekdays right.)
+// and last year's): the job reaches to next December. It was never frozen, so nothing is announced.
+// (A made-up 2027 calendar: CPI on the 9th and activity data on the 16th, weekdays right.)
 const nbsKept = RC.reading('nbs');
 const WEEKDAY3 = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const nbsRow = (name: string, day: number) => `<tr><td>1</td><td>${name}</td>${Array.from({ length: 12 }, (_, m) => `<td>${day}/${WEEKDAY3[new Date(Date.UTC(2027, m, day)).getUTCDay()]}</td>`).join('')}</tr>`;
-serve('https://www.stats.gov.cn/english/PressRelease/ReleaseCalendar/', { body: fx('nbs-index.htm').replace('<ul>', '<ul><li><a href="./202612/t20261228_1.html">1.Regular Press Release Calendar of NBS in 2027</a></li>') });
-serve('https://www.stats.gov.cn/english/PressRelease/ReleaseCalendar/202612/t20261228_1.html', { body: `<html><body><h1>Regular Press Release Calendar of NBS in 2027</h1><table>${nbsRow('Monthly Report on Consumer Price Index (CPI)', 9)}${nbsRow('National Economic Performance', 16)}</table></body></html>` });
-setClock('2027-01-05T06:00:00Z'); SC._test.pin(Date.parse('2027-01-05T06:00:00Z')); CACHE.retryFailedNow();
+const NBS_INDEX = 'https://www.stats.gov.cn/english/PressRelease/ReleaseCalendar/';
+const withNbs2027 = () => serve(NBS_INDEX, { body: fx('nbs-index.htm').replace('<ul>', '<ul><li><a href="./202612/t20261228_1.html">1.Regular Press Release Calendar of NBS in 2027</a></li>') });
+withNbs2027();
+serve(`${NBS_INDEX}202612/t20261228_1.html`, { body: `<html><body><h1>Regular Press Release Calendar of NBS in 2027</h1><table>${nbsRow('Monthly Report on Consumer Price Index (CPI)', 9)}${nbsRow('National Economic Performance', 16)}</table></body></html>` });
+at('2027-01-05T06:00:05Z');
 await SC.runJobNow('cal-nbs');
-ok(st('cal-nbs').state === 'ok' && st('cal-nbs').newest === '2027-12-16' && !/ends first|reaches only/.test(st('cal-nbs').detail) && /Calendar extended: .*now lists dates to 2027-12-16/.test(JSON.stringify(CH.kvGet('sched:pending-source', []))),
-  'in January, with last year’s and this year’s NBS calendars both read, the job reaches to 16 December 2027 and is no longer frozen (“calendar extended” is queued)', [st('cal-nbs').state, st('cal-nbs').newest, st('cal-nbs').detail]);
-serve('https://www.stats.gov.cn/english/PressRelease/ReleaseCalendar/', { file: 'nbs-index.htm' });
+ok(st('cal-nbs').state === 'ok' && st('cal-nbs').newest === '2027-12-16' && !/ends first|reaches only|passed/.test(st('cal-nbs').detail) && !pendingOf('cal-nbs').length && !changesOf("key LIKE 'source:%cal-nbs%'").length,
+  'in January, with last year’s and this year’s NBS calendars both read, the job reaches to 16 December 2027; it was never frozen, so no “calendar extended” is queued or recorded', [st('cal-nbs').state, st('cal-nbs').newest, st('cal-nbs').detail, pendingOf('cal-nbs')]);
+// A year whose calendar never comes: 40 days after the last date the job is frozen, in the yearly
+// rule's words; once the calendar is linked, "calendar extended" is a real recovery.
+serve(NBS_INDEX, { file: 'nbs-index.htm' });
+at('2027-01-24T06:00:05Z');
+await SC.runJobNow('cal-nbs');
+ok(st('cal-nbs').state === 'ok' && /; its last date passed 40 days ago$/.test(st('cal-nbs').detail), '24 January 2027 with no 2027 calendar linked: 40 days after the last date, still ok', st('cal-nbs').detail);
+at('2027-01-25T06:00:05Z');
+await SC.runJobNow('cal-nbs');
+const nbsFrozen = pendingOf('cal-nbs')[0];
+ok(st('cal-nbs').state === 'frozen' && pendingOf('cal-nbs').length === 1 && nbsFrozen?.title === 'Calendar not extended: National Bureau of Statistics of China, release calendar lists nothing after 2026-12-15' && /^This calendar’s last date passed more than 40 days ago and no new calendar is listed\. /.test(nbsFrozen?.detail || ''),
+  '25 January 2027, still no 2027 calendar: frozen, and “Calendar not extended” is queued saying the last date passed more than 40 days ago', [st('cal-nbs').state, pendingOf('cal-nbs')]);
+withNbs2027();
+at('2027-01-26T06:00:05Z');
+await SC.runJobNow('cal-nbs');
+ok(st('cal-nbs').state === 'ok' && pendingOf('cal-nbs').some((p: any) => p.state === 'frozen-ended' && /^Calendar extended: .*now lists dates to 2027-12-16$/.test(p.title)), 'the 2027 calendar linked the next day: ok again, and “Calendar extended” is queued for this real recovery', pendingOf('cal-nbs').map((p: any) => p.title));
+serve(NBS_INDEX, { file: 'nbs-index.htm' });
 CH.kvSet(RC.readingKey('nbs'), nbsKept);
+CH.kvSet('sched:pending-source', CH.kvGet('sched:pending-source', []).filter((p: any) => p.id !== 'cal-nbs'));
+// Upgrading from the version that judged the BLS iCalendar by 45 days ahead (frozen every December):
+// its stored state is frozen, with no rule kept (or the old one), and its alarm may still be queued.
+// The next fresh run judges it by the yearly rule: cleared silently, the queued alarm dropped (F7),
+// nothing recorded.
+for (const oldRule of [undefined, 'ahead:45']) {
+  SC._test.reset({ keepKv: true });
+  const since = Date.parse('2026-12-01T06:02:00Z');
+  const { frozenRule: _r, ...was } = CH.kvGet('sched:cal-bls', {});
+  CH.kvSet('sched:cal-bls', { ...was, frozenSince: since, ...(oldRule ? { frozenRule: oldRule } : {}) });
+  CH.kvSet('sched:pending-source', [...CH.kvGet('sched:pending-source', []), { state: 'frozen', id: 'cal-bls', label: 'BLS release calendar (iCalendar)', at: since, since, sourceIds: ['bls-schedule'],
+    title: 'Calendar not extended: BLS release calendar (iCalendar) lists nothing after 2026-12-17', detail: 'This calendar normally lists dates at least 45 days ahead. Until it is extended, later dates are placed by the agency’s usual timing and labelled so. Importance 5: new information has stopped arriving.' }]);
+  const feedBefore = changesOf('1 = 1').length;
+  EC.startCalendar(); SC._test.only(['cal-bls']);
+  at('2026-12-02T06:00:05Z');
+  await SC.runJobNow('cal-bls');
+  const saved = CH.kvGet('sched:cal-bls', {});
+  ok(st('cal-bls').state === 'ok' && saved.frozenSince === undefined && saved.frozenRule === 'ahead:-40' && !pendingOf('cal-bls').length && changesOf('1 = 1').length === feedBefore,
+    `the BLS iCalendar stored frozen under ${oldRule ? 'the old 45-day rule' : 'no rule (as the version before saved it)'}: its next fresh run clears it silently, drops its queued alarm, records nothing, and keeps the yearly rule`, [st('cal-bls').state, saved.frozenSince, saved.frozenRule, pendingOf('cal-bls')]);
+}
 setClock('2026-12-01T06:05:00Z');
 SC._test.reset({ keepKv: true });
 

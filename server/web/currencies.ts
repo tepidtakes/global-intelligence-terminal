@@ -187,7 +187,7 @@ export async function refreshCurrencies(ctx?: Pick<JobContext, 'maxAgeSec'>) {
   const r = await isoList(ctx);
   const countries = listByType('country');
   const wdReady = countries.filter((e) => (e.attrs?.currencyCodesWd as string[] | undefined)?.length).length;
-  if (wdReady < 100) return { waiting: true as const, fetchedAt: r.fetchedAt, stale: true, published: r.data.published, wdReady };
+  if (wdReady < 100) return { waiting: true as const, waitingOn: { id: 'wikidata-countries', label: jobStatus('wikidata-countries')?.label ?? 'wikidata-countries' }, fetchedAt: r.fetchedAt, stale: true, published: r.data.published, wdReady };
   const wdAt = jobStatus('wikidata-countries')?.fetchedAt;
   const reading = reconcile(r.data, r.fetchedAt, (iso3) => getEntity(`country:${iso3}`)?.attrs?.currencyCodesWd as string[] | undefined, undefined, wdAt);
   const store = kvGet<Record<string, Applied>>(STORE_KV, {}); const nextStore: Record<string, Applied> = {};
@@ -239,7 +239,7 @@ registerConnector({
   provides: 'The currency codes each country uses now, from the ISO 4217 list where Wikidata agrees: the currency boards, the currency map layer and the market watch follow a changeover; the euro area from the EU members ISO lists with the euro',
   run: async (ctx) => {
     const r = await refreshCurrencies(ctx);
-    if (r.waiting) return { detail: `ISO 4217 list of ${fmtDay(r.published)} read; waiting for Wikidata’s currencies (${r.wdReady} countries so far) before anything is changed`, fetchedAt: r.fetchedAt, stale: true, newest: r.published, changed: false };
+    if (r.waiting) return { detail: `ISO 4217 list of ${fmtDay(r.published)} read; Wikidata gives the currencies of ${r.wdReady} countries so far (100 needed), so nothing is changed yet`, waitingOn: r.waitingOn };
     const names = (ids: string[]) => ids.map((iso3) => getEntity(`country:${iso3}`)?.name || iso3);
     const some = (ids: string[], n = 6) => `${names(ids.slice(0, n)).join(', ')}${ids.length > n ? ` and ${ids.length - n} more` : ''}`;
     const detail = [

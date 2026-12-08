@@ -6,7 +6,7 @@
 // caches built on the graph to reset when a run changed the web.
 import { liveStatus } from '../augment.js';
 import { graphChanged } from '../graph.js';
-import { registerJob, runJobNow, jobStatus, type JobResult, type JobContext } from '../schedule.js';
+import { registerJob, runJobNow, jobStatus, takeWait, type JobResult, type JobContext } from '../schedule.js';
 
 export interface ConnectorRun {
   detail: string; fetchedAt?: string; stale?: boolean; counts?: Record<string, number>;
@@ -16,7 +16,13 @@ export interface ConnectorRun {
   newest?: string;
   /** Run again sooner than the interval (a dated statement takes effect then; see JobResult.nextInMs). */
   nextInMs?: number;
+  /** The run waits for another job and read nothing (see JobResult.waitingOn; `waitingFor` builds it).
+   *  The detail says what is missing, without "Waiting for …": the scheduler adds that. */
+  waitingOn?: { id: string; label: string };
 }
+/** A run that waits for job `id` (a connector or any other job), with `detail` saying what is missing.
+ *  The label is the one the Sources table shows for that job. */
+export const waitingFor = (id: string, detail: string): ConnectorRun => ({ detail, waitingOn: { id, label: jobStatus(id)?.label ?? id } });
 export interface Connector {
   id: string;
   label: string;
@@ -59,6 +65,14 @@ async function execute(c: Connector, ctx: JobContext): Promise<JobResult> {
   const kept = jobStatus(c.id); // its last run as the scheduler keeps it, across restarts
   try {
     const r = await c.run(ctx);
+    if (r.waitingOn) {
+      // It waits for another job: nothing was read, so the web, the copy held and the hooks after a run
+      // stay as they were. The Data page's rows say what the Sources table says (or the failure, for an
+      // id that is no other job).
+      const w = takeWait(c.id, r.waitingOn, r.detail);
+      liveStatus[c.id] = { ok: false, ...('on' in w ? { waiting: true } : {}), at: new Date().toISOString(), detail: ('on' in w ? w.text : w.error).slice(0, 300), fetchedAt: liveStatus[c.id]?.fetchedAt, sourceId: c.sourceIds[0] };
+      return { detail: r.detail, waitingOn: r.waitingOn };
+    }
     const last = lastOk.get(c.id); const counts = JSON.stringify(r.counts ?? null);
     // The same copy read again with the same counts brings nothing: announcing it would make every open page fetch again.
     const same = !!r.fetchedAt && last?.fetchedAt === r.fetchedAt && last.counts === counts;
@@ -86,6 +100,8 @@ export function connectorsStatus() {
   return registry.map((c) => {
     const j = jobStatus(c.id);
     return { id: c.id, label: c.label, provides: c.provides, sourceIds: c.sourceIds, everyHours: c.everyHours, status: liveStatus[c.id] || null,
+      // Its last run waited for another job (named in the detail): "waiting", never "failed".
+      waiting: !!j?.waitingOn, waitingOn: j?.waitingOn,
       running: !!j?.running, runs: j?.runs ?? 0, counts: j?.counts, lastDurationMs: j?.lastDurationMs, retries: j?.retries ?? 0,
       nextAt: j?.nextAt, retryAt: j?.retryAt, lastSuccessAt: j?.lastFreshAt ?? j?.lastOkAt };
   });

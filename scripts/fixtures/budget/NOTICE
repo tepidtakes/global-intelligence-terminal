@@ -1,0 +1,7 @@
+treasury-current.json, treasury-par-yield-curve-rates-2026.csv (an excerpt: 29 of the file's rows) and
+treasury-current-month-2026-12.csv (the whole file): U.S. Department of the Treasury data, daily par yield
+curve rates, read from home.treasury.gov on 7 Dec 2026. A work of the U.S. Government, in the public domain.
+treasury-not-found.madeup.html, treasury-textview.madeup.html and treasury-par-yield-curve-rates-2025.madeup.csv
+are made up in the Treasury's format (only the 404 page's title and the TextView page's two attribute
+names and values are the site's). check-economy.mts also makes up, in the same format, other days of
+current.json (dates and values changed), the 31 December 2026 row and a January 2027 current-month file.
