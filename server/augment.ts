@@ -12,7 +12,7 @@
 // Curated records (verified in the month curated.ts calls AS_OF) are compared with the live ones: when
 // Wikidata records a successor who took office after that month, the curated term is closed and the
 // person's profile is flagged; any other disagreement is shown as a note, not resolved silently.
-import { cached, fetchJson, fetchConditional, invalidate, requireRows, type CacheOpts } from './cache.js';
+import { cached, fetchJson, fetchConditional, invalidate, requireRows, heldCopy, oneLine, type CacheOpts } from './cache.js';
 import { entities, getEntity, upsertEntity, setLiveRels, findPerson, relsOfType, normName } from './graph.js';
 import { AS_OF_TEXT, VERIFIED_THROUGH } from './data/curated.js';
 import { conflicts, electionCalendar, nextElections, wikitext, INTENSITY, NEXT_URL, calendarUrl, type ElectionRow, type ConflictRow, type Intensity } from './worldEvents.js';
@@ -203,9 +203,15 @@ const NOT_ENDED = (st: string, end: string) => `OPTIONAL { ${st} pq:P582 ${end} 
 interface Holder { key: string; qid: string; name: string; desc?: string; start?: string; end?: string; preferred: boolean; }
 const holderRows = (rows: any[], keyVar: string): Holder[] => rows.map((r) => ({ key: r[keyVar].value, qid: qid(r.person.value), name: r.name.value, desc: r.desc?.value, start: r.start?.value?.slice(0, 10), end: r.end?.value?.slice(0, 10), preferred: /PreferredRank/.test(r.rank?.value || '') }));
 const LEADERS_KEY = 'wd:leaders:v3';
+/** When the terminal last read its leaders in full: Wikidata's copy and Wikipedia's list both fresh, each
+ *  term's office name read (see `degraded` in loadLeaders). */
+const FULL_READ_KV = 'leaders:full-read-at';
 
 async function wikidataLeaders(opts: CacheOpts = {}) {
-  const r = await readLeaders(opts);
+  // A copy read without each term's office name (that query failed) is asked for again at the job's next
+  // try, not kept for the day: until it has them, no change in office is recorded (loadLeaders).
+  const held = await heldCopy<{ titled?: boolean }>(LEADERS_KEY);
+  const r = await readLeaders(held?.data && held.data.titled === false && opts.maxAgeSec !== undefined ? { ...opts, maxAgeSec: Math.min(opts.maxAgeSec, 240) } : opts);
   // A copy saved by an earlier version of the terminal lacks the holders' Wikipedia titles (and the
   // holders' own records of their offices, read with them): it is read again at once, so the current
   // rules apply from the first run after an upgrade. If that fails it stays in use, labelled stale.
@@ -296,6 +302,8 @@ export async function loadLeaders(ctx?: JobContext): Promise<LoadResult> {
   const hos = pickHolders(openTerms(d, 'hos')), hog = pickHolders(openTerms(d, 'hog')), gov = pickHolders(d.governors.filter((h) => !h.start || h.start <= today()));
   let listNote = ''; let listStale = false; let listAt: string | undefined;
   const verify = new Map<string, { names: string[]; checkedAt: string }>(); const xItems: Change[] = [];
+  /** Holders shown only because the list confirms them back ("<office>|<ISO>"): see listed late below. */
+  const confirmed = new Set<string>();
   try {
     const list = await headsList(readOpts(ctx)); listAt = list.fetchedAt; listStale = list.stale;
     const names = (q: string, name: string) => [name, ...(d.aliases[q] || []), ...(d.enwiki?.[q] ? [d.enwiki[q]] : [])];
@@ -311,7 +319,7 @@ export async function loadLeaders(ctx?: JobContext): Promise<LoadResult> {
         if (cur.has(t.key) || !t.recordEnd || isEnded(t) || (t.start && t.start > today()) || staleReason(d, { ...t, recordEnd: undefined }, office)) continue;
         const listed = byIso[t.key] || [];
         if (!listed.some((x) => roleFits(office, x.role) && names(t.qid, t.name).some((n) => sameName(n, x.link) || sameName(n, x.name)))) continue;
-        cur.set(t.key, { best: t, others: [] });
+        cur.set(t.key, { best: t, others: [] }); confirmed.add(`${office}|${t.key}`);
         (notes[`country:${t.key}`] ||= []).push(`${t.name}’s own Wikidata record ends the office on ${fmtDay(t.recordEnd)}, but Wikipedia’s List of current heads of state and government (read ${fmtAt(list.fetchedAt)}) still names ${t.name}: shown as in office — verify.`);
       }
     }
@@ -327,12 +335,13 @@ export async function loadLeaders(ctx?: JobContext): Promise<LoadResult> {
         title: `${place.name}: ${c.holder ? `Wikidata lists ${c.holder.name} as ${c.office === 'hog' ? 'head of government' : 'head of state'}, Wikipedia’s list of current leaders names ${c.listed.slice(0, 2).map((x) => x.name).join(' and ')}` : `Wikidata lists no current ${c.office === 'hog' ? 'head of government' : 'head of state'}, Wikipedia’s list names ${c.listed.slice(0, 2).map((x) => x.name).join(' and ')}`}`,
         detail: `${text} Importance 5: a leader may be shown wrongly.`, url: HEADS_URL, sourceId: 'wikipedia-heads', quality: 'community', importance: 5, at: list.fetchedAt });
     }
-    // No disagreement is a real state: later ones are announced.
-    emitNew('leaders-crosscheck', xItems, undefined, { minBaseline: 0 });
+    // No disagreement is a real state: later ones are announced. Without each term's office name the
+    // holders picked can be leftovers the names would set aside: the notes say so, nothing is recorded.
+    if (d.titled) emitNew('leaders-crosscheck', xItems, undefined, { minBaseline: 0 });
     listNote = `; checked against Wikipedia’s list of current leaders (${checks.length} to verify)`;
     if (list.stale) listNote += ` on its copy of ${list.fetchedAt.slice(0, 10)}`;
   } catch (e: any) {
-    listStale = true; listNote = `; Wikipedia’s list of current leaders could not be read (${String(e?.message || e).slice(0, 80)}), so holders were not cross-checked`;
+    listStale = true; listNote = `; Wikipedia’s list of current leaders could not be read (${oneLine(String(e?.message || e), 200)}), so holders were not cross-checked`;
   }
 
   const reconcile = (placeId: string, type: 'head_of_state' | 'head_of_government' | 'leads', h: { best: Holder; others: Holder[] }, role: string, isCurated: (rel: Relationship) => boolean, office?: 'hos' | 'hog') => {
@@ -405,29 +414,50 @@ export async function loadLeaders(ctx?: JobContext): Promise<LoadResult> {
   const history = historyLinks(d, r.fetchedAt);
   rels.push(...history.rels);
   setLiveRels('wikidata-leaders', rels);
+  // A reading is degraded when Wikipedia's list was not read fresh (holders whose own Wikidata record ends
+  // the office are then not confirmed back), when Wikidata's copy is older than due, or when each term's
+  // office name could not be read (the record-end rule then cannot set leftovers aside, and today's office
+  // names stand in): who looks in office can differ for those reasons alone. Such a run records no holder
+  // and no departure, leaves the stored holders as they are (the next full reading compares with the last
+  // full one) and is not fresh, so the job tries again soon. The pages still get its terms.
+  const why = [...(listStale ? ['the list not read fresh'] : []), ...(r.stale ? ['Wikidata’s copy older than due'] : []), ...(d.titled ? [] : ['each term’s office name not read'])];
+  const degraded = why.length > 0;
+  const readAt = listAt && listAt < r.fetchedAt ? listAt : r.fetchedAt;
+  // The terminal's last full reading (both sources fresh, office names read), else the job's last
+  // success, else this reading: a holder the list confirms back who took office before it was missed by
+  // an earlier reading (a list not read then, or a version that set such holders aside), not new now.
+  const lastFull = kvGet<string | null>(FULL_READ_KV, null) ?? (ctx?.lastSuccessAt !== undefined ? new Date(ctx.lastSuccessAt).toISOString() : undefined) ?? readAt;
   // Change feed: a new current officeholder anywhere (first run records the baseline).
   const holderItems: Change[] = [];
-  const addHolders = (placeId: string, type: string, h: { best: Holder }, role: string, importance: number) => {
+  const addHolders = (placeId: string, type: string, office: 'hos' | 'hog' | 'gov', h: { best: Holder }, role: string, importance: number) => {
     const place = getEntity(placeId); if (!place) return;
     const pid = findPerson([h.best.name, ...(d.aliases[h.best.qid] || [])]);
-    holderItems.push(late(ctx, { key: `holder:${placeId}:${type}:${h.best.qid}`, kind: 'leader', entityIds: [placeId, ...(pid ? [pid] : [])], title: `${place.name}: ${h.best.name} is now ${lcRole(role)}${h.best.start ? ` (since ${fmtDay(h.best.start)})` : ''}`,
-      detail: 'Per Wikidata (community-maintained) — verify with an official source.', url: `https://www.wikidata.org/wiki/${h.best.qid}`, sourceId: 'wikidata', quality: 'community', importance, at: h.best.start ? `${h.best.start}T00:00:00Z` : new Date().toISOString() }));
+    const base = { key: `holder:${placeId}:${type}:${h.best.qid}`, kind: 'leader', entityIds: [placeId, ...(pid ? [pid] : [])], url: `https://www.wikidata.org/wiki/${h.best.qid}`, sourceId: 'wikidata', quality: 'community' as const, at: h.best.start ? `${h.best.start}T00:00:00Z` : new Date().toISOString() };
+    // Listed late: recorded once (the same key) at 3, not announced as new at 7 or 8.
+    if (office !== 'gov' && confirmed.has(`${office}|${placeId.slice(8)}`) && (!h.best.start || h.best.start < lastFull.slice(0, 10))) {
+      holderItems.push({ ...base, title: `${place.name}: ${h.best.name} listed as ${lcRole(role)}${h.best.start ? ` (in office since ${fmtDay(h.best.start)})` : ''}`, importance: 3,
+        detail: `${h.best.start ? `In office since ${fmtDay(h.best.start)}, before the terminal’s last full reading on ${fmtDay(lastFull)}` : `Wikidata records no start date for this term`}; listed now because Wikipedia’s list of current leaders confirms the holder whose own Wikidata record ends the office. Per Wikidata (community-maintained) — verify with an official source.` });
+      return;
+    }
+    holderItems.push(late(ctx, { ...base, title: `${place.name}: ${h.best.name} is now ${lcRole(role)}${h.best.start ? ` (since ${fmtDay(h.best.start)})` : ''}`,
+      detail: 'Per Wikidata (community-maintained) — verify with an official source.', importance }));
   };
-  for (const [iso, h] of hos) addHolders(`country:${iso}`, 'hos', h, titleOf(d, h.best, iso, 'hos'), 7);
-  for (const [iso, h] of hog) addHolders(`country:${iso}`, 'hog', h, titleOf(d, h.best, iso, 'hog'), 8);
-  for (const [code, h] of gov) addHolders(`state:${code}`, 'gov', h, 'Governor', 5);
+  for (const [iso, h] of hos) addHolders(`country:${iso}`, 'hos', 'hos', h, titleOf(d, h.best, iso, 'hos'), 7);
+  for (const [iso, h] of hog) addHolders(`country:${iso}`, 'hog', 'hog', h, titleOf(d, h.best, iso, 'hog'), 8);
+  for (const [code, h] of gov) addHolders(`state:${code}`, 'gov', 'gov', h, 'Governor', 5);
   // Producer 'leaders-in-office' replaced 'leaders' when the rules of who is in office changed (a term
   // with an announced end stays until that day; a holder whose own record ends the office is set aside):
   // a long-standing holder the old rules hid (Alaska's governor, whose term is recorded to end in
   // December) or ranked second (a member of Bosnia and Herzegovina's presidency) is not news. So the
-  // first run after the upgrade is a silent baseline, and only from a copy read under these rules (not
-  // from an older copy in use while Wikidata does not answer).
-  emitNew('leaders-in-office', holderItems, undefined, { minBaseline: r.stale ? Infinity : 1 });
-  // …and a holder who left office (compared with the last load; first run records the baseline).
-  const exits = recordDepartures({ hos, hog }, d, { fetchedAt: r.fetchedAt, stale: r.stale, mark: (c) => late(ctx, c) });
+  // first run after the upgrade is a silent baseline, and only from a full reading under these rules
+  // (never a degraded one, which records nothing at all).
+  if (!degraded) emitNew('leaders-in-office', holderItems, undefined, { minBaseline: 1 });
+  // …and a holder who left office (compared with the last full load; first run records the baseline).
+  const exits = recordDepartures({ hos, hog }, d, { fetchedAt: r.fetchedAt, stale: r.stale, degraded, mark: (c) => late(ctx, c) });
+  if (!degraded) kvSet(FULL_READ_KV, readAt);
   setLiveRels('wikidata-parties', partyRels);
-  return { detail: `${added} leaders added from Wikidata, ${matched} matched curated records, ${superseded} curated terms closed, ${history.rels.length} earlier terms${exits.departures ? `, ${exits.departures} departure${exits.departures === 1 ? '' : 's'}` : ''}${listNote}`,
-    fetchedAt: listAt && listAt < r.fetchedAt ? listAt : r.fetchedAt, stale: r.stale || listStale };
+  return { detail: `${added} leaders added from Wikidata, ${matched} matched curated records, ${superseded} curated terms closed, ${history.rels.length} earlier terms${exits.departures ? `, ${exits.departures} departure${exits.departures === 1 ? '' : 's'}` : ''}${listNote}${degraded ? `; no change in office recorded on this reading (${why.join('; ')})` : ''}`,
+    fetchedAt: readAt, stale: degraded };
 }
 
 export function findParty(name: string, countryId: string) {
@@ -724,7 +754,7 @@ export function refreshLiveData(ctx?: JobContext): Promise<LiveRun> {
     console.log(`[live] ${Object.entries(liveStatus).filter(([k]) => steps.some(([n]) => n === k)).map(([k, v]) => `${k}: ${v.ok ? v.detail + (v.stale ? ' (STALE copy)' : '') : 'FAILED'}`).join(' · ')}`);
     for (const fn of listeners) { try { fn({ ok, failed }); } catch (e: any) { console.warn('[live] listener failed:', e.message); } }
     const parts = steps.map(([n]) => n);
-    return { ok, failed, stale, fetchedAt: oldest, copies, detail: `${ok} of ${parts.length} steps loaded${failed ? `, ${failed} failed` : ''}${stale ? `, ${stale} on an older copy` : ''} (${parts.join(', ')})` };
+    return { ok, failed, stale, fetchedAt: oldest, copies, detail: `${ok} of ${parts.length} steps loaded${failed ? `, ${failed} failed` : ''}${stale ? `, ${stale} not complete (a part not read, or an older copy in use)` : ''} (${parts.join(', ')})` };
   })().finally(() => { running = null; });
   return running;
 }

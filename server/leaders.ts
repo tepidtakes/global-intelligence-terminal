@@ -497,10 +497,14 @@ export const leadersSnapshot = () => snap;
  *  the pages get this load's terms. A load that lists far fewer holders than the last (a partial
  *  answer) records no departures and keeps the last state. */
 /** `meta.mark`: how the loader marks a change found late (after the terminal was off, or a source was not
- *  read for longer than an interval: see lateFound in server/augment.ts). */
-export function recordDepartures(cur: Record<Office, CurrentMap>, d: LeaderData, meta: { fetchedAt: string; stale: boolean; mark?: (c: Change) => Change }, today = todayIso()) {
+ *  read for longer than an interval: see lateFound in server/augment.ts). `meta.degraded`: a reading that
+ *  could not tell who is in office as a full one would (Wikipedia's list or each term's office name not
+ *  read, or Wikidata's copy older than due): holders missing for that reason alone are not departures, so
+ *  it records none and keeps the last full reading's state for the next one to compare with. */
+export function recordDepartures(cur: Record<Office, CurrentMap>, d: LeaderData, meta: { fetchedAt: string; stale: boolean; degraded?: boolean; mark?: (c: Change) => Change }, today = todayIso()) {
   const next = holderState(cur);
   snap = { hos: d.hos, hog: d.hog, offices: d.offices, titled: d.titled, fetchedAt: meta.fetchedAt, stale: meta.stale, loadedAt: new Date().toISOString(), open: next };
+  if (meta.degraded) return { departures: 0, recorded: 0, degraded: true };
   const prev = kvGet<HolderState | null>(STATE_KEY, null);
   const count = (s: HolderState) => Object.values(s).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0);
   if (prev && count(next) < 0.8 * count(prev)) {

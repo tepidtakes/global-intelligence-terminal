@@ -60,6 +60,7 @@ const LP = await imp('server/localPolitics.ts');
 const PM = await imp('server/predictionMarkets.ts');
 const SC = await imp('server/schedule.ts');
 const C = await imp('server/cache.ts');
+const DB = await imp('server/db.ts');
 const changes = (kind: string) => CH.recentChanges({ kinds: [kind], limit: 500 });
 const ctxOf = (everyMs: number, o: any = {}) => ({ reason: 'regular', gapMs: 0, maxAgeSec: SC.maxAgeSecOf(everyMs), now: Date.now(), ...o });
 
@@ -85,24 +86,29 @@ const wikidata: Stub = (url, init) => {
   const q = sparqlOf(url, init);
   if (/p:P35 \?st/.test(q) && /\?startPrec/.test(q)) return bindings(P35);
   if (/p:P6 \?st/.test(q) && /\?startPrec/.test(q)) return bindings(P6);
-  if (/p:P1906\/ps:P1906/.test(q)) return bindings(T35);
-  if (/p:P1313\/ps:P1313/.test(q)) return bindings(T6);
+  if (/p:P1906\/ps:P1906|p:P1313\/ps:P1313/.test(q) && titlesDown) return json({ message: 'Too many requests, please slow down.' }, 429);
+  if (/p:P1906\/ps:P1906/.test(q)) return bindings(TITLES.T35);
+  if (/p:P1313\/ps:P1313/.test(q)) return bindings(TITLES.T6);
   if (/VALUES \(\?prop \?p \?ps\)/.test(q)) return bindings(OFF);
   if (/wd:Q1093829|wdt:P36 \?city|\?city rdfs:label \?name/.test(q)) return bindings(/wdt:P36 \?city/.test(q) ? MAYORS : []);
   if (/BIND\("hos" AS \?o\)/.test(q)) return bindings(WATCH_ROWS);
   return bindings([]); // descriptions, governors, parties, other names, titles: none in these checks
 };
 let WATCH_ROWS: any[] = [];
+/** The office names per term (P39) the stub answers: the fixtures, or a copy edited in a check below. */
+let TITLES = { T35, T6 }; let titlesDown = false;
 const congressStub: Stub = (url, init) => {
   if (!url.startsWith('https://unitedstates.github.io/')) return undefined;
   const etag = `"${crypto.createHash('sha1').update(JSON.stringify(CONGRESS)).digest('hex').slice(0, 12)}"`;
   if (init?.headers?.['If-None-Match'] === etag) return new Response(null, { status: 304, headers: { etag } });
   return json(CONGRESS, 200, { etag });
 };
+/** Set: Wikipedia answers the list of current leaders with this instead (a refusal). */
+let headsDown: (() => Response) | null = null;
 const wikipedia: Stub = (url) => {
   if (!url.startsWith('https://en.wikipedia.org/')) return undefined;
   const u = new URL(url); const page = u.searchParams.get('page');
-  if (page === L.HEADS_PAGE) return json({ parse: { title: page, revid: HEADS.revid, wikitext: HEADS.wikitext } });
+  if (page === L.HEADS_PAGE) return headsDown ? headsDown() : json({ parse: { title: page, revid: HEADS.revid, wikitext: HEADS.wikitext } });
   return undefined;
 };
 stubs = [wikidata, congressStub, wikipedia];
@@ -138,6 +144,74 @@ ok(A.nextLiveRun({ a: new Date(Date.now() - 7 * HOUR).toISOString(), b: new Date
   stubs = [wikidata, congressStub, wikipedia]; moveClock(60_000);
   const up2 = await A.loadLeaders(ctxOf(12 * HOUR));
   ok(!up2.stale && (CH.kvGet('seen:leaders-in-office', null)?.keys?.length ?? 0) >= 20 && leadersNow() === before, 'the first run on a fresh copy is the silent baseline: no long-standing holder is announced as new', { stale: up2.stale, keys: CH.kvGet('seen:leaders-in-office', null)?.keys?.length, recorded: leadersNow() - before });
+}
+
+{ // Item 3: a reading that could not tell who is in office as a full one would (Wikipedia's list not read,
+  // here) records no holder and no departure; a holder the list confirms back is never announced as new
+  // because an earlier reading missed it. Written here, as the first build did: three holders' own
+  // Wikidata records end their office in May 2024 (Vladimir Putin, Mikhail Mishustin, Mia Mottley; the
+  // new spells missing from their records), so only Wikipedia's list of current leaders, which names
+  // them, puts them back.
+  const ends = new Map([['Q159-d3ea9c8b-4a26-46f4-2436-eeeb01e1b2d6', '2024-05-07'], ['Q159-a726adbd-48c7-7c89-61e0-13d785f38fd2', '2024-05-07'], ['Q244-f2de638a-4be9-bf69-3b31-d9a599ef7901', '2024-05-20']]);
+  const endIn = (rows: any[]) => rows.map((r: any) => { const e = ends.get(r.st.value.split('/').pop()); return e && !r.pe ? { ...r, pe: { type: 'literal', datatype: 'http://www.w3.org/2001/XMLSchema#dateTime', value: `${e}T00:00:00Z` } } : r; });
+  const THREE = ['holder:country:RUS:hos:Q7747', 'holder:country:RUS:hog:Q4298520', 'holder:country:BRB:hog:Q6827147'];
+  const holderChanges = () => [...changes('leader'), ...changes('leader-exit')];
+  const seenKeys = () => (CH.kvGet('seen:leaders-in-office', null)?.keys ?? null) as string[] | null;
+  TITLES = { T35: endIn(T35), T6: endIn(T6) };
+  const body = 'You are making too many requests to this service from your network address, so further requests are refused for a while, please slow down.\nSee the API etiquette page.';
+  const refusal = C.refusedError('https://en.wikipedia.org/w/api.php', 429, body, 'text/plain').message;
+  // A new install (nothing stored), as in the first attempt's review: the list answers 429 while Wikidata
+  // answers in full with the office names; then a full reading.
+  for (const k of ['seen:leaders-in-office', 'leaders:open-holders', 'leaders:full-read-at', 'seen:leader-exits']) CH.kvSet(k, null);
+  C.invalidate('wd:leaders:v3'); await C._test.forget('wp:heads-list'); fs.rmSync(path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update('wp:heads-list').digest('hex') + '.json'), { force: true });
+  headsDown = () => new Response(body, { status: 429, headers: { 'content-type': 'text/plain' } });
+  const before = holderChanges().length; moveClock(60_000);
+  const g1 = await A.loadLeaders(ctxOf(12 * HOUR));
+  ok(g1.stale && seenKeys() === null && CH.kvGet('leaders:open-holders', null) === null && CH.kvGet('leaders:full-read-at', null) === null && holderChanges().length === before && /no change in office recorded on this reading \(the list not read fresh\)/.test(g1.detail),
+    'the list answers 429 with Wikidata fresh and titled: the reading is degraded, records no holder or departure, takes no baseline and stores no holders (not fresh, retried)', { stale: g1.stale, seen: seenKeys()?.length, open: !!CH.kvGet('leaders:open-holders', null), detail: g1.detail });
+  ok(refusal.length > 120 && g1.detail.includes(`could not be read (${refusal})`), 'the refusal appears whole in the detail, on one line (nit 17(b): no 80-character cut)', { refusal, detail: g1.detail });
+  headsDown = null; C.retryFailedNow('wp:heads-list'); moveClock(60_000);
+  const g2 = await A.loadLeaders(ctxOf(12 * HOUR));
+  ok(!g2.stale && holderChanges().length === before && THREE.every((k) => seenKeys()?.includes(k)) && CH.kvGet('leaders:full-read-at', null) === g2.fetchedAt,
+    'then a full reading: the baseline, with the three holders the list confirms back; no leader change is recorded at all', { stale: g2.stale, recorded: holderChanges().slice(0, holderChanges().length - before).map((c: any) => [c.title, c.importance]), three: THREE.map((k) => !!seenKeys()?.includes(k)) });
+  // An install whose stored holders lack the three, as the earlier version stored them (its baseline was
+  // taken on a reading without the list): no full reading stored yet, the job's last success a day ago.
+  CH.kvSet('seen:leaders-in-office', { v: 2, keys: seenKeys()!.filter((k) => !THREE.includes(k)) }); CH.kvSet('leaders:full-read-at', null);
+  moveClock(13 * HOUR); const lastOk = Date.now() - DAY; const b3 = holderChanges().length;
+  const g3 = await A.loadLeaders(ctxOf(12 * HOUR, { lastSuccessAt: lastOk }));
+  const got3 = holderChanges().slice(0, holderChanges().length - b3);
+  const mish = got3.find((c: any) => c.key === 'holder:country:RUS:hog:Q4298520');
+  ok(!g3.stale && got3.length === 3 && got3.every((c: any) => THREE.includes(c.key) && c.importance === 3) && !got3.some((c: any) => c.importance >= 5),
+    'the next full reading records the three as “listed late” at 3, and nothing at 5 or more', got3.map((c: any) => [c.key, c.importance, c.title]));
+  ok(mish?.title === 'Russia: Mikhail Mishustin listed as Prime Minister of Russia (in office since 16 January 2020)' && mish.detail === `In office since 16 January 2020, before the terminal’s last full reading on ${new Date(lastOk).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}; listed now because Wikipedia’s list of current leaders confirms the holder whose own Wikidata record ends the office. Per Wikidata (community-maintained) — verify with an official source.`,
+    'the listed-late change says when the holder took office, the last full reading (here the job’s last success) and why it is listed now', mish && { title: mish.title, detail: mish.detail });
+  moveClock(60_000); const b4 = holderChanges().length;
+  await A.loadLeaders(ctxOf(12 * HOUR, { lastSuccessAt: lastOk }));
+  ok(holderChanges().length === b4, 'recorded once: the same key, nothing more on the next reading');
+  // The rule compares with the last full reading: a holder confirmed back who took office after it is news.
+  // (The three changes above are taken out of the feed first, as its 120-day pruning would: a key is
+  // recorded once.)
+  for (const t of ['change_entities WHERE change_key', 'change_feed WHERE key']) DB.run(`DELETE FROM ${t} IN (${THREE.map(() => '?').join(',')})`, ...THREE);
+  CH.kvSet('seen:leaders-in-office', { v: 2, keys: seenKeys()!.filter((k) => !THREE.includes(k)) }); CH.kvSet('leaders:full-read-at', '2019-06-01T00:00:00.000Z');
+  moveClock(13 * HOUR); const b5 = holderChanges().length;
+  await A.loadLeaders(ctxOf(12 * HOUR, { lastSuccessAt: lastOk }));
+  const got5 = holderChanges().slice(0, holderChanges().length - b5);
+  ok(got5.length === 3 && got5.find((c: any) => c.key === 'holder:country:RUS:hog:Q4298520')?.importance === 8 && /is now Prime Minister of Russia/.test(got5.find((c: any) => c.key === 'holder:country:RUS:hog:Q4298520')?.title)
+    && ['holder:country:RUS:hos:Q7747', 'holder:country:BRB:hog:Q6827147'].every((k) => got5.find((c: any) => c.key === k)?.importance === 3 && /before the terminal’s last full reading on 1 June 2019/.test(got5.find((c: any) => c.key === k)?.detail)),
+    'with the last full reading stored (1 June 2019): Mishustin, in office since January 2020, is announced as usual at 8; Putin (2012) and Mottley (2018) are listed late at 3', got5.map((c: any) => [c.key, c.importance]));
+  // The office names per term not read (Wikidata answering the rest): degraded too, and the copy without
+  // them is read again at the job's next try (5 minutes), not kept for the day.
+  titlesDown = true; moveClock(13 * HOUR); const b7 = holderChanges().length; const reads7 = count(/p:P35 \?st .*\?startPrec/);
+  const g7 = await A.loadLeaders(ctxOf(12 * HOUR, { lastSuccessAt: lastOk }));
+  titlesDown = false; moveClock(5 * 60_000 + 4000);
+  const g8 = await A.loadLeaders(ctxOf(12 * HOUR, { reason: 'retry', lastSuccessAt: lastOk }));
+  ok(g7.stale && /each term’s office name not read/.test(g7.detail) && count(/p:P35 \?st .*\?startPrec/) === reads7 + 2 && !g8.stale && !/no change in office/.test(g8.detail) && holderChanges().length === b7,
+    'office names not read: degraded, nothing recorded; the retry 5 minutes later reads Wikidata again (not the copy without names) and is a full reading', { g7: g7.detail.slice(-90), reads: count(/p:P35 \?st .*\?startPrec/) - reads7, g8: g8.stale });
+  // Back to the fixtures as they are, and a full reading so the stored holders match them.
+  TITLES = { T35, T6 }; C.invalidate('wd:leaders:v3'); moveClock(60_000);
+  const b6 = holderChanges().length;
+  await A.loadLeaders(ctxOf(12 * HOUR));
+  ok(holderChanges().length === b6, 'the fixtures as they are again: the three are in office by the country records alone, nothing recorded');
 }
 
 // ───────────────────────── 2. Congress: arrivals, departures, party balance ─────────────────────────

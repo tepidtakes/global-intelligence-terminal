@@ -449,5 +449,56 @@ console.log('After an upgrade: the earlier version’s copy of the leaders');
   ok(!asked.some((u) => u.startsWith('https://query.wikidata.org/')) && !rN.stale, 'a copy this version saved is used as it is', { asked: asked.length, stale: rN.stale });
 }
 
+// A reading that cannot tell who is in office as a full one would (Wikipedia's list not read, or each
+// term's office name not read) records no holder and no departure, and keeps the stored holders of the
+// last full reading for the next one to compare with (item 3).
+console.log('A degraded reading records no departure and keeps the last full state');
+{
+  const headsFile = path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update('wp:heads-list').digest('hex') + '.json');
+  const listOk = async () => { await Cache._test.forget('wp:heads-list'); seedKey('wp:heads-list', { byIso: heads, revid: HEADS.revid }); };
+  const listDown = async () => { await Cache._test.forget('wp:heads-list'); fs.rmSync(headsFile, { force: true }); };
+  const load = async (t: any) => { await Cache._test.forget(KEY); seed(t); return A.loadLeaders(); };
+  const kinds = ['leader', 'leader-exit', 'data'];
+  const recorded = () => Ch.recentChanges({ kinds, limit: 2000 }).length;
+  const open = () => JSON.stringify(Ch.kvGet('leaders:open-holders', null));
+  // (iii) Russia's prime minister re-appointed 20 days ago, written here: the old term ended then, the new
+  // statement has no start date yet, and his own record ends the office at the old term's end, so only
+  // Wikipedia's list, which names him, keeps him in office.
+  const loadE = clone(terms);
+  const mish = find(loadE.hog, 'RUS', 'Q4298520'); delete mish.start; delete mish.startPrecision; mish.recordEnd = day(-20);
+  loadE.hog.push({ key: 'RUS', statement: 'Q159-synthetic-mishustin-first', qid: 'Q4298520', name: 'Mikhail Mishustin', start: '2020-01-16', end: day(-20), preferred: false, title: 'Prime Minister of Russia' });
+  await listOk(); const r1 = await load(payload(loadE));
+  const rusNow = () => call('/leaders').body.holders.find((h: any) => h.country.iso3 === 'RUS' && h.office === 'hog')?.person.name;
+  const e0 = recorded(), s0 = open();
+  ok(!r1.stale && rusNow() === 'Mikhail Mishustin' && JSON.parse(s0)['RUS|hog']?.[0]?.qid === 'Q4298520', 'a full reading: the list confirms Russia’s prime minister back (his own record ends the office)', { stale: r1.stale, rus: rusNow() });
+  await listDown(); const r2 = await load(payload(loadE));
+  ok(r2.stale && recorded() === e0 && open() === s0 && /no change in office recorded on this reading \(the list not read fresh\)/.test(r2.detail),
+    'then a reading without the list: no exit recorded, and the stored holders (leaders:open-holders) are byte-identical', { stale: r2.stale, recorded: Ch.recentChanges({ kinds, limit: 5 }).slice(0, recorded() - e0).map((c: any) => c.title), same: open() === s0, detail: r2.detail });
+  ok(!rusNow(), '… while the pages follow that reading (the prime minister not confirmed, so not shown)', rusNow());
+  await listOk(); await load(payload(loadE));
+  ok(recorded() === e0 && open() === s0, 'the next full reading compares with the last full one: still no departure, the same holders', Ch.recentChanges({ kinds, limit: 5 }).slice(0, recorded() - e0).map((c: any) => c.title));
+  // Correction 5: a reading whose office names per term could not be read. Sudan (the fixture of 30
+  // November 2026) keeps Abdalla Hamdok preferred, his own record ending the office; the current holder's
+  // statement, written here, has no start date. With the names, Hamdok is set aside; without them he
+  // would be picked over the current holder, and announced, and the next titled reading would report the
+  // current holder's predecessor gone.
+  const sdn = fixture('wikidata-sdn.json');
+  const sdnHog = L.parseTerms(sdn.p6); L.applyTitles(sdnHog, sdn.titlesP6);
+  const current = { key: 'SDN', statement: 'Q1049-synthetic-current', qid: 'Q900031', name: 'Current Holder Without Start (test)', preferred: false };
+  const loadS = { hos: clone(terms.hos), hog: [...clone(terms.hog), ...sdnHog, current] };
+  const strip = (l: any[]) => l.map(({ title: _t, recordEnd: _r, ...rest }: any) => rest);
+  const untitled = { ...payload({ hos: strip(loadS.hos), hog: strip(loadS.hog) }), titled: false };
+  const sdnNow = () => call('/leaders').body.holders.find((h: any) => h.country.iso3 === 'SDN' && h.office === 'hog')?.person.name;
+  await load(payload(loadS));
+  const e1 = recorded(), s1 = open();
+  ok(sdnNow() === 'Current Holder Without Start (test)' && JSON.parse(s1)['SDN|hog']?.[0]?.qid === 'Q900031', 'a titled reading: Sudan’s current holder is shown, Hamdok set aside by his own record', sdnNow());
+  const r5 = await load(untitled);
+  ok(r5.stale && recorded() === e1 && open() === s1 && /no change in office recorded on this reading \(each term’s office name not read\)/.test(r5.detail),
+    'a reading whose office names failed: no leader change, no exit, no disagreement recorded, and leaders:open-holders byte-identical', { stale: r5.stale, recorded: Ch.recentChanges({ kinds, limit: 10 }).slice(0, recorded() - e1).map((c: any) => [c.kind, c.title]), same: open() === s1 });
+  ok(sdnNow() === 'Abdalla Hamdok', '… the pages still get that reading’s terms (here Hamdok, picked without the record that sets him aside)', sdnNow());
+  await load(payload(loadS));
+  ok(recorded() === e1 && open() === s1, 'the next titled reading records no departure for Hamdok, and nothing else', Ch.recentChanges({ kinds, limit: 10 }).slice(0, recorded() - e1).map((c: any) => [c.kind, c.title]));
+}
+
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll leaders checks passed');
 process.exit(failures ? 1 : 0);
