@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import crypto from 'node:crypto';
 // A fixed clock, the day after the fixtures' newest date (30 November 2026): the check gives the same answer whatever day it runs (scripts/clock.mts).
-(await import(pathToFileURL(path.resolve('scripts/clock.mts')).href)).pinClock('2026-12-01T12:00:00Z');
+const CLOCK = (await import(pathToFileURL(path.resolve('scripts/clock.mts')).href)).pinClock('2026-12-01T12:00:00Z');
 
 process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-web-check-'));
 const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
@@ -321,6 +321,58 @@ ok(fresh.length === 2 && fresh.some((c: any) => c.key === 'orgleader:Q1065:Q9990
   && G.relsOfType('igo:un', 'leads', 'in').filter((r: any) => r.origin === 'wikidata-org-leaders').map((r: any) => G.getEntity(r.from)?.name).join() === 'Successor Example', '1 January 2027: the successor takes office and the member joins, each announced once on the day', fresh.map((c: any) => c.key));
 W.applyOrganizations({ memberships: [...memUN, ahead], orgs: orgsUN, leaders: leadersUN }, new Date().toISOString(), '2027-01-01');
 ok(CH.recentChanges({ kinds: ['leader', 'igo'] }).length === before + 2, 'the same day again: nothing new');
+// The UN's Secretary-General on the days themselves (Guterres's second term ends on 31 December 2026):
+// the connector runs on a clock moved to each day, against Wikidata's answer as it reads that day (its
+// query keeps a statement only while its end is ahead). Who leads the UN then comes from Wikidata; the
+// hand-checked link ends on the day its row gives (an end date is the first day out of office, for
+// Wikidata's statements too); the successor is announced once, dated by the source. Successors made up.
+{
+  const CONS = await imp('server/consistency.ts');
+  const sample = W.parseHolders(rows('orgLeaders'), 'org');
+  const guterres = (end?: string) => row('Q1065', 'Q1146', 'António Guterres', 'Secretary-General', '2017-01-01', end);
+  const readOn = async (iso: string, extra: any[]) => {
+    CLOCK.setClock(iso); await CACHE._test.forget('wd:organizations:v2');
+    seed('wd:organizations:v2', { memberships: memUN, orgs: orgsUN, leaders: [...sample, ...W.parseHolders(extra, 'org')] });
+    return CON.runConnector('wikidata-organizations');
+  };
+  const leadsNow = () => G.currentRels('igo:un', 'leads', 'in').map((r: any) => `${G.getEntity(r.from)?.name} (${r.origin || 'hand-checked'}${r.alsoIn?.length ? `, also ${r.alsoIn.join()}` : ''})`);
+  const handChecked = () => G.relsOfType('igo:un', 'leads', 'in').find((r: any) => !r.origin && G.getEntity(r.from)?.name === 'António Guterres');
+  const told = (qid: string) => CH.recentChanges({ kinds: ['leader'], limit: 500 }).filter((c: any) => c.key.startsWith(`orgleader:Q1065:${qid}:`)).map((c: any) => ({ key: c.key, title: c.title, at: c.at, importance: c.importance }));
+  const warnings = () => CONS.audit(true).filter((i: any) => i.severity !== 'info' && /igo:un|Guterres|Successor|United Nations/.test(JSON.stringify(i))).map((i: any) => i.message);
+  const successor = (qid: string, name: string) => row('Q1065', qid, name, 'Secretary-General', '2027-01-01');
+  const resumeAt = Date.now(), resumeReal = CLOCK.RealDate.now(); // where the clock goes back to afterwards
+  console.log('\nThe UN’s Secretary-General from 1 January 2027, on the days themselves');
+  // Wikidata on time: Guterres's term recorded to end on 31 December, his successor entered ahead.
+  await readOn('2026-12-30T12:00:05Z', [guterres('2026-12-31'), successor('Q999101', 'Successor One')]);
+  ok(leadsNow().join() === 'António Guterres (hand-checked, also wikidata-orgs)' && !told('Q999101').length && !warnings().length, '30 December 2026: Guterres leads the UN, his hand-checked link confirmed by Wikidata; the successor entered ahead is neither linked nor announced; no warning', { leads: leadsNow(), told: told('Q999101'), warnings: warnings() });
+  await readOn('2026-12-31T12:00:05Z', [successor('Q999101', 'Successor One')]);
+  const nextAt = SC.jobStatus('wikidata-organizations')?.nextAt;
+  ok(!leadsNow().length && handChecked()?.validTo === '2026-12-31' && !handChecked()?.disputes && !told('Q999101').length && !warnings().length && Math.abs(Date.parse(nextAt ?? '') - Date.parse('2027-01-01T00:05:00Z')) < 5000,
+    '31 December 2026: the hand-checked link ends that day, as its row gives, and Wikidata’s answer read that day no longer lists Guterres: no head is linked for that day, nothing is recorded or warned, and the connector runs again at 00:05 on 1 January', { leads: leadsNow(), validTo: handChecked()?.validTo, disputes: handChecked()?.disputes, told: told('Q999101'), warnings: warnings(), nextAt });
+  await readOn('2027-01-01T00:05:05Z', [successor('Q999101', 'Successor One')]);
+  const one = told('Q999101');
+  ok(leadsNow().join() === 'Successor One (wikidata-org-leaders)' && one.length === 1 && one[0].key === 'orgleader:Q1065:Q999101:2027-01-01' && one[0].at === '2027-01-01T00:00:00Z' && one[0].importance === 7 && /^United Nations: Successor One is secretary-general \(since 2027\), per Wikidata$/.test(one[0].title) && !warnings().length,
+    '1 January 2027, 00:05: the successor leads the UN, from Wikidata, announced once at importance 7 and dated 1 January (the source’s date); no warning', { leads: leadsNow(), told: one, warnings: warnings() });
+  await readOn('2027-01-02T12:00:05Z', [successor('Q999101', 'Successor One')]);
+  ok(leadsNow().join() === 'Successor One (wikidata-org-leaders)' && told('Q999101').length === 1 && handChecked()?.validTo === '2026-12-31' && !warnings().length, '2 January 2027: the same; the successor is not announced again, Guterres’s link stays ended on 31 December, no warning', { leads: leadsNow(), told: told('Q999101'), warnings: warnings() });
+  // Wikidata late: no end recorded for Guterres's term until 2 January, when his successor is entered.
+  await readOn('2026-12-30T12:00:10Z', [guterres()]);
+  ok(leadsNow().join() === 'António Guterres (hand-checked, also wikidata-orgs)' && !warnings().length, 'Wikidata late, 30 December: Guterres’s term has no end in Wikidata yet; both sources list him, no warning', { leads: leadsNow(), warnings: warnings() });
+  await readOn('2026-12-31T12:00:10Z', [guterres()]);
+  const disagree = warnings();
+  ok(!leadsNow().length && disagree.length === 1 && /wikidata-orgs lists this as current \(since 2017\)/.test(disagree[0]), 'Wikidata late, 31 December: the hand-checked link has ended while Wikidata still lists Guterres: the audit says once that the two sources disagree, naming Wikidata', { leads: leadsNow(), warnings: disagree });
+  await readOn('2027-01-02T12:00:10Z', [guterres('2026-12-31'), successor('Q999102', 'Successor Two')]);
+  const two = told('Q999102');
+  ok(leadsNow().join() === 'Successor Two (wikidata-org-leaders)' && two.length === 1 && two[0].at === '2027-01-01T00:00:00Z' && !warnings().length && !handChecked()?.disputes, 'Wikidata late, 2 January: once Wikidata ends the term and lists the successor, the successor leads the UN, announced once and dated 1 January (the source’s date, the day before it was read), and the disagreement is gone from the audit', { leads: leadsNow(), told: two, warnings: warnings() });
+  await readOn('2027-01-03T12:00:10Z', [successor('Q999102', 'Successor Two')]);
+  ok(told('Q999102').length === 1 && !warnings().length, 'Wikidata late, 3 January: nothing new, no warning', { told: told('Q999102'), warnings: warnings() });
+  // Back to December, where the clock would be had it not moved; the made-up successors' announcements
+  // (recorded in January) go, so the checks below see December's feed.
+  CLOCK.setClock(resumeAt + (CLOCK.RealDate.now() - resumeReal)); await CACHE._test.forget('wd:organizations:v2');
+  seed('wd:organizations:v2', { memberships: mem.filter((m: any) => orgIds.includes(m.org)), orgs, leaders: sample });
+  const DBM = await imp('server/db.ts');
+  DBM.run("DELETE FROM change_entities WHERE change_key LIKE 'orgleader:Q1065:Q99910_:%'"); DBM.run("DELETE FROM change_feed WHERE key LIKE 'orgleader:Q1065:Q99910_:%'");
+}
 W.applyOrganizations({ memberships: memUN, orgs, leaders: W.parseHolders(rows('orgLeaders'), 'org') }, new Date().toISOString()); // back to the sample data
 const banksBefore = CH.recentChanges({ kinds: ['leader'] }).length;
 const nagel = { of: 'Q153407', person: 'Q900077', name: 'Governor Example', role: 'Governor', start: '2022-01-01', from: '2022-01-01', to: '2027-12-31' };
