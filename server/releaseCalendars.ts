@@ -540,9 +540,12 @@ export async function runReader(def: ReaderDef, ctx: JobContext): Promise<JobRes
   const ahead = newest ? Math.round((Date.parse(`${newest}T12:00:00Z`) - ctx.now) / DAY) : undefined;
   const indicators = [...new Set(dates.map((d) => d.indicator))];
   const keyless = def.id === 'fred' && !(process.env.FRED_API_KEY || '').trim();
+  // The dates' span, one day written once: "1 date, 2026-12-14", "2 dates for 2 releases, both on 2026-12-14".
+  const first = dates[0]?.date, last = dates.length ? dates.at(-1)!.end || dates.at(-1)!.date : undefined;
+  const span = !dates.length ? '' : first !== last ? `, ${first} to ${last}` : dates.length === 1 ? `, ${first}` : `, ${dates.length === 2 ? 'both' : 'all'} on ${first}`;
   const detail = keyless ? 'Not read: needs FRED_API_KEY (free). Without it, the agencies’ own calendars are used.'
     : !dates.length && through ? `The list reaches ${through}; no release the calendar grades is in it yet${next.errors.length ? `; ${next.errors.join('; ')}` : ''}`
-    : `${dates.length} date${dates.length === 1 ? '' : 's'}${indicators.length > 1 ? ` for ${indicators.length} releases` : ''}${dates.length ? `, ${dates[0].date} to ${dates.at(-1)!.end || dates.at(-1)!.date}` : ''}${!def.yearly && ends.length > 1 && ends[0].last < ends.at(-1)!.last ? `; the ${ends[0].part} page ends first (${ends[0].last})` : ''}${ahead === undefined ? '' : ahead < 0 ? `; its last date passed ${-ahead} day${ahead === -1 ? '' : 's'} ago` : ahead < def.aheadDays ? `; the calendar reaches only ${ahead} day${ahead === 1 ? '' : 's'} ahead` : ''}${next.errors.length ? `; ${next.errors.join('; ')}` : ''}`;
+    : `${dates.length} date${dates.length === 1 ? '' : 's'}${indicators.length > 1 ? ` for ${indicators.length} releases` : ''}${span}${!def.yearly && ends.length > 1 && ends[0].last < ends.at(-1)!.last ? `; the ${ends[0].part} page ends first (${ends[0].last})` : ''}${ahead === undefined ? '' : ahead < 0 ? `; its last date passed ${-ahead} day${ahead === -1 ? '' : 's'} ago` : ahead < def.aheadDays ? `; the calendar reaches only ${ahead} day${ahead === 1 ? '' : 's'} ahead` : ''}${next.errors.length ? `; ${next.errors.join('; ')}` : ''}`;
   return { detail: detail.slice(0, 600), fresh: !failed.length && !stale.length, fetchedAt: fetched[0], newest: keyless ? undefined : newest, changed, ...(soon ? { nextInMs: soon } : {}) };
 }
 

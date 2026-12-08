@@ -166,8 +166,24 @@ const scCpi = RC.parseStatcanUpcoming(fx('statcan-upcoming.htm').replace(/(<div 
 ok(scCpi.dates.length === 1 && scCpi.dates[0].indicator === 'ca-cpi' && scCpi.dates[0].date === '2026-11-30' && scCpi.dates[0].time === '08:30' && scCpi.dates[0].period === '2026-11', 'Statistics Canada: once the list names the CPI (the saved page with its first release retitled), it is read on that day at 08:30, for November 2026', scCpi.dates);
 // Two weeks within one month name the month once ("December 7 to 18, 2026", as the page did on 8 Dec
 // 2026); the job then failed every day with "answered without its list". Made up in the page's markup.
-const scOneMonth = RC.parseStatcanUpcoming('<div class="upcoming"><div class="master">\n<h2>December 7<span class="hd3">&#160;to&#160;</span>18, 2026</h2>\n<h3 class="hd1">December&#160;14</h3>\n<hr /><ol class="upcominglist">\n<li><div class="releaseblock">\n<div class="lockup">(lockup)</div>\n<div class="releaseinfo">\n<div class="rtitle">Consumer Price Index, <span class="refper">November 2026</span></div>\n</div></div>\n</li></ol></div></div>');
+const scOneMonthPage = '<div class="upcoming"><div class="master">\n<h2>December 7<span class="hd3">&#160;to&#160;</span>18, 2026</h2>\n<h3 class="hd1">December&#160;14</h3>\n<hr /><ol class="upcominglist">\n<li><div class="releaseblock">\n<div class="lockup">(lockup)</div>\n<div class="releaseinfo">\n<div class="rtitle">Consumer Price Index, <span class="refper">November 2026</span></div>\n</div></div>\n</li></ol></div></div>';
+const scOneMonth = RC.parseStatcanUpcoming(scOneMonthPage);
 ok(scOneMonth.through === '2026-12-18' && scOneMonth.dates.length === 1 && scOneMonth.dates[0].date === '2026-12-14' && scOneMonth.dates[0].period === '2026-11', 'Statistics Canada: a list within one month ("December 7 to 18, 2026") is read to 18 December, with the CPI on the 14th, not taken for a page without its list', scOneMonth);
+// The job's detail writes one date once: it read "1 date, 2026-12-14 to 2026-12-14" live on 8 Dec 2026. Several
+// releases on one day are "both on" or "all on" it; a range only between two days.
+serve('https://www150.statcan.gc.ca/n1/dai-quo/cal2-eng.htm', { body: scOneMonthPage });
+const scOne = await RC._test.runReader(reader('statcan'), ctxAt({ maxAgeSec: 0 }));
+serve('https://www150.statcan.gc.ca/n1/dai-quo/cal2-eng.htm', { file: 'statcan-upcoming.htm' });
+await RC._test.runReader(reader('statcan'), ctxAt({ maxAgeSec: 0 })); // the saved page again, for the checks below
+ok(/^1 date, 2026-12-14(;|$)/.test(scOne.detail) && !/ to /.test(scOne.detail), 'Statistics Canada listing one date: the job’s detail reads “1 date, 2026-12-14”, the day written once', scOne.detail);
+const madeUpRel = (indicator: string, date: string, end?: string) => ({ indicator, date, ...(end ? { end } : {}), tz: 'UTC', label: `Made up: ${indicator}`, url: 'https://www.example.org/calendar' });
+const madeUpReader = (id: string, dates: any[]) => RC._test.runReader({ ...reader('statcan'), id, read: async () => dates }, ctxAt());
+const sameDay2 = await madeUpReader('made-up-two', [madeUpRel('ca-cpi', '2026-12-14'), madeUpRel('ca-gdp', '2026-12-14')]);
+const sameDay3 = await madeUpReader('made-up-three', [madeUpRel('ca-cpi', '2026-12-14'), madeUpRel('ca-gdp', '2026-12-14'), madeUpRel('ca-lfs', '2026-12-14')]);
+ok(/^2 dates for 2 releases, both on 2026-12-14(;|$)/.test(sameDay2.detail) && /^3 dates for 3 releases, all on 2026-12-14(;|$)/.test(sameDay3.detail), 'two or three releases on one day: “2 dates for 2 releases, both on 2026-12-14”, “3 dates for 3 releases, all on 2026-12-14”', [sameDay2.detail, sameDay3.detail]);
+const session = await madeUpReader('made-up-session', [madeUpRel('meeting', '2026-12-14', '2026-12-17')]);
+const epDetail = (await runReader('ep')).detail;
+ok(/^1 date, 2026-12-14 to 2026-12-17(;|$)/.test(session.detail) && /^16 dates, 2026-\d\d-\d\d to 2026-12-17(;|$)/.test(epDetail), 'a date over several days keeps its range (one part-session, 14 to 17 December), and the European Parliament’s 16 part-sessions theirs', [session.detail, epDetail]);
 ok(has('nbs', 'cn-cpi', '2026-12-09') && has('nbs', 'cn-activity', '2026-12-15') && R('nbs').newest === '2026-12-15', 'NBS: CPI on 9 December and activity data on 15 December 2026, from the yearly calendar the index links to', R('nbs').dates.slice(-3));
 const ep = R('ep').dates;
 ok(ep.length === 16 && ep.some((d: any) => d.key === 'ep-plenary-2026-12-14-sxb' && d.end === '2026-12-17') && ep.some((d: any) => d.key === 'ep-plenary-2026-11-11-bxl'), 'European Parliament: 54 sitting days of 2026 become 16 part-sessions (Strasbourg and Brussels); 2027 answers “no content”, which is not a failure', ep.map((d: any) => d.key).slice(-4));
