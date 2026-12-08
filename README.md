@@ -440,8 +440,9 @@ its premise, and the order in which they are being closed, is in
   market loaders recorded past their thresholds (a page view reads no board or quote). **Data
   warnings**: the terminal's own time off first (never left out, in the brief too), then
   sources overdue, failing, frozen, retrying or serving a cached copy, its notices graded 5 or
-  more (a source that stopped, say) and your delivery notices; a notice of the terminal's own links to the Data page, a delivery notice to
-  your rules on the Alerts page. Every line is its source's own words or
+  more (a source that stopped, say) and your delivery notices; a notice of the terminal's own
+  links to the Data page, a delivery notice to your rules on the Alerts page. Every line is its
+  source's own words or
   this terminal's record, with its source, its time (in your time zone, taken from the browser
   or chosen; a date its source gave with no time stays that date) and a link: nothing is
   summarised or written by the terminal. An edition (World,
