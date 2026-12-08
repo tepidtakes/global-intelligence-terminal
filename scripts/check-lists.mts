@@ -8,6 +8,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import crypto from 'node:crypto';
+// A fixed clock, two days after the newest list in the fixtures (the UN's, published 29 November 2026): the check gives the same answer whatever day it runs (scripts/clock.mts).
+(await import(pathToFileURL(path.resolve('scripts/clock.mts')).href)).pinClock('2026-12-01T12:00:00Z');
 
 process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-lists-check-'));
 // Nothing here may reach the network: a missing fixture must fail loudly.
