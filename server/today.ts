@@ -15,7 +15,7 @@ import { jobsStatus, gaps, runJobSoon, registerJob, whyLate, type JobStatus, typ
 import { calendarFor, calendarStatus, type CalEvent } from './econCalendar.js';
 import { expectedText } from './deadlines.js';
 import { getEntity, membersOf, geoChain, countryOf, onGraphChange, sources } from './graph.js';
-import { invalidateRules, queueDigest, bodyOf, publicUrl, type RuleConfig, type MessageBody, type BodyLine } from './alerts.js';
+import { invalidateRules, queueDigest, bodyOf, publicUrl, DEFAULTS as ALERT_DEFAULTS, type RuleConfig, type MessageBody, type BodyLine } from './alerts.js';
 import { lateSinceOf } from './reserves.js';
 import type { LateWhy } from './runScope.js';
 import { requireUser, type AuthedRequest } from './auth.js';
@@ -611,6 +611,14 @@ export function buildToday(reader: { userId?: string | null; zone?: string | nul
  *  briefs and nothing else. It is an ordinary rule: a phone or chat destination is added on the
  *  Alerts page, and pausing or deleting it turns the brief off. */
 export const BRIEF_RULE = { name: 'Daily brief', config: { kinds: ['brief'], anyOfKinds: true, minImportance: 1, browser: true, inside: true, webhook: null } as RuleConfig };
+/** A brief's importance, on time or late: it is the reader's own scheduled message, not news, so a late
+ *  one is not lowered (its head and detail say it is late), and a rule at the Alerts editor's default
+ *  minimum (5) gets every brief. */
+export const BRIEF_IMPORTANCE = 5;
+/** The minimum importance a rule hears: its own, else the Alerts editor's default. */
+const minOf = (c: RuleConfig) => c.minImportance ?? ALERT_DEFAULTS.minImportance;
+/** A rule delivers the brief when it hears the kind 'brief' for anything at the brief's importance. */
+export const deliversBrief = (c: RuleConfig) => !!c.anyOfKinds && (c.kinds || []).includes('brief') && minOf(c) <= BRIEF_IMPORTANCE;
 export const briefRuleKv = (userId: string) => `today:rule:${userId}`;
 export function createBriefRule(userId: string, t = Date.now()) {
   const id = uid(); const ts = iso(t);
@@ -619,14 +627,16 @@ export function createBriefRule(userId: string, t = Date.now()) {
   invalidateRules();
   return id;
 }
-/** The reader's rules that deliver their brief: those hearing the kind 'brief' for anything. */
+/** The reader's rules that hear the kind 'brief' for anything, each with the minimum importance it hears
+ *  and whether that lets the brief through (`delivers`): a rule set above 5 hears briefs but gets none. */
 export function briefRules(userId: string) {
   return all<{ id: string; name: string; config: string; enabled: number; updated_at: string }>('SELECT id, name, config, enabled, updated_at FROM alert_rules WHERE user_id = ? ORDER BY created_at', userId)
     .map((r) => ({ id: r.id, name: r.name, enabled: !!r.enabled, updatedAt: r.updated_at, config: J<RuleConfig>(r.config, {}) }))
-    .filter((r) => !!r.config.anyOfKinds && (r.config.kinds || []).includes('brief'));
+    .filter((r) => !!r.config.anyOfKinds && (r.config.kinds || []).includes('brief'))
+    .map((r) => ({ ...r, minImportance: minOf(r.config), delivers: deliversBrief(r.config) }));
 }
-/** The brief is on while one of those rules is enabled. */
-export const briefOn = (userId: string) => briefRules(userId).some((r) => r.enabled);
+/** The brief is on while one of those rules is enabled and delivers it. */
+export const briefOn = (userId: string) => briefRules(userId).some((r) => r.enabled && r.delivers);
 const hostOf = (url: string) => { try { return new URL(url).host; } catch { return undefined; } };
 
 /** The next brief's due instant for a reader: their time on local today, tomorrow or the day after,
@@ -789,19 +799,17 @@ function assembleBrief(r: ReaderRow, d: DueBrief, t: number, period: { from: str
   const minute = (s: string) => s.slice(0, 16).replace('T', ' ');
   const base: Change = {
     key: `today:${r.user_id}:${d.date}`, kind: 'brief', owner: r.user_id, entityIds: [], title,
-    detail: `${b.sections.map((s) => `${s.title} ${shownIn(s)}`).join(' · ')}. Period ${minute(period.from)} to ${minute(period.to)} UTC; times in ${zone}. Importance 5: the daily brief this reader set up.`,
-    url: `${publicUrl() ?? ''}/today?brief=${d.date}`, sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(d.at),
+    detail: `${b.sections.map((s) => `${s.title} ${shownIn(s)}`).join(' · ')}. Period ${minute(period.from)} to ${minute(period.to)} UTC; times in ${zone}. Importance ${BRIEF_IMPORTANCE}: the daily brief this reader set up.`,
+    url: `${publicUrl() ?? ''}/today?brief=${d.date}`, sourceId: 'terminal-brief', quality: 'live', importance: BRIEF_IMPORTANCE, at: iso(d.at),
   };
-  // Late after time off: the shared note (lateChange), which lowers the importance by one and ends by
-  // saying so ("Importance lowered to 4: found late."). Late because the job waited (for the calendar,
-  // or for the other jobs' catch-up) or could not queue it: no source went unread, so TODAY says which,
-  // as the head does, and lowers the importance by one as lateChange does. Either way the detail ends by
-  // saying so once, since it began with "Importance 5".
-  const lowered = `Importance lowered to ${base.importance - 1}.`;
-  const offLate = late && late.why.why !== 'unread' ? lateChange(base, late.since, late.why) : undefined;
+  // A late brief keeps importance 5 (BRIEF_IMPORTANCE): the head and the detail say it is late, and a
+  // rule at the editor's default minimum must still get it. Late after time off: the shared note
+  // (lateChange at floor 5, so it adds no "Importance lowered"). Late because the job waited (for the
+  // calendar, or for the other jobs' catch-up) or could not queue it: no source went unread, so TODAY
+  // says which, as the head does.
+  const offLate = late && late.why.why !== 'unread' ? lateChange(base, late.since, late.why, BRIEF_IMPORTANCE) : undefined;
   const why = waited ? `waited for ${waited.what} from ${utcMinute(waited.from)}` : `could not queue it since ${utcMinute(d.at)}`;
-  const change = !late ? base : offLate
-    ?? { ...base, detail: `${base.detail} Sent late: the daily-brief job ${why}. ${lowered}`, importance: base.importance - 1 };
+  const change = !late ? base : offLate ?? { ...base, detail: `${base.detail} Sent late: the daily-brief job ${why}.` };
   return { body, change, lines };
 }
 /** Why a brief is late. whyLate answers for a source read every interval: 'unread' once the terminal
@@ -851,12 +859,13 @@ async function runDigests(ctx: JobContext): Promise<JobResult> {
   pruneBriefs(t);
   // Every account has a reader row; a new one is due nothing before now.
   for (const u of all<{ id: string }>('SELECT u.id FROM users u LEFT JOIN today_readers r ON r.user_id = u.id WHERE r.user_id IS NULL')) ensureReader(u.id, t);
-  // On while one of the reader's enabled rules hears the kind 'brief' for anything; on since the
-  // latest change to those rules (the Alerts routes stamp a resume or a new rule with updated_at).
+  // On while one of the reader's enabled rules delivers the brief (hears the kind 'brief' for anything
+  // at importance 5: deliversBrief); on since the latest change to those rules (the Alerts routes stamp
+  // a resume, a new rule or a lowered minimum with updated_at). A rule set above 5 delivers nothing:
+  // with no other, the brief is off and none is queued or kept.
   const onSince = new Map<string, string>();
   for (const x of all<{ user_id: string; config: string; updated_at: string }>('SELECT user_id, config, updated_at FROM alert_rules WHERE enabled = 1')) {
-    const c = J<RuleConfig>(x.config, {});
-    if (c.anyOfKinds && (c.kinds || []).includes('brief') && !(x.updated_at <= (onSince.get(x.user_id) ?? ''))) onSince.set(x.user_id, x.updated_at);
+    if (deliversBrief(J<RuleConfig>(x.config, {})) && !(x.updated_at <= (onSince.get(x.user_id) ?? ''))) onSince.set(x.user_id, x.updated_at);
   }
   const readers: ReaderRow[] = [];
   for (const r of all<ReaderRow>('SELECT * FROM today_readers ORDER BY user_id')) {
@@ -939,7 +948,7 @@ export function registerTodayRoutes(api: Router, priv: Router) {
       const settings = settingsOf(userId, t);
       const last = get<any>('SELECT local_date, due_at, queued_at, late_since, lines FROM today_digests WHERE user_id = ? ORDER BY local_date DESC LIMIT 1', userId);
       brief = {
-        on: settings.on, rules: rules.map((r) => ({ id: r.id, name: r.name, enabled: r.enabled, browser: r.config.browser !== false, ...(r.config.webhook?.url && hostOf(r.config.webhook.url) ? { dest: hostOf(r.config.webhook.url) } : {}) })),
+        on: settings.on, rules: rules.map((r) => ({ id: r.id, name: r.name, enabled: r.enabled, minImportance: r.minImportance, delivers: r.delivers, browser: r.config.browser !== false, ...(r.config.webhook?.url && hostOf(r.config.webhook.url) ? { dest: hostOf(r.config.webhook.url) } : {}) })),
         time: settings.time, zone: settings.zone, edition: settings.edition, ...(settings.nextAt ? { nextAt: settings.nextAt } : {}),
         ...(last ? { last: { date: last.local_date, dueAt: last.due_at, queuedAt: last.queued_at, late: !!last.late_since, lines: last.lines } } : {}),
       };
@@ -980,13 +989,14 @@ export function registerTodayRoutes(api: Router, priv: Router) {
     rescheduled();
     res.json(settingsOf(userId, t));
   });
-  // "Turn the daily brief back on": a rule that delivers it and is on answers as it is; a paused one is
-  // resumed (the one "Daily brief" this reader was given, else the one changed last), never doubled; with
-  // none, "Daily brief" is made again. Repeated calls change nothing more.
+  // "Turn the daily brief back on": a rule that delivers it and is on answers as it is; a paused one that
+  // would deliver it is resumed (the one "Daily brief" this reader was given, else the one changed last),
+  // never doubled; with none, "Daily brief" is made again. Repeated calls change nothing more. A rule set
+  // above importance 5 is left as the reader set it: it hears briefs but gets none.
   priv.post('/today/rule', (req: AuthedRequest, res: Response) => {
     const t = Date.now(); const userId = req.userId!;
     ensureReader(userId, t);
-    const rules = briefRules(userId);
+    const rules = briefRules(userId).filter((r) => r.delivers);
     const on = rules.find((r) => r.enabled);
     if (on) return res.json({ ruleId: on.id, made: false });
     const given = kvGet<{ ruleId?: string } | null>(briefRuleKv(userId), null)?.ruleId;
