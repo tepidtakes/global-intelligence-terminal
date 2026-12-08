@@ -42,7 +42,8 @@
     "check:schedule": "tsx scripts/check-schedule.mts",
     "check:sources": "tsx scripts/check-sources.mts",
     "check:cbank": "tsx scripts/check-cbank.mts",
-    "check:map": "tsx scripts/check-map.mts"
+    "check:map": "tsx scripts/check-map.mts",
+    "check:wars": "tsx scripts/check-wars.mts"
   },
   "dependencies": {
     "@tiptap/extension-link": "~2.11.5",
