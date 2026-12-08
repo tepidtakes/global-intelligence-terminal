@@ -11,7 +11,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 // A fixed clock, 1 December 2026, after the seeded World Bank and IMF figures: the check gives the same answer whatever day it runs (scripts/clock.mts).
-(await import(pathToFileURL(path.resolve('scripts/clock.mts')).href)).pinClock('2026-12-01T12:00:00Z');
+const CLOCK = (await import(pathToFileURL(path.resolve('scripts/clock.mts')).href)).pinClock('2026-12-01T12:00:00Z');
 
 process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-quality-check-'));
 const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
@@ -141,6 +141,21 @@ console.log('Network gate: urgent requests');
   const gaps = starts.slice(1).map((t, i) => t - starts[i]);
   ok(gaps.length === 3 && gaps.every((g) => g >= 135), 'requests start at least 150 ms apart, even when four may run at once', gaps);
   s.close();
+}
+{
+  // The gap is measured on the monotonic clock. Found when check:web, moving its pinned clock from 2 January
+  // back to 31 December, left a request waiting two days and the check running after its last line.
+  const s = await serve((_q, res) => res.end('ok'));
+  N.setHostPolicy(s.host, { concurrency: 1, minGapMs: 150 });
+  await N.netFetch(s.url).then((r: Response) => r.text());
+  const was = Date.now(); CLOCK.setClock(was - 2 * 86400_000);
+  const t0 = performance.now();
+  const got = await Promise.race([N.netFetch(s.url).then((r: Response) => r.text()).then(() => 'answered'), sleep(3000).then(() => 'held')]);
+  const took = Math.round(performance.now() - t0);
+  CLOCK.setClock(was + took);
+  ok(got === 'answered' && took < 1000, 'the wall clock set back two days after a request does not hold the next request to that host', { got, took });
+  s.close();
+  if (got === 'held') process.exit(1); // the held request's timer would keep this check running for two days
 }
 {
   // Headers at once, the rest of the answer 150 ms later: the slot is held until the answer is complete.

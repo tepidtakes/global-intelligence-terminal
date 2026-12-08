@@ -76,7 +76,9 @@ async function acquire(g: Gate, check: () => void, urgent = false): Promise<Slot
   else { noteQueued(1, g.host); try { slot = await new Promise<Slot>((r) => (urgent ? g.urgent : g.queue).push(r)); } finally { noteQueued(-1, g.host); } }
   try {
     check();
-    const now = Date.now(); const startAt = Math.max(now, g.lastStart + g.policy.minGapMs);
+    // Measured on the monotonic clock: a wall clock set back (by hand, by a correction, or by an offline
+    // check moving its pinned clock) never holds a request for the time it went back by.
+    const now = performance.now(); const startAt = Math.max(now, g.lastStart + g.policy.minGapMs);
     g.lastStart = startAt;
     if (startAt > now) { await sleep(startAt - now); check(); } // it may have opened during the gap
   } catch (e) { release(g, slot); throw e; }

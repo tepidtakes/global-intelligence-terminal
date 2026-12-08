@@ -11,6 +11,10 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 // A fixed clock, the day after the fixtures' newest date (30 November 2026): the check gives the same answer whatever day it runs (scripts/clock.mts).
 const CLOCK = (await import(pathToFileURL(path.resolve('scripts/clock.mts')).href)).pinClock('2026-12-01T12:00:00Z');
+// No network from the first line: a request not answered by the stub below fails (the calendar's build,
+// started by the modules imported here, used to reach the central banks' pages and the Federal Register).
+const realFetch = globalThis.fetch; let stub: (url: string, init?: any) => Response | undefined = () => undefined;
+globalThis.fetch = (async (u: any, init?: any) => { const r = stub(String(u), init); if (r) return r; throw new Error(`network call in an offline check: ${String(u).slice(0, 120)}`); }) as any;
 
 process.env.TERMINAL_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'git-web-check-'));
 const imp = (p: string) => import(pathToFileURL(path.resolve(p)).href);
@@ -295,8 +299,6 @@ const NET = await imp('server/net.ts');
 const CACHE = await imp('server/cache.ts');
 const CP = await imp('server/web/curatedPolitics.ts');
 for (const h of ['query.wikidata.org', 'comtradeapi.un.org']) NET.setHostPolicy(h, { retries: 0, failThreshold: 100000, minGapMs: 0 });
-const realFetch = globalThis.fetch; let stub: (url: string, init?: any) => Response | undefined = () => undefined;
-globalThis.fetch = (async (u: any, init?: any) => { const r = stub(String(u), init); if (r) return r; throw new Error(`network call in an offline check: ${String(u).slice(0, 120)}`); }) as any;
 const bindings = (rows: any[]) => new Response(JSON.stringify({ results: { bindings: rows } }), { status: 200, headers: { 'content-type': 'application/json' } });
 const retryInMin = (id: string) => Math.round((Date.parse(SCH.jobStatus(id).retryAt) - Date.now()) / 60_000);
 
