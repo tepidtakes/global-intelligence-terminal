@@ -385,6 +385,11 @@ await at(RealDate.parse('2027-04-06T12:00:00Z'));
   ok(po.signedIn === false && !('brief' in po) && linesOf(sec(po, 'lists')).length === 0 && sec(po, 'lists').empty === 'Sign in to see what changed on your watchlists, notes and positions.'
     && ![ownA, ownB, briefA].some((k) => keysOf(po).includes(k)), 'signed out: no lists, no brief settings and neither reader’s own rows', { brief: po.brief, keys: keysOf(po) });
   ok(keysOf(pa, 'data').includes(ownA) && !keysOf(pa).includes(ownB) && keysOf(pb, 'data').includes(ownB) && !keysOf(pb).includes(ownA), 'each reader sees their own delivery notice and not the other’s', [keysOf(pa, 'data'), keysOf(pb, 'data')]);
+  // The owner rule is in each section's query, not only in Data warnings: a change of any kind that one
+  // reader owns (none but notices and briefs are owned today) never reaches another reader's page.
+  const ownWar = made({ kind: 'conflict', ids: ['country:SDN'], imp: 7, owner: A.id, title: 'a conflict change only A owns', when: clock - HOUR });
+  const [qa, qb, qo] = [await page(A, 'period=24h'), await page(B, 'period=24h'), await page(null, 'period=24h')].map((r) => keysOf(r.body));
+  ok(qa.includes(ownWar) && !qb.includes(ownWar) && !qo.includes(ownWar), 'a change A owns, of a kind The world shows, is on A’s page only: not on B’s, not signed out', [qa.includes(ownWar), qb.includes(ownWar), qo.includes(ownWar)]);
   ok(!CH.recentChanges({ limit: 500 }).some((c: any) => c.kind === 'brief') && CH.recentChanges({ limit: 500, viewer: A.id }).some((c: any) => c.key === briefA), 'the change feed read with no reader has no brief; A’s own read has A’s', null);
   const ev = (u: Reader) => DB.get('SELECT COUNT(*) AS n FROM alert_events WHERE user_id = ? AND change_key = ?', u.id, briefA).n;
   ok(ev(A) === 1 && ev(B) === 0, 'A’s brief reached A’s inbox through A’s rule, and not B’s inbox', [ev(A), ev(B)]);
