@@ -238,7 +238,7 @@ function SectionCard({ s, data, sources, all, signedIn, onAll }: { s: Section; d
   const count = !s.total ? '' : left > 0 ? `${s.shown.toLocaleString('en-US')} of ${s.total.toLocaleString('en-US')}` : s.total.toLocaleString('en-US');
   return (
     <Card id={s.id} title={s.title} className="tdyCard" actions={count ? <span className="tiny muted" title={left > 0 ? `${s.shown} lines shown of ${s.total} found` : `${s.total} lines found`}>{count}</span> : undefined}>
-      {s.groups.length > 0 && <LinesTable s={s} data={data} sources={sources} signedIn={signedIn} onAll={onAll} />}
+      {s.groups.length > 0 && <LinesTable s={s} data={data} sources={sources} onAll={onAll} />}
       {!s.total && <EmptyText s={s} signedIn={signedIn} />}
       {s.notes?.map((n) => <p key={n} className="tiny muted tdySecNote">{n}</p>)}
       {(s.more > 0 || all === s.id) && (
@@ -261,7 +261,7 @@ function EmptyText({ s, signedIn }: { s: Section; signedIn: boolean }) {
 }
 
 const COLS = 5;
-function LinesTable({ s, data, sources, signedIn, onAll }: { s: Section; data: TodayData; sources: Record<string, SourceInfo>; signedIn: boolean; onAll: (id: string) => void }) {
+function LinesTable({ s, data, sources, onAll }: { s: Section; data: TodayData; sources: Record<string, SourceInfo>; onAll: (id: string) => void }) {
   // The group is the kind in The world and Markets: the kind is said there, not on each line.
   const kindOnLine = s.id === 'due' || s.id === 'lists' || s.id === 'data';
   return (
@@ -271,7 +271,7 @@ function LinesTable({ s, data, sources, signedIn, onAll }: { s: Section; data: T
         <tbody key={g.key}>
           {g.label && <tr className="tdyGroup"><th colSpan={COLS} scope="rowgroup"><GroupLabel g={g} /></th></tr>}
           {g.lines.map((l) => <LineRow key={l.key} l={l} zone={data.zone} src={sources[l.sourceId]} kindOnLine={kindOnLine} />)}
-          {g.more > 0 && <tr className="tdyMore"><td colSpan={COLS}><GroupMore g={g} s={s} signedIn={signedIn} onAll={onAll} /></td></tr>}
+          {g.more > 0 && <tr className="tdyMore"><td colSpan={COLS}><GroupMore g={g} s={s} onAll={onAll} /></td></tr>}
         </tbody>
       ))}
     </table>
@@ -288,15 +288,21 @@ function GroupLabel({ g }: { g: Group }) {
   return <span className="tdyGroupLabel">{g.label.endsWith(suffix) ? <>{g.label.slice(0, -suffix.length)} ·</> : g.label}{chip}</span>;
 }
 
-const PLACE_TYPES = new Set(['region', 'country', 'state', 'county', 'city']);
-/** "+3 more about Russia": your alerts in a place, an entity's profile otherwise; a group with no
- *  entity shows the whole section. */
-function GroupMore({ g, s, signedIn, onAll }: { g: Group; s: Section; signedIn: boolean; onAll: (id: string) => void }) {
+/** The places this page can show on their own (`place`, server/today.ts PLACE_TYPES). */
+const TODAY_PLACES = new Set(['region', 'country', 'igo']);
+/** "+3 more about Russia": for a region, country or organization, this page with only the lines about
+ *  it and the section in full, for the same period, so the lines left out are there; for anything
+ *  else its profile. A group with no entity shows the whole section. */
+function GroupMore({ g, s, onAll }: { g: Group; s: Section; onAll: (id: string) => void }) {
+  const [sp] = useSearchParams();
   const e = g.entity;
   const text = e ? `+${g.more.toLocaleString('en-US')} more about ${e.name}` : `+${g.more.toLocaleString('en-US')} more: ${g.label}`;
   if (e?.type) {
-    const inbox = signedIn && PLACE_TYPES.has(e.type);
-    return <Link to={inbox ? `/alerts?place=${encodeURIComponent(e.id)}` : `/entity/${encodeURIComponent(e.id)}`} title={inbox ? `Your alerts about ${e.name} and the places in it` : `${e.name}: its profile and its recent changes`}>{text}</Link>;
+    if (TODAY_PLACES.has(e.type)) {
+      const q = new URLSearchParams(sp); q.set('place', e.id); q.set('all', s.id);
+      return <Link to={`/today?${q}`} title={`Every line about ${e.name} in “${s.title}”`}>{text}</Link>;
+    }
+    return <Link to={`/entity/${encodeURIComponent(e.id)}`} title={`${e.name}: its profile and its recent changes`}>{text}</Link>;
   }
   return <button type="button" className="linkish" onClick={() => onAll(s.id)}>{text}</button>;
 }

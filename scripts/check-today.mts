@@ -264,6 +264,12 @@ await at(RealDate.parse('2027-03-31T12:00:00Z'));
   ok(bg && bg.lines.length === 3 && bg.more === 4, 'and 3 lines and "+4 more" in the brief', bg && { n: bg.lines.length, more: bg.more });
   const all = sec((await page(null, 'zone=UTC&all=world')).body, 'world');
   ok(groupOf(all, 'outbreak|country:COD')?.lines.length === 7 && all.more === 0, '"show all" lifts the section’s caps', groupOf(all, 'outbreak|country:COD')?.lines.length);
+  // "+2 more about DR Congo" opens this page with only the lines about the place and the section in
+  // full: every line the group left out is there (not the alerts inbox, which holds only what a rule matched).
+  const there = sec((await page(null, 'zone=UTC&place=country:COD&all=world')).body, 'world'); const gp = groupOf(there, 'outbreak|country:COD');
+  const pageText = fs.readFileSync('src/pages/TodayPage.tsx', 'utf8');
+  ok(gp?.lines.length === 7 && there.more === 0 && pageText.includes("const q = new URLSearchParams(sp); q.set('place', e.id); q.set('all', s.id);") && pageText.includes('<Link to={`/today?${q}`}') && !pageText.includes('/alerts?place='),
+    'a place group’s "+N more" opens this page about that place with the section in full, which holds every line left out', gp?.lines.length);
 
   const F = await reader('f');
   const TWELVE = ['AUT', 'BEL', 'NLD', 'LUX', 'DNK', 'SWE', 'NOR', 'FIN', 'IRL', 'PRT', 'ESP', 'POL'].map((c) => `country:${c}`);
