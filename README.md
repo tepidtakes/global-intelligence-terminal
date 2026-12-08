@@ -420,6 +420,30 @@ its premise, and the order in which they are being closed, is in
   conflicting values, duplicate people, past events still "scheduled", competing
   officeholders, news that contradicts a record). Every profile has a **Data quality** card
   with the same, for that entity. Live facts show when they were retrieved.
+- **Today** (`TODAY`, `/today`; `EU TODAY`, `DEU TODAY` for the lines about one region,
+  country or organization): what changed since your last visit (or in the last 24 hours or 7
+  days) and what is due today and tomorrow, in five sections. **Due today and tomorrow**: the
+  calendar's central-bank decisions, data releases, summits and votes and the deadlines graded
+  7 or more, by your local days. **On your lists**: changes graded 4 or more about the entities
+  of your watchlists, notes and open positions, three per entity with "+N more". **The world**:
+  conflict changes, sanctions and tariff actions graded 5 or more and anything else graded 6 or
+  more, five per kind. **Markets**: the price, currency, 10-year-yield and policy-rate moves the
+  market loaders recorded past their thresholds (a page view reads no board or quote). **Data
+  warnings**: sources overdue, failing, frozen, retrying or serving a cached copy, the
+  terminal's own time off and your delivery notices. Every line is its source's own words or
+  this terminal's record, with its source, its time (in your time zone, taken from the browser
+  or chosen) and a link: nothing is summarised or written by the terminal. An edition (World,
+  Africa, Americas, Asia-Pacific, Europe, Gulf and Middle East) keeps the lines about places in
+  that region; data warnings show in every edition. Signed in, a **daily brief** of the same
+  lines (fewer per section) comes every day at a time you choose, in your time zone and
+  edition, through the alert rule "Daily brief" that every account gets: to the inbox and as a
+  desktop notification, and to ntfy, Slack, Discord or a JSON webhook once you add one to the
+  rule on the Alerts page. Deleting the rule turns the brief off; "Turn the daily brief back
+  on" on the page (`POST /api/today/rule`) brings it back. One brief per day at most: a restart
+  never sends one twice, and a brief missed while the terminal was off is sent once when it
+  comes back, marked late and naming the dates not sent. After a start, a due brief waits for
+  the calendar's first build and the other loaders' catch-up, 10 minutes at most. Past briefs
+  open at `/today?brief=<date>` for 120 days.
 - **Alerts** (`/alerts`, the bell in the top bar): a "what changed" inbox. Every live loader
   records changes — corroborated news, new leaders, election results, conflicts, price, FX
   and yield moves, policy-rate decisions, data releases, new sanctions designations, US tariff
