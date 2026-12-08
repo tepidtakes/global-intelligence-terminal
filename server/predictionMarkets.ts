@@ -519,6 +519,9 @@ export async function refreshOdds(ctx?: JobContext, read: Get = get) {
     next[e.id] = o.next;
     if (o.change && recordChange(lateFound(ctx, o.change, 'the markets’ prices'))) recorded++;
   }
+  // An election not loaded (yet) keeps its reference: after a start the elections can come later than the
+  // first odds runs (when Wikipedia asks the terminal to wait). One loaded and over is dropped.
+  for (const [id, s] of Object.entries(state)) if (!(id in next) && !getEntity(id)) next[id] = s;
   kvSet(ODDS_KV, next);
   const listNote = Object.entries(lists.status).map(([k, s]) => `${PLATFORM[k as PredictionMarket['platform']].name} ${s.ok ? `${s.count} markets${s.truncated ? ' (list cut at its page cap)' : ''}${s.stale ? ' (older list)' : ''}` : `not compared (${s.error})`}`).join(', ');
   return { detail: `${ahead.length} elections within ${WINDOW_DAYS} days, ${watched.size} matched markets${pricesAt === at ? ' re-read' : ''}; ${listNote}${recorded ? `; ${recorded} odds change${recorded === 1 ? '' : 's'} recorded` : ''}${problem ? `; ${problem}` : ''}`,

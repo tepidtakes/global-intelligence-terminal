@@ -668,6 +668,16 @@ G.setLiveRels('test-fr-odds', [{ from: fr.id, to: 'country:FRA', type: 'affects'
     ok(/Kalshi unavailable/.test(lists.detail) && f1.lastOutcome === 'fresh' && /Kalshi not compared/.test(f1.detail) && frOdds()?.platforms?.join() === 'polymarket',
       'after a lists run that could not read Kalshi, the odds job compares Polymarket alone (a Kalshi outage never stops the odds)', { lists: lists.detail, f1: [f1.lastOutcome, f1.detail], odds: frOdds() });
   }
+  { // After a start the elections can come later than the first odds runs (live, 8 Dec 2026: Wikipedia asked
+    // the terminal to wait, 0 elections at 04:11 and every election's reference wiped). An election not
+    // loaded keeps its reference; one loaded and over drops it.
+    const past = G.upsertEntity({ id: 'event:test-odds-past', type: 'event', name: '2025 election (check)', depth: 'baseline', facts: [], attrs: { category: 'election', date: '2025-01-10', status: 'held' } });
+    const kept = { fav: 'a', favName: 'A', probs: { a: 0.6 }, names: { a: 'A' }, at: '2026-12-01T00:00:00Z', platforms: ['polymarket'], basis: { a: ['polymarket|M|A'] } };
+    CH.kvSet('odds:state', { ...CH.kvGet('odds:state', {}), 'event:test-odds-unloaded': kept, [past.id]: kept });
+    await PM.refreshOdds(undefined, oddsRead);
+    const s = CH.kvGet('odds:state', {});
+    ok(s['event:test-odds-unloaded']?.probs?.a === 0.6 && !s[past.id] && !!s[fr.id], 'an election not loaded (yet) keeps its odds reference through an odds run; one loaded and over drops it', Object.keys(s));
+  }
   { // What the lists job says when nothing is matched.
     const cat0 = { at: '2027-01-16T20:00:00Z', pages: 3, read: 353, kept: 152, truncated: false };
     const said = (followed: number) => PM.kalshiDetail({ catalogue: cat0, step: 'complete', matched: 0, marketsRead: 0, neverRead: 0, followed });

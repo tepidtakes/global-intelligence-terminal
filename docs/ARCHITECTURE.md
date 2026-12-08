@@ -304,6 +304,8 @@ Each candidate's price also keeps the market outcomes it is made of (`OddsState.
 its leader, so only candidates made of the same outcomes are compared, and when the favourite's or
 the leader's outcomes changed (or the reference was kept before they were recorded) the reference is
 read again silently.
+An election not loaded yet keeps its reference (after a start the elections can come later than the
+first odds runs, when Wikipedia asks the terminal to wait); one loaded and over drops it.
 
 **Local politics** (`server/localPolitics.ts`). Wikidata P6 (head of government) of capitals
 (P36), US cities (Q1093829, population ≥ 250k) and curated cities (label + country), with
