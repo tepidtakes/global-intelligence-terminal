@@ -62,6 +62,7 @@ import { registerCentralBankRoutes, CBANK_ON_VIEW } from './centralBanks.js';
 import { registerShippingRoutes } from './shipping.js';
 import { PORTCALLS_ON_VIEW } from './shipping.js';
 import { registerHazardRoutes } from './hazards.js';
+import { registerTodayRoutes } from './today.js';
 import { registerTravelRoutes } from './travelAdvice.js';
 import { registerUnrestRoutes } from './unrest.js';
 import { registerLeadersRoutes } from './leaders.js';
@@ -803,6 +804,7 @@ api.get('/elections/:id', wrap(async (req, res) => {
 
 registerShippingRoutes(api);
 registerHazardRoutes(api);
+registerTodayRoutes(api, priv);
 // ───────────── Provenance & data quality ─────────────
 const PROVIDER_LABELS: Record<string, { label: string; sourceId?: string }> = {
   wb: { label: 'World Bank WDI', sourceId: 'world-bank-wdi' }, comtrade: { label: 'UN Comtrade', sourceId: 'un-comtrade' }, treasury: { label: 'US Treasury yield curve', sourceId: 'us-treasury' },
@@ -1035,7 +1037,7 @@ onLiveRefresh(() => { retagAll(); runJobSoon('audit-to-feed', 10_000); });
 onGraphChange(() => publish('graph'));
 onConnectorRun((id, ok, changed) => { if (ok && changed) { publish(`connector:${id}`); runJobSoon('audit-to-feed', 60_000); } });
 onLiveRefresh((r) => { publishRun('live-data', r.ok > 0); });
-onChange(() => publish('changes'));
+onChange((c) => publish('changes', c.owner));
 // Data discrepancies become changes through the hourly 'audit-to-feed' job (server/consistency.ts).
 // A stray promise rejection is logged and the server carries on (Node 22 would otherwise exit); an
 // uncaught exception is logged and the process exits, so the service manager starts it again and

@@ -85,6 +85,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!user) return;
     api('/prefs').then((p) => { if (p?.theme && p.theme !== theme) { setThemeState(p.theme); save('git.theme', p.theme); } if (p?.map) setMap(p.map); if (p?.appearance) adoptAppearance(p.appearance); }).catch(() => {});
+    { const zone = Intl.DateTimeFormat().resolvedOptions().timeZone; const k = `git.today.zone.${user.id}`; let told = ''; try { told = localStorage.getItem(k) || ''; } catch { /* private mode */ } if (zone && zone !== told) api<{ changed?: boolean }>('/today/zone', { method: 'POST', body: { zone } }).then((r) => { try { localStorage.setItem(k, zone); } catch { /* private mode */ } if (r?.changed) invalidate('/today'); }).catch(() => {}); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id]);
 

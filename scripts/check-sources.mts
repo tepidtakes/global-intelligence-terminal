@@ -38,6 +38,7 @@ const A = await imp('server/augment.ts'); A.startLiveData();
 await imp('server/web/curatedPolitics.ts');
 (await imp('server/shipping.ts')).registerShippingRoutes({ get: () => undefined } as any);
 await imp('server/alerts.ts'); await imp('server/consistency.ts');
+await imp('server/today.ts');
 await imp('server/web/wikidata.ts'); await imp('server/web/links.ts'); await imp('server/web/weights.ts'); await imp('server/web/catalog.ts'); await imp('server/web/events.ts'); await imp('server/agreement.ts');
 
 /** Large downloads, slow or rate-limited sources: run only when named. */

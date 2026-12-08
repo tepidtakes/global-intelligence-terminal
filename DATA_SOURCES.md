@@ -1087,6 +1087,20 @@ and the last good copy is being served) or *failing* (no copy to fall back on) �
 status, and a consistency audit of the whole dataset. Facts loaded in the background show "Retrieved … ago"; scheduled events whose date
 has passed switch to "outcome not recorded" automatically instead of staying "scheduled".
 
+**The daily brief (TODAY).** The TODAY page (`/today`) and the daily brief add no source and
+read none: every line is a change, a calendar item or a job state the terminal already holds,
+shown in its source's own words or as this terminal recorded it, with that item's source, its
+own date or time, when the terminal recorded it, and its link; nothing is summarised or written
+by the terminal. Each source's publisher and licence go with the lines (the page's list of
+sources, the foot of a brief), as each asks to be credited. Changes are recorded from the time
+each source was first read here, so a period that starts before a source was tracked says so
+("Tracked here only since after …"), names the sources not read yet, and says when it starts
+beyond the change feed's 120 days. Due reads the calendar in memory: until its first build
+after a start the page and a brief say so first in Due ("The calendar has not been built since
+the terminal started at …") instead of "nothing is due", and a due brief waits for that build
+10 minutes at most. A brief's message is kept with its change for 120 days and goes only to its
+reader's own inbox and the destinations of their rules.
+
 **Leaders: live data vs. the hand-checked list.** When Wikidata says a different person took
 office *after* the June 2026 check, the app trusts the newer record: it closes the old term,
 shows the new person, and puts a warning on the old person's profile and on other ministers
