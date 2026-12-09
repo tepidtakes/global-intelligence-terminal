@@ -753,15 +753,23 @@ await step(async () => {
     [line('running'), 'Sides: being read from each war’s Wikipedia article…', true],
     [line('running', { lastOkAt: twoH, fetchedAt: twoH }), 'Sides checked against each war’s Wikipedia article 2 h ago (every 3 hours; only edited articles are read again).', false],
     [line('ok', { lastOkAt: twoH, fetchedAt: twoH }), 'Sides checked against each war’s Wikipedia article 2 h ago (every 3 hours; only edited articles are read again).', false],
-    [line('stale copy', { lastOkAt: twoH, detail: why }), `Sides could not all be checked (${why}). Each war shows its last reading, with its date.`, false],
-    [line('retrying', { lastOkAt: twoH, detail: why }), `Sides could not all be checked (${why}). Each war shows its last reading, with its date.`, false],
-    [line('overdue', { lastOkAt: twoH, detail: why }), `Sides could not all be checked (${why}). Each war shows its last reading, with its date.`, false],
-    [line('frozen', { lastOkAt: twoH, detail: 'X.' }), 'Sides could not all be checked (X). Each war shows its last reading, with its date.', false],
-    [line('failed', { detail: why }), `Sides could not be read yet (${why}); the terminal tries again on its own.`, true],
+    [line('stale copy', { lastOkAt: twoH, detail: why }), `Sides could not all be checked (${REFUSED}). Each war shows its last reading, with its date.`, false],
+    [line('retrying', { lastOkAt: twoH, detail: why }), `Sides could not all be checked (${REFUSED}). Each war shows its last reading, with its date.`, false],
+    [line('overdue', { lastOkAt: twoH, detail: why }), `Sides could not all be checked (${REFUSED}). Each war shows its last reading, with its date.`, false],
+    [line('frozen', { lastOkAt: twoH, fetchedAt: twoH, newest: iso(now - 8 * DAY), detail: '130 wars with sides (122 inside 24 listed conflicts); 0 changes recorded' }),
+      `Sides checked against each war’s Wikipedia article 2 h ago, but none of the articles shows an edit since ${SW.utcAt(iso(now - 8 * DAY))}, which is unusual: the check may be stuck. Each war shows its last reading, with its date.`, false],
+    [line('failed', { detail: why }), `Sides could not be read yet (${REFUSED}); the terminal tries again on its own.`, true],
   ];
   const states = ['waiting', null, 'waiting (old list)', 'running', 'running after a success', 'ok', 'stale copy', 'retrying', 'overdue', 'frozen', 'failed'];
+  // The job's own details, as the runs write them: the reason alone goes into the sentence.
+  const cut = `130 wars with sides (122 inside 24 listed conflicts); 1034 armed groups; 209 articles checked, 173 edited since the last check and read again; first reading: nothing recorded; 36 articles not checked or not read (${REFUSED}): not read yet`;
+  const all = `${why}. Each war keeps its last reading, the oldest from 2026-12-09 02:44 UTC.`;
+  want.push([line('stale copy', { lastOkAt: twoH, detail: cut }), `Sides could not all be checked (${REFUSED}). Each war shows its last reading, with its date.`, false]);
+  want.push([line('stale copy', { lastOkAt: twoH, detail: all }), `Sides could not all be checked (${REFUSED}). Each war shows its last reading, with its date.`, false]);
+  want.push([line('failed', { detail: `Could not read the war articles (${REFUSED}): 209 of 209 checked for edits, none read yet` }), `Sides could not be read yet (${REFUSED}); the terminal tries again on its own.`, true]);
+  states.push('stale copy (a first reading cut short)', 'stale copy (nothing checked)', 'failed (nothing read)');
   const wrong = want.map(([got, w], i) => [states[i], got, w]).filter(([, got, w]) => got !== w);
-  ok(!wrong.length, 'D3 every state of the war job has its sentence: waiting, running with and without an earlier success, ok, stale copy, retrying, overdue, frozen, and failed with nothing read yet', wrong);
+  ok(!wrong.length, 'D3 every state of the war job has its sentence: waiting, running with and without an earlier success, ok, stale copy, retrying, overdue, frozen (no edit seen for a week), and failed with nothing read yet; the reason alone is taken from the run’s detail', wrong);
   const nr = [SW.sidesNotReadYet({ state: 'waiting' }), SW.sidesNotReadYet({ state: 'running' }), SW.sidesNotReadYet({ state: 'failed', detail: why }), SW.sidesNotReadYet({ state: 'running', lastOkAt: twoH }), SW.sidesNotReadYet({ state: 'stale copy', lastOkAt: twoH }), SW.sidesNotReadYet({ state: 'ok', lastOkAt: twoH })];
   ok(same(nr, [true, true, true, false, false, false]), 'D3 a war with no sides says why only while nothing has been read (waiting, a first reading, failed); otherwise its last reading is shown', nr);
 });

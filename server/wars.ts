@@ -725,7 +725,7 @@ export function startWarSides() {
  *  wars, so the job waits until the list is read again. */
 export function warSidesStatus() {
   const s = jobStatus('war-sides');
-  return s ? { state: s.state, lastOkAt: s.lastOkAt, fetchedAt: s.fetchedAt, detail: s.detail, waitingOn: s.waitingOn, ...(liveStatus.conflicts?.oldCopy ? { oldList: true } : {}) } : null;
+  return s ? { state: s.state, lastOkAt: s.lastOkAt, fetchedAt: s.fetchedAt, newest: s.newest, detail: s.detail, waitingOn: s.waitingOn, ...(liveStatus.conflicts?.oldCopy ? { oldList: true } : {}) } : null;
 }
 
 // ───────────────────────── Views ─────────────────────────

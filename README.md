@@ -397,6 +397,9 @@ its premise, and the order in which they are being closed, is in
   (e.g. United States, Israel & allies vs Iran & the Axis of Resistance; Russia vs Ukraine),
   each country's involvement on its profile (which side, with whom, against whom), armed-group
   profiles, and two map views: *who is fighting* (by deadliest war) and *sides in one war*.
+  Each war's article is checked for edits every 3 hours; the sides you see carry the revision
+  they come from and when the terminal last checked it. A state joining or leaving a side, a
+  new war between states and one that ends are recorded as changes.
 - **Trusted newsroom** (refreshed every 30 min): headlines from wire services (Reuters, AP
   via headline search), the official RSS feeds of the WSJ, FT, Bloomberg, The Economist,
   Nikkei Asia, Washington Post, Politico, Axios, SCMP, The Hindu, Straits Times and others,
@@ -621,8 +624,10 @@ drawer and bottom sheet) through tablets and laptops to 4K monitors.
 - War sides come from Wikipedia infoboxes, which editors change often and format in many ways.
   The parser handles the common forms (and `npm run check:live` flags new junk), but a side can
   occasionally be incomplete or include a heading as a participant. Long-running conflicts list
-  their whole history. Non-state groups are profiles, not map shapes. The first start-up takes
-  1–3 minutes to read the wars (Wikipedia rate limits); they are read again every 12 hours.
+  their whole history. Non-state groups are profiles, not map shapes. The first start-up reads
+  about 200 opening sections in about a dozen requests; afterwards only edited articles are read
+  again. When Wikipedia asks the terminal to wait, each war keeps its last reading, labelled with
+  its date.
 - UN Comtrade's free API is rate-limited: a product's or a pair's first load takes ~10 s,
   then it is cached for a week. Recent years are incomplete until countries report, and two
   countries' reports of the same trade often differ (the trade page shows both).
