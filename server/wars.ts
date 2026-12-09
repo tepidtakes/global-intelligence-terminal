@@ -555,7 +555,8 @@ function recordWarChanges(ctx: JobContext, wars: WarInUse[], records: Record<str
       url: listUrl, sourceId: SRC, quality: 'community', importance: 4, at: nowIso,
     }))) recorded++;
   }
-  return { recorded, firstReading, reBaselined };
+  // "First reading" only when this run took a baseline: a run that read nothing leaves the next one the first.
+  return { recorded, firstReading: firstReading && Object.keys(facts).length > 0, reBaselined };
 }
 
 // ───────────────────────── The job ─────────────────────────
@@ -676,7 +677,11 @@ export async function refreshWarSides(ctx: JobContext): Promise<JobResult> {
   const groups = new Set(wars.flatMap((w) => w.sides.flatMap((s) => s.participants.map((p) => p.id))).filter((id) => id.startsWith('group:'))).size;
   const notRead = problems.size;
   const reason = reasons.find((r) => r === REFUSED) ?? reasons[0];
-  if (!checked && titles.length && !inUse.length) throw new Error(`Could not check the war articles for edits (${reason})`);
+  // Nothing to show: no war has a reading held, and this run could not read them all. That is a failure,
+  // not an older copy (there is none).
+  if (notRead && !inUse.some((r) => r.info)) {
+    throw new Error(checked ? `Could not read the war articles (${reason}): ${checked} of ${titles.length} checked for edits, none read yet` : `Could not check the war articles for edits (${reason})`);
+  }
   const changed = sidesSignature() !== before || recorded > 0;
   publishRun('war-sides', changed);
   const result = { fetchedAt: checks[0], newest: revisions.at(-1), changed, counts: { wars: nWars, theatres: theatres.length, groups, checked, read, notRead, recorded } };

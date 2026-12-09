@@ -655,6 +655,23 @@ await step(async () => {
   await reloadList(list);
 });
 
+// ───────────────────────── Nothing held yet, and the downloads refused ─────────────────────────
+console.log('A first reading refused after its revision check');
+since = newSince();
+await step(async () => {
+  // As in a data folder where the war job has never read an article: no records, no facts.
+  await kvDelete('wars:articles'); await kvDelete('wars:facts');
+  setRefuse({ kind: 'content', nth: 1 });
+  const n = [...WE.selection(LIST.rows).keys()].length;
+  await at(dueAt());
+  ok(job().state === 'retrying' && job().lastOutcome === 'failed' && job().detail === `Could not read the war articles (${REFUSED}): ${n} of ${n} checked for edits, none read yet` && !since().length,
+    'with no reading held, a run whose downloads are refused has failed (it has no older copy to show), and does not call itself a first reading', { state: job().state, outcome: job().lastOutcome, detail: job().detail });
+  setRefuse(null); N.resetHosts();
+  await next();
+  // Every article read but the red link (W31), which has no article to read.
+  ok(job().state === 'ok' && /; first reading: nothing recorded$/.test(job().detail) && job().counts.read === n - 1 && !since().length, 'the retry is the first reading: nothing recorded', job().detail);
+});
+
 // ───────────────────────── W27. Identity ─────────────────────────
 ok(hits.length > 100 && hits.every((x) => x.ua.startsWith('GlobalIntelligenceTerminal/') && !x.cookie), 'W27 every request carries the terminal’s User-Agent and no cookie', hits.filter((x) => !x.ua.startsWith('GlobalIntelligenceTerminal/') || x.cookie).slice(0, 3).map((x) => [x.ua, x.cookie, x.url.slice(0, 100)]));
 
