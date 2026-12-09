@@ -251,15 +251,57 @@ console.log('Network gate: retries');
 }
 {
   // Two at a time, 300 ms apart: the second request is already sleeping its gap when the first is told
-  // "429, Retry-After: 1". It is not sent inside the pause either.
+  // "429, Retry-After: 1". It is not sent inside the pause either, and its run backs off once its gap is over.
+  const RS = await imp('server/runScope.ts');
   const hits: { path: string; at: number }[] = [];
   const s = await serve((q, res, n) => { hits.push({ path: q.url || '', at: performance.now() }); if (n === 1) { res.writeHead(429, { 'Retry-After': '1' }); res.end('slow down'); } else res.end('ok'); });
   N.setHostPolicy(s.host, { concurrency: 2, minGapMs: 300 });
-  const statuses = await Promise.all([N.netFetch(`${s.url}a`), N.netFetch(`${s.url}b`)].map((p) => p.then((r: Response) => r.status)));
+  const second = { id: 'second', everyMs: 3600_000, startedAt: Date.now(), why: () => ({ why: 'unread', offMs: 0 }), queued: new Map<string, number>(), inFlight: 0 };
+  const sent = Promise.all([N.netFetch(`${s.url}a`), RS.inRun(second, () => N.netFetch(`${s.url}b`))].map((p: Promise<Response>) => p.then((r: Response) => r.status)));
+  let backedOff = false;
+  for (let i = 0; i < 300 && !hits.some((h) => h.path === '/b'); i++) { backedOff ||= RS.isBackingOff(second); await sleep(10); }
+  const statuses = await sent;
   const b = hits.find((h) => h.path === '/b');
   const gap = b ? Math.round(b.at - hits[0].at) : null;
   ok(statuses.every((x: number) => x === 200) && gap !== null && gap >= 950, 'a request sleeping its gap when the pause is asked for waits for the pause too (a host that takes two at a time)', { statuses, gap, hits: hits.map((h) => h.path) });
+  ok(backedOff && !RS.isBackingOff(second), 'its run backs off while that request waits out the rest of the pause after its gap (it holds no slot), and not once it is sent', { backedOff });
   s.close();
+}
+{
+  // Two at a time: one request is told "429, Retry-After: 2", the other, a tenth of a second later,
+  // "429, Retry-After: 1". The shorter wait does not cut the longer pause short.
+  const hits: { path: string; at: number }[] = [];
+  const s = await serve((q, res) => {
+    const p = q.url || ''; const again = hits.some((h) => h.path === p);
+    hits.push({ path: p, at: performance.now() });
+    if (again) res.end('ok');
+    else if (p === '/long') { res.writeHead(429, { 'Retry-After': '2' }); res.end('slow down'); }
+    else setTimeout(() => { res.writeHead(429, { 'Retry-After': '1' }); res.end('slow down'); }, 100);
+  });
+  N.setHostPolicy(s.host, { concurrency: 2, minGapMs: 0 });
+  const statuses = await Promise.all([N.netFetch(`${s.url}long`), N.netFetch(`${s.url}short`)].map((p: Promise<Response>) => p.then((r: Response) => r.status)));
+  const first = hits.find((h) => h.path === '/long'), retried = hits.filter((h) => h.path === '/short')[1];
+  const gap = first && retried ? Math.round(retried.at - first.at) : null;
+  ok(statuses.every((x: number) => x === 200) && gap !== null && gap >= 1950, 'a shorter Retry-After told to another request does not cut a longer pause short: the other request is tried again only when the longer one is over', { statuses, gap });
+  s.close();
+}
+{
+  // A run with one request in flight and another sleeping through a pause is working, not backing off.
+  const RS = await imp('server/runScope.ts');
+  let answer: (() => void) | undefined;
+  const slow = await serve((_q, res) => { answer = () => res.end('ok'); });
+  const told = await serve((_q, res, n) => { if (n === 1) { res.writeHead(429, { 'Retry-After': '1' }); res.end('slow down'); } else res.end('ok'); });
+  N.setHostPolicy(told.host, { concurrency: 1, minGapMs: 0 });
+  const run = { id: 'two-hosts', everyMs: 3600_000, startedAt: Date.now(), why: () => ({ why: 'unread', offMs: 0 }), queued: new Map<string, number>(), inFlight: 0 };
+  const both = RS.inRun(run, () => Promise.all([N.netFetch(slow.url), N.netFetch(told.url)]));
+  for (let i = 0; i < 200 && !(answer && health(told.host)?.pausedUntil); i++) await sleep(10);
+  const working = { inFlight: run.inFlight, backingOff: RS.isBackingOff(run) };
+  answer?.();
+  for (let i = 0; i < 200 && run.inFlight > 0; i++) await sleep(5);
+  const after = { inFlight: run.inFlight, backingOff: RS.isBackingOff(run) };
+  await both;
+  ok(working.inFlight === 1 && !working.backingOff && after.inFlight === 0 && after.backingOff, 'a run with a request in flight is working even while another of its requests sleeps through a pause; once that answer is in, it backs off', { working, after });
+  slow.close(); told.close();
 }
 {
   // Two background runs, one request each, one at a time: the first is told "429, Retry-After: 1"; the
