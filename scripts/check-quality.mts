@@ -622,6 +622,29 @@ console.log('Checks: a cached copy is deleted or reseeded only after the cacheâ€
     });
   }
   ok(total >= 100 && offenders.length === 0, 'every check awaits the cacheâ€™s last write of a copy before deleting or reseeding it (each forget awaited, none inside a forEach)', { total, offenders });
+  // The order matters too: forget first, then write, seed or delete the file. A file written just before the forget
+  // can be overwritten by the write the forget waits for (check:shipping's upgrade step did this on a 200 ms disk).
+  // Allowed only after an awaited pendingWrites() on that line or the one before (no write is under way then).
+  // What runs just before a line's first forget: the start of its line, and the line before unless that one
+  // forgets a copy itself (its writes then come after its own forget).
+  const writes = /(?:writeFileSync|rmSync|unlinkSync)\(|(?<!await\s+)\b(?:re|un)?seed\w*\(/, forgets = /_test\.forget\(/;
+  const early: string[] = [];
+  for (const f of fs.readdirSync('scripts').filter((n) => /^check-.+\.mts$/.test(n)).sort()) {
+    const src = fs.readFileSync(path.join('scripts', f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
+    const lines = src.split('\n').map((l) => l.replace(/(^|[^:\\'"`])\/\/.*$/, '$1'));
+    lines.forEach((code, i) => {
+      const at = code.search(forgets); if (at < 0) return;
+      let j = i - 1; while (j >= 0 && !lines[j].trim()) j--;
+      const before = `${j >= 0 && !forgets.test(lines[j]) ? lines[j] : ''}\n${code.slice(0, at)}`;
+      const waited = before.search(/await\s+[\w$.]+\.pendingWrites\(\)(?![\s\S]*pendingWrites\(\))/); // the last one
+      if (writes.test(waited < 0 ? before : before.slice(0, waited))) early.push(`scripts/${f}:${i + 1}`);
+    });
+  }
+  ok(early.length === 0, 'no check writes, seeds or deletes a cached file just before the forget of it (the forget comes first)', early);
+  // Each suite opens its own database: two runs at once (another checkout's, another clock shift's) must not share one.
+  const shared = fs.readdirSync('scripts').filter((n) => /^check-.+\.mts$/.test(n)).sort()
+    .filter((f) => { const m = /process\.env\.TERMINAL_DATA_DIR\s*\|{0,2}=\s*([^;\n]+)/.exec(fs.readFileSync(path.join('scripts', f), 'utf8')); return !!m && !/fs\.mkdtempSync\(/.test(m[1]); });
+  ok(shared.length === 0, 'every suite that sets its data folder makes a new one (fs.mkdtempSync), so no two runs share a database', shared);
 }
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll quality checks passed');

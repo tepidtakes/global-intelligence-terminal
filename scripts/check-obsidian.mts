@@ -5,7 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-process.env.TERMINAL_DATA_DIR ||= path.join(os.tmpdir(), 'git-obsidian-check');
+// A new folder for each run: two runs at once (another checkout's, or another clock shift's) never share a database.
+const ownDataDir = !process.env.TERMINAL_DATA_DIR;
+process.env.TERMINAL_DATA_DIR ||= fs.mkdtempSync(path.join(os.tmpdir(), 'git-obsidian-check-'));
 const { _internal, safeName, normalizeVaultPath, detectVaults } = await import(pathToFileURL(path.resolve('server/obsidian.ts')).href);
 const { htmlToMarkdown, markdownToHtml, entityNames, retry, accessError } = _internal;
 const { entFile } = entityNames();
@@ -205,4 +207,5 @@ if (process.platform === 'linux') {
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : '\nAll checks passed');
+if (ownDataDir) fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
 process.exit(failed ? 1 : 0);

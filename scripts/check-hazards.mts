@@ -344,8 +344,8 @@ const fbOverlay = await H.disastersOverlay();
 ok(/except most Green earthquakes/.test(fbList.body.coverage) && /ended in the past 30 days may be missing/.test(fbList.body.coverage) && /90 days may be missing/.test(fbJp.body.coverage) && /leave out most Green earthquakes/.test(fbOverlay.note),
   'from the RSS feeds alone, the page, the profile and the map say what the feeds leave out: most Green earthquakes, and alerts that ended', [fbList.body.coverage, fbOverlay.note]);
 // The 90-day list of Green alerts has not loaded: Orange and Red are complete, Green only for three days.
-H._test.reset(); seed(H.GDACS_KEYS.orangeRed, orRaw); seed(H.GDACS_KEYS.greenNow, fxJson('api-green-recent.json'));
-for (const k of [H.GDACS_KEYS.orangeRed, H.GDACS_KEYS.greenNow]) await Cache._test.forget(k);
+H._test.reset(); for (const k of [H.GDACS_KEYS.orangeRed, H.GDACS_KEYS.greenNow]) await Cache._test.forget(k);
+seed(H.GDACS_KEYS.orangeRed, orRaw); seed(H.GDACS_KEYS.greenNow, fxJson('api-green-recent.json'));
 Cache.retryFailedNow('gdacs');
 const part = await H._test.refresh();
 const isl2 = await getJson('/api/hazards/country/ISL');

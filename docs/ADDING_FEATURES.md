@@ -214,7 +214,8 @@ A component in `src/pages/profile/`, placed in `src/pages/ProfilePage.tsx`, insi
 ## 7. Checks
 
 - `scripts/check-<area>.mts`, run by `"check:<area>"` in `package.json`, offline: point
-  `TERMINAL_DATA_DIR` at a temporary folder, seed the cache with fixture payloads under
+  `TERMINAL_DATA_DIR` at a new temporary folder of its own (`fs.mkdtempSync`, so two runs at once never
+  share a database), seed the cache with fixture payloads under
   `scripts/fixtures/<area>/` (see `seed()` in `scripts/check-monitors.mts`), then import the modules.
   Replace `globalThis.fetch` with one that throws, so a missing fixture fails loudly instead of
   reaching the network.
@@ -228,12 +229,15 @@ A component in `src/pages/profile/`, placed in `src/pages/ProfilePage.tsx`, insi
   offline suite passes with 0, 45, 120 and 400 days. The network suites (`check:live`, `check:tickers`,
   `check:sources` with job ids) and `check:obsidian` (file times) keep the real clock.
 - A check that deletes or replaces a cached copy first waits for the cache's last background write of it:
-  `await CACHE._test.forget(key)` (it returns the write under way), then deletes or seeds the file; a helper that
-  does this is `async` and awaited wherever it is called, and a check that reads a cache file directly first
-  awaits `CACHE.pendingWrites()`. `npm run check:quality` lists any `_test.forget(` that is not awaited. To find a
-  check that races the disk, run its suite on a slow disk:
+  `await CACHE._test.forget(key)` (it returns the write under way), then deletes, writes or seeds the file, never
+  the other way round; a helper that does this is `async` and awaited wherever it is called, and a check that
+  reads a cache file directly first awaits `CACHE.pendingWrites()`. `npm run check:quality` lists any
+  `_test.forget(` that is not awaited or that comes just after a write of the file. A check that waits for work
+  going on in the background waits for that work (its promise, `pendingWrites()`), never for a fixed time that a
+  busy disk can outlast. To find a check that races the disk, run its suite on a slow disk:
   `NODE_OPTIONS="--require ./scripts/slow-disk.cjs" npm run check:<area>` (each write starts 50 ms late and
-  each read 100 ms late; `SLOW_WRITE_MS` and `SLOW_READ_MS` change that). Every offline suite passes with it.
+  each read 100 ms late; `SLOW_WRITE_MS` and `SLOW_READ_MS` change that). Every offline suite passes with it,
+  and with `SLOW_WRITE_MS=200 SLOW_READ_MS=200`.
 - A background job: test it on the scheduler's pinned clock (section 2), as `scripts/check-schedule.mts`
   and `scripts/check-quality.mts` do; `npm run check:sources -- <job id>` runs it once against the
   real sources.

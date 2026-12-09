@@ -699,11 +699,14 @@ ok(h4.recorded === 0 && sent.length === 2, 'the next hour: the same edit date, n
 // The upgrade: the copy the previous version kept (485 days, its validator the bare edit date) is fetched
 // again at the next check, although PortWatch has not edited the layer since; once, not every hour.
 {
+  // The last hour's run may still be writing its copy in the background: wait for that write before reading the
+  // file and replacing it, or it lands afterwards and puts the full copy back.
+  await Ca._test.forget(S.KEYS.chokepoints);
   const prev = JSON.parse(fs.readFileSync(cacheFile(S.KEYS.chokepoints), 'utf8'));
   ok(prev.lastModified === `${new Date(cpEdited).toISOString()}${S.CHOKEPOINT_SHAPE}` && S.CHOKEPOINT_SHAPE === ` (${S.FETCH_DAYS} days)`, 'the counts copy is kept with the edit date it was read at and the days it was made for', prev.lastModified);
   const shortRows = cpRows().filter((r: any) => typeof r.date === 'string' && r.date >= S.addDays(NEXT, -485));
   fs.writeFileSync(cacheFile(S.KEYS.chokepoints), JSON.stringify({ fetchedAt: new Date(Date.now() - 60_000).toISOString(), lastModified: new Date(cpEdited).toISOString(), payload: { ...prev.payload, days: [X.dayPage(shortRows, false)] } }));
-  await Ca._test.forget(S.KEYS.chokepoints); sent = [];
+  sent = [];
   // First PortWatch refuses the daily counts: the short copy stays in use, labelled stale, and the older
   // totals are read up to five weeks past its first day, so Suez's date stays right meanwhile.
   globalThis.fetch = (async (input: unknown) => (isDaysQuery(new URL(String(input))) ? answer(X.ARCGIS_ERRORS.badUrl) : pw(input))) as any;

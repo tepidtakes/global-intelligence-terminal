@@ -339,9 +339,16 @@ const slow = await CB.monitor();
 clearInterval(alive);
 ok(slow.markets.loading === true && slow.banks.every((b: any) => !b.market), 'a slow exchange does not hold the page: the bets say they are still loading', slow.markets);
 release(); hold = null;
-await new Promise((r) => setTimeout(r, 300));
+// The read under way goes on in the background: the remaining series are each read from the disk, one after
+// another, before they are asked. Wait for it to land (a page asking now joins it), not for a time, which a busy
+// disk can outlast; then a page with the short wait shows the copies it kept.
+CB.MARKET_WAIT.ms = 30_000;
+const alive2 = setInterval(() => undefined, 50);
+const landed = await CB.monitor();
+clearInterval(alive2);
+CB.MARKET_WAIT.ms = 200;
 const later = await CB.monitor();
-ok(later.markets.shown === 3, 'they appear once they land', later.markets.shown);
+ok(landed.markets.shown === 3 && later.markets.shown === 3, 'they appear once they land', [landed.markets.shown, later.markets.shown]);
 
 // ───────────────────────── Routes ─────────────────────────
 console.log('Routes');

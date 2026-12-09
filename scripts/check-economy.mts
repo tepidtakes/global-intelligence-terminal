@@ -433,9 +433,9 @@ ok(rwAged.fresh && !!rwAged.fetchedAt && Date.parse(rwAged.fetchedAt) > Date.now
 // The World Bank publishes a new edition of the WDI.
 wdiDate = '2027-02-20'; wbLast = '2027-02-20';
 for (const k of ['wb:sources:all']) await clearKey(k);
+await CAe._test.forget('wb:all:NY.GDP.MKTP.CD:latest'); await CAe._test.forget(P.wbKey('wb:all:CC.EST:latest', 3));
 seed('wb:all:NY.GDP.MKTP.CD:latest', { code: 'NY.GDP.MKTP.CD', label: 'GDP', unit: 'USD', short: 'GDP', values: { USA: { value: 1, period: '2024' } }, lastUpdated: '2026-11-11' }, new Date(Date.now() - 3600_000).toISOString());
 seed(P.wbKey('wb:all:CC.EST:latest', 3), { code: 'CC.EST', label: 'Control of corruption', unit: '', short: 'CC', values: { USA: { value: 1, period: '2024' } }, lastUpdated: '2026-09-25' }, new Date(Date.now() - 3600_000).toISOString());
-await CAe._test.forget('wb:all:NY.GDP.MKTP.CD:latest'); await CAe._test.forget(P.wbKey('wb:all:CC.EST:latest', 3));
 asked.length = 0; LIVE.flush();
 const rw3 = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
 const wdiCh = CH.getChange('release:wb:2:2027-02-20');

@@ -477,14 +477,14 @@ const oldTrade = new Date(Date.now() - 46 * DAYMS).toISOString();
 const staleSeries = (s: string) => ({ ...series(s, 100, 100), time: oldTrade });
 W.setSharesForTest({ year: '2026', source: 'test', at: new Date().toISOString(), byIso3: { USA: 25, ARG: 0.5 } });
 const ixSyms = (await W.gdpRanking()).slice(0, B.INDEX_ECONOMIES).map((r: any) => r.iso3).filter((i: string) => B.SHARE_INDICES[i]).map((i: string) => B.SHARE_INDICES[i].symbol);
-seedSpark(ixSyms, (s) => (s === '^MERV' ? staleSeries(s) : series(s, 100, 110)));
 for (let i = 0; i < ixSyms.length; i += 20) await CA._test.forget(`spark:1y:1d:${ixSyms.slice(i, i + 20).join(',')}`);
+seedSpark(ixSyms, (s) => (s === '^MERV' ? staleSeries(s) : series(s, 100, 110)));
 const ib = await B.indexBoard();
 const merv = ib.rows.find((r: any) => r.symbol === '^MERV');
 ok(merv?.unavailable && merv.reason === `No current price (last trade ${oldTrade.slice(0, 10)})` && merv.last === undefined, 'the index board shows “no current price (last trade …)” instead of an old level as current', merv);
 const mtf = staleSeries('MTF=F');
-seedSpark(futures, (s) => (s === 'MTF=F' ? { ...mtf, time: '2025-02-06T09:12:00.000Z' } : series(s, 50, 55)));
 for (let i = 0; i < futures.length; i += 20) await CA._test.forget(`spark:1y:1d:${futures.slice(i, i + 20).join(',')}`);
+seedSpark(futures, (s) => (s === 'MTF=F' ? { ...mtf, time: '2025-02-06T09:12:00.000Z' } : series(s, 50, 55)));
 const cb = await M.commodityBoard();
 const mtfRow = cb.rows.find((r: any) => r.symbol === 'MTF=F');
 ok(mtfRow?.unavailable && mtfRow.reason === 'No current price (last trade 2025-02-06)' && mtfRow.price === undefined, 'and so does the commodity board for a contract last traded in February 2025', mtfRow);
@@ -519,8 +519,8 @@ globalThis.fetch = (async (u: any, init?: any) => {
 const officialKeys = M.OFFICIAL_RATES.map((o: any) => `rate-official:${o.area}`);
 const freshOfficial = async () => { for (const k of officialKeys) await clearKey(k); };
 // The BIS's latest readings, as the central-bank job keeps them.
-seed('bis:policy:latest', Object.fromEntries(['USA', 'GBR', 'CAN', 'AUS', ...M.EURO_AREA].map((iso: string) => [iso, { value: 2.5, date: '2026-11-24', bank: 'test', area: M.EURO_AREA.includes(iso) ? 'XM' : iso.slice(0, 2), stale: false }])));
 await CA._test.forget('bis:policy:latest');
+seed('bis:policy:latest', Object.fromEntries(['USA', 'GBR', 'CAN', 'AUS', ...M.EURO_AREA].map((iso: string) => [iso, { value: 2.5, date: '2026-11-24', bank: 'test', area: M.EURO_AREA.includes(iso) ? 'XM' : iso.slice(0, 2), stale: false }])));
 const bisOld = M.parseBisDaily(fxm('bis-cbpol-five.csv'));
 const bisAreas = (extra: Record<string, [string, number][]>) => { const csv = fxm('bis-cbpol-five.csv').trimEnd() + '\n' + Object.entries(extra).flatMap(([a, rows]) => rows.map(([t, v]) => `${a},${t},${v}`)).join('\n') + '\n'; return M.parseBisDaily(csv); };
 const NOWR = Date.parse('2026-12-01T12:00:00Z');
