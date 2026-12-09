@@ -240,6 +240,20 @@ console.log('\nSlack: what the terminal did not write is escaped; its own links 
   ok(d.content === `${ruleName} (3 alerts) · Global Intelligence Terminal\n📰 [6/10] ${items[0].title} — ${items[0].url}\n📰 [6/10] ${items[1].title} — ${items[1].url}\n📰 [6/10] ${items[2].title}` && JSON.stringify(d.allowed_mentions) === '{"parse":[]}',
     'Discord: the same message as written, unescaped, with allowed_mentions that ping no one', d);
   DB.run("UPDATE alert_rules SET enabled = 0 WHERE id = 'slackEsc'"); AL.invalidateRules();
+  // A brief's stored message (made up): its head, a group's name, a line's source, the notes and the
+  // sources at its foot are escaped as its lines are; the line's own link stays a link.
+  const bc = change({ key: 'today:u9:2027-01-02', kind: 'brief', owner: 'u9', entityIds: [], title: 'Daily brief, Sat 2 Jan: 1 line', sourceId: 'terminal-brief', quality: 'live', importance: 5, url: '/today?brief=2027-01-02' });
+  AL.queueDigest(bc, {
+    title: 'Daily brief, Sat 2 Jan: 1 line', head: ['Made up: head <!here> & co', 'Made up: late <@U012AB3CD> & co'],
+    sections: [{ title: 'The world', lines: [{ text: 'Made up: a line', source: 'Made up <!channel> & sons', sourceId: 'made-up-src', at: iso(clock), when: '12:00', url: 'https://example.org/made-up/line', group: 'Made up <b> & co' }], more: 0 }],
+    notes: ['Made up: a note <!everyone> & more'], sources: [{ id: 'made-up-src', name: 'Made up <!channel> & sons', publisher: 'Made up & co' }], open: '/today?brief=2027-01-02',
+  });
+  const briefSlack = AL.webhookRequest('slack', 'https://hooks.slack.com/services/made-up/brief-escape', { items: [CH.getChange(bc.key)], more: 0 }, 'Daily brief').body;
+  slackTexts.push(String(JSON.parse(briefSlack).text));
+  ok(briefSlack === JSON.stringify({ text: ['Daily brief, Sat 2 Jan: 1 line · Global Intelligence Terminal', 'Made up: head &lt;!here&gt; &amp; co', 'Made up: late &lt;@U012AB3CD&gt; &amp; co',
+    '', 'The world', 'Made up &lt;b&gt; &amp; co:', '• <https://example.org/made-up/line|Made up: a line> — Made up &lt;!channel&gt; &amp; sons, 12:00',
+    '', 'Made up: a note &lt;!everyone&gt; &amp; more', '', 'Sources: Made up &lt;!channel&gt; &amp; sons (Made up &amp; co)'].join('\n') }),
+    'a brief to Slack: its head, group names, sources, notes and the foot’s list of sources escaped too; the line’s link as <url|text>', briefSlack);
 }
 
 console.log('\nRetries until the destination accepts');

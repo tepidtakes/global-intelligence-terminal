@@ -1036,6 +1036,18 @@ await world();
   const missed = briefOf(R, '2027-03-28'), next = briefOf(R, '2027-03-29');
   ok(!missed.row && next.row?.queued_at === '2027-03-29T06:00:03.000Z' && onTime(next) && sentRows(R).length === 2,
     'the brief of 28 Mar, due while it was paused, is not sent after the resume; 29 Mar’s goes on time', sentRows(R));
+  // The rule it was given and another that delivers the brief, both paused, the other one last: the rule
+  // it was given (kv today:rule:<user>) is resumed, not the one changed last.
+  const other = (await call('POST', '/api/alerts/rules', { cookie: R.cookie, body: { name: 'Made up: another brief rule', config: { kinds: ['brief'], anyOfKinds: true } } })).body.id as string;
+  await at(clock + MIN); await call('PUT', `/api/alerts/rules/${R.ruleId}`, { cookie: R.cookie, body: { enabled: false } });
+  await at(clock + MIN); await call('PUT', `/api/alerts/rules/${other}`, { cookie: R.cookie, body: { enabled: false } });
+  await at(clock + MIN);
+  const given = await call('POST', '/api/today/rule', { cookie: R.cookie });
+  const en0 = Object.fromEntries(rulesOf().map((r: any) => [r.name, r.enabled]));
+  ok(CH.kvGet(`today:rule:${R.id}`, null)?.ruleId === R.ruleId && given.status === 200 && same(given.body, { ruleId: R.ruleId, made: false, resumed: true })
+    && same(en0, { 'Daily brief': 1, 'Made up: another brief rule': 0 }),
+    'two paused rules deliver the brief, "Daily brief" paused first: the rule it was given is resumed, not the one changed last', { given: given.body, en0 });
+  await call('DELETE', `/api/alerts/rules/${other}`, { cookie: R.cookie });
   // The rule it was given deleted, and three others that deliver the brief all paused (the second one
   // last): the one changed last is resumed, neither the first made nor the last.
   await call('DELETE', `/api/alerts/rules/${R.ruleId}`, { cookie: R.cookie });
@@ -1104,6 +1116,16 @@ await world();
   const back = await stateOf(L);
   ok(lowered.status === 200 && back.on === true && same(back.rules.map(pick), [{ id: L.ruleId, enabled: true, minImportance: 5, delivers: true }]) && onTime(briefOf(L, '2027-03-28')) && !briefOf(L, '2027-03-27').row,
     'lowered to 5, the brief is on again from then: 28 Mar’s goes on time, 27 Mar’s is never sent', { back: back.rules.map(pick), rows: sentRows(L) });
+  // Asked by hand (TODAY shows no button then): with only a rule above 5, POST /api/today/rule makes a
+  // "Daily brief" that delivers it, rather than answering with the rule that gets none.
+  const H = await briefReader('h13c', 'Europe/London', '07:00');
+  await call('PUT', `/api/alerts/rules/${H.ruleId}`, { cookie: H.cookie, body: { config: { kinds: ['brief'], anyOfKinds: true, minImportance: 6 } } });
+  const asked = await call('POST', '/api/today/rule', { cookie: H.cookie }); const h = await stateOf(H);
+  const again = await call('POST', '/api/today/rule', { cookie: H.cookie });
+  ok(asked.status === 201 && asked.body.made === true && h.on === true
+    && same(h.rules.map(pick), [{ id: H.ruleId, enabled: true, minImportance: 6, delivers: false }, { id: asked.body.ruleId, enabled: true, minImportance: 1, delivers: true }])
+    && again.status === 200 && same(again.body, { ruleId: asked.body.ruleId, made: false }),
+    'with only a rule above 5, POST /api/today/rule makes a rule that delivers the brief (201) and the brief is on; asked again, it answers with that rule', { asked: asked.body, again: again.body, rules: h.rules.map(pick) });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1334,6 +1356,27 @@ await world();
   ok(!!dc && dc.length <= 1900 && kept < 4 && part.includes(`+${1 + 4 - kept} more`),
     'the setting: Discord’s 1,900 characters force the fitting to drop failing sources from Data warnings (counted in its "+N more")', { length: dc.length, part: part.map((l) => l.slice(0, 50)) });
   ok(part[0]?.startsWith(`• ${gapLine?.text} — `), 'Discord: the time-off line is kept, first under Data warnings', { first: part[0]?.slice(0, 80) });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n5b. Two times off in one period: both first in Data warnings, the newest first');
+await world();
+{
+  const R = await briefReader('r5b', 'Europe/London', '07:00');
+  await runTo(Z('2027-03-26T20:00'));
+  await at(Z('2027-03-26T21:00'), SC._test.mono() + MIN); // the computer slept for an hour
+  await runTo(Z('2027-03-26T23:00'));
+  await at(Z('2027-03-26T23:30'), SC._test.mono() + MIN); // and again for half an hour
+  await runTo(Z('2027-03-27T07:00:30'));
+  const gs = SC.gaps().slice(0, 2).map((g: any) => g.from);
+  const p = (await page(R, 'period=24h')).body;
+  const pageGaps = linesOf(sec(p, 'data')).filter((l: any) => l.key.startsWith('gap:'));
+  const dw = briefOf(R, '2027-03-27').body?.sections.find((s: any) => s.title === 'Data warnings');
+  const briefTexts = (dw?.lines ?? []).map((l: any) => l.text);
+  ok(same(gs, ['2027-03-26T23:00:00.000Z', '2027-03-26T20:00:00.000Z']) && same(keysOf(p, 'data').slice(0, 2), gs.map((f: string) => `gap:${f}`))
+    && pageGaps[0]?.text.startsWith('The computer was asleep from 26 Mar 23:00 to 23:30 UTC') && pageGaps[1]?.text.startsWith('The computer was asleep from 26 Mar 20:00 to 21:00 UTC')
+    && same(briefTexts.slice(0, 2), pageGaps.map((l: any) => l.text)),
+    'two times off in the period: on the page and in the brief both come first under Data warnings, the newest first', { gaps: gs, page: pageGaps.map((l: any) => l.text), brief: briefTexts });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
