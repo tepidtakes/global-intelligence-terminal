@@ -860,6 +860,66 @@ console.log('A run backing off from a host’s pause holds no slot');
 }
 globalThis.fetch = offline; NET.resetHosts(); NET.setHostPolicy('query.wikidata.org', { minGapMs: 400 });
 
+// ───────────────────────── 12d.2. The scheduler looks again at once ─────────────────────────
+console.log('When a run starts backing off, the scheduler looks again at once, not at the next tick');
+// Four slots, no spacing, one tick only: three 6-hour jobs hold requests to api.example.org, a fourth is on
+// query.wikidata.org (one request at a time), and a daily priority-3 job is due with no slot left. Requests
+// made outside any run (a page asking) share the host's gate with the runs.
+// (a) A page request holds Wikidata's slot and another waits behind it; the fourth run's request waits
+// behind both (a waiting run counts for a daily job: owner decision 1). The first is answered "429,
+// Retry-After: 2": nothing of the run changes, but its request now waits in the queue of a host in a pause.
+// (b) A page request has already paused the host; the fourth run works on api.example.org first, then sends
+// its Wikidata request into the pause.
+// Either way the run backs off and the daily job starts there and then, while the pause lasts.
+{
+  const held: (() => void)[] = []; const gates = new Map<string, (r: Response) => void>(); let wdN = 0; let wdFirstHeld = true;
+  const answered = () => new Response('{"results":{"bindings":[]}}', { status: 200, headers: { 'content-type': 'application/json' } });
+  const asked = () => new Response('Made up: too many requests', { status: 429, headers: { 'Retry-After': '2', 'content-type': 'text/plain' } });
+  globalThis.fetch = (async (u: any) => {
+    const url = new URL(String(u));
+    if (url.host === 'query.wikidata.org') { wdN++; return wdN > 1 ? answered() : wdFirstHeld ? new Promise<Response>((r) => gates.set('wd', r)) : asked(); }
+    if (url.pathname === '/daily') return new Response('{}', { status: 200 });
+    if (url.pathname === '/first') return new Promise<Response>((r) => gates.set('first', r));
+    return new Promise<Response>((r) => held.push(() => r(new Response('{}', { status: 200 }))));
+  }) as typeof fetch;
+  const wdUrl = (q: string) => `https://query.wikidata.org/sparql?query=${q}`;
+  const scenario = async (name: string, T: number, setUp: () => Promise<Promise<unknown>[]>, fourth: () => Promise<unknown>, go: () => void) => {
+    NET.resetHosts(); NET.setHostPolicy('query.wikidata.org', { minGapMs: 0 }); wdN = 0; gates.clear();
+    SC._test.reset(); SC._test.setSpacing(0); SC._test.pin(T);
+    const pages = await setUp();
+    let dailyAt: number | undefined, fourthThen: { running: boolean; waitingFor?: string } | undefined;
+    for (let i = 1; i <= 3; i++) SC.registerJob({ id: `held-${name}${i}`, label: `A held job ${i}`, group: 'web', everyMs: 6 * H, firstDelayMs: 0, priority: 1, sourceIds: [], run: async () => { await NET.netFetch(`https://api.example.org/held-${name}${i}`); return { fresh: true }; } });
+    SC.registerJob({ id: `wd-${name}`, label: 'A Wikidata job', group: 'web', everyMs: 6 * H, firstDelayMs: 0, priority: 1, sourceIds: [], run: async () => { await fourth(); return { fresh: true }; } });
+    SC.registerJob({ id: `daily-${name}`, label: 'A daily job due now', group: 'web', everyMs: D, firstDelayMs: 0, priority: 3, sourceIds: [],
+      run: async () => { dailyAt = SC._test.now(); const s = SC.jobStatus(`wd-${name}`); fourthThen = { running: !!s?.running, waitingFor: s?.waitingFor }; await NET.netFetch('https://api.example.org/daily'); return { fresh: true }; } });
+    SC.startScheduler();
+    await SC._test.tick(T);
+    for (let k = 0; k < 3; k++) await new Promise((r) => setImmediate(r));
+    const before = { daily: dailyAt !== undefined, fourth: SC.jobStatus(`wd-${name}`)?.running };
+    go(); // no tick from here on
+    for (let i = 0; i < 400 && dailyAt === undefined; i++) await new Promise((r) => setTimeout(r, 10));
+    for (const r of held.splice(0)) r();
+    SC._test.only([]); await SC._test.idle(); SC._test.only(null); await Promise.all(pages);
+    return { before, dailyAt, fourthThen };
+  };
+  const a = await scenario('a', at('2026-12-08T09:00:00Z'), async () => {
+    const pages = [NET.netFetch(wdUrl('page-1')), NET.netFetch(wdUrl('page-2'))]; // the first holds the slot, the second waits
+    return pages;
+  }, () => NET.netFetch(wdUrl('run-a')), () => gates.get('wd')!(asked()));
+  ok(!a.before.daily && a.before.fourth && a.dailyAt !== undefined && a.fourthThen?.running === true && /^query\.wikidata\.org \(asked to wait until \d\d:\d\d:\d\d UTC\)$/.test(a.fourthThen?.waitingFor || ''),
+    'a page request told to wait pauses the host: the run waiting behind it backs off, and the daily job starts at once, while the pause lasts', a);
+  wdFirstHeld = false;
+  const b = await scenario('b', at('2026-12-08T10:00:00Z'), async () => {
+    const page = NET.netFetch(wdUrl('page')); // answered 429 at once: the host is paused
+    for (let i = 0; i < 100 && !NET.hostHealth().find((h: any) => h.host === 'query.wikidata.org')?.pausedUntil; i++) await new Promise((r) => setTimeout(r, 5));
+    return [page];
+  }, async () => { await NET.netFetch('https://api.example.org/first'); await NET.netFetch(wdUrl('run-b')); }, () => gates.get('first')!(new Response('{}', { status: 200 })));
+  ok(!b.before.daily && b.before.fourth && b.dailyAt !== undefined && b.fourthThen?.running === true && /^query\.wikidata\.org \(asked to wait until \d\d:\d\d:\d\d UTC\)$/.test(b.fourthThen?.waitingFor || ''),
+    'a run that sends a request into a pause already asked for backs off, and the daily job starts at once, while the pause lasts', b);
+  SC._test.setSpacing(3000);
+}
+globalThis.fetch = offline; NET.resetHosts(); NET.setHostPolicy('query.wikidata.org', { minGapMs: 400 });
+
 // ───────────────────────── 12e. A refused run comes back right after the time the host named ─────────────────────────
 console.log('A run refused because a host asked to wait comes back a second after the time it named');
 // The stand-ins: query.wikidata.org answers 429 with Retry-After: 600 while `wdAsks` (more than a request
@@ -898,6 +958,14 @@ console.log('A run refused because a host asked to wait comes back a second afte
   ok(st1.lastOutcome === 'failed' && st1.state === 'retrying' && st1.retries === 0 && !!st1.retryAt && Math.abs(Date.parse(st1.retryAt) - (end1 + 601_000)) <= 2000 && /^429 from query\.wikidata\.org/.test(st1.lastError || ''),
     'a run refused because the host asked to wait 600 s: retrying a second after that time (end + 601 s), its retry ladder unmoved (retries 0)', { outcome: st1.lastOutcome, state: st1.state, retries: st1.retries, retryInS: st1.retryAt && (Date.parse(st1.retryAt) - end1) / 1000, error: st1.lastError });
   const seen1 = wdSeen.length;
+  // 1b. Another job sent to the host while it is skipped is refused without a request: the same rule.
+  SC.registerJob({ id: 'wd-skipped', label: 'A Wikidata job refused without a request', group: 'web', everyMs: 6 * H, firstDelayMs: 0, sourceIds: [], run: async () => { await wd('skipped'); return { fresh: true }; } });
+  const endS = end1 + 5000;
+  await tick(endS);
+  const stS = status('wd-skipped');
+  SC.removeJob('wd-skipped');
+  ok(stS?.lastOutcome === 'failed' && stS.retries === 0 && !!stS.retryAt && Math.abs(Date.parse(stS.retryAt) - (endS + 601_000)) <= 2000 && /skipped until \d\d:\d\d:\d\d UTC/.test(stS.lastError || '') && wdSeen.length === seen1,
+    'a job sent to the host while it is skipped is refused without a request, and comes back a second after the time the host named, its ladder unmoved (retries 0)', { outcome: stS?.lastOutcome, retries: stS?.retries, retryInS: stS?.retryAt && (Date.parse(stS.retryAt) - endS) / 1000, error: stS?.lastError, sent: wdSeen.length - seen1 });
   await tick(end1 + 5 * M); await tick(end1 + 10 * M);
   ok(runs.length === 1 && wdSeen.length === seen1, 'before that time nothing starts it, and the host is sent nothing', { runs: runs.length, asked: wdSeen.length - seen1 });
   wdAsks = false;
