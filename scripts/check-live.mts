@@ -49,9 +49,14 @@ await section('Wikipedia: sides of the wars inside major wars', async () => {
   const read = [...leads].filter(([, l]) => l) as [string, any][];
   const viaTemplate = new Map<string, string>();
   for (const [t, l] of read) if (!findInfobox(l.text)) { const tpl = infoboxTemplateName(l.text); if (tpl) viaTemplate.set(t, `Template:${tpl}`); }
-  const tpls: Map<string, any> = viaTemplate.size && !stop ? (await readLeads([...new Set(viaTemplate.values())])).leads : new Map();
-  const wars: { lead: any; template?: any; info: any }[] = []; const noBox: string[] = [];
+  // The templates are read last, as the job reads them; a refusal there is a refusal of the reading too.
+  const tplRead = viaTemplate.size && !stop ? await readLeads([...new Set(viaTemplate.values())]) : undefined;
+  const tpls: Map<string, any> = tplRead?.leads ?? new Map();
+  const refused = stop || tplRead?.stop;
+  const wars: { lead: any; template?: any; info: any }[] = []; const noBox: string[] = []; const tplNotRead: string[] = [];
   for (const [t, l] of read) {
+    // A template that was not read (refused) says nothing about where Wikipedia keeps its infoboxes.
+    if (viaTemplate.has(t) && tpls.get(viaTemplate.get(t)!) === undefined) { tplNotRead.push(t); continue; }
     const template = viaTemplate.has(t) ? tpls.get(viaTemplate.get(t)!) || undefined : undefined;
     const box = findInfobox(l.text) || (template ? findInfobox(template.text) : undefined);
     if (box) wars.push({ lead: l, template, info: parseWarInfo(l.title, box) }); else noBox.push(t);
@@ -65,11 +70,12 @@ await section('Wikipedia: sides of the wars inside major wars', async () => {
   const unstamped = read.filter(([, l]) => !(l.revid > 0) || !Number.isFinite(Date.parse(l.revisedAt))).map(([t]) => t);
   if (unstamped.length) { problems++; console.log(`  ✗ articles read without a revision id and time: ${unstamped.join(' | ')}`); }
   console.log(`  Opening sections with no Infobox military conflict (${noBox.length}): ${noBox.join(' | ') || '—'}`);
-  if (noBox.length * 3 > read.length) { problems++; console.log('  ✗ more than a third of the opening sections read have no conflict infobox: Wikipedia moved its infoboxes, and the reader must change'); }
+  if (noBox.length * 3 > read.length - tplNotRead.length) { problems++; console.log('  ✗ more than a third of the opening sections read have no conflict infobox: Wikipedia moved its infoboxes, and the reader must change'); }
   const junk = withSides.flatMap((w: any) => w.sides.flatMap((s: any) => s.participants)).filter((p: any) => /\{\{|\}\}|\[\[|^\W+$|^(military|diplomatic)? ?support$/i.test(p.name));
   if (junk.length) { problems++; console.log(`  ✗ unparsed participant names: ${junk.slice(0, 5).map((p: any) => p.name).join(' | ')}`); }
   if (withSides.length < 5) { problems++; console.log('  ✗ suspiciously few wars with sides'); }
-  if (stop) { problems++; console.log(`  ✗ Wikipedia refused part of the reading: ${stop}`); }
+  if (viaTemplate.size) console.log(`  Infobox kept in a template of its own (${viaTemplate.size}): ${[...viaTemplate].map(([t, tpl]) => `${t} → ${tpl}${tpls.get(tpl) ? '' : ' (not read)'}`).join(' | ')}`);
+  if (refused) { problems++; console.log(`  ✗ Wikipedia refused part of the reading: ${refused}`); }
 });
 
 const y = new Date().getFullYear();
