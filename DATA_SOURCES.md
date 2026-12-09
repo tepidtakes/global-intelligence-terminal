@@ -60,7 +60,7 @@ Missing values are shown as "—" or "no data", never as 0.
 | Election odds | Polymarket (Gamma API) and Kalshi (public API) | 15 min | Public market data; prices are bets, not polls or forecasts |
 | Heads of state/government, US governors, their parties | Wikidata | 24 h | CC0 |
 | Ongoing wars and conflicts, deaths by year | Wikipedia "List of ongoing armed conflicts" (which cites ACLED and UCDP) | 12 h | CC BY-SA 4.0 |
-| Sides of each war (states, armed groups, supporters, former participants) and the wars inside each listed conflict | The "Belligerents" box of each war's own Wikipedia article (~200 articles, read 20 per request through the terminal's network gate) | 12 h | CC BY-SA 4.0 |
+| Sides of each war (states, armed groups, supporters, former participants) and the wars inside each listed conflict | The infobox in the opening section of each war's own Wikipedia article (about 200 articles; revision numbers checked 50 to a request, only edited articles read again, 20 to a request) | 3 h | CC BY-SA 4.0 |
 | National elections (this year and next) | Wikipedia "national electoral calendar" pages | 12 h | CC BY-SA 4.0 |
 | Economic & IGO calendar — US release dates | BLS release calendar (iCalendar); with `FRED_API_KEY`, the FRED release calendar | 6 h | Public domain / FRED terms |
 | Central-bank decision dates, summits, assemblies and votes | Fed, ECB, Bank of England, Bank of Japan, Bank of Canada schedules; UN, EU, G20, IMF and World Bank, APEC, ASEAN, OPEC+ announcements — entered by hand, checked against several sources where there are several (a date from a single source is labelled "to verify") | Edited in `server/econCalendar.ts`; meetings are added once their dates are announced | Official publications |
@@ -1054,9 +1054,9 @@ delays nothing); more than 20 outcomes in one reading are summarised in one chan
   Separately, background jobs (server/schedule.ts), each at its source's rhythm and on the
   computer's clock, with no page open:
      disaster alerts 15 min · market moves 10 min · news feeds 30 min · calendar results 15 min ·
+     each war's Wikipedia article (sides, status, start date; only edited ones read again) 3 h ·
      travel advice, sanctions, tariffs, calendar, US debt 6 h · leaders, Congress, conflicts,
-     elections, each war's Wikipedia article (sides, status, start date) 12 h ·
-     knowledge-web connectors daily to weekly · … (the Data page lists all)
+     elections 12 h · knowledge-web connectors daily to weekly · … (the Data page lists all)
             │
             ├─ read afresh ─► new items become changes (alerts) ─► open pages are told
             ├─ failed, or only an older copy ─► the last good copy stays, labelled with its date;
@@ -1072,20 +1072,39 @@ delays nothing); more than 20 outcomes in one reading are summarised in one chan
         └─ otherwise ─► listed only
 ```
 
-**Wars and their sides.** Wikipedia's conflict list groups wars into rows (the 2026 Iran war
-sits inside the "Arab–Israeli/Iran–Israel proxy wars" row). For every war linked in a row, the
-app reads that war's own article and its "Belligerents" box: who fights on each side, who only
-supports, and who has left ("until 2024", "2006–2009"). Any linked war that its own article
-calls ongoing becomes a separate entry with its sides, inherits the row's death-toll band, and
-is listed under it. Countries become links to their profiles; non-state forces (Hezbollah, the
-RSF, the Houthis…) become **armed group** profiles. Conflicts older than 15 years whose
-article covers their whole history are marked *long-running*, because their sides can include
-states and groups that no longer fight; they are kept out of "wars between states" and the
-"who is fighting" map. Wikipedia only allows a few hundred anonymous requests an hour, so
-articles are fetched 20 at a time, one request after another, through the terminal's network
-gate for en.wikipedia.org, which paces them and waits when Wikipedia asks. They are read with
-the other Wikipedia lists every 12 hours; a read that fails is tried again after 5, 15 and 45
-minutes, and the last good copy stays in use meanwhile.
+**Wars and their sides.** Wikipedia's conflict list groups wars into rows (the 2026 Iran war sits
+inside the "Arab–Israeli/Iran–Israel proxy wars" row). For every war linked in a row, the app
+reads that war's own article and its "Belligerents" box: who fights on each side, who only
+supports, and who has left ("until 2024", "2006–2009"). Any linked war that its own article calls
+ongoing becomes a separate entry with its sides, inherits the row's death-toll band, and is listed
+under it. Countries become links to their profiles; non-state forces (Hezbollah, the RSF, the
+Houthis…) become **armed group** profiles. Conflicts older than 15 years whose article covers
+their whole history are marked *long-running*, because their sides can include states and groups
+that no longer fight; they are kept out of "wars between states" and the "who is fighting" map.
+Every 3 hours the terminal asks Wikipedia which of these articles (and of the separate infobox
+templates some of them use) were edited since it last read them: their revision numbers and times,
+50 titles to a request. It then downloads only the opening section of the edited ones, 20 to a
+request, one request after another through its network gate for en.wikipedia.org; the first
+request Wikipedia refuses ends the run's downloads, and the run is tried again after 5, 15 and 45
+minutes, then every 45 minutes. What it keeps is what it parsed (the sides, status and start of
+each war, with the revision read, its date and when it was last found current), never the
+article's text. These become changes, each linked to the revision that showed it: a state newly
+listed as fighting (importance 7 in a major war, 6 in a minor war, 5 in a conflict); a state newly
+listed as supporting, or under another label (below the default alert level); a fighting state
+marked as a former belligerent or no longer listed; a supporting state no longer listed; a war
+that becomes a war between states; a war between states that its article no longer calls ongoing
+(neither its status nor its date says "ongoing" or "present"); a new war between states, linked
+from the list and started within the last 60 days; and an infobox in which more than 4 states
+changed at once ("its list of sides was rewritten"). A run reports at most 12 one by one; the rest
+come as one change naming the wars. Armed groups joining or leaving a side are shown on every view
+but not recorded. Against vandalism and edit wars, a difference is recorded only once Wikipedia
+has shown it for 2 hours (the revision read is at least 2 hours old, or a check 2 hours later
+still shows it), and the first reading of each war records nothing: it becomes the baseline. Every
+view of sides names the article and the revision they come from, with that revision's date and the
+last check; a war whose article could not be checked or read keeps its last reading, labelled
+*older copy* with the reason, and one whose latest revision has no conflict infobox keeps the
+sides of the last revision that had one, labelled *partial*.
+
 **Checking freshness yourself.** The **Data** page (top bar, or <http://localhost:5180/data>)
 starts with **Sources**: every background job with its state (*ok*, *running*, *retrying*, *stale
 copy*, *overdue*, *frozen*, *failed*, or *waiting*: not run yet, or waiting for another source named

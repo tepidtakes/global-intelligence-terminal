@@ -47,7 +47,9 @@ this rule:
    `rhythm`. Inside `run`, read with `cached(key, ttl, fetch, { maxAgeSec: ctx.maxAgeSec, grace: 0 })`
    so every run fetches what is due. When checking more often than the data changes, use a
    conditional request (`fetchConditional`, `headInfo`, or the source's own "last edited" field) and
-   download only on change.
+   download only on change. For Wikipedia articles, ask `latestRevisions` (ids and times, 50 titles a
+   request) and download only the articles edited since, opening section only when that is enough
+   (`server/elections.ts`, `server/wars.ts`).
 3. **Recognise and emit what is new.** Every new item, change, correction or removal becomes a change
    through `emitNew` or `recordChange` with a stable key that includes the item's date or version
    (versions of one event share `grp`), a registered kind, `entityIds` (if the source gives none,
@@ -69,7 +71,7 @@ this rule:
    reuses the copy of the last regular run.
 
    A job that cannot start before another job has run (the currencies need Wikidata's countries, the
-   meetings need the organizations) does not throw: it returns `waitingOn: { id, label }` (a connector
+   meetings need the organizations, the war sides need the conflict list) does not throw: it returns `waitingOn: { id, label }` (a connector
    returns `waitingFor(id, detail)`), with a detail that says what is missing and not "Waiting for",
    which the scheduler adds. Such a run is neither failed nor fresh: its state is *waiting*, it runs
    again within a second after the job it waits for ends a run (or at the retry steps, whichever comes
