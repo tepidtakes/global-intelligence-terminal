@@ -236,15 +236,17 @@ keeps every article linked in its tree (`theatreLinks`), and `selection(rows)` t
 row, shallowest first (a war linked from several rows belongs to the deadliest). The job needs the
 list's rows: until the chain's conflicts step has loaded them it returns `waitingOn` live-data
 (state *waiting*, with the reason), and `loadConflicts` asks for it (`runJobSoon`) when the list's
-links changed or while it waits, so after a restart every war has its sides within seconds of the
-chain's conflicts step, even while Wikipedia refuses. Each run first applies every record held
-(`applyRecords`, before any request); then it asks `latestRevisions` (`server/elections.ts`:
-revision ids and times, 50 titles a request) about the articles and the separate infobox templates
-known from earlier readings, and downloads with `readLeads` only the opening section
-(`rvsection=0`) of those edited since, 20 titles a request, one request at a time through
-`fetchJson` and the per-host gate (`server/net.ts`); the first refused request ends the run's
-downloads, and the run is "stale copy" (retried by the scheduler) with the wars not read keeping
-their last reading. The "Infobox military conflict" is found inline, as
+links changed (a fingerprint of the selected titles, kv `conflicts:links`) or while it waits, so
+after a restart every war has its sides within seconds of the chain's conflicts step, even while
+Wikipedia refuses. Each run first applies every record held (`applyRecords`, before any request);
+then it asks `latestRevisions` (`server/elections.ts`: revision ids and times, 50 titles a request)
+about the articles and the separate infobox templates known from earlier readings, and downloads
+with `readLeads` only the opening section (`rvsection=0`) of those edited since, 20 titles a
+request, one request at a time through `fetchJson` and the per-host gate (`server/net.ts`); the
+templates newly named by the articles just read are read last. The first refused request ends the
+run's downloads, and the run is "stale copy" (retried by the scheduler) with the wars not read
+keeping their last reading (a war read for the first time has none until a later run reads it).
+The "Infobox military conflict" is found inline, as
 `{{#invoke:Infobox military conflict}}`, or in a separate `{{<war> infobox}}` template.
 `combatant1..3` (+ `1a/1b…`) are parsed into participants: tree-list depth (allies nested under
 coalitions), role (main / supporting / labelled group such as "Attacked by Israel"), former (from
