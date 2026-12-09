@@ -280,6 +280,21 @@ console.log('Network gate: retries');
   s.close();
 }
 {
+  // The last try is told "429, Retry-After: 1" as well: that request gives up and its caller sees the 429
+  // at once, but the host still asked for a second, and the next request to it waits for it.
+  const hits: { path: string; at: number }[] = [];
+  const s = await serve((q, res) => { hits.push({ path: q.url || '', at: performance.now() }); if (q.url === '/a') { res.writeHead(429, { 'Retry-After': '1' }); res.end('slow down'); } else res.end('ok'); });
+  N.setHostPolicy(s.host, { concurrency: 1, minGapMs: 0, retries: 1 });
+  const a: Response = await N.netFetch(`${s.url}a`);
+  const paused = health(s.host)?.pausedUntil; // still paused: the caller did not sleep the pause out
+  const b: Response = await N.netFetch(`${s.url}b`);
+  const aHits = hits.filter((h) => h.path === '/a'), bHit = hits.find((h) => h.path === '/b');
+  const gap = aHits.length && bHit ? Math.round(bHit.at - aHits.at(-1)!.at) : null;
+  ok(a.status === 429 && aHits.length === 2 && !!paused && b.status === 200 && gap !== null && gap >= 950,
+    'a Retry-After on the last try is honoured too: its caller gets the 429 at once, and the next request to the host waits the second it asked for', { a: a.status, aHits: aHits.length, paused, b: b.status, gap });
+  s.close();
+}
+{
   const at: number[] = [];
   const s = await serve((_q, res) => { at.push(Date.now()); res.writeHead(503, { 'Retry-After': '0' }); res.end('busy'); });
   N.setHostPolicy(s.host, { retries: 2 });

@@ -3,8 +3,9 @@
 //     services such as Wikidata, UN Comtrade and the SEC, however many loaders run at once). A
 //     request is in flight until its whole answer has been read, not just the headers;
 //   • retries for 429/502/503/504 and dropped connections, honouring Retry-After (at least a quarter
-//     of a second), else exponential backoff with jitter. A Retry-After waited out inside the request
-//     pauses every request to that host until then, not only the one told. A Retry-After longer than
+//     of a second), else exponential backoff with jitter. A Retry-After short enough to be waited out
+//     inside the request pauses every request to that host until then, not only the one told (on the
+//     last try too, when the request told gives up at once). A Retry-After longer than
 //     half the request's own time limit, or than `maxRetryAfterMs`, is not waited out inside the
 //     request: the caller gets the answer and the host is skipped until then. Timeouts, refused
 //     connections and unknown host names are not retried;
@@ -218,6 +219,9 @@ export async function netFetch(url: string, init: RequestInit & { timeoutMs?: nu
     if (res && asked != null && asked > Math.min(g.policy.maxRetryAfterMs, timeoutMs / 2)) { deferred(g, res.status, asked); noteRefused(g.openUntil, true); return res; }
     if (!d.retry || attempt >= g.policy.retries) {
       failed(g, d.reason, trial, current);
+      // A short Retry-After on the last try: this request gives up now, but the host still asked for the
+      // pause, so every other request to it waits it out.
+      if (res && asked != null) pauseHost(g, Math.max(asked, 250));
       if (res) return res; // a 429/503 after retries: the caller sees the status
       throw new NetError(`${host}: ${d.reason}`, d.timeout ? 'timeout' : 'network');
     }
