@@ -680,6 +680,32 @@ await step(async () => {
   ok(job().state === 'ok' && /; first reading: nothing recorded$/.test(job().detail) && job().counts.read === n - 1 && !since().length, 'the retry is the first reading: nothing recorded', job().detail);
 });
 
+// ───────────────────────── A first reading cut short ─────────────────────────
+console.log('A first reading cut short by a refusal, then its edited wars refused too');
+since = newSince();
+await step(async () => {
+  await kvDelete('wars:articles'); await kvDelete('wars:facts');
+  setRefuse({ kind: 'content', nth: 2 });
+  await at(dueAt());
+  const firstRead = SC._test.now(), never = job().counts.notRead;
+  ok(job().state === 'stale copy' && job().counts.read > 0 && never > 0 && job().detail.includes('; first reading: nothing recorded; ')
+    && job().detail.endsWith(`; ${never} articles not checked or not read (${REFUSED}): not read yet`) && !since().length,
+  'a first reading cut short says its other articles are not read yet: it holds no reading of them to keep', { state: job().state, counts: job().counts, detail: job().detail });
+  setRefuse(null); N.resetHosts();
+  // The wars read so far are edited, and every download of the retry is refused.
+  // (A record is kept under the title the list links; the page is under the article's own title.)
+  const read = Object.values(records()).filter((r: any) => r.info).map((r: any) => r.title as string);
+  for (const t of read) edit(t, PAGES.get(t)!.text + '\nEdited.', firstRead + MIN);
+  setRefuse({ kind: 'content', nth: 1 });
+  await next();
+  ok(job().state === 'stale copy' && job().counts.notRead === never + read.length
+    && job().detail.endsWith(`; ${never + read.length} articles not checked or not read (${REFUSED}): ${never} not read yet; the others keep their last reading, the oldest from ${fmtAt(firstRead)}`) && !since().length,
+  'then the wars read before keep their last reading, with its date, and the others are still not read yet', { counts: job().counts, read: read.length, detail: job().detail });
+  setRefuse(null); N.resetHosts();
+  await next();
+  ok(job().state === 'ok' && !job().counts.notRead && !since().length, 'the next retry reads them all; nothing recorded', { state: job().state, detail: job().detail });
+});
+
 // ───────────────────────── The ally a change names ─────────────────────────
 console.log('The ally of a state newly fighting is a state listed directly on its side');
 since = newSince();

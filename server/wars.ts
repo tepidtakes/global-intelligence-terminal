@@ -676,6 +676,8 @@ export async function refreshWarSides(ctx: JobContext): Promise<JobResult> {
   const nWars = wars.filter((w) => w.umbrella).length + theatres.length;
   const groups = new Set(wars.flatMap((w) => w.sides.flatMap((s) => s.participants.map((p) => p.id))).filter((id) => id.startsWith('group:'))).size;
   const notRead = problems.size;
+  // Of those, the ones read before keep their last reading; the others (a first reading cut short) have none yet.
+  const kept = [...problems.keys()].map((t) => records[t]?.checkedAt).filter((x): x is string => !!x).sort();
   const reason = reasons.find((r) => r === REFUSED) ?? reasons[0];
   // Nothing to show: no war has a reading held, and this run could not read them all. That is a failure,
   // not an older copy (there is none).
@@ -688,7 +690,9 @@ export async function refreshWarSides(ctx: JobContext): Promise<JobResult> {
   if (!checked && titles.length) return { ...result, fresh: false, detail: `Could not check the war articles for edits (${reason}). Each war keeps its last reading, the oldest from ${fmtAt(checks[0])}.` };
   const detail = `${nWars} wars with sides (${theatres.length} inside ${new Set(theatres.map((w) => w.row.slug)).size} listed conflicts); ${groups} armed groups; ${checked} articles checked, ${read} edited since the last check and read again`
     + (firstReading ? '; first reading: nothing recorded' : recorded || !reBaselined ? `; ${recorded} change${recorded === 1 ? '' : 's'} recorded` : '; read again with an updated reader: nothing recorded for this reading')
-    + (notRead ? `; ${notRead} articles not checked or not read (${reason})${checks.length ? `: their last reading is kept, the oldest from ${fmtAt(checks[0])}` : ''}` : '');
+    + (notRead ? `; ${notRead} articles not checked or not read (${reason}): ${!kept.length ? 'not read yet'
+      : kept.length < notRead ? `${notRead - kept.length} not read yet; the others keep their last reading, the oldest from ${fmtAt(kept[0])}`
+        : `their last reading is kept, the oldest from ${fmtAt(kept[0])}`}` : '');
   return { ...result, fresh: notRead === 0, detail };
 }
 
