@@ -460,9 +460,9 @@ its premise, and the order in which they are being closed, is in
   doubled). One brief per day at most: a restart
   never sends one twice, and a brief missed while the terminal was off is sent once when it
   comes back, naming the dates not sent, and marked late when it goes out five minutes or
-  more after its time (a late brief keeps importance 5, so
-  every rule that hears the brief gets it; TODAY says when a rule set above importance 5 gets
-  no brief). After a start, a due brief waits for
+  more after its time (a late brief keeps importance 5, so a
+  rule at the Alerts editor's default minimum, 5, still gets it; TODAY says when a rule set
+  above importance 5 gets no brief). After a start, a due brief waits for
   the calendar's first build and the catch-up of the other loaders that have worked before
   (until each one's catch-up run ends), 10 minutes at most; a late brief names each wait and
   since when. Past briefs
