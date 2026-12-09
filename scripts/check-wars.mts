@@ -672,6 +672,19 @@ await step(async () => {
   ok(job().state === 'ok' && /; first reading: nothing recorded$/.test(job().detail) && job().counts.read === n - 1 && !since().length, 'the retry is the first reading: nothing recorded', job().detail);
 });
 
+// ───────────────────────── The ally a change names ─────────────────────────
+console.log('The ally of a state newly fighting is a state listed directly on its side');
+since = newSince();
+await step(async () => {
+  // Mali is listed under an armed group (a member of the entry above it), before Chad; both join in one edit.
+  const t = dueAt();
+  const nested = edit('War 16 (check)', generated(16).replace('| combatant1 = {{flag|Chad}}', '| combatant1 = * [[Front A16 (check)]]\n** {{flag|Mali}}\n* {{flag|Chad}}\n* {{flag|Niger}}'), t - 150 * MIN);
+  await at(t);
+  const ner = CH.getChange(`war:p${nested.pageid}:joined:country:NER:${nested.revid}`), mli = CH.getChange(`war:p${nested.pageid}:joined:country:MLI:${nested.revid}`);
+  ok(since().length === 2 && ner?.title === 'War 16 (check): Niger now listed as fighting alongside Chad' && mli?.title === 'War 16 (check): Mali now listed as fighting alongside Chad',
+    'a change’s ally is the first state listed directly on the side (Chad), not one listed under an armed group above it (Mali)', since().map((c: any) => c.title));
+});
+
 // ───────────────────────── W27. Identity ─────────────────────────
 ok(hits.length > 100 && hits.every((x) => x.ua.startsWith('GlobalIntelligenceTerminal/') && !x.cookie), 'W27 every request carries the terminal’s User-Agent and no cookie', hits.filter((x) => !x.ua.startsWith('GlobalIntelligenceTerminal/') || x.cookie).slice(0, 3).map((x) => [x.ua, x.cookie, x.url.slice(0, 100)]));
 
