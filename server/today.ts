@@ -469,17 +469,22 @@ function worldSection(cx: Ctx, caps: Caps, heldKeys: Set<string>, heldGrps: Set<
   const { rows, full } = readFeed(cx.period, cx.userId, `f.kind NOT IN (${qs(ELSEWHERE)}) AND f.key NOT LIKE 'upcoming:%'
     AND (f.kind = 'conflict' OR (f.kind IN ('sanctions', 'tariff') AND f.importance >= ?) OR f.importance >= ?)`, [...ELSEWHERE, WORLD_FROM.sanctions, WORLD_FROM.other], LIMITS.world);
   const cands: Cand[] = [];
+  let held = 0;
   for (const r of rows) {
-    if (heldKeys.has(r.key) || (r.grp && heldGrps.has(r.grp))) continue; // already under On your lists
     const ids = idsOf(r);
     if (!cx.keep(ids)) continue;
+    if (heldKeys.has(r.key) || (r.grp && heldGrps.has(r.grp))) { held++; continue; } // already under On your lists
     const firstKnown = ids.find((id) => getEntity(id)); const ent = firstKnown ? entityRef(firstKnown) : undefined; const label = kindLabel(r.kind);
     cands.push({ line: changeLine(r, ids, cx), ids, group: { key: `${r.kind}|${firstKnown ?? ''}`, label: ent ? `${label} · ${ent.name}` : label, ...(ent ? { entity: ent } : {}) },
       kind: r.kind, importance: r.importance, t: tOf(r.at, r.created_at), ename: ent?.name ?? '' });
   }
   const sec = assemble('world', cands, caps);
   if (full) sec.notes = [`Its counts cover the newest ${num(LIMITS.world)} changes of the period.`];
-  if (!sec.total) sec.empty = `Nothing${cx.scope} since ${cx.fromWords}: no conflict change, no sanctions or tariff action graded ${WORLD_FROM.sanctions} or more, and nothing else graded ${WORLD_FROM.other} or more.`;
+  // Empty, it names its thresholds; when what it would show is all under On your lists, it says so
+  // instead of "no conflict change", which those lines belie.
+  if (!sec.total) sec.empty = held
+    ? `Nothing${cx.scope} since ${cx.fromWords} that is not already under On your lists: no other conflict change, no other sanctions or tariff action graded ${WORLD_FROM.sanctions} or more, and nothing else graded ${WORLD_FROM.other} or more.`
+    : `Nothing${cx.scope} since ${cx.fromWords}: no conflict change, no sanctions or tariff action graded ${WORLD_FROM.sanctions} or more, and nothing else graded ${WORLD_FROM.other} or more.`;
   return sec;
 }
 

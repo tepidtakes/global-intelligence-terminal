@@ -276,6 +276,18 @@ watch(A, ['country:FRA', 'igo:eu']); watch(B, ['country:JPN', 'country:KOR']);
     && wm.empty === 'Nothing about Malta since Sun 28 Mar 12:00: no conflict change, no sanctions or tariff action graded 5 or more, and nothing else graded 6 or more.',
     'Malta: an election result graded 5 is not, and the place’s World names the thresholds', wm.empty ?? keysOf({ sections: [wm] }));
   ok(keysOf({ sections: [wc] }).includes(cyp), 'Cyprus: an election result graded 6 is', keysOf({ sections: [wc] }));
+  // Reader A about France: the one change The world would show is about a country A watches, so it is
+  // under On your lists, and The world says so instead of "no conflict change … nothing else graded 6
+  // or more", which that line (graded 7) belies. B, who does not watch France, has it in The world.
+  const af = (await page(A, 'period=24h&place=country:FRA')).body; const awf = sec(af, 'world');
+  ok(keysOf(af, 'lists').includes(watched) && awf.total === 0
+    && awf.empty === 'Nothing about France since Sun 28 Mar 13:00 that is not already under On your lists: no other conflict change, no other sanctions or tariff action graded 5 or more, and nothing else graded 6 or more.',
+    'A’s World about France, whose one change is under On your lists, says so', awf.empty ?? keysOf(af, 'world'));
+  const bwf = sec((await page(B, 'period=24h&place=country:FRA')).body, 'world');
+  ok(keysOf({ sections: [bwf] }).includes(watched) && !bwf.empty, 'B’s World about France lists it', keysOf({ sections: [bwf] }));
+  const awm = sec((await page(A, 'period=24h&place=country:MLT')).body, 'world');
+  ok(awm.empty === 'Nothing about Malta since Sun 28 Mar 13:00: no conflict change, no sanctions or tariff action graded 5 or more, and nothing else graded 6 or more.',
+    'A’s World about Malta, with nothing under On your lists either, keeps the plain sentence', awm.empty);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
