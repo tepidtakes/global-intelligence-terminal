@@ -316,9 +316,11 @@ function WarCard({ e, rels, kids, parents }: { e: Entity; rels: RelView[]; kids:
         {parent && <span className="small">· part of <Link to={`/entity/${encodeURIComponent(parent.id)}`}>{parent.name}</Link></span>}
       </div>
       {String(e.attrs?.statusText || '').includes(' — related: ') && <div className="small muted" style={{ marginTop: -4, marginBottom: 10 }}>Related: {e.attrs!.statusText.split(' — related: ')[1]}</div>}
-      {/* No sides yet because the war job has not read them (waiting, first reading, failed): say that, not "not listed". */}
+      {/* No sides yet because the war job has not read them (waiting, first reading, failed): say that, not "not listed";
+          otherwise the reason the war job gives for this conflict (its article not read yet, no infobox, no article). */}
       {view && (view.sides || []).length < 2 && sidesNotReadYet(view.sidesStatus) ? <div className="small muted">{sidesStatusLine(view.sidesStatus)}</div>
-        : view ? <SidesView sides={view.sides} longRunning={view.longRunning} /> : (e.attrs?.sides || []).length >= 2 ? <Loading lines={3} /> : <div className="small muted">Sides are not listed for this conflict (or are still loading).</div>}
+        : view && (view.sides || []).length < 2 && view.sidesWhy ? <div className="small muted">No sides shown: {view.sidesWhy}.</div>
+          : view ? <SidesView sides={view.sides} longRunning={view.longRunning} /> : (e.attrs?.sides || []).length >= 2 ? <Loading lines={3} /> : <div className="small muted">Sides are not listed for this conflict (or are still loading).</div>}
       {theatres.length > 0 && (
         <div className="relGroup" style={{ marginTop: 12 }}><div className="lbl">Wars & conflicts inside this one ({theatres.length})</div>
           <div className="chips">{theatres.map((t) => <EntityChip key={t.id} e={t} />)}</div></div>

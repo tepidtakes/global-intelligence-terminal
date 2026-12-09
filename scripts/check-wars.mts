@@ -683,6 +683,7 @@ await step(async () => {
 // ───────────────────────── A first reading cut short ─────────────────────────
 console.log('A first reading cut short by a refusal, then its edited wars refused too');
 since = newSince();
+let unreadId: string | undefined;
 await step(async () => {
   await kvDelete('wars:articles'); await kvDelete('wars:facts');
   setRefuse({ kind: 'content', nth: 2 });
@@ -691,6 +692,15 @@ await step(async () => {
   ok(job().state === 'stale copy' && job().counts.read > 0 && never > 0 && job().detail.includes('; first reading: nothing recorded; ')
     && job().detail.endsWith(`; ${never} articles not checked or not read (${REFUSED}): not read yet`) && !since().length,
   'a first reading cut short says its other articles are not read yet: it holds no reading of them to keep', { state: job().state, counts: job().counts, detail: job().detail });
+  // A listed conflict whose own article was in the refused download: its card says why it has no sides.
+  // (Which rows' own articles were in the first download depends on the selection's order: found, not assumed.)
+  const sel = WE.selection(LIST.rows), held = records();
+  const own = LIST.rows.filter((r: any) => sel.get(r.article) === r);
+  const unreadRow = own.find((r: any) => !held[r.article]), readRow = own.find((r: any) => held[r.article]?.info);
+  unreadId = unreadRow && `event:conflict-${unreadRow.slug}`;
+  const notYet = unreadId && view(unreadId), readOne = readRow && view(`event:conflict-${readRow.slug}`);
+  ok(notYet && !notYet.sides.length && notYet.sidesWhy === 'its Wikipedia article has not been read yet' && readOne?.sides.length === 2 && readOne.sidesWhy === null,
+    'a listed conflict whose own article is not read yet says so (sidesWhy), one read shows its sides', { own: own.map((r: any) => [r.slug, !!held[r.article]]), notYet: notYet && [notYet.sides.length, notYet.sidesWhy], readOne: readOne && [readOne.sides.length, readOne.sidesWhy] });
   setRefuse(null); N.resetHosts();
   // The wars read so far are edited, and every download of the retry is refused.
   // (A record is kept under the title the list links; the page is under the article's own title.)
@@ -703,7 +713,8 @@ await step(async () => {
   'then the wars read before keep their last reading, with its date, and the others are still not read yet', { counts: job().counts, read: read.length, detail: job().detail });
   setRefuse(null); N.resetHosts();
   await next();
-  ok(job().state === 'ok' && !job().counts.notRead && !since().length, 'the next retry reads them all; nothing recorded', { state: job().state, detail: job().detail });
+  ok(job().state === 'ok' && !job().counts.notRead && !since().length && unreadId && view(unreadId)?.sides.length === 2 && view(unreadId)?.sidesWhy === null,
+    'the next retry reads them all (the listed conflict has its sides, and no reason for none); nothing recorded', { state: job().state, detail: job().detail, unread: unreadId && view(unreadId)?.sidesWhy });
 });
 
 // ───────────────────────── The ally a change names ─────────────────────────

@@ -69,6 +69,9 @@ const RECORDS_KV = 'wars:articles';
 /** A record whose article is no longer linked from the list is kept this long: a link that comes back is not a first reading again. */
 const KEEP_UNLINKED_MS = 30 * DAY;
 const NO_ARTICLE = 'Wikipedia has no article under this title';
+/** Why a listed conflict shows no sides (`attrs.sidesWhy`), when its own article gives none. */
+const NOT_READ_YET = 'its Wikipedia article has not been read yet';
+const NO_INFOBOX = 'its Wikipedia article has no conflict infobox the terminal can read';
 
 // ───────────────────────── Sides ─────────────────────────
 export interface SideView { index: number; letter: string; participants: (Omit<Participant, 'link' | 'flag' | 'iso3'> & { id: string })[] }
@@ -242,8 +245,16 @@ export function applyRecords(records: Record<string, ArticleRecord>, rows: Confl
     const umbrella = title === row.article;
     const w = rec?.info;
     if (!rec || !w || w.sides.length < 2) {
-      // A row whose own article has no conflict infobox (or no longer exists) shows no sides.
-      if (rec && umbrella && !w) { const e = getEntity(umbrellaOf(row)); if (e?.attrs?.sides) e.attrs = { ...e.attrs, sides: undefined, sidesTitle: undefined, sidesUrl: undefined, sidesFrom: undefined }; }
+      // A row whose own article has no conflict infobox (or no longer exists) shows no sides, and says why;
+      // one whose article has not been read yet (a first reading cut short) says that.
+      const e = umbrella ? getEntity(umbrellaOf(row)) : undefined;
+      if (e) {
+        const sidesWhy = !rec ? NOT_READ_YET : rec.why || NO_INFOBOX;
+        // Sides come only from a record: none held (or one without a conflict infobox), none shown.
+        if ((!w && e.attrs?.sides) || e.attrs?.sidesWhy !== sidesWhy) {
+          e.attrs = { ...e.attrs, ...(!w ? { sides: undefined, sidesTitle: undefined, sidesUrl: undefined, sidesFrom: undefined } : {}), sidesWhy };
+        }
+      }
       continue;
     }
     const id = umbrella ? umbrellaOf(row) : rec.entityId || theatreIdOf(rec.title);
@@ -258,7 +269,7 @@ export function applyRecords(records: Record<string, ArticleRecord>, rows: Confl
     out.push({ title, rec, row, id, umbrella, sides });
     if (umbrella) {
       const e = getEntity(id)!;
-      e.attrs = { ...(e.attrs || {}), sides, sidesTitle: w.title, sidesUrl: w.url, sidesFrom, longRunning: isLongRunning(row.start || w.start, w.title, year) };
+      e.attrs = { ...(e.attrs || {}), sides, sidesTitle: w.title, sidesUrl: w.url, sidesFrom, sidesWhy: undefined, longRunning: isLongRunning(row.start || w.start, w.title, year) };
       continue;
     }
     const parent = getEntity(umbrellaOf(row));
@@ -734,6 +745,8 @@ const conflictView = (e: Entity) => {
     startYear: e.attrs?.startYear, startDate: e.attrs?.startDate, statusText: e.attrs?.statusText, url: e.attrs?.url, sidesUrl: e.attrs?.sidesUrl, yearly: e.attrs?.yearly || [], status: e.attrs?.status,
     sides, summaryLine: sides.length >= 2 ? sidesSummary(e.attrs!.sides) : null, interstate: isInterstate(e.attrs?.sides || []), longRunning: !!e.attrs?.longRunning,
     sidesFrom: (e.attrs?.sidesFrom as SidesFrom | undefined) ?? null,
+    // Why a listed conflict has no sides (its article not read yet, no infobox, no article), for its card.
+    sidesWhy: sides.length < 2 ? (e.attrs?.sidesWhy as string | undefined) ?? null : null,
     // Two place names can resolve to one country (e.g. Somalia and Somaliland), so list each once.
     locations: [...new Set(relsOfType(e.id, 'affects', 'out').map((r) => r.to))].map((id) => stub(id)).filter(Boolean),
   };
