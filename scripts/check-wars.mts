@@ -161,6 +161,7 @@ const WE = await imp('server/worldEvents.ts');
 const A = await imp('server/augment.ts');
 const SC = await imp('server/schedule.ts');
 const W = await imp('server/wars.ts');
+const MR = await imp('server/mapRegistry.ts');
 const DB = await imp('server/db.ts');
 const KEY: string = WE.CONFLICTS_KEY;
 const LIST_URL = 'https://en.wikipedia.org/wiki/List_of_ongoing_armed_conflicts';
@@ -231,6 +232,12 @@ await step(async () => {
     && job().state === 'waiting' && job().detail === `${WAITING_FOR}the list held is from before this version and has no links to the wars inside each conflict`
     && !CH.recentChanges({ kinds: ['conflict'], limit: 50 }).length && G.getEntity('event:conflict-check-conflict-check'),
   'W29 the old copy of the list is used (detail says so), the war job waits with the reason, nothing is recorded, no error', { st, job: job().detail, state: job().state });
+  // No war has sides yet: both map layers say why, through the path the API takes (server/index.ts asks the
+  // registered layers first; a layer that throws is answered 502 { error } with its text, which the map shows).
+  const errOf = async (layer: string) => { try { await MR.registeredLayer(layer, {}); return undefined; } catch (e: any) { return e?.message; } };
+  const errs = [await errOf('conflicts:parties'), await errOf('war'), await errOf('war:event:conflict-check-conflict-check')];
+  ok(errs.every((e) => e === 'War sides are waiting for the conflict list — try again in a minute.'),
+    'D5 while the war job waits and no war has sides, the parties layer and the war layer answer with the reason (sent as 502 { error }, shown on the map)', errs);
   setRefuse(null); N.resetHosts();
 });
 
