@@ -209,6 +209,40 @@ export function defaultFill(def: LayerDef) {
   return def.id;
 }
 
+/** The words typed after MAP, lower-cased, without punctuation. */
+const wordsOf = (words: string) => words.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+/** Whether a text holds a word starting with `t` ("sanction" in "Sanctions"). */
+const has = (text: string | undefined, t: string) => !!text && new RegExp(`\\b${t}`).test(text.toLowerCase());
+/** The map layer that words name best: its label first, then its keywords and hint ("inflation", "gdp per person", "sanctions"). */
+export function layerByWords(words: string): LayerDef | undefined {
+  const toks = wordsOf(words);
+  if (!toks.length) return undefined;
+  let best: { def: LayerDef; score: number } | undefined;
+  for (const def of LAYERS) {
+    const label = def.label.toLowerCase();
+    let score = label === toks.join(' ') ? 100 : 0;
+    for (const t of toks) {
+      const s = has(def.label, t) ? 10 : def.id.toLowerCase().split(/[^a-z0-9]+/).includes(t) ? 8 : has(def.keywords, t) ? 5 : has(def.variants?.map((v) => v.label).join(' '), t) ? 3 : has(def.hint, t) ? 1 : 0;
+      if (!s) { score = 0; break; }
+      score += s;
+    }
+    // Among equals the shorter label is the closer match ("Inflation" before "Inflation forecast").
+    if (score && (!best || score > best.score || (score === best.score && label.length < best.def.label.length))) best = { def, score };
+  }
+  return best?.def;
+}
+
+/** The layer to load for words typed after MAP: the layer the words name best (`layerByWords`) and,
+ *  within it, the variant whose label holds every word that the layer's own label does not ("who is
+ *  fighting" → "Who is fighting", conflicts:parties); otherwise the layer's default ("conflicts"). */
+export function fillByWords(words: string): string | undefined {
+  const def = layerByWords(words);
+  if (!def) return undefined;
+  const rest = wordsOf(words).filter((t) => !has(def.label, t));
+  const variant = rest.length ? def.variants?.find((v) => rest.every((t) => has(v.label, t))) : undefined;
+  return variant ? variant.id : defaultFill(def);
+}
+
 // ───────────── Palettes ─────────────
 export interface Palette { dark: boolean; goodBad: string[]; neutral: string; cat: string[]; catWide: string[]; nodata: string; former: string; line: string; ocean: string; hover: string; sel: string; overlay: string; }
 export function palette(dark: boolean): Palette {

@@ -1,6 +1,6 @@
 // Profile sections backed by live market, rates, forecast, conflict and consensus data.
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useApi } from '../../api';
 import { useApp } from '../../state';
 import { Card, Loading, SourceRef, Unavailable, Quality } from '../../components/common';
@@ -8,6 +8,7 @@ import { LineChart, BarList } from '../../components/Charts';
 import { compact, fmtUnit, money, fmtDate, ago } from '../../format';
 import { PRODUCTS } from '../../../shared/products';
 import type { Entity } from '../../../shared/types';
+import { utcAt, sidesStatusLine, sidesNotReadYet, type SidesFromView, type SidesStatus } from './sidesWords';
 
 /** A percentage change, green when it is good news and red when it is bad. */
 export function Chg({ v, digits = 1, invert = false, suffix = '%' }: { v?: number | null; digits?: number; invert?: boolean; suffix?: string }) {
@@ -245,23 +246,58 @@ export function SidesView({ sides, longRunning }: { sides: Side[]; longRunning?:
   );
 }
 
+// ───────── Where a war's sides come from (server/wars.ts) ─────────
+/** Where a war's sides come from: its Wikipedia article, linked to the exact revision read, the
+ *  revision's date and when the terminal last found it current; "older copy" (not checked or read since)
+ *  or "partial" (its latest revision gave no sides) with the reason in words, readable on a phone.
+ *  The short form goes under a war's sides in a list, the long one on the war's own card. */
+export function SidesFrom({ from, long = false }: { from?: SidesFromView | null; long?: boolean }) {
+  if (!from) return null;
+  const article = <a href={from.url} target="_blank" rel="noreferrer">“{from.title}” ↗</a>;
+  const template = from.template && <> · infobox kept in <a href={from.template.url} target="_blank" rel="noreferrer">“{from.template.title}” ↗</a></>;
+  const flags = (
+    <>
+      {from.stale && <span className="sidesFlag"><span className="lbadge warn">older copy</span> {from.stale}</span>}
+      {from.partial && <span className="sidesFlag"><span className="lbadge warn">partial</span> {from.partial}</span>}
+    </>
+  );
+  return long
+    ? <div className="tiny muted sidesFrom">Sides from the infobox of Wikipedia’s {article} (revision of {utcAt(from.revisedAt)}; checked {utcAt(from.checkedAt, true)}). Community-maintained; CC BY-SA 4.0.{template}{flags}</div>
+    : <div className="tiny muted sidesFrom">Sides: {article} · revision of {utcAt(from.revisedAt)} · checked {utcAt(from.checkedAt, true)}{template}{flags}</div>;
+}
 export function ConflictsSection({ id, name }: { id: string; name: string }) {
-  const { data } = useApi<any[]>(`/conflicts/for/${encodeURIComponent(id)}`, 600_000);
+  const { data } = useApi<{ items: any[]; listAt?: string; sidesStatus?: SidesStatus | null }>(`/conflicts/for/${encodeURIComponent(id)}`, 600_000);
   const { setMap, select } = useApp();
   const nav = useNavigate();
-  if (!data?.length) return null;
-  const fighting = data.filter((c) => c.involvement && !c.involvement.former);
+  // The address asks for this section (`CHE WAR`): only then is "no war" worth a card of its own.
+  const asked = useLocation().hash === '#conflicts';
+  if (!data) return null;
+  const items = data.items || [];
+  if (!items.length) {
+    if (!asked) return null;
+    return (
+      <Card title={`Wars & armed conflicts — ${name}`} id="conflicts">
+        <div className="small">{data.listAt
+          ? `No war in Wikipedia’s List of ongoing armed conflicts is fought in or by ${name} (list read ${ago(data.listAt)}).`
+          : `Wikipedia’s List of ongoing armed conflicts has not been read since the terminal started, so the wars fought in or by ${name} cannot be shown yet.`}</div>
+        <SourceRef id="wikipedia-conflicts" />
+      </Card>
+    );
+  }
+  const fighting = items.filter((c) => c.involvement && !c.involvement.former);
+  const ss = data.sidesStatus;
   return (
     <Card title={`Wars & armed conflicts — ${name}`} id="conflicts" actions={<div className="row"><button className="btn sm" onClick={() => { setMap({ fill: 'conflicts:parties' }); select(id, { fly: true }); nav('/'); }}>Who is fighting ↗</button><button className="btn sm" onClick={() => { setMap({ fill: 'conflicts' }); select(id, { fly: true }); nav('/'); }}>Where ↗</button></div>}>
       {fighting.length > 0 && <div className="small" style={{ marginBottom: 8 }}><strong>{name}</strong> is a listed party to {fighting.length} ongoing war{fighting.length > 1 ? 's' : ''} or conflict{fighting.length > 1 ? 's' : ''}.</div>}
-      <table className="data">
+      <div style={{ overflowX: 'auto' }}><table className="data">
         <thead><tr><th>War / conflict</th><th>{name}’s involvement</th><th>Intensity</th><th className="r">Deaths (latest years)</th></tr></thead>
-        <tbody>{data.map((c) => {
+        <tbody>{items.map((c) => {
           const inv = c.involvement;
           return (
             <tr key={c.id}>
               <td><Link to={`/entity/${encodeURIComponent(c.id)}`}><strong>{c.name}</strong></Link>
-                {c.sides?.length >= 2 && <div className="tiny" style={{ marginTop: 2 }}><SidesLine sides={c.sides} max={2} /></div>}</td>
+                {c.sides?.length >= 2 && <div className="tiny" style={{ marginTop: 2 }}><SidesLine sides={c.sides} max={2} /></div>}
+                {c.sides?.length >= 2 && <SidesFrom from={c.sidesFrom} />}</td>
               <td className="small">
                 {inv ? <>
                   {inv.former ? <span className="lbadge">former</span> : inv.role === 'main' ? <span className="badge" style={{ fontWeight: 600 }}>Fighting · side {inv.side}</span> : <span className="badge">{inv.roleLabel || 'Supporting'} · side {inv.side}</span>}
@@ -275,9 +311,10 @@ export function ConflictsSection({ id, name }: { id: string; name: string }) {
             </tr>
           );
         })}</tbody>
-      </table>
-      <div className="tiny muted" style={{ marginTop: 6 }}>Sides as listed in each war’s Wikipedia infobox; deaths as tabulated in Wikipedia’s List of ongoing armed conflicts (citing ACLED, UCDP and others). The current year is year-to-date.</div>
-      <SourceRef id="wikipedia-conflicts" />
+      </table></div>
+      {sidesNotReadYet(ss) && <div className="tiny muted" style={{ marginTop: 6 }}>{sidesStatusLine(ss)}</div>}
+      <div className="tiny muted" style={{ marginTop: 6 }}>Sides as listed in each war’s Wikipedia infobox, with the revision read and when the terminal last checked it; deaths as tabulated in Wikipedia’s List of ongoing armed conflicts (citing ACLED, UCDP and others). The current year is year-to-date.</div>
+      <div className="row wrap" style={{ gap: 4, marginTop: 2 }}><SourceRef id="wikipedia-war-sides" /><SourceRef id="wikipedia-conflicts" /></div>
     </Card>
   );
 }

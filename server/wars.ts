@@ -705,10 +705,12 @@ export function startWarSides() {
     run: (ctx) => refreshWarSides(ctx),
   });
 }
-/** The war job as the Conflicts page and the map read it: its state, last success, copy and words. */
+/** The war job as the Conflicts page and the map read it: its state, last success, copy and words;
+ *  `oldList` while the list in use is the copy from before this version (F1), which has no links to the
+ *  wars, so the job waits until the list is read again. */
 export function warSidesStatus() {
   const s = jobStatus('war-sides');
-  return s ? { state: s.state, lastOkAt: s.lastOkAt, fetchedAt: s.fetchedAt, detail: s.detail, waitingOn: s.waitingOn } : null;
+  return s ? { state: s.state, lastOkAt: s.lastOkAt, fetchedAt: s.fetchedAt, detail: s.detail, waitingOn: s.waitingOn, ...(liveStatus.conflicts?.oldCopy ? { oldList: true } : {}) } : null;
 }
 
 // ───────────────────────── Views ─────────────────────────
@@ -755,14 +757,21 @@ export function conflictsPayload() {
   return { conflicts, interstate, status: liveStatus.conflicts || null, sidesStatus: warSidesStatus(), sourceId: 'wikipedia-conflicts' };
 }
 
-/** GET /api/conflicts/view/:id: one conflict or war; undefined when the id is not a conflict. */
+/** GET /api/conflicts/view/:id: one conflict or war, with the war job's state (why a war has no sides
+ *  yet); undefined when the id is not a conflict. */
 export function conflictViewOf(id: string) {
   const e = getEntity(id);
-  return e && e.attrs?.category === 'conflict' ? conflictView(e) : undefined;
+  return e && e.attrs?.category === 'conflict' ? { ...conflictView(e), sidesStatus: warSidesStatus() } : undefined;
 }
 
-/** GET /api/conflicts/for/:id: every ongoing war touching an entity: fought on its territory, or fought by it (and on which side). */
+/** GET /api/conflicts/for/:id: the wars touching an entity (`items`), when the list they come from was
+ *  read (`listAt`, absent while no list has been loaded), and the war job's state. */
 export function conflictsFor(id: string) {
+  const list = liveStatus.conflicts;
+  return { items: warsTouching(id), listAt: list?.fetchedAt ?? (list?.ok ? list.at : undefined), sidesStatus: warSidesStatus() };
+}
+/** Every ongoing war touching an entity: fought on its territory, or fought by it (and on which side). */
+function warsTouching(id: string) {
   const out = new Map<string, any>();
   for (const r of relsOfType(id, 'affects', 'in')) { const e = getEntity(r.from); if (isOngoingConflict(e)) out.set(e!.id, { ...conflictView(e!), onTerritory: true }); }
   for (const r of relsOfType(id, 'fights_in', 'out')) {

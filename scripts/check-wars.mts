@@ -32,6 +32,7 @@ const seed = (key: string, payload: unknown, fetchedAt = new Date().toISOString(
 let failures = 0;
 const ok = (cond: unknown, label: string, detail?: unknown) => { console.log(`${cond ? '  ✓' : '  ✗'} ${label}${!cond && detail !== undefined ? ` — got ${JSON.stringify(detail).slice(0, 900)}` : ''}`); if (!cond) failures++; };
 /** One scenario: an exception fails it (with its message), and the scenarios after it still run. */
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const step = async (fn: () => Promise<void>) => { try { await fn(); } catch (e: any) { ok(false, 'the scenario ran to its end', String(e?.stack || e).split('\n').slice(0, 2).join(' ')); } };
 const iso = (ms: number) => new Date(ms).toISOString();
 const fmtAt = (ms: number | string) => `${iso(typeof ms === 'string' ? Date.parse(ms) : ms).slice(0, 16).replace('T', ' ')} UTC`;
@@ -293,6 +294,13 @@ await step(async () => {
   const rec = PAGES.get('Second war (check)')!;
   ok(sf && sf.url === permalink('Second war (check)', rec.revid) && /oldid=\d+$/.test(sf.url) && sf.revisedAt === rec.ts && sf.checkedAt === iso(tRun) && sf.readAt === iso(TM + 65_000) && !sf.stale,
     'W28 a war’s sides say where they come from: the revision’s permanent link (oldid), its time, when it was read and when last found current', sf);
+  // D4: what a profile reads. The wars touching an entity, when the list they come from was read, and the war job's state.
+  const chad = W.conflictsFor('country:TCD'), none = W.conflictsFor('country:CHE');
+  const inFirst = chad.items?.find((c: any) => c.id === FIRST);
+  ok(Array.isArray(chad.items) && inFirst?.involvement?.side === 'A' && inFirst.involvement.role === 'main' && inFirst.sidesFrom?.url === permalink('First war (check)', PAGES.get('First war (check)')!.revid)
+    && chad.listAt === A.liveStatus.conflicts.fetchedAt && chad.sidesStatus?.state === 'ok' && Array.isArray(none.items) && !none.items.length && none.listAt === chad.listAt,
+  'D4 a profile’s wars come with where their sides come from, when the list was read and the war job’s state (Chad fights on side A of “First war (check)”; Switzerland in none)', { chad: { ...chad, items: chad.items?.map((c: any) => [c.id, c.involvement]) }, none });
+  ok(view(SECOND)?.sidesStatus?.state === 'ok' && view(SECOND)?.sidesStatus?.lastOkAt, 'D1 a war’s view carries the war job’s state, so a page can say why a war has no sides yet', view(SECOND)?.sidesStatus);
 });
 
 // ───────────────────────── W3. After a restart: waiting for the list ─────────────────────────
@@ -692,6 +700,33 @@ await step(async () => {
   const groups = G.listByType('group').filter((e: any) => e.sources?.includes('wikipedia-war-sides'));
   ok(theatres.length >= 10 && groups.length >= 10 && [...theatres, ...groups].every((e: any) => !e.timeline?.length),
     'after dozens of runs the wars inside the rows and the armed groups have no timeline', { theatres: theatres.length, groups: groups.length, grown: [...theatres, ...groups].filter((e: any) => e.timeline?.length).slice(0, 3).map((e: any) => [e.id, e.timeline.length]) });
+});
+
+// ───────────────────────── D3. The war job's state in words ─────────────────────────
+console.log('The war job’s state in words (Conflicts page, profiles, a war’s card)');
+await step(async () => {
+  const SW = await imp('src/pages/profile/sidesWords.ts');
+  const now = SC._test.now(); CLOCK.setClock(now);
+  const twoH = iso(now - 2 * HOUR), why = `Could not check the war articles for edits (${REFUSED})`;
+  const line = (state: string, o: any = {}) => SW.sidesStatusLine({ state, ...o });
+  const want: [string, string, boolean][] = [
+    [line('waiting'), 'Sides: waiting for the conflict list; they follow within a minute of it.', true],
+    [SW.sidesStatusLine(null), 'Sides: waiting for the conflict list; they follow within a minute of it.', true],
+    [line('waiting', { oldList: true }), 'Sides: waiting for the conflict list to be read again (the copy held is from before this version and has no links to the wars inside each conflict); they follow within a minute of it.', true],
+    [line('running'), 'Sides: being read from each war’s Wikipedia article…', true],
+    [line('running', { lastOkAt: twoH, fetchedAt: twoH }), 'Sides checked against each war’s Wikipedia article 2 h ago (every 3 hours; only edited articles are read again).', false],
+    [line('ok', { lastOkAt: twoH, fetchedAt: twoH }), 'Sides checked against each war’s Wikipedia article 2 h ago (every 3 hours; only edited articles are read again).', false],
+    [line('stale copy', { lastOkAt: twoH, detail: why }), `Sides could not all be checked (${why}). Each war shows its last reading, with its date.`, false],
+    [line('retrying', { lastOkAt: twoH, detail: why }), `Sides could not all be checked (${why}). Each war shows its last reading, with its date.`, false],
+    [line('overdue', { lastOkAt: twoH, detail: why }), `Sides could not all be checked (${why}). Each war shows its last reading, with its date.`, false],
+    [line('frozen', { lastOkAt: twoH, detail: 'X.' }), 'Sides could not all be checked (X). Each war shows its last reading, with its date.', false],
+    [line('failed', { detail: why }), `Sides could not be read yet (${why}); the terminal tries again on its own.`, true],
+  ];
+  const states = ['waiting', null, 'waiting (old list)', 'running', 'running after a success', 'ok', 'stale copy', 'retrying', 'overdue', 'frozen', 'failed'];
+  const wrong = want.map(([got, w], i) => [states[i], got, w]).filter(([, got, w]) => got !== w);
+  ok(!wrong.length, 'D3 every state of the war job has its sentence: waiting, running with and without an earlier success, ok, stale copy, retrying, overdue, frozen, and failed with nothing read yet', wrong);
+  const nr = [SW.sidesNotReadYet({ state: 'waiting' }), SW.sidesNotReadYet({ state: 'running' }), SW.sidesNotReadYet({ state: 'failed', detail: why }), SW.sidesNotReadYet({ state: 'running', lastOkAt: twoH }), SW.sidesNotReadYet({ state: 'stale copy', lastOkAt: twoH }), SW.sidesNotReadYet({ state: 'ok', lastOkAt: twoH })];
+  ok(same(nr, [true, true, true, false, false, false]), 'D3 a war with no sides says why only while nothing has been read (waiting, a first reading, failed); otherwise its last reading is shown', nr);
 });
 
 // ───────────────────────── W27. Identity ─────────────────────────

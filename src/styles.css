@@ -240,6 +240,10 @@ table.data th.sortable:hover { color: var(--text); }
 .theatres { margin: 6px 0 2px 14px; border-left: 2px solid var(--border-strong); padding-left: 10px; display: flex; flex-direction: column; gap: 5px; }
 .theatre { position: relative; padding-right: 48px; }
 .theatreMap { position: absolute; right: 0; top: 0; }
+/* Where a war's sides come from (SidesFrom): the revision read; "older copy" or "partial" with its reason on a line of its own. */
+.sidesFrom { margin-top: 2px; overflow-wrap: anywhere; }
+.sidesFlag { display: block; margin-top: 2px; }
+.lbadge.warn { color: var(--warn); border-color: var(--warn); }
 @media (max-width: 700px) { .sidesGrid { grid-template-columns: 1fr !important; } .vsCol { display: none; } }
 .legend .lhint { font-size: 11.5px; color: var(--text-2); margin: -2px 0 6px; }
 .chgUp { color: var(--good); } .chgDown { color: var(--bad); }

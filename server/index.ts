@@ -376,7 +376,7 @@ api.get('/map/layer/:layer', wrap(async (req, res) => {
     }
     if (!Object.keys(values).length) return res.status(503).json({ error: liveStatus.conflicts?.ok === false ? `Conflict list unavailable: ${liveStatus.conflicts.detail}` : 'Conflict list is still loading — try again in a moment.' });
     return res.json({ kind: 'ordinal', label: 'Armed conflicts — most intense conflict on each country’s territory', categories: (Object.keys(INTENSITY) as (keyof typeof INTENSITY)[]).map((k) => ({ key: k, label: `${INTENSITY[k].label} (${INTENSITY[k].deaths.replace(' in the current or previous year', '').replace(' in the current and previous year', '')})` })),
-      values, detail, sourceIds: ['wikipedia-conflicts'], note: 'Deaths per year, as tabulated in Wikipedia’s List of ongoing armed conflicts (citing ACLED, UCDP and others). Shading marks where fighting takes place, not which states are parties.', fetchedAt: liveStatus.conflicts?.fetchedAt, stale: !!liveStatus.conflicts?.stale || liveStatus.conflicts?.ok === false });
+      values, detail, sourceIds: ['wikipedia-conflicts', 'wikipedia-war-sides'], note: 'Deaths per year, as tabulated in Wikipedia’s List of ongoing armed conflicts (citing ACLED, UCDP and others). Shading marks where fighting takes place, not which states are parties. Wars inside a listed conflict shade the places their own article names, with the band of the conflict they belong to.', fetchedAt: liveStatus.conflicts?.fetchedAt, stale: !!liveStatus.conflicts?.stale || liveStatus.conflicts?.ok === false });
   }
   if (layer.startsWith('fx:')) {
     const win = layer.slice(3) as 'm1' | 'ytd' | 'y1' | 'y5';

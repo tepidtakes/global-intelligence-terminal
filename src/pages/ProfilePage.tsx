@@ -7,7 +7,8 @@ import { RelGroups, WatchButton, NewNoteButton } from '../components/entityBits'
 import { GovernmentSection, MacroSection, TradeSection, CompaniesSection, MembersSection, QuoteSection, FundamentalsSection, PositionSection, ProducersSection, RankingSection } from './profile/Sections';
 import { ElectionSection } from './profile/ElectionSection';
 import { CalendarSection } from './EconCalendar';
-import { CurrencySection, RatesSection, OutlookSection, ConflictsSection, ConsensusSection, ProductTradeSection, ConflictBadge, SidesView } from './profile/LiveSections';
+import { CurrencySection, RatesSection, OutlookSection, ConflictsSection, ConsensusSection, ProductTradeSection, ConflictBadge, SidesView, SidesFrom } from './profile/LiveSections';
+import { sidesStatusLine, sidesNotReadYet } from './profile/sidesWords';
 import { PRODUCTS } from '../../shared/products';
 import { NewsRow, ProvenanceCard, SignalItem, bannerSignals, type NewsItemView, type SignalView } from '../components/newsBits';
 import { AlertButton, RecentChanges } from '../components/alertBits';
@@ -81,7 +82,7 @@ export function ProfilePage() {
   const showOnMap = () => { select(e.id, { fly: true }); nav('/'); };
   const sections: [string, string][] = [['overview', 'Overview']];
   if (t === 'country' || t === 'state' || t === 'city') sections.push(['government', 'Government']);
-  if (t === 'country' || t === 'state') sections.push(['conflicts', 'Conflicts']);
+  if (t === 'country' || t === 'state' || t === 'group') sections.push(['conflicts', 'Conflicts']);
   if (t === 'country' && e.iso3) sections.push(['risk', 'Risk inputs']);
   if (t === 'country' && e.iso3) sections.push(['hazards', 'Disasters'], ['travel', 'Travel advice'], ['unrest', 'Unrest & coups']);
   if (t === 'country') sections.push(['macro', 'Macro'], ['outlook', 'Outlook'], ['yields', 'Rates'], ['currency', 'Currency'], ['budget', 'Budget'], ['reserves', 'Reserves'], ['trade', 'Trade'], ...(e.iso3 ? [['ports', 'Ports'] as [string, string]] : []), ['sanctions', 'Sanctions & tariffs']);
@@ -315,13 +316,15 @@ function WarCard({ e, rels, kids, parents }: { e: Entity; rels: RelView[]; kids:
         {parent && <span className="small">· part of <Link to={`/entity/${encodeURIComponent(parent.id)}`}>{parent.name}</Link></span>}
       </div>
       {String(e.attrs?.statusText || '').includes(' — related: ') && <div className="small muted" style={{ marginTop: -4, marginBottom: 10 }}>Related: {e.attrs!.statusText.split(' — related: ')[1]}</div>}
-      {view ? <SidesView sides={view.sides} longRunning={view.longRunning} /> : (e.attrs?.sides || []).length >= 2 ? <Loading lines={3} /> : <div className="small muted">Sides are not listed for this conflict (or are still loading).</div>}
+      {/* No sides yet because the war job has not read them (waiting, first reading, failed): say that, not "not listed". */}
+      {view && (view.sides || []).length < 2 && sidesNotReadYet(view.sidesStatus) ? <div className="small muted">{sidesStatusLine(view.sidesStatus)}</div>
+        : view ? <SidesView sides={view.sides} longRunning={view.longRunning} /> : (e.attrs?.sides || []).length >= 2 ? <Loading lines={3} /> : <div className="small muted">Sides are not listed for this conflict (or are still loading).</div>}
       {theatres.length > 0 && (
         <div className="relGroup" style={{ marginTop: 12 }}><div className="lbl">Wars & conflicts inside this one ({theatres.length})</div>
           <div className="chips">{theatres.map((t) => <EntityChip key={t.id} e={t} />)}</div></div>
       )}
       {where.length > 0 && <div className="relGroup" style={{ marginTop: 10 }}><div className="lbl">Where fighting takes place</div><div className="chips">{where.map((r) => <EntityChip key={r.rel.id} e={r.other} />)}</div></div>}
-      {(e.attrs?.sidesUrl || e.attrs?.url) && <div className="tiny muted" style={{ marginTop: 8 }}>Sides from the infobox of <a href={e.attrs?.sidesUrl || e.attrs?.url} target="_blank" rel="noreferrer">the Wikipedia article ↗</a> (community-maintained; checked every 12 hours).</div>}
+      {view?.sidesFrom && (view.sides || []).length >= 2 && <div style={{ marginTop: 8 }}><SidesFrom from={view.sidesFrom} long /></div>}
     </Card>
   );
 }

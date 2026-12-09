@@ -3,7 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useApi } from '../api';
 import { useApp } from '../state';
 import { Card, Loading, SourceRef, Unavailable } from '../components/common';
-import { ConflictBadge, SidesLine } from './profile/LiveSections';
+import { ConflictBadge, SidesFrom, SidesLine } from './profile/LiveSections';
+import { sidesStatusLine } from './profile/sidesWords';
 import { ago, fmtDate } from '../format';
 
 const ORDER = ['major-war', 'minor-war', 'conflict', 'skirmish'];
@@ -28,11 +29,7 @@ export function ConflictsPage() {
   const list: any[] = data.conflicts || [];
   const interstate: any[] = (data.interstate || []).filter((c: any) => matches(c, q));
   // The war job (server/wars.ts): its state, when its sides were last checked, and why not.
-  const ss = data.sidesStatus;
-  const sidesLine = !ss || ss.state === 'waiting' ? 'Sides: waiting for the conflict list; they follow within a minute of it.'
-    : ss.state === 'running' && !ss.lastOkAt ? 'Sides: being read from each war’s Wikipedia article…'
-      : ss.state === 'ok' || ss.state === 'running' ? `Sides checked against each war’s Wikipedia article ${ago(ss.fetchedAt || ss.lastOkAt)} (every 3 hours; only edited articles are read again).`
-        : `Sides could not all be checked (${ss.detail}). Each war shows its last reading, with its date.`;
+  const sidesLine = sidesStatusLine(data.sidesStatus);
   return (
     <div className="page wide">
       <div className="row wrap" style={{ alignItems: 'baseline', gap: 10, marginBottom: 6 }}>
@@ -58,6 +55,7 @@ export function ConflictsPage() {
                   {c.intensity && <ConflictBadge intensity={c.intensity} label={c.intensityLabel} />}
                 </div>
                 <div className="small" style={{ margin: '4px 0' }}><SidesLine sides={c.sides} /></div>
+                <SidesFrom from={c.sidesFrom} />
                 <div className="row tiny muted" style={{ gap: 8 }}>
                   <span>Began {began(c)}</span>
                   {c.kind === 'theatre' && c.parentId && <span>· part of a wider conflict</span>}
@@ -80,7 +78,7 @@ export function ConflictsPage() {
           </Card>
         );
       })}
-      <SourceRef id="wikipedia-conflicts" />
+      <div className="row wrap" style={{ gap: 4 }}><SourceRef id="wikipedia-conflicts" /><SourceRef id="wikipedia-war-sides" /></div>
     </div>
   );
 }
@@ -99,6 +97,7 @@ function ConflictRow({ c, q, onMap }: { c: any; q: string; onMap: (fill: string)
       </div>
       <div className="tiny muted">Fighting in: {c.locations.map((l: any, i: number) => <span key={l.id}>{i ? ', ' : ''}<Link to={`/entity/${encodeURIComponent(l.id)}`}>{l.flag} {l.name}</Link></span>)}</div>
       {c.sides?.length >= 2 && !c.longRunning && <div className="small" style={{ marginTop: 3 }}><SidesLine sides={c.sides} /></div>}
+      {c.sides?.length >= 2 && !c.longRunning && <SidesFrom from={c.sidesFrom} />}
       {shown.length > 0 && (
         <div className="theatres">
           {shown.map((t: any) => (
@@ -106,6 +105,7 @@ function ConflictRow({ c, q, onMap }: { c: any; q: string; onMap: (fill: string)
               <Link to={`/entity/${encodeURIComponent(t.id)}`}>{t.name}</Link>
               <span className="tiny muted"> · {began(t)}{t.longRunning ? ' · long-running' : ''}</span>
               {t.sides?.length >= 2 && <div className="small"><SidesLine sides={t.sides} max={3} /></div>}
+              {t.sides?.length >= 2 && <SidesFrom from={t.sidesFrom} />}
               <button className="btn ghost sm theatreMap" onClick={() => onMap(`war:${t.id}`)} aria-label={`Show sides of ${t.name} on the map`}>map</button>
             </div>
           ))}
