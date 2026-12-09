@@ -685,6 +685,15 @@ await step(async () => {
     'a change’s ally is the first state listed directly on the side (Chad), not one listed under an armed group above it (Mali)', since().map((c: any) => c.title));
 });
 
+// ───────────────────────── Upserts that do not grow (correction 21) ─────────────────────────
+await step(async () => {
+  // upsertEntity appends timelines, and the wars are upserted on every run (every 3 hours).
+  const theatres = G.listByType('event').filter((e: any) => e.attrs?.kind === 'theatre');
+  const groups = G.listByType('group').filter((e: any) => e.sources?.includes('wikipedia-war-sides'));
+  ok(theatres.length >= 10 && groups.length >= 10 && [...theatres, ...groups].every((e: any) => !e.timeline?.length),
+    'after dozens of runs the wars inside the rows and the armed groups have no timeline', { theatres: theatres.length, groups: groups.length, grown: [...theatres, ...groups].filter((e: any) => e.timeline?.length).slice(0, 3).map((e: any) => [e.id, e.timeline.length]) });
+});
+
 // ───────────────────────── W27. Identity ─────────────────────────
 ok(hits.length > 100 && hits.every((x) => x.ua.startsWith('GlobalIntelligenceTerminal/') && !x.cookie), 'W27 every request carries the terminal’s User-Agent and no cookie', hits.filter((x) => !x.ua.startsWith('GlobalIntelligenceTerminal/') || x.cookie).slice(0, 3).map((x) => [x.ua, x.cookie, x.url.slice(0, 100)]));
 
