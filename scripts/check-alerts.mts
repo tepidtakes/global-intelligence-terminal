@@ -256,6 +256,42 @@ console.log('\nSlack: what the terminal did not write is escaped; its own links 
     'a brief to Slack: its head, group names, sources, notes and the foot’s list of sources escaped too; the line’s link as <url|text>', briefSlack);
 }
 
+console.log('\nA brief’s time-off lines survive the fitting to Discord and ntfy');
+{
+  // A made-up busy late brief with two times off at the top of Data warnings. Fitting drops the last line of
+  // the section with the most lines, the last section on a tie, and keeps each section's first line: with
+  // `keep: 2` (what TODAY stores when there are several times off) it keeps both.
+  const words = (s: string, n: number) => `Made up: ${s} ${'word '.repeat(n)}`.trim();
+  const bl = (text: string, i: number, group?: string) => ({ text, source: 'Made up source', sourceId: 'made-up', at: iso(clock), when: '06:00', url: `https://example.org/made-up/${i}/${'p'.repeat(60)}`, ...(group ? { group } : {}) });
+  const gapNew = 'The computer was asleep from 26 Mar 23:00 to 23:30 UTC', gapOld = 'The computer was asleep from 26 Mar 20:00 to 21:00 UTC';
+  const busy = (keep?: number) => ({
+    title: 'Daily brief, Sun 3 Jan: 16 lines', head: ['Times in UTC. Changes since Sat 2 Jan 07:00.', `Sent late: due Sun 3 Jan 07:00, sent 07:20. ${words('the terminal was not running, then waited', 20)}`],
+    sections: [
+      { title: 'Due today and tomorrow', lines: [0, 1, 2].map((i) => bl(words(`due ${i}`, 25), i, 'Today')), more: 0 },
+      { title: 'On your lists', lines: [3, 4, 5].map((i) => bl(words(`listed ${i}`, 25), i, 'France')), more: 0 },
+      { title: 'The world', lines: [6, 7, 8].map((i) => bl(words(`world ${i}`, 25), i, 'Corroborated news')), more: 2 },
+      { title: 'Markets', lines: [bl(words('market 9', 10), 9)], more: 0 },
+      { title: 'Data warnings', lines: [{ ...bl(gapNew, 10), url: '/data' }, { ...bl(gapOld, 11), url: '/data' }, ...[12, 13, 14, 15].map((i) => bl(words(`feed ${i}: failed`, 30), i))], more: 1, ...(keep ? { keep } : {}) },
+    ],
+    notes: [], sources: [{ id: 'made-up', name: 'Made up source' }], open: '/today?brief=2027-01-03',
+  });
+  const send = (key: string, fmt: string, url: string) => JSON.parse(AL.webhookRequest(fmt, url, { items: [CH.getChange(key)], more: 0 }, 'Daily brief').body);
+  const dataPart = (t: string) => { const ls = t.split('\n'); const i = ls.indexOf('Data warnings'); return i < 0 ? [] : ls.slice(i + 1, ls.indexOf('', i) < 0 ? undefined : ls.indexOf('', i)); };
+  for (const [key, keep] of [['today:u9:2027-01-03', 2], ['today:u9:2027-01-04', undefined]] as const) {
+    AL.queueDigest(change({ key, kind: 'brief', owner: 'u9', entityIds: [], title: 'Daily brief', sourceId: 'terminal-brief', quality: 'live', importance: 5, url: '/today?brief=2027-01-03' }), busy(keep));
+  }
+  const plainD: string = send('today:u9:2027-01-04', 'discord', 'https://discord.com/api/webhooks/0/made-up-keep').content;
+  ok(plainD.length <= 1900 && dataPart(plainD)[0]?.startsWith(`• ${gapNew} — `) && !plainD.includes(gapOld) && dataPart(plainD).includes('+6 more'),
+    'the setting: without keep, Discord’s 1,900 characters leave Data warnings its first line only (the newest time off), the older one in "+6 more"', dataPart(plainD).map((l) => l.slice(0, 60)));
+  const d: string = send('today:u9:2027-01-03', 'discord', 'https://discord.com/api/webhooks/0/made-up-keep').content;
+  const n: string = send('today:u9:2027-01-03', 'ntfy', 'https://ntfy.sh/made-up-keep').message;
+  ok(d.length <= 1900 && dataPart(d)[0]?.startsWith(`• ${gapNew} — `) && dataPart(d)[1]?.startsWith(`• ${gapOld} — `) && dataPart(d).includes('+5 more'),
+    'Discord, keep 2: both times off first under Data warnings, the newest first; the failing sources in "+5 more"', dataPart(d).map((l) => l.slice(0, 60)));
+  ok(Buffer.byteLength(n) <= 4000 && dataPart(n)[0]?.startsWith(`• ${gapNew} — `) && dataPart(n)[1]?.startsWith(`• ${gapOld} — `), 'ntfy, keep 2: both times off first too', dataPart(n).map((l) => l.slice(0, 60)));
+  const j = send('today:u9:2027-01-03', 'json', 'https://example.org/made-up-hook/keep');
+  ok(j.brief.sections.every((s: any) => !('keep' in s)) && j.brief.sections[4].lines.length === 6 && j.brief.sections[4].more === 1, 'JSON: every line as stored, and no keep (it is the fitting’s own)', j.brief.sections[4]);
+}
+
 console.log('\nRetries until the destination accepts');
 const row = (key: string) => DB.get('SELECT * FROM alert_outbox WHERE change_key = ?', key);
 let seq: Response[] = [];

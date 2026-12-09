@@ -1377,6 +1377,10 @@ await world();
     && pageGaps[0]?.text.startsWith('The computer was asleep from 26 Mar 23:00 to 23:30 UTC') && pageGaps[1]?.text.startsWith('The computer was asleep from 26 Mar 20:00 to 21:00 UTC')
     && same(briefTexts.slice(0, 2), pageGaps.map((l: any) => l.text)),
     'two times off in the period: on the page and in the brief both come first under Data warnings, the newest first', { gaps: gs, page: pageGaps.map((l: any) => l.text), brief: briefTexts });
+  // Fitting to ntfy or Discord keeps a section's first line only, unless told more (check-alerts: "A brief's
+  // time-off lines survive the fitting").
+  ok(dw?.keep === 2 && briefOf(R, '2027-03-27').body?.sections.filter((s: any) => s.keep !== undefined).length === 1,
+    'the stored brief tells the fitting to keep both time-off lines (Data warnings: keep 2; no other section has keep)', dw && { keep: dw.keep });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

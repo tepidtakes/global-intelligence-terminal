@@ -817,7 +817,11 @@ function assembleBrief(r: ReaderRow, d: DueBrief, t: number, period: { from: str
   if (r.edition !== 'world') { const e = EDITIONS.find((x) => x.id === r.edition); if (e) head.push(`${e.label} edition: ${e.about}`); }
   const body: MessageBody = {
     title, head,
-    sections: b.sections.map((s) => ({ title: s.title, lines: s.groups.flatMap((g) => g.lines.map((l) => bodyLine(l, g.label))), more: s.more + s.groups.reduce((n, g) => n + g.more, 0), ...(s.empty ? { empty: s.empty } : {}) })),
+    sections: b.sections.map((s) => {
+      // Several times off: fitting to ntfy or Discord keeps every one (it keeps a section's first line only).
+      const off = s.id === 'data' ? s.groups.reduce((n, g) => n + g.lines.filter((l) => l.key.startsWith('gap:')).length, 0) : 0;
+      return { title: s.title, lines: s.groups.flatMap((g) => g.lines.map((l) => bodyLine(l, g.label))), more: s.more + s.groups.reduce((n, g) => n + g.more, 0), ...(s.empty ? { empty: s.empty } : {}), ...(off > 1 ? { keep: off } : {}) };
+    }),
     notes: [...b.notes, ...b.sections.flatMap((s) => (s.notes ?? []).map((n) => `${s.title}: ${n.charAt(0).toLowerCase()}${n.slice(1)}`))],
     sources: b.sources.map((s) => ({ id: s.id, name: s.name, ...(s.publisher ? { publisher: s.publisher } : {}), ...(s.license ? { license: s.license } : {}) })),
     open: `/today?brief=${d.date}`,

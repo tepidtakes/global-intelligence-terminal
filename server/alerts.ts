@@ -204,7 +204,9 @@ export interface BodyLine { text: string; source: string; sourceId: string; at: 
  *  stored with its change: the inbox shows the change, and each destination gets this, fitted to it. */
 export interface MessageBody {
   title: string; head: string[];
-  /** `more`: the lines the section left out; `empty`: why it has none. */ sections: { title: string; lines: BodyLine[]; more: number; empty?: string }[];
+  /** `more`: the lines the section left out; `empty`: why it has none; `keep`: how many of its first lines
+   *  fitting never drops (Data warnings' time-off lines when there are several; one when unset). */
+  sections: { title: string; lines: BodyLine[]; more: number; empty?: string; keep?: number }[];
   notes: string[]; sources: { id: string; name: string; publisher?: string; license?: string }[];
   /** The terminal's own page for it, a path: absolute in deliveries when the terminal has a public address, else left out. */ open?: string;
 }
@@ -274,7 +276,8 @@ function bodyText(b: MessageBody, sections: MessageBody['sections'], o: BodyFit)
 }
 /** Fit a body to a destination's limit (ntfy's 4,000 bytes, Discord's 1,900 characters), one step at a
  *  time until it fits: 1. texts cut to 200 characters; 2. the last line of the section with the most
- *  lines kept dropped (each section keeps one), counted in its "+N more"; 3. the links dropped; 4.
+ *  lines kept dropped (each section keeps its first, or its first `keep`: every time-off line of Data
+ *  warnings), counted in its "+N more"; 3. the links dropped; 4.
  *  texts and notes cut to 80 characters; 5. the sources' publishers and licences dropped (each line
  *  keeps its source's name); 6. the foot's list of sources dropped; 7. the notes dropped, the head's
  *  later lines cut to 80 characters and group names to 40; 8. the end cut with "…". Links go late: a
@@ -289,7 +292,7 @@ function fitBody(b: MessageBody, base: Pick<BodyFit, 'title' | 'earlier' | 'open
   o.cut = 200; text = bodyText(b, secs, o);
   while (!fits(text)) {
     let k = -1;
-    secs.forEach((s, j) => { if (s.lines.length > 1 && (k < 0 || s.lines.length >= secs[k].lines.length)) k = j; });
+    secs.forEach((s, j) => { if (s.lines.length > Math.max(1, s.keep ?? 1) && (k < 0 || s.lines.length >= secs[k].lines.length)) k = j; });
     if (k < 0) break;
     secs[k].lines.pop(); secs[k].more++; text = bodyText(b, secs, o);
   }
@@ -328,7 +331,9 @@ function bodyRequest(format: string, url: string, m: Message, bodies: MessageBod
   if (format === 'slack') return { url, headers: json, body: JSON.stringify({ text: bodyText(b, b.sections, { title, earlier, open, abs, ...FULL, slack: true }) }) };
   if (format === 'discord') return { url, headers: json, body: JSON.stringify({ content: fitBody(b, { title, earlier, open, abs }, (s) => s.length <= 1900, (s) => `${s.slice(0, /[\uD800-\uDBFF]/.test(s[1898]) ? 1898 : 1899)}…`), allowed_mentions: NO_PINGS }) };
   const lines = (ls: BodyLine[]) => ls.map(({ url: u, ...l }) => (abs(u) ? { ...l, url: abs(u) } : l));
-  return { url, headers: json, body: JSON.stringify({ rule: ruleName, brief: { ...b, sections: b.sections.map((s) => ({ ...s, lines: lines(s.lines) })), open }, ...(earlier ? { earlier } : {}), ...(app ? { inbox: `${app}/alerts` } : {}) }) };
+  // The sections as before `keep` (fitting's own): title, lines, more, empty.
+  const section = (s: MessageBody['sections'][number]) => ({ title: s.title, lines: lines(s.lines), more: s.more, ...(s.empty !== undefined ? { empty: s.empty } : {}) });
+  return { url, headers: json, body: JSON.stringify({ rule: ruleName, brief: { ...b, sections: b.sections.map(section), open }, ...(earlier ? { earlier } : {}), ...(app ? { inbox: `${app}/alerts` } : {}) }) };
 }
 /** The HTTP request for one message to a destination. ntfy gets JSON posted to the server's root
  *  (https://ntfy.sh/, the topic in the body, as docs.ntfy.sh/publish describes), so a title with any
