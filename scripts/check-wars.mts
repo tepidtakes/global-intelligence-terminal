@@ -633,6 +633,28 @@ await step(async () => {
   ok(job().state === 'ok', 'W32 a later revision 1 day old clears it', job().state);
 });
 
+// ───────────────────────── A refusal in the revision check stops the downloads too ─────────────────────────
+console.log('Wikipedia refusing the second revision request');
+since = newSince();
+await step(async () => {
+  // Twenty more wars make the revision check two requests (50 titles a request); the first finds four new
+  // wars to download, the second is refused.
+  const now = SC._test.now(), before = { ...A.liveStatus.conflicts }, list = LIST;
+  for (let i = 41; i <= 60; i++) edit(`War ${i} (check)`, generated(i), now - 30 * DAY);
+  setRefuse({ kind: 'revisions', nth: 2 });
+  const h = mark();
+  await reloadList(listOf([...list.rows, genRow(41)]));
+  const r = requests(h), revs = r.filter((x) => x.kind === 'revisions');
+  ok(revs.length === 2 && revs[1].status === 429 && !r.some((x) => x.kind === 'content') && job().state === 'stale copy' && job().counts.checked === 50 && job().counts.read === 0
+    && !view('event:conflict-war-41-check')?.sides.length && !view('event:conflict-war-42-check') && view(WAR30)?.sides.length === 2 && !since().length,
+  'after Wikipedia refused the second revision request, the run makes no other request: the four new wars the first one found are not downloaded in that run', { requests: r.map((x) => [x.kind, x.titles.length, x.status]), counts: job().counts, state: job().state, before: before.detail });
+  setRefuse(null); N.resetHosts();
+  await next();
+  ok(job().state === 'ok' && view('event:conflict-war-41-check')?.sides.length === 2 && view('event:conflict-war-42-check')?.sides.length === 2 && view('event:conflict-war-60-check')?.sides.length === 2 && !since().length,
+    'the retry 5 minutes later reads them (their first reading: nothing recorded)', { state: job().state, detail: job().detail });
+  await reloadList(list);
+});
+
 // ───────────────────────── W27. Identity ─────────────────────────
 ok(hits.length > 100 && hits.every((x) => x.ua.startsWith('GlobalIntelligenceTerminal/') && !x.cookie), 'W27 every request carries the terminal’s User-Agent and no cookie', hits.filter((x) => !x.ua.startsWith('GlobalIntelligenceTerminal/') || x.cookie).slice(0, 3).map((x) => [x.ua, x.cookie, x.url.slice(0, 100)]));
 

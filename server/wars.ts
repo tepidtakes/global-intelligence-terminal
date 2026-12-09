@@ -108,7 +108,7 @@ function sidesOf(w: WarInfo, rec: ArticleRecord): SideView[] {
 
 /** Conflicts older than 15 years whose article covers their whole history (not a "(2023–present)"
  *  phase): their infobox sides can include long-gone states and groups. */
-const isLongRunning = (start: string | undefined, title: string, year = new Date().getUTCFullYear()) =>
+const isLongRunning = (start: string | undefined, title: string, year: number) =>
   !!start && Number(start.slice(0, 4)) < year - 15 && !/\b(19|20)\d\d\s*[–-]\s*(present|(19|20)\d\d)\b/.test(title);
 
 /** "United States, Israel & 5 more vs Iran & Axis of Resistance" */
@@ -153,7 +153,7 @@ async function checkRevisions(titles: string[]) {
       for (const [t, p] of got) revs.set(t, p);
     } catch (e) { const why = reasonOf(e); if (isRefusal(e)) stop = why; for (const t of chunk) failed.set(t, why); }
   }
-  return { revs, failed };
+  return { revs, failed, stop };
 }
 
 /** One opening section as Wikipedia gave it. */
@@ -232,7 +232,7 @@ const placeRels = (id: string, w: WarInfo): NewRel[] => w.places.map((place) => 
  *  would drop the others'). A war's status follows its own article (ongoing, or ended with the
  *  infobox's status); "no longer listed" only when the list held is complete and no longer links it.
  *  A war whose article could not be read keeps its last reading and its status. */
-export function applyRecords(records: Record<string, ArticleRecord>, rows: ConflictRow[], listComplete: boolean, now = Date.now()): WarInUse[] {
+export function applyRecords(records: Record<string, ArticleRecord>, rows: ConflictRow[], listComplete: boolean, now: number): WarInUse[] {
   const sel = selection(rows);
   const umbrellaIds = new Set(rows.map(umbrellaOf));
   const year = new Date(now).getUTCFullYear();
@@ -433,7 +433,8 @@ function changesFor(w: WarInUse, f: WarFacts, r: Reading, confirmed: Diff[], che
     if (d.kind === 'joined') {
       // A state that makes the war one between states is told in that change, for the same revision.
       if (inter && f.pending[inter.id].to.revid === p.to.revid) { joinedInto.push(S); continue; }
-      const ally = fightersOf(w.sides.find((s) => s.index === n.side), true).find((x) => x.id !== d.state);
+      // The ally: the first current fighting state listed directly (not under another entry) on its side.
+      const ally = fightersOf(w.sides.find((s) => s.index === n.side), true).find((x) => x.id !== d.state && x.depth === 1);
       const opp = [...new Set(w.sides.filter((s) => s.index !== n.side).flatMap((s) => fightersOf(s).map(pName)))].slice(0, 2).join(' and ');
       out.push(changeOf(w, `joined:${d.state}`, p.to, `${W}: ${S} now listed as fighting${ally ? ` alongside ${pName(ally)}` : ''}`,
         `Wikipedia’s article “${T}” lists ${S} among the belligerents${opp ? ` against ${opp}` : ''}: not in its revision of ${at(p.from.at)}, listed in the revision of ${at(p.to.at)}, still listed at the check of ${at(check)}.`,
@@ -600,8 +601,8 @@ export async function refreshWarSides(ctx: JobContext): Promise<JobResult> {
   const sel = selection(rows);
   const records = kvGet<Record<string, ArticleRecord>>(RECORDS_KV, {});
   const before = sidesSignature();
-  // What is held first, before any request: after a restart every war has its sides again at once,
-  // also while Wikipedia refuses.
+  // What is held first, before any request: after a restart every war has its sides again within seconds
+  // of the chain's conflicts step (which asks for this run), even while Wikipedia refuses.
   applyRecords(records, rows, listComplete, now);
 
   // 1. Which articles (and infobox templates) were edited since they were read.
@@ -626,9 +627,12 @@ export async function refreshWarSides(ctx: JobContext): Promise<JobResult> {
     rec.checkedAt = nowIso; delete rec.problem;
   }
 
-  // 2. The opening section of the edited ones alone; the first refusal stops the downloads.
+  // 2. The opening section of the edited ones alone; the first refusal stops the downloads (one in the
+  //    revision check too: more requests in this run would only add to it).
   let read = 0;
-  const leads = toRead.length ? await readLeads(toRead) : undefined;
+  const leads = !toRead.length ? undefined
+    : check.stop ? { leads: new Map<string, Lead | null>(), failed: new Map(toRead.map((t): [string, string] => [t, check.stop!])), stop: check.stop }
+      : await readLeads(toRead);
   const leadOf = new Map<string, Lead>();
   for (const t of toRead) {
     const lead = leads!.leads.get(t);
@@ -640,7 +644,7 @@ export async function refreshWarSides(ctx: JobContext): Promise<JobResult> {
   }
   // Infobox templates: of the articles just read that keep their box in one, and of those whose template alone was edited.
   const tplTitles = [...new Set(tplFor.values())];
-  const stop = leads?.stop;
+  const stop = leads?.stop ?? check.stop;
   const tpl = tplTitles.length && !stop ? await readLeads(tplTitles) : { leads: new Map<string, Lead | null>(), failed: new Map(tplTitles.map((x): [string, string] => [x, stop!])) };
   for (const [t, tt] of tplFor) {
     const tl = tpl.leads.get(tt); const rec = records[t];
@@ -665,7 +669,8 @@ export async function refreshWarSides(ctx: JobContext): Promise<JobResult> {
   // 5. What the run reports.
   const inUse = titles.map((t) => records[t]).filter((r): r is ArticleRecord => !!r);
   const checks = inUse.map((r) => r.checkedAt).filter(Boolean).sort();
-  const revisions = inUse.flatMap((r) => [r.infoFrom?.revisedAt ?? r.revisedAt, r.template?.revisedAt]).filter((x): x is string => !!x).sort();
+  // The newest revision seen (also one without sides): a newest revision a week old means the check is stuck.
+  const revisions = inUse.flatMap((r) => [r.revisedAt, r.template?.revisedAt]).filter((x): x is string => !!x).sort();
   const theatres = wars.filter((w) => !w.umbrella && w.rec.info!.ongoing);
   const nWars = wars.filter((w) => w.umbrella).length + theatres.length;
   const groups = new Set(wars.flatMap((w) => w.sides.flatMap((s) => s.participants.map((p) => p.id))).filter((id) => id.startsWith('group:'))).size;
