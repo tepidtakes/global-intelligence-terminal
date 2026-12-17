@@ -244,8 +244,9 @@ about the articles and the separate infobox templates known from earlier reading
 with `readLeads` only the opening section (`rvsection=0`) of those edited since, 20 titles a
 request, one request at a time through `fetchJson` and the per-host gate (`server/net.ts`); the
 templates newly named by the articles just read are read last. The first refused request ends the
-run's downloads, and the run is "stale copy" (retried by the scheduler) with the wars not read
-keeping their last reading (a war read for the first time has none until a later run reads it).
+run's downloads, and the run is "stale copy" (retried by the scheduler; a 429 whose Retry-After is
+longer than the gate waits inside a request brings it back a second after that time, with its retry
+ladder unchanged: see *Circuit breaker*) with the wars not read keeping their last reading (a war read for the first time has none until a later run reads it).
 The "Infobox military conflict" is found inline, as
 `{{#invoke:Infobox military conflict}}`, or in a separate `{{<war> infobox}}` template.
 `combatant1..3` (+ `1a/1b…`) are parsed into participants: tree-list depth (allies nested under

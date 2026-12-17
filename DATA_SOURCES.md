@@ -1088,7 +1088,8 @@ templates some of them use) were edited since it last read them: their revision 
 50 titles to a request. It then downloads only the opening section of the edited ones, 20 to a
 request, one request after another through its network gate for en.wikipedia.org; the first
 request Wikipedia refuses ends the run's downloads, and the run is tried again after 5, 15 and 45
-minutes, then every 45 minutes. What it keeps is what it parsed (the sides, status and start of
+minutes, then every 45 minutes (when Wikipedia names how long to wait, a second after that time
+instead, and the 5, 15 and 45 minutes do not move on). What it keeps is what it parsed (the sides, status and start of
 each war, with the revision read, its date and when it was last found current), never the
 article's text. These become changes, each linked to the revision that showed it: a state newly
 listed as fighting (importance 7 in a major war, 6 in a minor war, 5 in a conflict); a state newly
