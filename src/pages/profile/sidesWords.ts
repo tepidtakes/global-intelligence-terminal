@@ -42,3 +42,12 @@ export function sidesStatusLine(ss?: SidesStatus | null) {
 }
 /** Whether the job's state explains missing sides (nothing read yet), as against sides that are shown. */
 export const sidesNotReadYet = (ss?: SidesStatus | null) => !ss || ss.state === 'waiting' || ss.state === 'failed' || (ss.state === 'running' && !ss.lastOkAt);
+
+/** The conflict list's state (`liveStatus.conflicts`) as the Conflicts page says it: when the copy shown
+ *  was read from Wikipedia (not when the terminal last loaded it), whether it is an older copy, and why
+ *  the list could not be read. */
+export function listLine(st?: { ok?: boolean; at?: string; fetchedAt?: string; stale?: boolean; detail?: string } | null) {
+  if (!st) return 'The list has not been loaded since the terminal started.';
+  if (!st.ok) return `The list could not be read (${st.detail})${st.fetchedAt ? `; the copy read ${ago(st.fetchedAt)} is shown` : ''}.`;
+  return `List read ${ago(st.fetchedAt || st.at)}${st.stale ? ' (an older copy: the terminal tries again on its own)' : ''}.`;
+}

@@ -4,8 +4,8 @@ import { useApi } from '../api';
 import { useApp } from '../state';
 import { Card, Loading, SourceRef, Unavailable } from '../components/common';
 import { ConflictBadge, SidesFrom, SidesLine } from './profile/LiveSections';
-import { sidesStatusLine } from './profile/sidesWords';
-import { ago, fmtDate } from '../format';
+import { listLine, sidesStatusLine } from './profile/sidesWords';
+import { fmtDate } from '../format';
 
 const ORDER = ['major-war', 'minor-war', 'conflict', 'skirmish'];
 const TITLES: Record<string, string> = {
@@ -40,8 +40,8 @@ export function ConflictsPage() {
         <button className="btn sm" onClick={() => toMap('conflicts:parties')}>◎ Who is fighting</button>
       </div>
       <p className="small muted" style={{ maxWidth: 880, marginTop: 0 }}>
-        {list.length} conflicts from Wikipedia’s continuously edited list (deaths cite ACLED, UCDP and others), plus the wars inside them —
-        each with its sides as given in its own Wikipedia article. {data.status?.ok ? `List loaded ${ago(data.status.at)}.` : ''} {sidesLine}
+        {list.length ? `${list.length} conflicts` : 'Conflicts'} from Wikipedia’s continuously edited list (deaths cite ACLED, UCDP and others), plus the wars inside them —
+        each with its sides as given in its own Wikipedia article. {listLine(data.status)} {sidesLine}
       </p>
 
       {interstate.length > 0 && (

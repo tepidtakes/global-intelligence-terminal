@@ -820,6 +820,13 @@ await step(async () => {
   ok(!wrong.length, 'D3 every state of the war job has its sentence: waiting, running with and without an earlier success, ok, stale copy, retrying, overdue, frozen (no edit seen for a week), and failed with nothing read yet; the reason alone is taken from the run’s detail', wrong);
   const nr = [SW.sidesNotReadYet({ state: 'waiting' }), SW.sidesNotReadYet({ state: 'running' }), SW.sidesNotReadYet({ state: 'failed', detail: why }), SW.sidesNotReadYet({ state: 'running', lastOkAt: twoH }), SW.sidesNotReadYet({ state: 'stale copy', lastOkAt: twoH }), SW.sidesNotReadYet({ state: 'ok', lastOkAt: twoH })];
   ok(same(nr, [true, true, true, false, false, false]), 'D3 a war with no sides says why only while nothing has been read (waiting, a first reading, failed); otherwise its last reading is shown', nr);
+  // The Conflicts page's list sentence dates the copy shown by when it was read from Wikipedia, not by when
+  // the terminal last loaded it (after a restart a 9-day-old copy is loaded at once), and says why it could not be read.
+  const ll = [SW.listLine(null), SW.listLine({ ok: true, at: iso(now), fetchedAt: iso(now - 9 * DAY), stale: true }), SW.listLine({ ok: true, at: iso(now), fetchedAt: twoH, stale: false }),
+    SW.listLine({ ok: false, at: iso(now), detail: '429 from en.wikipedia.org', fetchedAt: iso(now - 9 * DAY) }), SW.listLine({ ok: false, at: iso(now), detail: '429 from en.wikipedia.org' })];
+  ok(same(ll, ['The list has not been loaded since the terminal started.', 'List read 9 d ago (an older copy: the terminal tries again on its own).', 'List read 2 h ago.',
+    'The list could not be read (429 from en.wikipedia.org); the copy read 9 d ago is shown.', 'The list could not be read (429 from en.wikipedia.org).']),
+  'the Conflicts page dates the list by when it was read from Wikipedia (an older copy says so), and says why it could not be read', ll);
   // D5: when no war has sides, the two map layers answer with the job's state (sent as 502 { error }).
   const ns = [W.noSidesWords(null), W.noSidesWords({ state: 'waiting' }), W.noSidesWords({ state: 'running' }), W.noSidesWords({ state: 'failed', detail: `Could not read the war articles (${REFUSED}): 50 of 213 checked for edits, none read yet` })];
   ok(same(ns, ['War sides are waiting for the conflict list — try again in a minute.', 'War sides are waiting for the conflict list — try again in a minute.', 'War sides are still being read from each war’s Wikipedia article — try again in a minute.',
