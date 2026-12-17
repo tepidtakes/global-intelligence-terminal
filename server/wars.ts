@@ -623,10 +623,11 @@ export async function refreshWarSides(ctx: JobContext): Promise<JobResult> {
   for (const t of sel.keys()) { const l = (linked.titles[t] ??= { first: nowIso, last: nowIso }); l.last = nowIso; }
   for (const [t, l] of Object.entries(linked.titles)) if (now - Date.parse(l.last) > KEEP_UNLINKED_MS) delete linked.titles[t];
   kvSet(LINKED_KV, linked);
-  const before = sidesSignature();
   // What is held first, before any request: after a restart every war has its sides again within seconds
   // of the chain's conflicts step (which asks for this run), even while Wikipedia refuses.
   applyRecords(records, rows, listComplete, now);
+  // What was known before this run: the held readings, given back above, are not new information.
+  const before = sidesSignature();
 
   // 1. Which articles (and infobox templates) were edited since they were read.
   const titles = [...sel.keys()];

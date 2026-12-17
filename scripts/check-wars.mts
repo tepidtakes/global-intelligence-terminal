@@ -408,8 +408,8 @@ await step(async () => {
   await at(t);
   const r = requests(h); const v = view(THIRD);
   ok(r.length === 2 && r[0].kind === 'revisions' && r[1].kind === 'content' && r[1].titles.join() === 'Template:Third war (check) infobox'
-    && ids(v, 'B').includes('country:SEN') && v.sidesFrom.template?.url === permalink('Template:Third war (check) infobox', tpl.revid) && !since().length,
-  'W6 an edit to the infobox template alone re-reads that template (one revision request, one download), and its new state appears', { r: r.map((x) => [x.kind, x.titles]), B: ids(v, 'B'), from: v.sidesFrom });
+    && ids(v, 'B').includes('country:SEN') && v.sidesFrom.template?.url === permalink('Template:Third war (check) infobox', tpl.revid) && !since().length && job().lastNewAt === iso(t),
+  'W6 an edit to the infobox template alone re-reads that template (one revision request, one download), and its new state appears (new information for the job)', { r: r.map((x) => [x.kind, x.titles]), B: ids(v, 'B'), from: v.sidesFrom });
   const t2 = dueAt(); await at(t2);
   const c = CH.getChange(`war:p103:interstate:${tpl.revid}`);
   ok(since().length === 1 && c && c.title === 'Third war (check): now a war between states' && c.importance === 7
@@ -530,7 +530,9 @@ await step(async () => {
   G.setLiveRels('wp-war-sides', []);
   ok(!view(SECOND) && !links(WAR30), 'the graph is empty of wars');
   setRefuse({ all: true });
+  const newBefore = job().lastNewAt;
   const t = dueAt(); await at(t);
+  ok(job().lastNewAt === newBefore && job().lastRunAt === iso(t), 'sides given back from the store are not new information: the job’s “last new information” time stays', { before: newBefore, after: job().lastNewAt });
   ok(view(SECOND)?.sides.length === 2 && links(SECOND) >= 2 && view(WAR30)?.sides.length === 2 && view('event:conflict-war-1-check')?.sides.length === 2 && links('event:conflict-war-1-check') >= 2 && job().state === 'stale copy',
     'W20 after the graph is emptied (a restart) and with Wikipedia refusing, the next run shows every war’s sides again from the store', { state: job().state, detail: job().detail });
   setRefuse(null); N.resetHosts();
