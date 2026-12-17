@@ -337,6 +337,38 @@ console.log('Network gate: retries');
   s.close();
 }
 {
+  // "Retry-After: 0" on the last try still pauses the host a quarter of a second: it has just said it is busy.
+  const hits: { path: string; at: number }[] = [];
+  const s = await serve((q, res) => { hits.push({ path: q.url || '', at: performance.now() }); if (q.url === '/a') { res.writeHead(503, { 'Retry-After': '0' }); res.end('busy'); } else res.end('ok'); });
+  N.setHostPolicy(s.host, { concurrency: 1, minGapMs: 0, retries: 0 });
+  const a: Response = await N.netFetch(`${s.url}a`);
+  const b: Response = await N.netFetch(`${s.url}b`);
+  const aHit = hits.find((h) => h.path === '/a'), bHit = hits.find((h) => h.path === '/b');
+  const gap = aHit && bHit ? Math.round(bHit.at - aHit.at) : null;
+  ok(a.status === 503 && b.status === 200 && gap !== null && gap >= 240, '“Retry-After: 0” on the last try: the next request to the host still waits a quarter of a second', { a: a.status, b: b.status, gap });
+  s.close();
+}
+{
+  // A 503 without Retry-After: the request told backs off by itself (under 2 s) and its run counts as
+  // working; the host is not paused, so another request to it is sent at once.
+  const RS = await imp('server/runScope.ts');
+  const hits: { path: string; at: number }[] = [];
+  const s = await serve((q, res) => { const again = hits.some((h) => h.path === q.url); hits.push({ path: q.url || '', at: performance.now() }); if (q.url === '/told' && !again) { res.writeHead(503); res.end('busy'); } else res.end('ok'); });
+  N.setHostPolicy(s.host, { concurrency: 1, minGapMs: 0 });
+  const run = { id: 'told-503', everyMs: 3600_000, startedAt: Date.now(), why: () => ({ why: 'unread', offMs: 0 }), queued: new Map<string, number>(), inFlight: 0 };
+  const told = RS.inRun(run, () => N.netFetch(`${s.url}told`));
+  for (let i = 0; i < 200 && !hits.length; i++) await sleep(5);
+  await sleep(30);
+  const during = { backingOff: RS.isBackingOff(run), paused: health(s.host)?.pausedUntil };
+  const other: Response = await N.netFetch(`${s.url}other`);
+  const otherHit = hits.find((h) => h.path === '/other');
+  await told;
+  const retried = hits.filter((h) => h.path === '/told')[1];
+  ok(other.status === 200 && !!otherHit && Math.round(otherHit.at - hits[0].at) < 350 && !during.backingOff && !during.paused && !!retried && retried.at > otherHit.at,
+    'a 503 without Retry-After: only the request told backs off (its run counts as working) and another request to the host is sent at once', { during, otherAfter: otherHit && Math.round(otherHit.at - hits[0].at), retriedAfter: retried && Math.round(retried.at - hits[0].at) });
+  s.close();
+}
+{
   const at: number[] = [];
   const s = await serve((_q, res) => { at.push(Date.now()); res.writeHead(503, { 'Retry-After': '0' }); res.end('busy'); });
   N.setHostPolicy(s.host, { retries: 2 });

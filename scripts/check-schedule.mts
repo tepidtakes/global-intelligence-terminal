@@ -1094,6 +1094,19 @@ console.log('A run refused because a host asked to wait comes back a second afte
   const st9 = status('trial-refused'), end9 = Date.parse(st9.lastRunAt || '');
   ok(asked9.status === 429 && st9.lastOutcome === 'failed' && /being tested again/.test(st9.lastError || '') && st9.retries === 0 && Date.parse(st9.retryAt || '') === end9 + M + 1000,
     'a run refused while a host that asked to wait is tried again (“being tested again”): back a minute and a second after it ended (no time named), its ladder unmoved (retries 0)', { first: asked9.status, outcome: st9.lastOutcome, retries: st9.retries, retryInS: st9.retryAt && (Date.parse(st9.retryAt) - end9) / 1000, error: st9.lastError });
+  // 10. A run that ends waiting for another job ignores a refusal it met on the way: a waiting run's
+  // ladder (retries 1, back in 5 minutes, or as soon as that job ends a run), not the host's time.
+  SC._test.reset(); NET.resetHosts(); wdAsks = true;
+  const T10 = at('2026-12-12T06:00:00Z');
+  SC._test.pin(T10);
+  SC.registerJob({ id: 'wait-target', label: 'A job waited for', group: 'web', everyMs: 6 * H, firstDelayMs: 6 * H, sourceIds: [], run: async () => ({ fresh: true }) });
+  SC.registerJob({ id: 'waits-refused', label: 'A job that waits after a refusal', group: 'web', everyMs: 6 * H, firstDelayMs: 0, sourceIds: [],
+    run: async () => { await wd('ten').catch(() => undefined); return { waitingOn: { id: 'wait-target' }, detail: 'Made up: not built yet' }; } });
+  SC.startScheduler();
+  await tick(T10);
+  const st10 = status('waits-refused'), end10 = Date.parse(st10.lastRunAt || '');
+  ok(st10.lastOutcome === 'waiting' && st10.waitingOn?.id === 'wait-target' && st10.retries === 1 && Date.parse(st10.retryAt || '') === end10 + 5 * M,
+    'a run that waits for another job ignores the refusal it met: the ladder of a waiting run (retries 1, back in 5 minutes), not the host’s time (end + 601 s)', { outcome: st10.lastOutcome, retries: st10.retries, retryInS: st10.retryAt && (Date.parse(st10.retryAt) - end10) / 1000 });
 }
 globalThis.fetch = offline; NET.resetHosts(); NET.setHostPolicy('query.wikidata.org', { minGapMs: 400 });
 
