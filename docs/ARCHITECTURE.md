@@ -269,7 +269,8 @@ run that missed a whole interval marks what it found as late (`lateSinceOf`, nev
 `ctx.gapMs > 0`). Derived views: interstate wars (≥ 2 sides with a state found only on that side),
 the long-running flag (> 15 years, whole-history article), and the map layers `conflicts:parties`
 and `war:<id>`, registered in wars.ts (`registerLayer`), whose `fetchedAt` is the oldest check of
-the wars used and whose note gives the revisions' dates. `npm run check:wars` runs the job against
+the wars used and whose note gives the revisions' dates; `war:<id>` also sends the war's `sidesFrom`,
+which the map's legend shows with the revision link, as the war's card does. `npm run check:wars` runs the job against
 an in-check Wikipedia on a pinned clock; `npm run check:live` reads the major wars' opening
 sections live and fails on unparsed markup.
 

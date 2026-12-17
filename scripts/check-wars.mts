@@ -232,6 +232,10 @@ await step(async () => {
     && job().state === 'waiting' && job().detail === `${WAITING_FOR}the list held is from before this version and has no links to the wars inside each conflict`
     && !CH.recentChanges({ kinds: ['conflict'], limit: 50 }).length && G.getEntity('event:conflict-check-conflict-check'),
   'W29 the old copy of the list is used (detail says so), the war job waits with the reason, nothing is recorded, no error', { st, job: job().detail, state: job().state });
+  // (Review B) The pages learn that the list held is the old copy from the job's state, and say so.
+  const SW29 = await imp('src/pages/profile/sidesWords.ts'); const ss29 = W.conflictsPayload().sidesStatus;
+  ok(ss29?.oldList === true && SW29.sidesStatusLine(ss29) === 'Sides: waiting for the conflict list to be read again (the copy held is from before this version and has no links to the wars inside each conflict); they follow within a minute of it.',
+    'W29 the Conflicts page says the sides wait for the list to be read again, because the copy held is from before this version', ss29);
   // No war has sides yet: both map layers say why, through the path the API takes (server/index.ts asks the
   // registered layers first; a layer that throws is answered 502 { error } with its text, which the map shows).
   const errOf = async (layer: string) => { try { await MR.registeredLayer(layer, {}); return undefined; } catch (e: any) { return e?.message; } };
@@ -812,6 +816,12 @@ await step(async () => {
       `Sides checked against each war’s Wikipedia article 2 h ago, but none of the articles shows an edit since ${SW.utcAt(iso(now - 8 * DAY))}, which is unusual: the check may be stuck. Each war shows its last reading, with its date.`, false],
     [line('failed', { detail: why }), `Sides could not be read yet (${REFUSED}); the terminal tries again on its own.`, true],
   ];
+  // (Review B) Times are in UTC whatever the zone of the computer the page runs on.
+  const tz = process.env.TZ; process.env.TZ = 'Asia/Kolkata';
+  const zoned = [SW.utcAt('2026-12-07T23:46:00Z'), SW.utcAt('2026-03-29T00:30:00Z', true)];
+  if (tz === undefined) delete process.env.TZ; else process.env.TZ = tz;
+  ok(/\b7\b/.test(zoned[0]) && zoned[0].endsWith(', 23:46 UTC') && /\b29\b/.test(zoned[1]) && zoned[1].endsWith(', 00:30 UTC'),
+    'D2 a revision’s time and its check are given in UTC whatever the zone of the computer showing them', zoned);
   const states = ['waiting', null, 'waiting (old list)', 'running', 'running after a success', 'ok', 'stale copy', 'retrying', 'overdue', 'frozen', 'failed'];
   // The job's own details, as the runs write them: the reason alone goes into the sentence.
   const cut = `130 wars with sides (122 inside 24 listed conflicts); 1034 armed groups; 209 articles checked, 173 edited since the last check and read again; first reading: nothing recorded; 36 articles not checked or not read (${REFUSED}): not read yet`;
