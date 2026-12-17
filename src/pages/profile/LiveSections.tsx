@@ -8,7 +8,8 @@ import { LineChart, BarList } from '../../components/Charts';
 import { compact, fmtUnit, money, fmtDate, ago } from '../../format';
 import { PRODUCTS } from '../../../shared/products';
 import type { Entity } from '../../../shared/types';
-import { utcAt, sidesStatusLine, sidesNotReadYet, type SidesFromView, type SidesStatus } from './sidesWords';
+import { sidesStatusLine, sidesNotReadYet, type SidesStatus } from './sidesWords';
+import { SidesFrom } from './SidesFrom';
 
 /** A percentage change, green when it is good news and red when it is bad. */
 export function Chg({ v, digits = 1, invert = false, suffix = '%' }: { v?: number | null; digits?: number; invert?: boolean; suffix?: string }) {
@@ -246,25 +247,8 @@ export function SidesView({ sides, longRunning }: { sides: Side[]; longRunning?:
   );
 }
 
-// ───────── Where a war's sides come from (server/wars.ts) ─────────
-/** Where a war's sides come from: its Wikipedia article, linked to the exact revision read, the
- *  revision's date and when the terminal last found it current; "older copy" (not checked or read since)
- *  or "partial" (its latest revision gave no sides) with the reason in words, readable on a phone.
- *  The short form goes under a war's sides in a list, the long one on the war's own card. */
-export function SidesFrom({ from, long = false }: { from?: SidesFromView | null; long?: boolean }) {
-  if (!from) return null;
-  const article = <a href={from.url} target="_blank" rel="noreferrer">“{from.title}” ↗</a>;
-  const template = from.template && <> · infobox kept in <a href={from.template.url} target="_blank" rel="noreferrer">“{from.template.title}” ↗</a></>;
-  const flags = (
-    <>
-      {from.stale && <span className="sidesFlag"><span className="lbadge warn">older copy</span> {from.stale}</span>}
-      {from.partial && <span className="sidesFlag"><span className="lbadge warn">partial</span> {from.partial}</span>}
-    </>
-  );
-  return long
-    ? <div className="tiny muted sidesFrom">Sides from the infobox of Wikipedia’s {article} (revision of {utcAt(from.revisedAt)}; checked {utcAt(from.checkedAt, true)}). Community-maintained; CC BY-SA 4.0.{template}{flags}</div>
-    : <div className="tiny muted sidesFrom">Sides: {article} · revision of {utcAt(from.revisedAt)} · checked {utcAt(from.checkedAt, true)}{template}{flags}</div>;
-}
+// Where a war's sides come from: its own module, so the map's legend uses it without this file.
+export { SidesFrom } from './SidesFrom';
 export function ConflictsSection({ id, name }: { id: string; name: string }) {
   const { data } = useApi<{ items: any[]; listAt?: string; sidesStatus?: SidesStatus | null }>(`/conflicts/for/${encodeURIComponent(id)}`, 600_000);
   const { setMap, select } = useApp();

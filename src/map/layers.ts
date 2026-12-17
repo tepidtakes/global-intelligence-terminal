@@ -8,6 +8,7 @@
 // distinguishable with red–green color blindness (checked with the palette validator).
 import { fmtUnit } from '../format';
 import { PRODUCTS, productByHs, type ProductGroup } from '../../shared/products';
+import type { SidesFromView } from '../pages/profile/sidesWords';
 
 export type Hue = 'blue' | 'purple' | 'ocean' | 'amber' | 'indigo' | 'olive' | 'steel' | 'gold' | 'rose';
 export type ColorRule =
@@ -300,6 +301,8 @@ export interface LayerData {
   categories?: { key: string; label: string }[];
   detail?: Record<string, string>;
   sourceIds?: string[]; note?: string; lastUpdated?: string; fetchedAt?: string; stale?: boolean;
+  /** "Sides in one war": the article revision its sides come from (server/wars.ts `SidesFrom`). */
+  sidesFrom?: SidesFromView | null;
 }
 export interface Legend { title: string; rows: { color: string; label: string }[]; hint?: string; note?: string; sourceIds?: string[]; period?: string; stale?: boolean; }
 

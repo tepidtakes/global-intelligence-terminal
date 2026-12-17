@@ -879,6 +879,8 @@ export async function warLayer(layer: string) {
   const from = e.attrs?.sidesFrom as SidesFrom | undefined;
   return { kind: 'categorical', label: `${e.name} — sides`, categories, values, detail, warId: e.id, sourceIds: [SRC, 'wikipedia-conflicts'],
     note: `States only; armed groups on each side are listed on the war’s page. Sides as given in the infobox of Wikipedia’s “${from?.title || e.attrs?.sidesTitle || e.name}”${from ? `, revision of ${fmtAt(from.revisedAt)}${from.stale ? ` (${from.stale})` : ''}` : ''}.`,
+    // The revision read, its check and its labels, for the legend's link (the same words as the war's card).
+    sidesFrom: from ?? null,
     ...(from ? { fetchedAt: from.checkedAt, stale: !!from.stale } : {}) };
 }
 registerLayer('conflicts:parties', partiesLayer);

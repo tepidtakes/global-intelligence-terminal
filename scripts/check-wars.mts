@@ -485,6 +485,10 @@ await step(async () => {
   const wl = await W.warLayer(`war:${WAR30}`); const pl = await W.partiesLayer();
   ok(wl.stale === true && wl.fetchedAt === iso(firstRead) && pl.stale === true && pl.fetchedAt === iso(firstRead) && /; 20 wars from an older reading\./.test(pl.note),
     'W28 the war’s sides say so (stale, with the reason); the map’s two war layers give the oldest check as their date, and stale', { wl: [wl.fetchedAt, wl.stale, wl.note], pl: [pl.fetchedAt, pl.stale, pl.note] });
+  // D5 (Review B): "Sides in one war" carries the war's own provenance for its legend: the revision link (oldid),
+  // the revision's time, the check, and the older-copy label with its reason, as on the war's card.
+  ok(!!wl.sidesFrom && JSON.stringify(wl.sidesFrom) === JSON.stringify(v30.sidesFrom) && /[?&]oldid=\d+/.test(wl.sidesFrom.url) && !!wl.sidesFrom.stale,
+    'D5 the war layer gives the legend the war’s own provenance: its article linked to the revision read (oldid), the revision’s time, the check and the older-copy label', wl.sidesFrom);
   // D5: each layer's note names the revisions its sides come from (and the war layer the reason its copy is older).
   const dayOf = (x: string) => new Date(x).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   const revs = W.conflictsPayload().conflicts.flatMap((c: any) => [c, ...c.theatres]).filter((c: any) => c.sidesFrom && !c.longRunning).map((c: any) => c.sidesFrom.revisedAt).sort();
