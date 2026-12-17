@@ -234,7 +234,9 @@ A component in `src/pages/profile/`, placed in `src/pages/ProfilePage.tsx`, insi
   reads a cache file directly first awaits `CACHE.pendingWrites()`. `npm run check:quality` lists any
   `_test.forget(` that is not awaited or that comes just after a write of the file. A check that waits for work
   going on in the background waits for that work (its promise, `pendingWrites()`), never for a fixed time that a
-  busy disk can outlast. To find a check that races the disk, run its suite on a slow disk:
+  busy disk can outlast; and made-up items it compares (two outlets' stories, say) carry times it sets, not
+  each its own `new Date()`, which on a busy disk can fall in different seconds. To find a check that races
+  the disk, run its suite on a slow disk:
   `NODE_OPTIONS="--require ./scripts/slow-disk.cjs" npm run check:<area>` (each write starts 50 ms late and
   each read 100 ms late; `SLOW_WRITE_MS` and `SLOW_READ_MS` change that). Every offline suite passes with it,
   and with `SLOW_WRITE_MS=200 SLOW_READ_MS=200`.
