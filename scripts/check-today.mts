@@ -147,7 +147,14 @@ ok(T.localDate(RealDate.parse('2027-03-26T14:59:00Z'), 'Asia/Tokyo') === '2027-0
   await call('PUT', '/api/today/settings', { cookie: B.cookie, body: { zone: 'Asia/Tokyo', time: '08:00' } });
   const out = await page(null, 'zone=Asia/Tokyo'); const none = await page(null, 'zone=Mars/Olympus_Mons');
   ok(out.body.zone === 'Asia/Tokyo' && out.body.zoneKnown && !out.body.notes.some((x: string) => x.startsWith('Times in UTC')), 'signed out, the page’s zone is used', out.body.zone);
-  ok(none.body.zone === 'UTC' && !none.body.zoneKnown && none.body.notes[0] === 'Times in UTC: your time zone is not known yet. It is taken from this browser when you sign in, or choose one below.', 'an unknown zone falls back to UTC, and the page says so', none.body.notes);
+  // Signed out there is no zone picker on the page: the note does not promise one. Signed in, the
+  // brief's settings below the sections hold the picker.
+  const SIGNED_OUT_NOTE = 'Times in UTC: the time zone of this browser is not known. Sign in to choose one.';
+  const noZone = await page(null, 'period=24h'); const N1 = await reader('n1'); const inNoZone = await page(N1, 'period=24h');
+  ok(none.body.zone === 'UTC' && !none.body.zoneKnown && none.body.notes[0] === SIGNED_OUT_NOTE && noZone.body.zone === 'UTC' && !noZone.body.zoneKnown && noZone.body.notes[0] === SIGNED_OUT_NOTE,
+    'signed out, an unknown zone or none falls back to UTC, and the page says so without promising a picker: "Times in UTC: the time zone of this browser is not known. Sign in to choose one."', [none.body.notes, noZone.body.notes]);
+  ok(inNoZone.body.signedIn === true && inNoZone.body.zone === 'UTC' && !inNoZone.body.zoneKnown && inNoZone.body.notes[0] === 'Times in UTC: your time zone is not known yet. It is taken from this browser when you sign in, or choose one below.'
+    && !inNoZone.body.notes.includes(SIGNED_OUT_NOTE), 'signed in with no zone known yet, the note points to the picker below', inNoZone.body.notes);
   // Intl answers some zones by an older name (Europe/Kyiv as Europe/Kiev): the name a browser or
   // reader gives is kept, and another name for the same zone is no change.
   ok(T.validZone('Europe/Kyiv') === 'Europe/Kyiv' && T.validZone('Asia/Kolkata') === 'Asia/Kolkata' && T.validZone('europe/london') === 'Europe/London' && T.validZone('Mars/Olympus_Mons') === undefined,
@@ -225,6 +232,11 @@ console.log('\n3. Each change in one section only');
 await at(RealDate.parse('2027-03-29T12:00:00Z'));
 watch(A, ['country:FRA', 'igo:eu']); watch(B, ['country:JPN', 'country:KOR']);
 {
+  // Empty, The world says what it would have shown: every conflict change, sanctions and tariff actions
+  // from 5, anything else from 6 (not "No change graded 6 or more", which a conflict change graded 4 belies).
+  const quiet = sec((await page(null, 'zone=UTC&period=24h')).body, 'world');
+  ok(quiet.total === 0 && quiet.empty === 'Nothing since Sun 28 Mar 12:00: no conflict change, no sanctions or tariff action graded 5 or more, and nothing else graded 6 or more.',
+    'The world, empty, names its three thresholds', quiet.empty);
   const t = clock - HOUR;
   const move = made({ kind: 'market', ids: ['country:JPN'], imp: 6, magnitude: 5, grp: 'made-up-move', source: 'yahoo-finance', title: 'index moved 5 %', when: t });
   const mine = made({ kind: 'market', ids: ['country:FRA'], imp: 4, magnitude: 2, grp: 'made-up-move-fra', source: 'yahoo-finance', title: 'index moved 2 %', when: t });
@@ -252,6 +264,30 @@ watch(A, ['country:FRA', 'igo:eu']); watch(B, ['country:JPN', 'country:KOR']);
   ok(!C.SOURCES.find((s: any) => s.id === 'terminal-audit')?.url && ls?.urlIs === 'item' && ls.url === '/data', 'a notice of the terminal’s own, with no link of its own, leads to the Data page that lists it', ls);
   const lc = linesOf(sec(pa, 'world')).concat(linesOf(sec(pa, 'lists'))).find((l: any) => !l.url);
   ok(!lc, 'no other line here is without a link', lc);
+  // The thresholds, place by place: a sanctions action graded 5 is listed, an election result graded 5
+  // is not (the place's World then names the thresholds), one graded 6 is.
+  const isl = made({ kind: 'sanctions', ids: ['country:ISL'], imp: 5, title: 'a sanctions action graded 5', when: t });
+  const mlt = made({ kind: 'election', ids: ['country:MLT'], imp: 5, title: 'an election result graded 5', when: t });
+  const cyp = made({ kind: 'election', ids: ['country:CYP'], imp: 6, title: 'an election result graded 6', when: t });
+  const at3 = async (place: string) => sec((await page(null, `zone=UTC&period=24h&place=${place}`)).body, 'world');
+  const [wi, wm, wc] = [await at3('country:ISL'), await at3('country:MLT'), await at3('country:CYP')];
+  ok(keysOf({ sections: [wi] }).includes(isl) && !wi.empty, 'Iceland: the sanctions action graded 5 is in The world', keysOf({ sections: [wi] }));
+  ok(!keysOf({ sections: [wm] }).includes(mlt) && wm.total === 0
+    && wm.empty === 'Nothing about Malta since Sun 28 Mar 12:00: no conflict change, no sanctions or tariff action graded 5 or more, and nothing else graded 6 or more.',
+    'Malta: an election result graded 5 is not, and the place’s World names the thresholds', wm.empty ?? keysOf({ sections: [wm] }));
+  ok(keysOf({ sections: [wc] }).includes(cyp), 'Cyprus: an election result graded 6 is', keysOf({ sections: [wc] }));
+  // Reader A about France: the one change The world would show is about a country A watches, so it is
+  // under On your lists, and The world says so instead of "no conflict change … nothing else graded 6
+  // or more", which that line (graded 7) belies. B, who does not watch France, has it in The world.
+  const af = (await page(A, 'period=24h&place=country:FRA')).body; const awf = sec(af, 'world');
+  ok(keysOf(af, 'lists').includes(watched) && awf.total === 0
+    && awf.empty === 'Nothing about France since Sun 28 Mar 13:00 that is not already under On your lists: no other conflict change, no other sanctions or tariff action graded 5 or more, and nothing else graded 6 or more.',
+    'A’s World about France, whose one change is under On your lists, says so', awf.empty ?? keysOf(af, 'world'));
+  const bwf = sec((await page(B, 'period=24h&place=country:FRA')).body, 'world');
+  ok(keysOf({ sections: [bwf] }).includes(watched) && !bwf.empty, 'B’s World about France lists it', keysOf({ sections: [bwf] }));
+  const awm = sec((await page(A, 'period=24h&place=country:MLT')).body, 'world');
+  ok(awm.empty === 'Nothing about Malta since Sun 28 Mar 13:00: no conflict change, no sanctions or tariff action graded 5 or more, and nothing else graded 6 or more.',
+    'A’s World about Malta, with nothing under On your lists either, keeps the plain sentence', awm.empty);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -344,10 +380,12 @@ await at(RealDate.parse('2027-04-04T12:00:00Z'));
   ok(st.state === 'failed' && job && job.text === 'Made up: test feed: failed — Made up: the feed answered 503' && job.at === st.lastErrorAt && job.when === '15:00' && job.sourceId === 'gdacs' && job.url === gdacs.url && job.urlIs === 'source',
     'a failed job shows its state, error, time and its source’s page (GDACS)', { st: st.state, job });
   ok(g.kind === 'asleep' && g.from === iso(asleepFrom), 'a gap was recorded', g);
-  const gapText = `The computer was asleep from ${utcDay(g.from)} ${g.from.slice(11, 16)} to ${g.to.slice(11, 16)} UTC; catching up`;
-  ok(linesOf(sec(pa, 'data')).some((l: any) => l.key === `gap:${g.from}` && l.text === gapText && l.url === '/data' && l.sourceId === 'terminal-audit'), 'the gap overlapping the period, with its times and that the terminal is catching up', linesOf(sec(pa, 'data')).map((l: any) => l.text));
-  ok(same(keysOf(pa, 'data'), ['job:test-feed', `gap:${g.from}`, own, other]), 'exactly: the failed job, the gap, the reader’s own delivery notice, then another public notice; nothing about jobs in a good state (alert delivery, not run yet)', keysOf(pa, 'data'));
-  ok(same(keysOf(pb, 'data'), ['job:test-feed', `gap:${g.from}`, other]) && same(keysOf(po, 'data'), ['job:test-feed', `gap:${g.from}`, other]), 'another reader and a signed-out page do not see A’s notice', [keysOf(pb, 'data'), keysOf(po, 'data')]);
+  // Not "catching up": the only job left to catch up has never worked, and TODAY counts only jobs that
+  // have (othersCatchingUp; check 18 has a line that says "catching up").
+  const gapText = `The computer was asleep from ${utcDay(g.from)} ${g.from.slice(11, 16)} to ${g.to.slice(11, 16)} UTC`;
+  ok(linesOf(sec(pa, 'data')).some((l: any) => l.key === `gap:${g.from}` && l.text === gapText && l.url === '/data' && l.sourceId === 'terminal-audit'), 'the gap overlapping the period, with its times (not "catching up": the job left to catch up has never worked)', linesOf(sec(pa, 'data')).map((l: any) => l.text));
+  ok(same(keysOf(pa, 'data'), [`gap:${g.from}`, 'job:test-feed', own, other]), 'exactly: the gap first (time off is never left out, check 5a), the failed job, the reader’s own delivery notice, then another public notice; nothing about jobs in a good state (alert delivery, not run yet)', keysOf(pa, 'data'));
+  ok(same(keysOf(pb, 'data'), [`gap:${g.from}`, 'job:test-feed', other]) && same(keysOf(po, 'data'), [`gap:${g.from}`, 'job:test-feed', other]), 'another reader and a signed-out page do not see A’s notice', [keysOf(pb, 'data'), keysOf(po, 'data')]);
   ok(!keysOf(pa).includes(twice), 'the public "test feed is overdue" notice is not listed twice beside its job', keysOf(pa));
   const ownLine = linesOf(sec(pa, 'data')).find((l: any) => l.key === own), otherLine = linesOf(sec(pa, 'data')).find((l: any) => l.key === other);
   ok(ownLine?.url === '/alerts?tab=rules' && ownLine.urlIs === 'item' && otherLine?.url === '/data' && otherLine.urlIs === 'item',
@@ -381,7 +419,7 @@ await at(RealDate.parse('2027-04-06T12:00:00Z'));
   const mineA = await call('GET', '/api/today/briefs/2027-04-06', { cookie: A.cookie }), theirs = await call('GET', '/api/today/briefs/2027-04-06', { cookie: B.cookie });
   const listA = await call('GET', '/api/today/briefs', { cookie: A.cookie }), listB = await call('GET', '/api/today/briefs', { cookie: B.cookie });
   const odd = await call('GET', '/api/today/briefs/latest', { cookie: A.cookie });
-  ok(mineA.status === 200 && mineA.body.lines === 2 && theirs.status === 404 && listA.body.length === 1 && listB.body.length === 0 && odd.status === 404, 'B gets 404 for A’s brief of 6 Apr, and lists none; A gets it', [mineA.status, theirs.status, listA.body.length, listB.body.length, odd.status]);
+  ok(mineA.status === 200 && mineA.body.lines === 2 && theirs.status === 404 && listA.body.length === 1 && listB.body.length === 0 && odd.status === 400, 'B gets 404 for A’s brief of 6 Apr, and lists none; A gets it ("latest" is not a date: 400, check 16b)', [mineA.status, theirs.status, listA.body.length, listB.body.length, odd.status]);
   ok(po.signedIn === false && !('brief' in po) && linesOf(sec(po, 'lists')).length === 0 && sec(po, 'lists').empty === 'Sign in to see what changed on your watchlists, notes and positions.'
     && ![ownA, ownB, briefA].some((k) => keysOf(po).includes(k)), 'signed out: no lists, no brief settings and neither reader’s own rows', { brief: po.brief, keys: keysOf(po) });
   ok(keysOf(pa, 'data').includes(ownA) && !keysOf(pa).includes(ownB) && keysOf(pb, 'data').includes(ownB) && !keysOf(pb).includes(ownA), 'each reader sees their own delivery notice and not the other’s', [keysOf(pa, 'data'), keysOf(pb, 'data')]);
@@ -478,6 +516,43 @@ console.log('\n16. Wiring');
   const pi = state.findIndex((x) => x.startsWith("    api('/prefs').then((p) =>"));
   ok(pi > 0 && state[pi + 1].includes("api<{ changed?: boolean }>('/today/zone', { method: 'POST', body: { zone } })") && state[pi + 1].includes('git.today.zone.${user.id}'),
     'src/state.tsx reports the browser’s zone after sign-in, once per browser, account and zone, on the line after the prefs pull', state[pi + 1]);
+  // The brief panel sorts the rules that hear briefs by whether they deliver one (importance 5), names
+  // the paused ones as they are (never a hard-coded “Daily brief”), and says which get none and why.
+  ok(pageSrc.includes('const on = b.rules.filter((r) => r.enabled && r.delivers);') && pageSrc.includes('const paused = b.rules.filter((r) => !r.enabled && r.delivers);')
+    && pageSrc.includes('const low = b.rules.filter((r) => !r.delivers);') && pageSrc.includes('gets no brief: a daily brief is importance 5.') && pageSrc.includes('get no brief: a daily brief is importance 5.')
+    && pageSrc.includes('Lower its minimum importance to 5 or less on the Alerts page') && pageSrc.includes('Lower their minimum importance to 5 or less on the Alerts page')
+    && pageSrc.includes('Change them on the Alerts page') && !pageSrc.includes('“Daily brief” is paused'),
+    'src/pages/TodayPage.tsx: the brief panel sorts the rules by whether they deliver the brief, and says which get none and what to do', null);
+  ok(src.includes('export const BRIEF_IMPORTANCE = 5;') && src.includes('lateChange(base, late.since, late.why, BRIEF_IMPORTANCE)') && !src.includes('base.importance - 1')
+    && src.includes('if (deliversBrief(J<RuleConfig>(x.config, {}))'), 'server/today.ts: a late brief keeps importance 5, and the job counts only the rules that deliver it', null);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n16b. A brief asked for by a date that does not exist');
+{
+  const DAYS = await imp('shared/days.ts');
+  const real = ['2028-02-29', '2026-02-28', '2026-12-31', '2027-03-27'];
+  const notReal = ['2026-13-45', '2026-02-30', '2027-02-29', '2026-04-31', '2026-00-10', '2026-12-00', '2026-1-01', '', 'abc'];
+  ok(real.every((d) => DAYS.isRealDay(d)) && !notReal.some((d) => DAYS.isRealDay(d)),
+    'shared/days.ts: 29 Feb 2028 and 31 Dec are days; 2026-13-45, 30 Feb, 29 Feb 2027, 31 Apr, month 0, day 0, a one-digit month, "" and "abc" are not', { real: real.map((d) => DAYS.isRealDay(d)), notReal: notReal.map((d) => DAYS.isRealDay(d)) });
+  const notADate = (d: string) => `Not a date: “${d}”. A brief is asked for by its date, as in /api/today/briefs/2027-03-27.`;
+  for (const d of ['2026-13-45', '2026-02-30', '2027-02-29', 'abc']) {
+    const r = await call('GET', `/api/today/briefs/${d}`, { cookie: A.cookie });
+    ok(r.status === 400 && r.body.error === notADate(d), `GET /api/today/briefs/${d}: 400 "${notADate(d)}"`, [r.status, r.body]);
+  }
+  const leap = await call('GET', '/api/today/briefs/2028-02-29', { cookie: A.cookie }), feb = await call('GET', '/api/today/briefs/2026-02-28', { cookie: A.cookie });
+  const mine = await call('GET', '/api/today/briefs/2027-04-06', { cookie: A.cookie }), out = await call('GET', '/api/today/briefs/2026-13-45');
+  ok(leap.status === 404 && leap.body.error === 'No brief for that date' && feb.status === 404 && mine.status === 200 && mine.body.date === '2027-04-06' && out.status === 401,
+    'a real day with no brief is not found (29 Feb 2028, 28 Feb 2026), A’s brief of 6 Apr is found, and signed out the address asks to sign in', [leap.status, feb.status, mine.status, out.status]);
+  // The page: a date that does not exist is said to be one, signed in or out, before anything is asked
+  // of the server; the server and the page test it with the same function.
+  const pageSrc = fs.readFileSync('src/pages/TodayPage.tsx', 'utf8'); const vi = pageSrc.indexOf('function StoredBriefView(');
+  const view = pageSrc.slice(vi, pageSrc.indexOf('\n}\n', vi));
+  ok(pageSrc.includes("import { isRealDay } from '../../shared/days';") && view.includes('const valid = isRealDay(date);') && view.includes('signedIn && valid ? `/today/briefs/${date}` : null')
+    && view.indexOf('if (!valid) return') > 0 && view.indexOf('if (!valid) return') < view.indexOf('if (!authKnown) return') && view.indexOf('if (!authKnown) return') < view.indexOf('if (!signedIn) return'),
+    'src/pages/TodayPage.tsx: the stored brief’s view tests the date with shared/days.ts and says it is not a date before waiting for the sign-in or asking for it', null);
+  const srv = fs.readFileSync('server/today.ts', 'utf8');
+  ok(srv.includes("import { isRealDay } from '../shared/days.js';") && srv.includes('if (!isRealDay(date)) return res.status(400)'), 'server/today.ts tests the date with the same function', null);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -540,20 +615,40 @@ console.log('\n17b. A date with no time is shown as that day in every zone');
 const BRIEF_T0 = RealDate.parse('2027-03-26T12:00:00Z');
 const Z = (s: string) => RealDate.parse(s.endsWith('Z') ? s : `${s}Z`);
 let calReady = true; let briefEvents: any[] = [];
-function registerJobs(o: { feed?: number; calendar?: number }) {
+// The made-up jobs' runs, as a check steers them: one step per run, in order ('fail' throws, 'hold' waits
+// for the gate and then ends well, 'hold-fail' waits and then throws); with no step left, the job's own.
+type Step = 'ok' | 'fail' | 'hold' | 'hold-fail';
+const plans: Record<string, Step[]> = {};
+const newGate = () => { let open!: () => void; const promise = new Promise<void>((r) => { open = r; }); return { promise, open }; };
+let gate = newGate();
+async function play(id: string, own: Step) {
+  const step = plans[id]?.shift() ?? own;
+  if (step.startsWith('hold')) await gate.promise;
+  if (step.endsWith('fail')) throw new Error(`Made up: ${id} did not answer`);
+  return { detail: 'Made up: read' };
+}
+/** While a run is held, at() would wait for it for ever (it awaits idle()): this ticks and lets every run
+ *  that can end, end, without waiting for the held ones. One call per simulated second; the gate is
+ *  opened (in a finally) before the next at(), runTo or nextRun. */
+const tickHeld = async (ms: number) => { clock = ms; inTick = true; try { await SC._test.tick(ms); for (let i = 0; i < 30; i++) await new Promise((r) => setImmediate(r)); } finally { inTick = false; } };
+function registerJobs(o: { feed?: number; calendar?: number; never?: number }) {
   T.startToday();
   SC.registerJob({ id: 'alert-delivery', label: 'Alert deliveries (webhooks)', group: 'delivery', everyMs: MIN, firstDelayMs: 30_000, light: true, priority: 1, sourceIds: [],
     rhythm: 'as alerts arrive', run: async () => ({ detail: 'Made up: a stand-in; these checks flush the outbox themselves' }) });
-  if (o.feed !== undefined) SC.registerJob({ id: 'test-feed', label: 'Made up: test feed', group: 'world', everyMs: HOUR, firstDelayMs: o.feed, sourceIds: ['gdacs'], run: async () => ({ detail: 'Made up: read' }) });
+  if (o.feed !== undefined) SC.registerJob({ id: 'test-feed', label: 'Made up: test feed', group: 'world', everyMs: HOUR, firstDelayMs: o.feed, sourceIds: ['gdacs'], run: () => play('test-feed', 'ok') });
+  // A made-up source that has never answered: every run fails unless a check holds it.
+  if (o.never !== undefined) SC.registerJob({ id: 'never', label: 'Made up: never answers', group: 'world', everyMs: 15 * MIN, firstDelayMs: o.never, sourceIds: [], run: () => play('never', 'fail') });
   // A stand-in for the calendar's job (the server's is registered by startCalendar), which a brief waits
   // for by its id. It runs only where a check gives its first delay (`calendar`): its run is the first build.
   SC.registerJob({ id: 'calendar', label: 'Made up: calendar', group: 'calendar', everyMs: 6 * HOUR, firstDelayMs: o.calendar ?? 8000, sourceIds: [],
     run: async () => { calReady = true; return { detail: 'Made up: a stand-in; built' }; } });
-  SC._test.only(['today-digest', 'alert-delivery', ...(o.feed !== undefined ? ['test-feed'] : []), ...(o.calendar !== undefined ? ['calendar'] : [])]);
+  SC._test.only(['today-digest', 'alert-delivery', ...(o.feed !== undefined ? ['test-feed'] : []), ...(o.never !== undefined ? ['never'] : []), ...(o.calendar !== undefined ? ['calendar'] : [])]);
   SC._test.setParallel(4);
 }
-async function world(o: { feed?: number; calendar?: number } = {}) {
+async function world(o: { feed?: number; calendar?: number; never?: number } = {}) {
   SC._test.reset();
+  for (const k of Object.keys(plans)) delete plans[k];
+  gate.open(); gate = newGate();
   for (const t of ['today_digests', 'today_readers', 'alert_bodies', 'alert_outbox', 'alert_matches', 'alert_events', 'alert_rules', 'change_entities', 'change_feed', 'sessions', 'watchlists', 'users']) DB.run(`DELETE FROM ${t}`);
   DB.run("DELETE FROM kv WHERE k LIKE 'today:%' OR k LIKE 'alerts:%'");
   AL.invalidateRules();
@@ -565,7 +660,7 @@ async function world(o: { feed?: number; calendar?: number } = {}) {
   answer = ok200; delete process.env.TERMINAL_PUBLIC_URL;
 }
 /** As if the terminal stopped after its last tick and starts again at `t` on the same data folder. */
-async function restart(t: number, o: { feed?: number; calendar?: number } = {}) {
+async function restart(t: number, o: { feed?: number; calendar?: number; never?: number } = {}) {
   SC._test.reset({ keepKv: true });
   clock = t; SC._test.pin(t);
   registerJobs(o);
@@ -602,12 +697,25 @@ const briefOf = (u: Reader, date: string) => {
 };
 const sentRows = (u: Reader) => DB.all('SELECT local_date, queued_at, late_since FROM today_digests WHERE user_id = ? ORDER BY local_date', u.id);
 const ON_TIME = 'Importance 5: the daily brief this reader set up.';
-/** How often a detail says the importance was lowered: once in a late brief, whichever note it carries. */
+/** How often a detail says the importance was lowered: never in a brief, which keeps importance 5 when late. */
 const loweredCount = (detail?: string) => (detail ?? '').split('Importance lowered').length - 1;
 const onTime = (b: ReturnType<typeof briefOf>) => !!b.row && b.row.late_since === null && b.change?.importance === 5 && !!b.change?.detail?.endsWith(ON_TIME) && !b.body?.head.some((h: string) => h.startsWith('Sent late'));
 const LONG = (i: number) => `long story ${i} ${'x'.repeat(170)}`.slice(0, 181); // with "Made up: ", 190 characters
 const linesIn = (body: any, title: string) => body?.sections?.find((s: any) => s.title === title)?.lines ?? [];
 const ntfyTo = (topic: string) => posts.filter((p) => p.url === 'https://ntfy.sh/' && p.body?.topic === topic);
+// Slack's form, written here apart from alerts.ts (api.slack.com/reference/surfaces/formatting): &, < and >
+// escaped in text; a link <address|label> with & as &amp; and |, <, > and spaces percent-encoded in the
+// address; a label with "|" stays text, followed by <address|link>.
+const sEsc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const sAddr = (u: string) => u.replace(/&/g, '&amp;').replace(/\|/g, '%7C').replace(/</g, '%3C').replace(/>/g, '%3E').replace(/ /g, '%20');
+/** A brief's line as Slack gets it: `• <url|text> — source, when`, or `• text — source, when` without a link. */
+const slackLine = (l: { text: string; source: string; when: string }, url?: string) =>
+  `• ${!url ? sEsc(l.text) : l.text.includes('|') ? `${sEsc(l.text)} <${sAddr(url)}|link>` : `<${sAddr(url)}|${sEsc(l.text)}>`} — ${sEsc(l.source)}, ${sEsc(l.when)}`;
+/** Every Slack text these checks build or post; at the end each passes slackClean. */
+const slackTexts: string[] = [];
+const slackText = (body: string) => { const t = String(JSON.parse(body).text); slackTexts.push(t); return t; };
+/** With each of the terminal's own links (<https://…|…>) taken out, no < or > is left, and every & begins &amp;, &lt; or &gt;. */
+const slackClean = (t: string) => !/[<>]/.test(t.replace(/<https?:\/\/[^\s|<>]+\|[^<>]+>/g, '')) && !/&(?!amp;|lt;|gt;)/.test(t);
 
 // ─────────────────────────────────────────────────────────────────────────────
 console.log('\n0a. Story 1: "My daily brief reaches my phone at 07:00 my time, each line with its source and link."');
@@ -626,7 +734,7 @@ await world();
   const b = briefOf(A0, '2027-03-27'); const delivery = SC.jobStatus('alert-delivery');
   ok(b.row?.queued_at === '2027-03-27T07:00:03.000Z' && b.events === 1 && b.outbox === 1 && sentRows(A0).length === 1, 'at 07:00:03Z on 27 Mar one brief is queued: in A’s inbox and outbox once', { row: b.row, events: b.events, outbox: b.outbox });
   ok(delivery.nextAt === '2027-03-27T07:00:04.000Z' && delivery.nextKind === 'soon', 'and the delivery job is asked to run within a second', [delivery.nextAt, delivery.nextKind]);
-  const slack: string = b.change ? JSON.parse(AL.webhookRequest('slack', 'https://hooks.slack.com/services/made-up', { items: [b.change], more: 0 }, 'Daily brief').body).text : '';
+  const slack: string = b.change ? slackText(AL.webhookRequest('slack', 'https://hooks.slack.com/services/made-up', { items: [b.change], more: 0 }, 'Daily brief').body) : '';
   ok(Buffer.byteLength(slack) > 4000, 'its full text (the Slack format) is over 4,000 bytes', Buffer.byteLength(slack));
   posts.length = 0;
   await AL.flushOutbox(Z('2027-03-27T07:00:05'));
@@ -767,13 +875,45 @@ await world({ feed: 20_000 });
   ok(!!b.body?.head.includes('The briefs due on 28 and 29 Mar were not sent; this one covers everything since Sat 27 Mar 07:00.') && b.row.period_from === first.row.period_to,
     'its head names the dates not sent; its period starts where the 27 Mar brief’s ended', { head: b.body?.head, from: b.row?.period_from, prev: first.row?.period_to });
   const lateSince = Date.parse(lastFresh);
-  const note = CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, lateSince, SC.whyLate(lateSince, runAt, 5 * MIN)).detail;
-  ok(!!b.change?.detail.endsWith(`${ON_TIME} ${note}`) && b.change.importance === 4, 'its detail ends with the note lateChange gives for that time off, which says the importance was lowered; its importance is 4', { detail: b.change?.detail, note });
-  ok(loweredCount(b.change?.detail) === 1 && loweredCount(note) === 1, 'it says once that the importance was lowered (lateChange’s note says it; TODAY adds nothing after it)', b.change?.detail);
+  // A late brief keeps importance 5 (lateChange at floor 5): its head and detail say it is late.
+  const note = CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, lateSince, SC.whyLate(lateSince, runAt, 5 * MIN), 5).detail;
+  ok(!!b.change?.detail.endsWith(`${ON_TIME} ${note}`) && b.change.importance === 5 && note.startsWith('Found after the terminal was not running, since '), 'its detail ends with the note lateChange gives for that time off; its importance stays 5', { detail: b.change?.detail, note });
+  ok(loweredCount(b.change?.detail) === 0, 'it never says the importance was lowered', b.change?.detail);
   ok(!!b.body?.head.some((h: string) => h.startsWith('Sent late: due Tue 30 Mar 07:00, sent 10:00. The terminal was not running from 27 Mar ') && h.endsWith(' to 30 Mar 09:00 UTC.')), 'its head says when it was due and sent, and the time off', b.body?.head);
   await runTo(Z('2027-03-31T06:10'));
   const next = briefOf(A11, '2027-03-31');
   ok(next.row?.queued_at === '2027-03-31T06:00:03.000Z' && onTime(next), 'the 31 Mar brief comes at 06:00:03Z, on time', next.row);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n11a. A late brief keeps importance 5: a rule made in the Alerts editor (minimum 5 unless set) gets it');
+await world();
+{
+  const E11 = await briefReader('e11a', 'Europe/London', '07:00');
+  // The reader deleted "Daily brief" (which hears from importance 1) and made their own rule in the
+  // editor: anything of the kind brief, no minimum set (so the editor's 5), a made-up JSON destination.
+  const del = await call('DELETE', `/api/alerts/rules/${E11.ruleId}`, { cookie: E11.cookie });
+  const hook = 'https://example.org/made-up-hook/e11a';
+  const mine = await call('POST', '/api/alerts/rules', { cookie: E11.cookie, body: { name: 'Made up: my brief', config: { kinds: ['brief'], anyOfKinds: true, browser: true, webhook: { url: hook, format: 'json' } } } });
+  const ruleId = mine.body.id as string; const cfg = JSON.parse(DB.get('SELECT config FROM alert_rules WHERE id = ?', ruleId)?.config ?? '{}');
+  const heard = (key: string) => ({ events: DB.all('SELECT rule_id FROM alert_events WHERE user_id = ? AND change_key = ?', E11.id, key).map((r: any) => r.rule_id),
+    outbox: DB.all('SELECT rule_id FROM alert_outbox WHERE user_id = ? AND change_key = ?', E11.id, key).map((r: any) => r.rule_id) });
+  await runTo(Z('2027-03-27T07:10'));
+  const first = briefOf(E11, '2027-03-27');
+  ok(del.status === 200 && mine.status === 201 && cfg.minImportance === undefined && cfg.anyOfKinds === true && onTime(first) && same(heard(first.key), { events: [ruleId], outbox: [ruleId] }),
+    'with "Daily brief" deleted, a rule made in the editor with no minimum (so 5) gets the on-time brief of 27 Mar in the inbox and the outbox', { cfg, heard: heard(first.key) });
+  await AL.flushOutbox(clock);
+  await runTo(Z('2027-03-27T20:00'));
+  const lastFresh = digestJob().lastFreshAt;
+  await restart(Z('2027-03-30T09:00'));
+  await at(Z('2027-03-30T09:00:23')); await at(Z('2027-03-30T09:00:33')); await at(Z('2027-03-30T09:00:48'));
+  const b = briefOf(E11, '2027-03-30');
+  ok(b.row?.late_since === lastFresh && b.row.late_why === 'not running' && b.change?.importance === 5 && loweredCount(b.change.detail) === 0 && same(heard(b.key), { events: [ruleId], outbox: [ruleId] }),
+    'after three days off, the late brief of 30 Mar keeps importance 5 and reaches the inbox and the outbox through that rule', { row: b.row, importance: b.change?.importance, heard: heard(b.key) });
+  await AL.flushOutbox(clock);
+  const sent = posts.filter((x) => x.url === hook);
+  ok(sent.length === 2 && sent[1].body?.rule === 'Made up: my brief' && !!sent[1].body?.brief?.title?.startsWith('Daily brief, Tue 30 Mar 2027') && !!sent[1].body.brief.head?.some((h: string) => h.startsWith('Sent late: due Tue 30 Mar 07:00, sent 10:00.')),
+    'and its destination gets it, saying it is late', sent.map((x) => ({ rule: x.body?.rule, title: x.body?.brief?.title, head: x.body?.brief?.head })));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -825,7 +965,7 @@ await world();
   const b = briefOf(A12b, '2027-03-27'); const sent = runs.at(-1)!; const failing = runs.slice(0, -1);
   ok(failing.length >= 10 && failing.every((r, i) => r < Z('2027-03-27T07:12') && (i === 0 || r - failing[i - 1] <= 78_000)) && sent > Z('2027-03-27T07:12') && sent - failing.at(-1)! <= 78_000,
     'the runs fail about once a minute until 07:12; the first after it queues the brief', runs.map(iso));
-  ok(b.row?.late_why === 'unread' && b.change?.importance === 4 && !!b.change.detail.endsWith(`${ON_TIME} Sent late: the daily-brief job could not queue it since 2027-03-27 07:00 UTC. Importance lowered to 4.`)
+  ok(b.row?.late_why === 'unread' && b.change?.importance === 5 && !!b.change.detail.endsWith(`${ON_TIME} Sent late: the daily-brief job could not queue it since 2027-03-27 07:00 UTC.`) && loweredCount(b.change.detail) === 0
     && !!b.body?.head.includes(`Sent late: due Sat 27 Mar 07:00, sent ${iso(sent).slice(11, 16)}. It could not be queued since 07:00 UTC.`), 'marked late, why "unread", with the brief’s own note (no source was read late)', { row: b.row, detail: b.change?.detail, head: b.body?.head });
 }
 
@@ -875,6 +1015,57 @@ await world();
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+console.log('\n13a. "Turn the daily brief back on" resumes the paused rule: never a second one, nothing due before');
+await world();
+{
+  const R = await briefReader('a13a', 'Europe/London', '07:00');
+  const rulesOf = () => DB.all("SELECT id, name, enabled, updated_at FROM alert_rules WHERE user_id = ? AND config LIKE '%\"brief\"%' ORDER BY created_at", R.id);
+  const rowOf = () => DB.get('SELECT brief_on, schedule_from FROM today_readers WHERE user_id = ?', R.id);
+  await runTo(Z('2027-03-27T07:30'));
+  const paused = await call('PUT', `/api/alerts/rules/${R.ruleId}`, { cookie: R.cookie, body: { enabled: false } });
+  await runTo(Z('2027-03-28T08:00')); // 28 Mar's brief was due at 06:00Z (07:00 BST), while paused
+  const off = rowOf();
+  const on = await call('POST', '/api/today/rule', { cookie: R.cookie });
+  const rules = rulesOf(), row = rowOf();
+  ok(paused.status === 200 && off.brief_on === 0 && on.status === 200 && same(on.body, { ruleId: R.ruleId, made: false, resumed: true })
+    && rules.length === 1 && rules[0].enabled === 1 && rules[0].updated_at === iso(clock) && row.brief_on === 1 && row.schedule_from === iso(clock),
+    'the paused "Daily brief" is resumed: 200, the same rule, on, and the brief on from now; no second rule', { on: on.body, rules, off, row });
+  const again = await call('POST', '/api/today/rule', { cookie: R.cookie });
+  ok(again.status === 200 && same(again.body, { ruleId: R.ruleId, made: false }) && rulesOf().length === 1 && same(rowOf(), row), 'asked again, it answers with the rule that is on and changes nothing', again.body);
+  await runTo(Z('2027-03-29T06:10'));
+  const missed = briefOf(R, '2027-03-28'), next = briefOf(R, '2027-03-29');
+  ok(!missed.row && next.row?.queued_at === '2027-03-29T06:00:03.000Z' && onTime(next) && sentRows(R).length === 2,
+    'the brief of 28 Mar, due while it was paused, is not sent after the resume; 29 Mar’s goes on time', sentRows(R));
+  // The rule it was given and another that delivers the brief, both paused, the other one last: the rule
+  // it was given (kv today:rule:<user>) is resumed, not the one changed last.
+  const other = (await call('POST', '/api/alerts/rules', { cookie: R.cookie, body: { name: 'Made up: another brief rule', config: { kinds: ['brief'], anyOfKinds: true } } })).body.id as string;
+  await at(clock + MIN); await call('PUT', `/api/alerts/rules/${R.ruleId}`, { cookie: R.cookie, body: { enabled: false } });
+  await at(clock + MIN); await call('PUT', `/api/alerts/rules/${other}`, { cookie: R.cookie, body: { enabled: false } });
+  await at(clock + MIN);
+  const given = await call('POST', '/api/today/rule', { cookie: R.cookie });
+  const en0 = Object.fromEntries(rulesOf().map((r: any) => [r.name, r.enabled]));
+  ok(CH.kvGet(`today:rule:${R.id}`, null)?.ruleId === R.ruleId && given.status === 200 && same(given.body, { ruleId: R.ruleId, made: false, resumed: true })
+    && same(en0, { 'Daily brief': 1, 'Made up: another brief rule': 0 }),
+    'two paused rules deliver the brief, "Daily brief" paused first: the rule it was given is resumed, not the one changed last', { given: given.body, en0 });
+  await call('DELETE', `/api/alerts/rules/${other}`, { cookie: R.cookie });
+  // The rule it was given deleted, and three others that deliver the brief all paused (the second one
+  // last): the one changed last is resumed, neither the first made nor the last.
+  await call('DELETE', `/api/alerts/rules/${R.ruleId}`, { cookie: R.cookie });
+  const mk = async (name: string) => (await call('POST', '/api/alerts/rules', { cookie: R.cookie, body: { name, config: { kinds: ['brief'], anyOfKinds: true, minImportance: 1 } } })).body.id as string;
+  const ids = [await mk('Made up: brief one'), await mk('Made up: brief two'), await mk('Made up: brief three')];
+  for (const i of [0, 2, 1]) { await at(clock + MIN); await call('PUT', `/api/alerts/rules/${ids[i]}`, { cookie: R.cookie, body: { enabled: false } }); }
+  await at(clock + MIN);
+  const last = await call('POST', '/api/today/rule', { cookie: R.cookie });
+  const en = Object.fromEntries(rulesOf().map((r: any) => [r.name, r.enabled]));
+  ok(last.status === 200 && same(last.body, { ruleId: ids[1], made: false, resumed: true }) && same(en, { 'Made up: brief one': 0, 'Made up: brief two': 1, 'Made up: brief three': 0 }),
+    'with the rule it was given gone, of three paused rules that deliver the brief the one changed last is resumed; the others stay paused', { last: last.body, en });
+  for (const id of ids) await call('DELETE', `/api/alerts/rules/${id}`, { cookie: R.cookie });
+  const remade = await call('POST', '/api/today/rule', { cookie: R.cookie }), after = await call('POST', '/api/today/rule', { cookie: R.cookie });
+  ok(remade.status === 201 && remade.body.made === true && after.status === 200 && same(after.body, { ruleId: remade.body.ruleId, made: false }) && rulesOf().length === 1 && rulesOf()[0].name === 'Daily brief',
+    'with none left, "Daily brief" is made again (201), once', { remade: remade.body, after: after.body, rules: rulesOf() });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 console.log('\n13b. A reader who never opens TODAY or Alerts: the job alone gives the rule, the settings and the brief');
 await world();
 {
@@ -890,6 +1081,51 @@ await world();
   const b = briefOf(N13, '2027-03-27');
   ok(b.row?.queued_at === '2027-03-27T07:00:03.000Z' && b.row.zone === 'UTC' && onTime(b) && b.events === 1 && sentRows(N13).length === 1 && !!b.body?.head[0]?.startsWith('Times in UTC. '),
     'the brief goes at 07:00 UTC on 27 Mar, the first after the reader signed up, into the inbox, with no request from the reader', { row: b.row, events: b.events, head: b.body?.head });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n13c. A rule set above importance 5 delivers no brief, and TODAY says which rules get none');
+await world();
+{
+  const stateOf = async (u: Reader) => (await page(u)).body.brief;
+  const pick = (r: any) => ({ id: r.id, enabled: r.enabled, minImportance: r.minImportance, delivers: r.delivers });
+  // L: the only rule that hears briefs asks for 6 or more.
+  const L = await briefReader('l13c', 'Europe/London', '07:00');
+  const raised = await call('PUT', `/api/alerts/rules/${L.ruleId}`, { cookie: L.cookie, body: { config: { kinds: ['brief'], anyOfKinds: true, minImportance: 6, browser: true } } });
+  // P: "Daily brief" paused and a rule at 6.
+  const P = await briefReader('p13c', 'Europe/London', '07:00');
+  await call('PUT', `/api/alerts/rules/${P.ruleId}`, { cookie: P.cookie, body: { enabled: false } });
+  const p6 = (await call('POST', '/api/alerts/rules', { cookie: P.cookie, body: { name: 'Made up: only the big ones', config: { kinds: ['brief'], anyOfKinds: true, minImportance: 6 } } })).body.id;
+  // O: "Daily brief" on and a rule at 8.
+  const O = await briefReader('o13c', 'Europe/London', '07:00');
+  const o8 = (await call('POST', '/api/alerts/rules', { cookie: O.cookie, body: { name: 'Made up: urgent only', config: { kinds: ['brief'], anyOfKinds: true, minImportance: 8 } } })).body.id;
+  await runTo(Z('2027-03-27T07:10'));
+  const [l, p, o] = [await stateOf(L), await stateOf(P), await stateOf(O)];
+  const lSettings = (await call('GET', '/api/today/settings', { cookie: L.cookie })).body;
+  ok(raised.status === 200 && l.on === false && same(l.rules.map(pick), [{ id: L.ruleId, enabled: true, minImportance: 6, delivers: false }]) && !l.nextAt && lSettings.on === false,
+    'a reader whose only brief rule asks for 6 or more: the brief is off, the rule listed with minImportance 6 and delivers false', { l, lSettings });
+  ok(!briefOf(L, '2027-03-27').row && DB.get('SELECT brief_on FROM today_readers WHERE user_id = ?', L.id).brief_on === 0 && !!briefOf(O, '2027-03-27').row,
+    'at its due time no brief is queued or kept for that reader (brief_on 0), while another reader’s goes', sentRows(L));
+  ok(p.on === false && same(p.rules.map(pick), [{ id: P.ruleId, enabled: false, minImportance: 1, delivers: true }, { id: p6, enabled: true, minImportance: 6, delivers: false }]) && !briefOf(P, '2027-03-27').row,
+    '"Daily brief" paused and a rule at 6: off; the paused rule would deliver it, the other would not', p.rules.map(pick));
+  ok(o.on === true && same(o.rules.map(pick), [{ id: O.ruleId, enabled: true, minImportance: 1, delivers: true }, { id: o8, enabled: true, minImportance: 8, delivers: false }]) && onTime(briefOf(O, '2027-03-27')),
+    '"Daily brief" on and a rule at 8: on, the brief goes on time, and the rule at 8 is listed as getting none', o.rules.map(pick));
+  // Lowered to the editor's default (no minimum set, so 5): it delivers again, from then on.
+  const lowered = await call('PUT', `/api/alerts/rules/${L.ruleId}`, { cookie: L.cookie, body: { config: { kinds: ['brief'], anyOfKinds: true, browser: true } } });
+  await runTo(Z('2027-03-28T06:10'));
+  const back = await stateOf(L);
+  ok(lowered.status === 200 && back.on === true && same(back.rules.map(pick), [{ id: L.ruleId, enabled: true, minImportance: 5, delivers: true }]) && onTime(briefOf(L, '2027-03-28')) && !briefOf(L, '2027-03-27').row,
+    'lowered to 5, the brief is on again from then: 28 Mar’s goes on time, 27 Mar’s is never sent', { back: back.rules.map(pick), rows: sentRows(L) });
+  // Asked by hand (TODAY shows no button then): with only a rule above 5, POST /api/today/rule makes a
+  // "Daily brief" that delivers it, rather than answering with the rule that gets none.
+  const H = await briefReader('h13c', 'Europe/London', '07:00');
+  await call('PUT', `/api/alerts/rules/${H.ruleId}`, { cookie: H.cookie, body: { config: { kinds: ['brief'], anyOfKinds: true, minImportance: 6 } } });
+  const asked = await call('POST', '/api/today/rule', { cookie: H.cookie }); const h = await stateOf(H);
+  const again = await call('POST', '/api/today/rule', { cookie: H.cookie });
+  ok(asked.status === 201 && asked.body.made === true && h.on === true
+    && same(h.rules.map(pick), [{ id: H.ruleId, enabled: true, minImportance: 6, delivers: false }, { id: asked.body.ruleId, enabled: true, minImportance: 1, delivers: true }])
+    && again.status === 200 && same(again.body, { ruleId: asked.body.ruleId, made: false }),
+    'with only a rule above 5, POST /api/today/rule makes a rule that delivers the brief (201) and the brief is on; asked again, it answers with that rule', { asked: asked.body, again: again.body, rules: h.rules.map(pick) });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -941,7 +1177,13 @@ await world();
   const dText: string = typeof discord?.body?.content === 'string' ? discord.body.content : '', sText: string = typeof slack?.body?.text === 'string' ? slack.body.text : '';
   ok(!!body5 && !!dText && dText.length <= 1900 && dText.split('\n').filter((l: string) => l.startsWith('• ')).every((l: string) => / — [^,]+, [^ ]/.test(l)) && dText.startsWith(`${body5.title} · Global Intelligence Terminal`),
     'Discord: at most 1,900 characters, every line keeping its source and time', discord && { length: dText.length, body: dText ? undefined : discord.body });
-  ok(!!sText && all5.length >= 20 && all5.every((l: any) => sText.includes(`• ${l.text} — ${l.source}, ${l.when}${l.url && !l.url.startsWith('/') ? ` ${l.url}` : ''}`)), 'Slack: every line, with its source, time and link', slack && { lines: all5.length, body: sText ? undefined : slack.body });
+  const sLines = sText.split('\n');
+  ok(!!sText && all5.length >= 20 && all5.every((l: any) => sLines.includes(slackLine(l, l.url && !l.url.startsWith('/') ? l.url : undefined))),
+    'Slack: every line, with its source, time and link, in Slack’s form: escaped, the link as <url|text>', slack && { lines: all5.length, missing: all5.filter((l: any) => !sLines.includes(slackLine(l, l.url && !l.url.startsWith('/') ? l.url : undefined))).slice(0, 2).map((l: any) => slackLine(l, l.url)), body: sText ? undefined : slack.body });
+  process.env.TERMINAL_PUBLIC_URL = 'https://terminal.example.org';
+  const sOpen = briefOf(R5, '2027-03-27').change ? slackText(AL.webhookRequest('slack', 'https://hooks.slack.com/services/made-up/r5', { items: [briefOf(R5, '2027-03-27').change], more: 0 }, 'Daily brief').body) : '';
+  delete process.env.TERMINAL_PUBLIC_URL;
+  ok(sOpen.split('\n').at(-1) === '<https://terminal.example.org/today?brief=2027-03-27|Open this brief in the terminal>', 'Slack, with a public address: the brief’s own address as <…|Open this brief in the terminal>', sOpen.split('\n').slice(-2));
   const jl = json?.body?.brief?.sections?.flatMap((s: any) => s.lines) ?? [];
   ok(!!json && json.body?.rule === 'Brief as JSON' && jl.length && jl.length === all5.length && jl.every((l: any) => l.source && l.sourceId && l.at && /^https:\/\//.test(l.url) && l.recordedAt) && json.body.brief.open === undefined,
     'JSON: brief.sections[].lines[] with source, sourceId, at, recordedAt and link (no terminal link without a public address)', jl.slice(0, 2));
@@ -1027,6 +1269,8 @@ await world();
   const story = made({ kind: 'conflict', ids: ['country:SDN'], imp: 7, title: 'a story', when: Z('2027-03-27T06:40') });
   // A source's own words that Discord would read as mentions of the whole channel.
   const ping = made({ kind: 'conflict', ids: ['country:SDN'], imp: 7, title: 'a call to @everyone and @here', when: Z('2027-03-27T06:45') });
+  // And the words Slack would read as a call to the whole channel, with an "&".
+  made({ kind: 'conflict', ids: ['country:SDN'], imp: 7, title: 'a call to <!channel> & <!here>', when: Z('2027-03-27T06:50') });
   await runTo(Z('2027-03-27T07:00:30'));
   const b = briefOf(R14, '2027-03-27');
   const notice = linesIn(b.body, 'Data warnings').find((l: any) => l.text === 'Made up: a source stopped');
@@ -1035,19 +1279,28 @@ await world();
   const texts = () => ({ ntfy: String(send('ntfy', 'https://ntfy.sh/made-up-links').message), slack: String(send('slack', 'https://hooks.slack.com/services/made-up/links').text),
     discord: String(send('discord', 'https://discord.com/api/webhooks/0/made-up-links').content) });
   const jsonLines = () => (send('json', 'https://example.org/made-up-hook/links').brief?.sections ?? []).flatMap((s: any) => s.lines);
-  const lineOf = (text: string) => text.split('\n').find((l) => l.startsWith('• Made up: a source stopped — '));
-  const plain = notice ? `• ${notice.text} — ${notice.source}, ${notice.when}` : '-';
-  const storyLine = (text: string) => text.split('\n').some((l) => l.startsWith('• Made up: a story — ') && l.endsWith(` ${CH.getChange(story).url}`));
-  const without = texts(), jsonWithout = jsonLines();
-  ok(Object.values(without).every((x) => lineOf(x) === plain && storyLine(x) && x.split('\n').every((l) => !/ \/\S*$/.test(l))),
-    'without TERMINAL_PUBLIC_URL, ntfy, Slack and Discord print the notice with its source and time and no link, the story with its own; no line ends with a relative path', { plain, lines: Object.values(without).map(lineOf) });
+  // ntfy and Discord: "• text — source, when link"; Slack: its own form (slackLine), the link as <url|text>.
+  const lineOf = (fmt: string, text: string) => text.split('\n').find((l) => l.startsWith(fmt === 'slack' ? '• ' : '• Made up: a source stopped — ') && l.includes('Made up: a source stopped'));
+  const plain = (fmt: string, url?: string) => (!notice ? '-' : fmt === 'slack' ? slackLine(notice, url) : `• ${notice.text} — ${notice.source}, ${notice.when}${url ? ` ${url}` : ''}`);
+  const storyOf = linesIn(b.body, 'The world').find((l: any) => l.text === 'Made up: a story');
+  const storyLine = (fmt: string, text: string) => !!storyOf && text.split('\n').includes(fmt === 'slack' ? slackLine(storyOf, CH.getChange(story).url) : `• ${storyOf.text} — ${storyOf.source}, ${storyOf.when} ${CH.getChange(story).url}`);
+  const without = texts(), jsonWithout = jsonLines(); slackTexts.push(without.slack);
+  ok(Object.entries(without).every(([fmt, x]) => lineOf(fmt, x) === plain(fmt) && storyLine(fmt, x) && x.split('\n').every((l) => !/ \/\S*$/.test(l))),
+    'without TERMINAL_PUBLIC_URL, ntfy, Slack and Discord print the notice with its source and time and no link, the story with its own; no line ends with a relative path', { plain: plain('ntfy'), lines: Object.entries(without).map(([fmt, x]) => lineOf(fmt, x)) });
   ok(jsonWithout.length >= 2 && jsonWithout.every((l: any) => !String(l.url ?? '').startsWith('/')) && jsonWithout.some((l: any) => l.text === 'Made up: a source stopped' && l.url === undefined && l.recordedAt),
     'JSON: the notice has no link, and no line has a relative one', jsonWithout.map((l: any) => [l.text, l.url]));
   process.env.TERMINAL_PUBLIC_URL = 'https://terminal.example.org';
-  const withUrl = texts(), jsonWith = jsonLines();
+  const withUrl = texts(), jsonWith = jsonLines(); slackTexts.push(withUrl.slack);
   delete process.env.TERMINAL_PUBLIC_URL;
-  ok(Object.values(withUrl).every((x) => lineOf(x) === `${plain} https://terminal.example.org/data` && storyLine(x)) && jsonWith.some((l: any) => l.text === 'Made up: a source stopped' && l.url === 'https://terminal.example.org/data'),
-    'with a public address, every format links the notice to the terminal’s Data page', { lines: Object.values(withUrl).map(lineOf), json: jsonWith.map((l: any) => [l.text, l.url]) });
+  ok(Object.entries(withUrl).every(([fmt, x]) => lineOf(fmt, x) === plain(fmt, 'https://terminal.example.org/data') && storyLine(fmt, x)) && jsonWith.some((l: any) => l.text === 'Made up: a source stopped' && l.url === 'https://terminal.example.org/data'),
+    'with a public address, every format links the notice to the terminal’s Data page (Slack: • <https://terminal.example.org/data|Made up: a source stopped> — …)', { lines: Object.entries(withUrl).map(([fmt, x]) => lineOf(fmt, x)), json: jsonWith.map((l: any) => [l.text, l.url]) });
+  // Slack reads "<!channel>" and "<!here>" as calls to the whole channel: in Slack the line is escaped; in
+  // Discord (where they are no mentions, and allowed_mentions pings no one) it is as written.
+  const callOf = linesIn(b.body, 'The world').find((l: any) => l.text === 'Made up: a call to <!channel> & <!here>');
+  const sCall = callOf && `• <${callOf.url}|Made up: a call to &lt;!channel&gt; &amp; &lt;!here&gt;> — ${sEsc(callOf.source)}, ${callOf.when}`;
+  const dCall = callOf && `• Made up: a call to <!channel> & <!here> — ${callOf.source}, ${callOf.when} ${callOf.url}`;
+  ok(!!callOf && without.slack.split('\n').includes(sCall) && without.discord.split('\n').includes(dCall) && !without.slack.includes('<!'),
+    'a brief line "Made up: a call to <!channel> & <!here>": escaped in Slack (it calls no one), as written in Discord', { slack: without.slack.split('\n').find((l) => l.includes('a call to')), discord: without.discord.split('\n').find((l) => l.includes('a call to <')) });
   // Discord pings the whole channel for "@everyone" or "@here" in a message unless allowed_mentions says otherwise.
   const dBrief = send('discord', 'https://discord.com/api/webhooks/0/made-up-pings');
   ok(JSON.stringify(dBrief.allowed_mentions) === '{"parse":[]}' && String(dBrief.content).split('\n').some((l) => l.startsWith('• Made up: a call to @everyone and @here — ')),
@@ -1056,6 +1309,78 @@ await world();
   const dAlert = pinged ? JSON.parse(AL.webhookRequest('discord', 'https://discord.com/api/webhooks/0/made-up-pings', { items: [pinged], more: 0 }, 'Made-up rule').body) : {};
   ok(JSON.stringify(dAlert.allowed_mentions) === '{"parse":[]}' && String(dAlert.content).includes('Made up: a call to @everyone and @here'),
     'Discord: an ordinary alert with @everyone or @here in its title pings no one either', { allowed_mentions: dAlert.allowed_mentions });
+  // "Send test" on the Alerts page, to Slack, for a rule whose name has Slack's controls in it.
+  const test = await call('POST', '/api/alerts/rules/test-webhook', { cookie: R14.cookie, body: { url: 'https://hooks.slack.com/services/made-up/send-test', format: 'slack', name: 'Made up <!here> & co' } });
+  const tests = posts.filter((x) => x.url === 'https://hooks.slack.com/services/made-up/send-test');
+  ok(test.status === 200 && test.body.ok === true && tests.length === 1
+    && tests[0].text === '{"text":"Made up &lt;!here&gt; &amp; co · Global Intelligence Terminal\\n📡 [5/10] Test message from the Global Intelligence Terminal"}',
+  '"Send test" to Slack for the rule "Made up <!here> & co" posts exactly {"text":"Made up &lt;!here&gt; &amp; co · Global Intelligence Terminal\\n📡 [5/10] Test message …"}', { status: test.status, body: test.body, posted: tests.map((x) => x.text) });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n5a. Time off in a brief: first in Data warnings, outside the cap, and kept through Discord’s fitting');
+await world();
+{
+  const R = await briefReader('r5a', 'Europe/London', '07:00', { url: 'https://discord.com/api/webhooks/0/made-up-time-off', format: 'discord' });
+  // Five made-up daily sources that fail once with long errors (the scheduler keeps 300 characters of
+  // each) and then do not run again (so none is running when the brief is built, and none is overdue),
+  // and three long stories in The world, so the brief is well over Discord's 1,900 characters.
+  const failing = [1, 2, 3, 4, 5].map((k) => ({ id: `made-up-failing-${k}`, label: `Made up: failing feed ${k}` }));
+  for (const f of failing) SC.registerJob({ id: f.id, label: f.label, group: 'world', everyMs: DAY, firstDelayMs: 1000, sourceIds: [],
+    run: async () => { throw new Error(`Made up: the source answered 503 ${'x'.repeat(300)}`); } });
+  SC._test.only(['today-digest', 'alert-delivery', ...failing.map((f) => f.id)]);
+  for (let i = 0; i < 30 && !failing.every((f) => SC.jobStatus(f.id).lastRunAt); i++) await at(clock + 1000); // heavy starts are 3 s apart
+  SC._test.only(['today-digest', 'alert-delivery']);
+  for (let j = 0; j < 3; j++) made({ kind: 'news', ids: [['country:BRA', 'country:IND', 'country:ZAF'][j]], imp: 7, title: LONG(j), when: Z('2027-03-26T13:00') + j * MIN });
+  await runTo(Z('2027-03-26T20:00'));
+  await at(Z('2027-03-26T21:00'), SC._test.mono() + MIN); // the computer slept for an hour
+  await runTo(Z('2027-03-27T07:00:30'));
+  await AL.flushOutbox(clock);
+  const g = SC.gaps()[0]; const gapKey = `gap:${g?.from}`;
+  const gapStart = 'The computer was asleep from 26 Mar 20:00 to 21:00 UTC';
+  const p = (await page(R, 'period=24h')).body;
+  const gapLine = linesOf(sec(p, 'data')).find((l: any) => l.key === gapKey);
+  ok(g?.kind === 'asleep' && g.from === '2027-03-26T20:00:00.000Z' && g.to === '2027-03-26T21:00:00.000Z' && failing.every((f) => SC.jobStatus(f.id).state === 'failed' && SC.jobStatus(f.id).lastError?.length === 300) && gapLine?.text.startsWith(gapStart),
+    'the setting: one time off in the period (26 Mar 20:00 to 21:00 UTC) and five made-up sources failing', { gap: g, states: failing.map((f) => SC.jobStatus(f.id).state), gapLine: gapLine?.text });
+  ok(same(keysOf(p, 'data'), [gapKey, ...failing.map((f) => `job:${f.id}`)]) && sec(p, 'data').more === 0 && sec(p, 'data').total === 6 && sec(p, 'data').shown === 6,
+    'the page (8 lines): the time off first, then all five failing sources', { keys: keysOf(p, 'data'), more: sec(p, 'data').more, total: sec(p, 'data').total, shown: sec(p, 'data').shown });
+  const b = briefOf(R, '2027-03-27'); const dw = b.body?.sections.find((s: any) => s.title === 'Data warnings');
+  const texts: string[] = (dw?.lines ?? []).map((l: any) => l.text);
+  ok(texts.length === 5 && texts[0] === gapLine?.text && texts.slice(1).every((t, i) => t.startsWith(`${failing[i].label}: failed — Made up: the source answered 503 `)) && dw.more === 1,
+    'the brief (4 lines under the cap): the time off, then four failing sources, and "+1 more"', { texts: texts.map((t) => t.slice(0, 60)), more: dw?.more });
+  const dPost = posts.find((x) => x.url === 'https://discord.com/api/webhooks/0/made-up-time-off');
+  const dc: string = typeof dPost?.body?.content === 'string' ? dPost.body.content : '';
+  const dl = dc.split('\n'); const from = dl.indexOf('Data warnings'); const end = dl.indexOf('', from);
+  const part = from < 0 ? [] : dl.slice(from + 1, end < 0 ? undefined : end);
+  const kept = part.filter((l) => l.startsWith('• Made up: failing feed ')).length;
+  ok(!!dc && dc.length <= 1900 && kept < 4 && part.includes(`+${1 + 4 - kept} more`),
+    'the setting: Discord’s 1,900 characters force the fitting to drop failing sources from Data warnings (counted in its "+N more")', { length: dc.length, part: part.map((l) => l.slice(0, 50)) });
+  ok(part[0]?.startsWith(`• ${gapLine?.text} — `), 'Discord: the time-off line is kept, first under Data warnings', { first: part[0]?.slice(0, 80) });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+console.log('\n5b. Two times off in one period: both first in Data warnings, the newest first');
+await world();
+{
+  const R = await briefReader('r5b', 'Europe/London', '07:00');
+  await runTo(Z('2027-03-26T20:00'));
+  await at(Z('2027-03-26T21:00'), SC._test.mono() + MIN); // the computer slept for an hour
+  await runTo(Z('2027-03-26T23:00'));
+  await at(Z('2027-03-26T23:30'), SC._test.mono() + MIN); // and again for half an hour
+  await runTo(Z('2027-03-27T07:00:30'));
+  const gs = SC.gaps().slice(0, 2).map((g: any) => g.from);
+  const p = (await page(R, 'period=24h')).body;
+  const pageGaps = linesOf(sec(p, 'data')).filter((l: any) => l.key.startsWith('gap:'));
+  const dw = briefOf(R, '2027-03-27').body?.sections.find((s: any) => s.title === 'Data warnings');
+  const briefTexts = (dw?.lines ?? []).map((l: any) => l.text);
+  ok(same(gs, ['2027-03-26T23:00:00.000Z', '2027-03-26T20:00:00.000Z']) && same(keysOf(p, 'data').slice(0, 2), gs.map((f: string) => `gap:${f}`))
+    && pageGaps[0]?.text.startsWith('The computer was asleep from 26 Mar 23:00 to 23:30 UTC') && pageGaps[1]?.text.startsWith('The computer was asleep from 26 Mar 20:00 to 21:00 UTC')
+    && same(briefTexts.slice(0, 2), pageGaps.map((l: any) => l.text)),
+    'two times off in the period: on the page and in the brief both come first under Data warnings, the newest first', { gaps: gs, page: pageGaps.map((l: any) => l.text), brief: briefTexts });
+  // Fitting to ntfy or Discord keeps a section's first line only, unless told more (check-alerts: "A brief's
+  // time-off lines survive the fitting").
+  ok(dw?.keep === 2 && briefOf(R, '2027-03-27').body?.sections.filter((s: any) => s.keep !== undefined).length === 1,
+    'the stored brief tells the fitting to keep both time-off lines (Data warnings: keep 2; no other section has keep)', dw && { keep: dw.keep });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1095,7 +1420,7 @@ await world();
   for (let i = 0; i < 30 && !briefOf(A18, '2027-03-28').row; i++) await nextRun();
   T._test.failQueueUntil(undefined);
   const next = briefOf(A18, '2027-03-28');
-  ok(next.row?.late_why === 'unread' && !!next.change?.detail.endsWith(`${ON_TIME} Sent late: the daily-brief job could not queue it since 2027-03-28 06:00 UTC. Importance lowered to 4.`)
+  ok(next.row?.late_why === 'unread' && next.change?.importance === 5 && !!next.change?.detail.endsWith(`${ON_TIME} Sent late: the daily-brief job could not queue it since 2027-03-28 06:00 UTC.`) && loweredCount(next.change.detail) === 0
     && !!next.body?.head.some((h: string) => h.startsWith('Sent late: due Sun 28 Mar 07:00, sent 07:1') && h.endsWith(' It could not be queued since 06:00 UTC.')) && !next.body?.head.some((h: string) => h.includes('waited')),
     'the next day, late because queueing failed, it says so, not that it waited', { row: next.row, detail: next.change?.detail, head: next.body?.head });
 }
@@ -1110,9 +1435,9 @@ await world();
   const w = digestJob(); const none = briefOf(B18, '2027-03-27').row;
   calReady = true;
   const sent = await nextRun(); const b = briefOf(B18, '2027-03-27'); const runAt = Date.parse(sent.lastRunAt);
-  const note = CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, Date.parse(lastFresh), SC.whyLate(Date.parse(lastFresh), runAt, 5 * MIN)).detail;
+  const note = CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, Date.parse(lastFresh), SC.whyLate(Date.parse(lastFresh), runAt, 5 * MIN), 5).detail;
   ok(w.lastReason === 'catch-up' && w.state === 'waiting' && same(w.waitingOn, WAIT_ON_CAL) && !!w.detail?.startsWith(WAIT_CAL) && !none && b.row?.queued_at === '2027-03-27T09:01:51.000Z' && b.row.late_since === lastFresh && b.row.late_why === 'not running'
-    && b.change?.importance === 4 && !!b.change.detail.endsWith(`${ON_TIME} ${note}`) && loweredCount(b.change.detail) === 1 && !!b.body?.head.some((h: string) => h.startsWith('Sent late: due Sat 27 Mar 07:00, sent 09:01. The terminal was not running from 26 Mar ') && h.endsWith(` UTC. It then waited for the calendar's first build since the start from 09:00 UTC.`)),
+    && b.change?.importance === 5 && !!b.change.detail.endsWith(`${ON_TIME} ${note}`) && loweredCount(b.change.detail) === 0 && !!b.body?.head.some((h: string) => h.startsWith('Sent late: due Sat 27 Mar 07:00, sent 09:01. The terminal was not running from 26 Mar ') && h.endsWith(` UTC. It then waited for the calendar's first build since the start from 09:00 UTC.`)),
     'after a long time off the catch-up waits too; once the calendar is built the brief goes, late by the rule (the time off), and says it waited', { detail: w.detail, row: b.row, head: b.body?.head });
   ok(b.row?.skipped === null && !b.body?.head.some((h: string) => h.includes(' not sent')), 'it names no date as not sent: the reader signed up after 26 Mar’s time (07:00)', { skipped: b.row?.skipped, head: b.body?.head });
 }
@@ -1130,7 +1455,7 @@ await world();
     'if it is never built, the brief goes at the first run 10 minutes after the first wait (06:58:48)', { waits, queued: b.row?.queued_at });
   ok(dueText(b)[0]?.startsWith('The calendar has not been built since the terminal started at ') && linesIn(b.body, 'Due today and tomorrow')[0]?.url === '/data' && b.body?.sections[0]?.empty === undefined,
     'with the line that says so first in Due, instead of "nothing is due"', dueText(b));
-  ok(b.row?.late_why === 'unread' && !!b.change?.detail.endsWith(`${ON_TIME} Sent late: the daily-brief job waited for the calendar's first build since the start from 2027-03-27 07:00 UTC. Importance lowered to 4.`)
+  ok(b.row?.late_why === 'unread' && b.change?.importance === 5 && !!b.change?.detail.endsWith(`${ON_TIME} Sent late: the daily-brief job waited for the calendar's first build since the start from 2027-03-27 07:00 UTC.`) && loweredCount(b.change.detail) === 0
     && !!b.body?.head.some((h: string) => h.endsWith(" It waited for the calendar's first build since the start from 07:00 UTC.")), 'having waited more than an interval, it is late by the rule, and its detail and head say what it waited for', { row: b.row, detail: b.change?.detail, head: b.body?.head });
   const due0 = linesIn(b.body, 'Due today and tomorrow')[0];
   ok(!!due0?.recordedAt && due0.recordedAt === b.row?.queued_at, 'the line that says the calendar is not built has the time it was found, as every line has its recorded time', due0);
@@ -1193,16 +1518,110 @@ await world();
   await at(Z('2027-03-27T07:30:33')); await at(Z('2027-03-27T07:30:48'));
   for (let i = 0; i < 20 && !briefOf(E18, '2027-03-27').row; i++) await nextRun();
   const b = briefOf(E18, '2027-03-27'); const runAt = Date.parse(b.row?.queued_at); const since = Z('2027-03-27T06:51');
-  const note = Number.isFinite(runAt) ? CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, since, { why: 'not running', offMs: 0 }).detail : 'not sent';
-  ok(SC.whyLate(since, runAt, 5 * MIN).why === 'unread' && runAt >= Z('2027-03-27T07:40:48') && b.row?.late_since === iso(since) && b.row.late_why === 'not running' && b.change?.importance === 4
-    && !!b.change.detail.endsWith(`${ON_TIME} ${note}`) && loweredCount(b.change.detail) === 1
+  const note = Number.isFinite(runAt) ? CH.lateChange({ key: 'made-up', kind: 'brief', entityIds: [], title: 'Made up', sourceId: 'terminal-brief', quality: 'live', importance: 5, at: iso(runAt) }, since, { why: 'not running', offMs: 0 }, 5).detail : 'not sent';
+  ok(SC.whyLate(since, runAt, 5 * MIN).why === 'unread' && runAt >= Z('2027-03-27T07:40:48') && b.row?.late_since === iso(since) && b.row.late_why === 'not running' && b.change?.importance === 5
+    && !!b.change.detail.endsWith(`${ON_TIME} ${note}`) && loweredCount(b.change.detail) === 0
     && !!b.body?.head.some((h: string) => h.startsWith('Sent late: due Sat 27 Mar 07:00, sent 07:4') && h.endsWith(" The terminal was not running from 27 Mar 06:55 to 07:30 UTC. It then waited for the calendar's first build since the start from 07:30 UTC.")),
     'off across its time, then 10 minutes of waiting: though whyLate answers "unread", the brief says the terminal was not running at its time, and that it then waited', { why: SC.whyLate(since, runAt, 5 * MIN), row: b.row, detail: b.change?.detail, head: b.body?.head });
+}
+
+// A brief that waited for more than one thing names each wait with its own time.
+{
+  const W = (what: string, hhmm: string) => ({ id: what, what, from: Z(`2027-03-27T${hhmm}`) });
+  const head = (ws: any[]) => T._test.waitWords(ws, (ms: number) => `${iso(ms).slice(11, 16)} UTC`);
+  const detail = (ws: any[]) => T._test.waitWords(ws, (ms: number) => `${iso(ms).slice(0, 16).replace('T', ' ')} UTC`);
+  const ws = [W('A', '07:30'), W('B', '07:33'), W('C', '07:35'), W('D', '07:36'), W('E', '07:38')];
+  ok(head(ws.slice(0, 1)) === 'for A from 07:30 UTC' && head(ws.slice(0, 2)) === 'for A from 07:30 UTC and for B from 07:33 UTC'
+    && head(ws.slice(0, 3)) === 'for A from 07:30 UTC, for B from 07:33 UTC and for C from 07:35 UTC'
+    && head(ws.slice(0, 4)) === 'for A from 07:30 UTC, for B from 07:33 UTC, for C from 07:35 UTC and for 1 other job from 07:36 UTC'
+    && head(ws) === 'for A from 07:30 UTC, for B from 07:33 UTC, for C from 07:35 UTC and for 2 other jobs from 07:36 UTC'
+    && detail(ws.slice(0, 2)) === 'for A from 2027-03-27 07:30 UTC and for B from 2027-03-27 07:33 UTC',
+    'the waits, in the order they began, three named at most, the rest counted from the fourth one’s time', [1, 2, 3, 4, 5].map((k) => head(ws.slice(0, k))));
+}
+await world({ feed: 20_000 });
+{
+  // Off from the evening before to 07:30, across the 07:00 brief: it waits for the calendar's first
+  // build (at 07:33) from 07:30, then for the test feed, whose catch-up is held from 07:30:20 to 07:36,
+  // from 07:33. The head names both waits, each with its own time.
+  const H18 = await briefReader('h18', 'Europe/London', '07:00');
+  await runTo(Z('2027-03-26T20:00'));
+  calReady = false;
+  plans['test-feed'] = ['hold'];
+  await restart(Z('2027-03-27T07:30'), { feed: 20_000, calendar: 3 * MIN });
+  const ons: string[] = []; let gapLine = '';
+  try {
+    for (let t = Z('2027-03-27T07:30:01'); t < Z('2027-03-27T07:36'); t += 1000) {
+      await tickHeld(t);
+      const on = digestJob().waitingOn?.id; if (on && ons.at(-1) !== on) ons.push(on);
+      if (t === Z('2027-03-27T07:35')) gapLine = linesOf(sec((await page(H18, 'period=24h')).body, 'data')).find((l: any) => l.key.startsWith('gap:'))?.text ?? '';
+    }
+  } finally { gate.open(); }
+  await at(Z('2027-03-27T07:36')); await at(Z('2027-03-27T07:36:01'));
+  const b = briefOf(H18, '2027-03-27'); const head = b.body?.head.find((h: string) => h.startsWith('Sent late')) ?? '';
+  ok(same(ons, ['calendar', 'test-feed']) && b.row?.queued_at === '2027-03-27T07:36:01.000Z' && b.row.late_why === 'not running' && head.startsWith('Sent late: due Sat 27 Mar 07:00, sent 07:36. The terminal was not running from 26 Mar ')
+    && head.endsWith(" It then waited for the calendar's first build since the start from 07:30 UTC and for Made up: test feed to catch up after the time off from 07:33 UTC."),
+    'a brief that waited for the calendar from 07:30, then for the test feed from 07:33, names both waits, each with its own time', { ons, queued: b.row?.queued_at, head });
+  ok(gapLine.startsWith('The terminal was not running from 26 Mar ') && gapLine.endsWith('; catching up'), 'meanwhile TODAY’s Data warnings say the terminal is catching up: the test feed has worked before', gapLine);
+}
+await world({ feed: 20_000 });
+{
+  // Back at 06:58, before the 07:00 brief: the calendar is built at 07:03 and the test feed's catch-up is
+  // held past the 10-minute cap. The brief goes at the cap, late by the rule (no time off at its time),
+  // and its detail and head name both waits, each with its own time.
+  const I18 = await briefReader('i18', 'Europe/London', '07:00');
+  await runTo(Z('2027-03-26T20:00'));
+  calReady = false;
+  plans['test-feed'] = ['hold'];
+  await restart(Z('2027-03-27T06:58'), { feed: 20_000, calendar: 5 * MIN });
+  try { for (let t = Z('2027-03-27T06:58:01'); t <= Z('2027-03-27T07:10'); t += 1000) await tickHeld(t); } finally { gate.open(); }
+  await at(Z('2027-03-27T07:10:01'));
+  const b = briefOf(I18, '2027-03-27');
+  ok(b.row?.queued_at === '2027-03-27T07:09:01.000Z' && b.row.late_why === 'unread' && b.change?.importance === 5 && loweredCount(b.change.detail) === 0
+    && !!b.change.detail.endsWith(`${ON_TIME} Sent late: the daily-brief job waited for the calendar's first build since the start from 2027-03-27 07:00 UTC and for Made up: test feed to catch up after the time off from 2027-03-27 07:03 UTC.`)
+    && !!b.body?.head.includes("Sent late: due Sat 27 Mar 07:00, sent 07:09. It waited for the calendar's first build since the start from 07:00 UTC and for Made up: test feed to catch up after the time off from 07:03 UTC."),
+    'late by the rule after two waits from the start: the detail and the head name each wait with its own time', { row: b.row, detail: b.change?.detail, head: b.body?.head });
+}
+await world({ feed: 20_000, never: 7 * HOUR + 30 * MIN });
+{
+  // A brief waits only for jobs that have worked, and only until their catch-up run ends. Off from the
+  // evening before to 09:00, across the 07:00 brief: the test feed worked before, "never" has never
+  // answered (it first ran at 19:30 and failed each time). After the start never's catch-up is held to
+  // 09:20; the feed's fails at 09:00:20 and its retry (09:05:20) is held to 09:20. The calendar is built
+  // at 09:06.
+  const G18 = await briefReader('g18', 'Europe/London', '07:00');
+  await runTo(Z('2027-03-26T20:00'));
+  calReady = false;
+  plans['test-feed'] = ['fail', 'hold']; plans['never'] = ['hold-fail'];
+  await restart(Z('2027-03-27T09:00'), { feed: 20_000, never: 10_000, calendar: 6 * MIN });
+  const g = SC.gaps()[0]; const feed0 = SC.jobStatus('test-feed'), never0 = SC.jobStatus('never');
+  ok(g.due.includes('test-feed') && g.due.includes('never') && !!feed0.lastOkAt && !never0.lastOkAt && !!never0.lastRunAt && SC.catchUpLeft().includes('test-feed') && SC.catchUpLeft().includes('never'),
+    'before: both jobs fell due in the time off and have a catch-up run to make; the feed has worked, "never" never has', { due: g.due, feedOk: feed0.lastOkAt, neverOk: never0.lastOkAt ?? null, left: SC.catchUpLeft() });
+  const ons = new Set<string>(); let afterFeed: string[] = []; let held: any = {};
+  try {
+    for (let t = Z('2027-03-27T09:00:01'); t < Z('2027-03-27T09:20'); t += 1000) {
+      await tickHeld(t);
+      const on = digestJob().waitingOn?.id; if (on) ons.add(on);
+      if (t === Z('2027-03-27T09:01')) afterFeed = SC.catchUpLeft();
+      if (t === Z('2027-03-27T09:10')) held = { feed: [SC.jobStatus('test-feed').state, SC.jobStatus('test-feed').lastRunAt], never: SC.jobStatus('never').state };
+    }
+  } finally { gate.open(); }
+  await at(Z('2027-03-27T09:20:01'));
+  const b = briefOf(G18, '2027-03-27'); const head = b.body?.head.find((h: string) => h.startsWith('Sent late')) ?? '';
+  ok(same(afterFeed, ['never']) && held.never === 'running' && held.feed?.[0] === 'running' && held.feed?.[1] === '2027-03-27T09:05:20.000Z',
+    'the feed’s catch-up failed at 09:00:20 and ended its catch-up; its retry from 09:05:20 and never’s catch-up are still running at 09:10', { afterFeed, held });
+  ok(!!b.row && b.row.queued_at >= '2027-03-27T09:06:00' && b.row.queued_at <= '2027-03-27T09:07:30' && same([...ons], ['calendar']),
+    'the brief waits for the calendar only, and goes at the first look after its build at 09:06; it never waits for the feed’s retry nor for "never"', { queued: b.row?.queued_at, ons: [...ons] });
+  ok(b.row?.late_why === 'not running' && head.endsWith(" It then waited for the calendar's first build since the start from 09:00 UTC.") && !/test feed|never/i.test(head),
+    'it is late for the time off (its due time was in it), and its head names the calendar’s wait only', head);
+  const foundLate = CH.recentChanges({ limit: 500 }).filter((c: any) => c.createdAt >= '2027-03-27T09:00' && /Found (after|late)/.test(c.detail ?? ''));
+  ok(foundLate.length === 0, 'nothing else is marked as found late', foundLate.map((c: any) => c.key));
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
 console.log('\n15. No request on a page view or a run (the daily brief)');
 ok(requestsInRuns.length === 0 && calls.length === 0, 'no run of the brief’s job made a request, and nothing here asked for any address but the made-up destinations', { requestsInRuns, calls });
+const allSlack = [...slackTexts, ...posts.filter((x) => x.url.startsWith('https://hooks.slack.com/')).map((x) => String(x.body?.text ?? x.text))];
+ok(allSlack.length >= 7 && allSlack.every(slackClean), `Slack: every text these checks built or posted (${allSlack.length}) escapes what the terminal did not write (no < or > outside its own links, every & an entity)`, allSlack.filter((t) => !slackClean(t)).map((t) => t.slice(0, 300)));
 
 server.close();
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });

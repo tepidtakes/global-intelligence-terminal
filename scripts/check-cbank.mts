@@ -319,7 +319,7 @@ ok(/above inflation/.test(leg.hint) && leg.rows.length >= 3, 'the real-rate lege
 
 // ───────────────────────── Staleness and slow markets ─────────────────────────
 console.log('Staleness and a slow exchange');
-for (const k of ['bis:policy:daily', 'bis:policy:latest']) Cache._test.forget(k);
+for (const k of ['bis:policy:daily', 'bis:policy:latest']) await Cache._test.forget(k);
 pinned += 13 * 3600_000; // past the six-hour lifetime and the six hours an expired copy is still served while it refreshes
 served.delete(URL_DAILY); served.delete(URL_LATEST);
 Cache.retryFailedNow();
@@ -328,7 +328,7 @@ ok(ms.sources.daily.stale === true && ms.sources.latest.stale === true && ms.ban
 const cycStale = await R.registeredLayer('rate-cycle', {});
 ok(cycStale.stale === true, 'the map layer says its copy is stale', cycStale.stale);
 serveAll(); Cache.retryFailedNow();
-for (const s of SERIES) Cache._test.forget(`kalshi-cb:${s}`);
+for (const s of SERIES) await Cache._test.forget(`kalshi-cb:${s}`);
 pinned += 3600_000; // past the markets’ 15 minutes
 let release!: () => void; hold = new Promise<void>((r) => { release = r; });
 CB.MARKET_WAIT.ms = 200;
@@ -339,9 +339,16 @@ const slow = await CB.monitor();
 clearInterval(alive);
 ok(slow.markets.loading === true && slow.banks.every((b: any) => !b.market), 'a slow exchange does not hold the page: the bets say they are still loading', slow.markets);
 release(); hold = null;
-await new Promise((r) => setTimeout(r, 300));
+// The read under way goes on in the background: the remaining series are each read from the disk, one after
+// another, before they are asked. Wait for it to land (a page asking now joins it), not for a time, which a busy
+// disk can outlast; then a page with the short wait shows the copies it kept.
+CB.MARKET_WAIT.ms = 30_000;
+const alive2 = setInterval(() => undefined, 50);
+const landed = await CB.monitor();
+clearInterval(alive2);
+CB.MARKET_WAIT.ms = 200;
 const later = await CB.monitor();
-ok(later.markets.shown === 3, 'they appear once they land', later.markets.shown);
+ok(landed.markets.shown === 3 && later.markets.shown === 3, 'they appear once they land', [landed.markets.shown, later.markets.shown]);
 
 // ───────────────────────── Routes ─────────────────────────
 console.log('Routes');

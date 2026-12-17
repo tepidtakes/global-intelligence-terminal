@@ -75,7 +75,7 @@ ok(usb.cofog === null && (await B.cofogFor('country:JPN')) === null, 'spending b
 seed('eurostat:cofog:DE:v2', { year: '2024', items: Object.keys(B.COFOG).map((c) => ({ code: c, label: B.COFOG[c], value: cof.find((r: any) => r.dims.cofog99 === c)?.value })).filter((x: any) => x.value != null), provisional: false, updated: '2026-10-21' });
 // The US fiscal job: an older copy of any part (here the interest figures) is not fresh, and the detail says which.
 const CAe = await imp('server/cache.ts'); const SCe = await imp('server/schedule.ts');
-seed('budget:us-interest:v1', intr, new Date(Date.now() - 3 * 86400_000).toISOString()); await CAe._test.forget('budget:us-interest:v1');
+await CAe._test.forget('budget:us-interest:v1'); seed('budget:us-interest:v1', intr, new Date(Date.now() - 3 * 86400_000).toISOString());
 B.startBudgets(); const fj = await SCe.runJobNow('us-fiscal');
 ok(fj.lastOutcome === 'stale' && /older copy: interest/.test(fj.detail || '') && !/older copy: .*average rates/.test(fj.detail || ''), 'US fiscal job: an older copy of the interest figures makes the run not fresh, and the detail names that part', { outcome: fj.lastOutcome, detail: fj.detail });
 const de = await B.cofogFor('country:DEU');
@@ -433,9 +433,9 @@ ok(rwAged.fresh && !!rwAged.fetchedAt && Date.parse(rwAged.fetchedAt) > Date.now
 // The World Bank publishes a new edition of the WDI.
 wdiDate = '2027-02-20'; wbLast = '2027-02-20';
 for (const k of ['wb:sources:all']) await clearKey(k);
+await CAe._test.forget('wb:all:NY.GDP.MKTP.CD:latest'); await CAe._test.forget(P.wbKey('wb:all:CC.EST:latest', 3));
 seed('wb:all:NY.GDP.MKTP.CD:latest', { code: 'NY.GDP.MKTP.CD', label: 'GDP', unit: 'USD', short: 'GDP', values: { USA: { value: 1, period: '2024' } }, lastUpdated: '2026-11-11' }, new Date(Date.now() - 3600_000).toISOString());
 seed(P.wbKey('wb:all:CC.EST:latest', 3), { code: 'CC.EST', label: 'Control of corruption', unit: '', short: 'CC', values: { USA: { value: 1, period: '2024' } }, lastUpdated: '2026-09-25' }, new Date(Date.now() - 3600_000).toISOString());
-await CAe._test.forget('wb:all:NY.GDP.MKTP.CD:latest'); await CAe._test.forget(P.wbKey('wb:all:CC.EST:latest', 3));
 asked.length = 0; LIVE.flush();
 const rw3 = await RW.watchReleases({ now: Date.now(), maxAgeSec: 600 });
 const wdiCh = CH.getChange('release:wb:2:2027-02-20');

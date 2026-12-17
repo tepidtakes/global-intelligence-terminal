@@ -231,7 +231,7 @@ ok((await call('/travel/place/igo:nato')).status === 404 && (await call('/travel
 console.log('Run 2: levels that changed become alerts');
 const sevenHoursAgo = new Date(Date.now() - 7 * 3600_000).toISOString();
 await settle();
-for (const k of Object.values(T.CACHE_KEYS) as string[]) { Cache._test.forget(k); }
+for (const k of Object.values(T.CACHE_KEYS) as string[]) { await Cache._test.forget(k); }
 seed(T.CACHE_KEYS.US, T.lightUs(usRaw), sevenHoursAgo); seed(T.CACHE_KEYS.CA, T.lightCa(caRaw), sevenHoursAgo); seed(T.CACHE_KEYS.UK, ukIdx, sevenHoursAgo); seed(T.CACHE_KEYS.DE, T.lightDe(FX('de-travelwarning.json')), sevenHoursAgo);
 served.set(T.US_URL, FX('us-advisories-run2.json')); served.set(T.CA_URL, FX('ca-index-run2.json')); served.set(T.UK_INDEX_URL, FX('uk-index-run2.json')); served.set(T.DE_URL, FX('de-travelwarning-run2.json'));
 served.set(T.ukDocUrl('colombia'), FX('uk-docs-run2/colombia.json'));
@@ -279,7 +279,7 @@ await settle();
 const usRun4 = FX('us-advisories-run2.json').filter((e: any) => !e.Link.endsWith('destination.dnk.html'));
 usRun4.push({ ...FX('us-advisories-run2.json').find((e: any) => e.Link.endsWith('destination.dnk.html')), Title: 'Greenland - Level 2: Exercise Increased Caution', Category: ['GL'],
   Link: 'https://travel.state.gov/content/tsg_aem/us/en/home/international-travel/travel-advisories/destination.grl.html', id: 'https://travel.state.gov/content/tsg_aem/us/en/home/international-travel/travel-advisories/destination.grl.html' });
-Cache._test.forget(T.CACHE_KEYS.US); seed(T.CACHE_KEYS.US, T.lightUs(FX('us-advisories-run2.json')), sevenHoursAgo); served.set(T.US_URL, usRun4);
+await Cache._test.forget(T.CACHE_KEYS.US); seed(T.CACHE_KEYS.US, T.lightUs(FX('us-advisories-run2.json')), sevenHoursAgo); served.set(T.US_URL, usRun4);
 const before4 = recent().length;
 await T.refreshTravelAdvice();
 ok(T.viewOf('GRL')?.advice.US?.words === 'Level 2: Exercise Increased Caution' && !T.viewOf('DNK')?.advice.US && T.viewOf('DNK')?.advice.CA && recent().length === before4 && T.observedChanges().length === 6, 'a country listed for the first time is a baseline, not a change; one no longer listed is dropped quietly (the other governments’ advice stays)', { changes: recent().length - before4 });
@@ -287,7 +287,7 @@ ok(T.viewOf('GRL')?.advice.US?.words === 'Level 2: Exercise Increased Caution' &
 // ───────────────────────── Staleness ─────────────────────────
 console.log('Staleness');
 await settle();
-Cache._test.forget(T.CACHE_KEYS.US); seed(T.CACHE_KEYS.US, T.lightUs(FX('us-advisories-run2.json')), sevenHoursAgo); served.delete(T.US_URL);
+await Cache._test.forget(T.CACHE_KEYS.US); seed(T.CACHE_KEYS.US, T.lightUs(FX('us-advisories-run2.json')), sevenHoursAgo); served.delete(T.US_URL);
 await T.refreshTravelAdvice();
 const st3 = Object.fromEntries(T.govStatus().map((g: any) => [g.id, g]));
 ok(st3.US.stale && st3.US.ok && st3.US.fetchedAt === sevenHoursAgo && T.viewOf('COL')?.advice.US.tier === 4 && recent().length === 6, 'the State Department unreachable: its last copy is served, marked stale, and no change is made up', st3.US);
@@ -295,7 +295,7 @@ const layStale = await R.registeredLayer('travel', {});
 ok(layStale.stale === true && /at least one is an older copy, as its government did not answer/.test(layStale.note) && layStale.note.includes(stamp(sevenHoursAgo)), 'the map layer is marked stale, and its note says which copy is older', layStale.note.slice(-160));
 const later = Object.fromEntries(T.govStatus(Date.now() + 14 * 3600_000).map((g: any) => [g.id, g]));
 ok(later.CA.stale && later.UK.stale && !st3.CA.stale, 'a copy several hours old (over 5 h) is stale too');
-await settle(); Cache._test.forget(T.CACHE_KEYS.DE); fs.rmSync(cacheFile(T.CACHE_KEYS.DE)); served.delete(T.DE_URL); Cache.retryFailedNow('advice-');
+await settle(); await Cache._test.forget(T.CACHE_KEYS.DE); fs.rmSync(cacheFile(T.CACHE_KEYS.DE)); served.delete(T.DE_URL); Cache.retryFailedNow('advice-');
 await T.refreshTravelAdvice();
 const st4 = Object.fromEntries(T.govStatus().map((g: any) => [g.id, g]));
 ok(!st4.DE.ok && st4.DE.stale && /offline check/.test(st4.DE.error || '') && T.viewOf('MLI')?.advice.DE, 'Germany unreachable with no copy: the advice already held stays, with the reason', st4.DE.error);
@@ -323,9 +323,9 @@ console.log('Governments not read: missing is shown as missing');
 // A fresh start where Canada and Germany do not answer and have no copy: the US (fresh copy) and the UK (documents kept) are read.
 await settle();
 T._test.reset();
-for (const g of ['CA', 'DE'] as const) { Cache._test.forget(T.CACHE_KEYS[g]); fs.rmSync(cacheFile(T.CACHE_KEYS[g]), { force: true }); }
+for (const g of ['CA', 'DE'] as const) { await Cache._test.forget(T.CACHE_KEYS[g]); fs.rmSync(cacheFile(T.CACHE_KEYS[g]), { force: true }); }
 served.delete(T.CA_URL); served.delete(T.DE_URL); Cache.retryFailedNow('advice-');
-Cache._test.forget(T.CACHE_KEYS.US); seed(T.CACHE_KEYS.US, T.lightUs(FX('us-advisories-run2.json')));
+await Cache._test.forget(T.CACHE_KEYS.US); seed(T.CACHE_KEYS.US, T.lightUs(FX('us-advisories-run2.json')));
 await T.refreshTravelAdvice();
 const part = await R.registeredLayer('travel', {});
 const stP = Object.fromEntries(T.govStatus().map((g: any) => [g.id, g]));
@@ -348,7 +348,7 @@ const SC = await imp('server/schedule.ts');
 const K = await imp('server/keys.ts');
 await settle();
 T._test.reset();
-for (const k of Object.values(T.CACHE_KEYS) as string[]) { Cache._test.forget(k); fs.rmSync(cacheFile(k), { force: true }); }
+for (const k of Object.values(T.CACHE_KEYS) as string[]) { await Cache._test.forget(k); fs.rmSync(cacheFile(k), { force: true }); }
 Cache.retryFailedNow('advice-');
 process.env.TRAVEL_ADVICE_GERMANY = ''; Ch.kvSet('travel:germany', null);
 const ukDocs = Object.fromEntries(ukIdx.map((c: any) => [T.ukDocUrl(c.slug), FX(`uk-docs/${c.slug}.json`)]));
