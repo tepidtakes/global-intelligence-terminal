@@ -607,6 +607,13 @@ await step(async () => {
   await at(t);
   ok(view(SECOND)?.sidesFrom.title === 'Second war of the check (check)' && view(SECOND).sides.length === 2 && !G.getEntity('event:conflict-second-war-of-the-check-check') && !since().length && facts().p102.title === 'Second war of the check (check)',
     'W25 an article renamed (same page id, a redirect from its old title) keeps its entity id and records nothing', { from: view(SECOND)?.sidesFrom, changes: since().map((c: any) => c.title) });
+  // The list's editors then link the new title: the war is still the same entity, and still nothing is recorded.
+  const list = LIST;
+  const renamed = { ...list, rows: list.rows.map((r: any) => ({ ...r, theatreLinks: r.theatreLinks.map((l: any) => (l.article === 'Second war (check)' ? { ...l, article: 'Second war of the check (check)', label: 'Second war of the check (check)' } : l)) })) };
+  await reloadList(renamed);
+  ok(job().state === 'ok' && view(SECOND)?.sides.length === 2 && view(SECOND).status === 'ongoing' && links(SECOND) >= 2 && !G.getEntity('event:conflict-second-war-of-the-check-check') && !since().length,
+    'W25 once the list links the new title, the war keeps its entity id (by page id), its sides and links, and nothing is recorded', { state: job().state, second: view(SECOND) && [view(SECOND).status, view(SECOND).sides.length], dup: !!G.getEntity('event:conflict-second-war-of-the-check-check'), changes: since().map((c: any) => c.title) });
+  await reloadList(list);
 });
 
 // ───────────────────────── W26. A partial list ─────────────────────────
