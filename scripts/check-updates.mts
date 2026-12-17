@@ -345,14 +345,17 @@ Object.assign(shifted, was); EC.IGO_EVENTS.pop();
 console.log('Meeting dates reported in the trusted news');
 const NR = await imp('server/newsroom.ts');
 const MS = await imp('server/meetingSignals.ts');
-const rss = (title: string, link: string) => `<?xml version="1.0"?><rss version="2.0"><channel><title>x</title><item><title>${title}</title><link>${link}</link><pubDate>${new Date().toUTCString()}</pubDate><description>${title}.</description></item></channel></rss>`;
+// Each pair of outlets shares one publication time: which second a story lands in must not decide which outlet
+// is named first (on a slow disk, a run between two stories can carry the second one into the next second).
+const rss = (title: string, link: string, pub = new Date().toUTCString()) => `<?xml version="1.0"?><rss version="2.0"><channel><title>x</title><item><title>${title}</title><link>${link}</link><pubDate>${pub}</pubDate><description>${title}.</description></item></channel></rss>`;
 NR._test.clear();
+const opecPub = new Date().toUTCString();
 const none = await MS.runMeetingSignals({ now: Date.now() });
 ok(none.recorded === 0 && CH.kvGet('seen:meeting-signals', null) === null, 'a run before the newsroom holds any story (the news not read yet) does not take “nothing reported” as the first state', CH.kvGet('seen:meeting-signals', null));
-NR._test.ingest({ id: 'check-reuters', name: 'Reuters', url: 'https://www.reuters.com/x', topic: 'world', publisherId: 'reuters', kind: 'publisher' }, rss('OPEC+ to meet on 4 January to decide on February output', 'https://www.reuters.com/business/energy/opec-meet-4-january-2026-11-18/'));
+NR._test.ingest({ id: 'check-reuters', name: 'Reuters', url: 'https://www.reuters.com/x', topic: 'world', publisherId: 'reuters', kind: 'publisher' }, rss('OPEC+ to meet on 4 January to decide on February output', 'https://www.reuters.com/business/energy/opec-meet-4-january-2026-11-18/', opecPub));
 const one = await MS.runMeetingSignals({ now: Date.now() });
 ok(MS.meetingSignals().length === 0 && one.recorded === 0, 'one trusted story “OPEC+ to meet on 4 January”: not enough, nothing is listed', [MS.meetingSignals(), one]);
-NR._test.ingest({ id: 'check-ap', name: 'Associated Press', url: 'https://apnews.com/x', topic: 'world', publisherId: 'ap', kind: 'publisher' }, rss('OPEC+ ministers to meet on Jan. 4 as oil prices slide', 'https://apnews.com/article/opec-oil-meeting-january'));
+NR._test.ingest({ id: 'check-ap', name: 'Associated Press', url: 'https://apnews.com/x', topic: 'world', publisherId: 'ap', kind: 'publisher' }, rss('OPEC+ ministers to meet on Jan. 4 as oil prices slide', 'https://apnews.com/article/opec-oil-meeting-january', opecPub));
 const two = await MS.runMeetingSignals({ now: Date.now() });
 const sig = MS.meetingSignals();
 ok(sig.length === 1 && sig[0].date === '2027-01-04' && sig[0].org === 'opec-plus' && sig[0].outlets.length === 2 && MS.reportedBy(sig[0]) === 'Reuters and Associated Press', 'a second trusted outlet: one OPEC+ meeting on 4 January 2027 (the next 4 January after the stories), reported by Reuters and Associated Press', sig);
@@ -368,8 +371,9 @@ ok(datesOf('OPEC+ meeting ends with output hike from Jan. 1') === '' && datesOf(
 const firstNews = changesOf("key = 'reported:rep-opec-plus-2027-01-04'");
 await MS.runMeetingSignals({ now: Date.now() });
 ok(one.recorded === 0 && two.recorded === 1 && firstNews.length === 1 && firstNews[0].kind === 'igo' && changesOf("key LIKE 'reported:%'").length === 1, 'the first run set the baseline (nothing reported then, a real state); the date reported later is one “igo” change, and the next run adds none', [one.recorded, two.recorded, firstNews[0]?.title]);
-NR._test.ingest({ id: 'check-afp', name: 'Agence France-Presse', url: 'https://www.afp.com/x', topic: 'world', publisherId: 'afp', kind: 'publisher' }, rss('European Council summit set for March 18-19 in Brussels', 'https://www.afp.com/en/news/eu-summit-march'));
-NR._test.ingest({ id: 'check-dpa', name: 'dpa', url: 'https://www.dpa-international.com/x', topic: 'world', publisherId: 'dpa', kind: 'publisher' }, rss('EU leaders to meet for summit on March 18 in Brussels', 'https://www.dpa-international.com/eu-summit'));
+const eucoPub = new Date().toUTCString();
+NR._test.ingest({ id: 'check-afp', name: 'Agence France-Presse', url: 'https://www.afp.com/x', topic: 'world', publisherId: 'afp', kind: 'publisher' }, rss('European Council summit set for March 18-19 in Brussels', 'https://www.afp.com/en/news/eu-summit-march', eucoPub));
+NR._test.ingest({ id: 'check-dpa', name: 'dpa', url: 'https://www.dpa-international.com/x', topic: 'world', publisherId: 'dpa', kind: 'publisher' }, rss('EU leaders to meet for summit on March 18 in Brussels', 'https://www.dpa-international.com/eu-summit', eucoPub));
 const three = await MS.runMeetingSignals({ now: Date.now() });
 const euco = changesOf("key = 'reported:rep-euco-2027-03-18'");
 ok(three.recorded === 1 && euco.length === 1 && euco[0].kind === 'igo' && /Reported: European Council summit/.test(euco[0].title), 'another newly reported meeting becomes one more “igo” change', [three, euco[0]?.title]);
