@@ -1068,6 +1068,32 @@ console.log('A run refused because a host asked to wait comes back a second afte
     'refused by two hosts that asked to wait, 600 s and then 120 s: back a second after the later time (end + 601 s), its ladder unmoved (retries 0)', { outcome: st7.lastOutcome, retries: st7.retries, retryInS: st7.retryAt && (Date.parse(st7.retryAt) - end7) / 1000, error: st7.lastError });
   ok(st8.lastOutcome === 'failed' && st8.retries === 0 && Date.parse(st8.retryAt || '') === end8 + M,
     'a host that asked for 20 s: the refused run comes back a minute after it ended (never sooner), its ladder unmoved (retries 0)', { outcome: st8.lastOutcome, retries: st8.retries, retryInS: st8.retryAt && (Date.parse(st8.retryAt) - end8) / 1000, error: st8.lastError });
+  // 9. Once the time a host named has passed, one request tries it again; a run refused meanwhile ("being
+  // tested again") was still refused by a host that asked to wait: back in a minute and a second (it named
+  // no time for that refusal), its ladder unmoved.
+  const trialHeld: (() => void)[] = []; let trialAsks = true;
+  globalThis.fetch = (async (u: any) => {
+    const url = new URL(String(u));
+    if (url.host !== 'api.trial.example.org') return fetch12e(u);
+    if (trialAsks) { trialAsks = false; return new Response('Made up: too many requests', { status: 429, headers: { 'Retry-After': '120', 'content-type': 'text/plain' } }); }
+    return new Promise<Response>((r) => trialHeld.push(() => r(new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } }))));
+  }) as typeof fetch;
+  SC._test.reset(); NET.resetHosts();
+  const T9 = at('2026-12-11T06:00:00Z');
+  SC._test.pin(T9);
+  const asked9 = await NET.netFetch('https://api.trial.example.org/first', { timeoutMs: 20_000 }); // 120 s: the host is skipped until then
+  CLOCK.setClock(Date.now() + 121_000); // the network's clock past that time
+  const trial9 = NET.netFetch('https://api.trial.example.org/trial'); // a page request: the one that tries the host again, held
+  SC.registerJob({ id: 'trial-refused', label: 'A job refused while the host is tried again', group: 'web', everyMs: 6 * H, firstDelayMs: 0, sourceIds: [],
+    run: async () => { await CA.fetchJson('https://api.trial.example.org/job', {}, 20_000); return { fresh: true }; } });
+  SC.startScheduler();
+  await tick(T9);
+  for (const r of trialHeld.splice(0)) r();
+  await trial9;
+  globalThis.fetch = fetch12e;
+  const st9 = status('trial-refused'), end9 = Date.parse(st9.lastRunAt || '');
+  ok(asked9.status === 429 && st9.lastOutcome === 'failed' && /being tested again/.test(st9.lastError || '') && st9.retries === 0 && Date.parse(st9.retryAt || '') === end9 + M + 1000,
+    'a run refused while a host that asked to wait is tried again (“being tested again”): back a minute and a second after it ended (no time named), its ladder unmoved (retries 0)', { first: asked9.status, outcome: st9.lastOutcome, retries: st9.retries, retryInS: st9.retryAt && (Date.parse(st9.retryAt) - end9) / 1000, error: st9.lastError });
 }
 globalThis.fetch = offline; NET.resetHosts(); NET.setHostPolicy('query.wikidata.org', { minGapMs: 400 });
 
