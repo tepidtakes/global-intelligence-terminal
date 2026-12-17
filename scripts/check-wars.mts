@@ -809,6 +809,26 @@ await step(async () => {
   ok(same(nr, [true, true, true, false, false, false]), 'D3 a war with no sides says why only while nothing has been read (waiting, a first reading, failed); otherwise its last reading is shown', nr);
 });
 
+// ───────────────────────── Two forms seen in live answers ─────────────────────────
+console.log('The reader: an indented list template, and a "see" note under a side');
+await step(async () => {
+  // Invented, in the forms seen in live opening sections: {{ubil|…}} (an unbulleted indented list) and a
+  // pointer to another article written as a line of a side.
+  const box = `{{Infobox military conflict
+| conflict = Listed war (check)
+| date = {{start date|2019|5|1|df=y}} – present
+| status = Ongoing
+| combatant1 = {{flag|Chad}}<br />'''Supported by:'''<br />{{flag|Benin}}<br />''For details, see [[Check suppliers (check)]]''
+| combatant2 = {{ubil
+|[[Front U (check)]]
+|{{flag|Ghana}}
+}}
+}}`;
+  const w = WE.parseWarInfo('Listed war (check)', WE.findInfobox(box));
+  const names = w.sides.map((x: any) => x.participants.map((p: any) => p.name));
+  ok(same(names, [['Chad', 'Benin'], ['Front U (check)', 'Ghana']]), 'the reader takes the items of {{ubil|…}} as participants, and a “For details, see …” line as no participant', names);
+});
+
 // ───────────────────────── W27. Identity ─────────────────────────
 ok(hits.length > 100 && hits.every((x) => x.ua.startsWith('GlobalIntelligenceTerminal/') && !x.cookie), 'W27 every request carries the terminal’s User-Agent and no cookie', hits.filter((x) => !x.ua.startsWith('GlobalIntelligenceTerminal/') || x.cookie).slice(0, 3).map((x) => [x.ua, x.cookie, x.url.slice(0, 100)]));
 

@@ -255,11 +255,11 @@ function entryName(item: string): Omit<Participant, 'depth' | 'role' | 'roleLabe
   return { name: name.replace(/\s+/g, ' '), link: linkTarget, flag, iso3, note: note?.trim() };
 }
 
-/** Replace list templates ({{ubl|a|b}}, {{plainlist|…}}, {{tree list}}…) with one item per line. */
+/** Replace list templates ({{ubl|a|b}}, {{ubil|a|b}}, {{plainlist|…}}, {{tree list}}…) with one item per line. */
 function expandLists(text: string) {
   let t = text.replace(/\{\{\s*(?:tree ?list\/end|end ?plain ?list|end ?flat ?list)\s*\}\}/gi, '\n');
   for (let guard = 0; guard < 200; guard++) {
-    const m = /\{\{\s*(?:#invoke:\s*)?(?:ubl|unbulleted list|bulleted list|blist|indented plain ?list|plain ?list|flat ?list|tree ?list|collaps[ai]ble list|hlist|list)\b/i.exec(t);
+    const m = /\{\{\s*(?:#invoke:\s*)?(?:ubl|ubil|unbulleted list|unbulleted indent(?:ed)? list|bulleted list|blist|indented plain ?list|plain ?list|flat ?list|tree ?list|collaps[ai]ble list|hlist|list)\b/i.exec(t);
     if (!m) break;
     const full = balanced(t, m.index);
     const isModule = /^\{\{\s*#invoke/i.test(full);
@@ -289,6 +289,8 @@ export function parseSide(raw: string): Participant[] {
     // A sub-heading ("'''Supported by:'''", "Military support:", "Attacked by Israel:") sets the
     // role of the entries below it; it is never a participant itself.
     const text = plain(line.replace(/^\*+\s*/, ''));
+    // A pointer to another article ("For details, see Russian military suppliers") is not a participant.
+    if (/^(?:for (?:more |further )?details|for a (?:full |complete )?list|see also|see)\b/i.test(text)) continue;
     const boldOnly = /^'''[^']+'''\s*:?\s*$/.test(line.replace(/^\*+\s*/, '')) && !/\[\[|\{\{/.test(line);
     // "Military support", "Diplomatic support", "…other support" are headings even without a colon.
     const supportHeading = /^(?:\.{2,}\s*)?(?:(?:military|diplomatic|financial|logistical|political|humanitarian|material|intelligence|air|naval|other|limited|non-combat)\s+(?:(?:and|&)\s+\w+\s+)?)?support(?:ed by)?(?:\s*\([^)]*\))?\s*:?$/i.test(text);

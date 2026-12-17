@@ -64,7 +64,7 @@ export interface ArticleRecord {
   /** The list's row it was last selected under, and when (a record not selected for 30 days is dropped). */
   rowSlug?: string; selectedAt?: string;
 }
-export const WAR_READER = 1; // raise it when parseWarInfo or selection() changes what a reading yields
+export const WAR_READER = 2; // raise it when parseWarInfo or selection() changes what a reading yields
 const RECORDS_KV = 'wars:articles';
 /** A record whose article is no longer linked from the list is kept this long: a link that comes back is not a first reading again. */
 const KEEP_UNLINKED_MS = 30 * DAY;
