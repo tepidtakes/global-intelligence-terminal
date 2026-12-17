@@ -289,7 +289,7 @@ export function ConflictsSection({ id, name }: { id: string; name: string }) {
   return (
     <Card title={`Wars & armed conflicts — ${name}`} id="conflicts" actions={<div className="row"><button className="btn sm" onClick={() => { setMap({ fill: 'conflicts:parties' }); select(id, { fly: true }); nav('/'); }}>Who is fighting ↗</button><button className="btn sm" onClick={() => { setMap({ fill: 'conflicts' }); select(id, { fly: true }); nav('/'); }}>Where ↗</button></div>}>
       {fighting.length > 0 && <div className="small" style={{ marginBottom: 8 }}><strong>{name}</strong> is a listed party to {fighting.length} ongoing war{fighting.length > 1 ? 's' : ''} or conflict{fighting.length > 1 ? 's' : ''}.</div>}
-      <div style={{ overflowX: 'auto' }}><table className="data">
+      <div style={{ overflowX: 'auto' }}><table className="data warsTable">
         <thead><tr><th>War / conflict</th><th>{name}’s involvement</th><th>Intensity</th><th className="r">Deaths (latest years)</th></tr></thead>
         <tbody>{items.map((c) => {
           const inv = c.involvement;
@@ -298,7 +298,7 @@ export function ConflictsSection({ id, name }: { id: string; name: string }) {
               <td><Link to={`/entity/${encodeURIComponent(c.id)}`}><strong>{c.name}</strong></Link>
                 {c.sides?.length >= 2 && <div className="tiny" style={{ marginTop: 2 }}><SidesLine sides={c.sides} max={2} /></div>}
                 {c.sides?.length >= 2 && <SidesFrom from={c.sidesFrom} />}</td>
-              <td className="small">
+              <td className="small" data-label={`${name}’s involvement`}>
                 {inv ? <>
                   {inv.former ? <span className="lbadge">former</span> : inv.role === 'main' ? <span className="badge" style={{ fontWeight: 600 }}>Fighting · side {inv.side}</span> : <span className="badge">{inv.roleLabel || 'Supporting'} · side {inv.side}</span>}
                   {inv.allies?.length > 0 && <div className="tiny muted">with {inv.allies.join(', ')}</div>}
@@ -306,8 +306,8 @@ export function ConflictsSection({ id, name }: { id: string; name: string }) {
                 </> : null}
                 {c.onTerritory && <div className="tiny">{inv ? 'Also fought on its territory' : 'Fought on its territory'}</div>}
               </td>
-              <td>{c.intensity && <ConflictBadge intensity={c.intensity} label={c.kind === 'theatre' ? `${c.intensityLabel} (wider conflict)` : c.intensityLabel} />}</td>
-              <td className="r num small">{c.yearly.map((y: any) => `${y.year}: ${y.deaths.toLocaleString()}`).join(' · ') || <span className="muted">see wider conflict</span>}</td>
+              <td data-label="Intensity">{c.intensity && <ConflictBadge intensity={c.intensity} label={c.kind === 'theatre' ? `${c.intensityLabel} (wider conflict)` : c.intensityLabel} />}</td>
+              <td className="r num small" data-label="Deaths">{c.yearly.map((y: any) => `${y.year}: ${y.deaths.toLocaleString()}`).join(' · ') || <span className="muted">see wider conflict</span>}</td>
             </tr>
           );
         })}</tbody>

@@ -245,6 +245,15 @@ table.data th.sortable:hover { color: var(--text); }
 .sidesFlag { display: block; margin-top: 2px; }
 .lbadge.warn { color: var(--warn); border-color: var(--warn); }
 @media (max-width: 700px) { .sidesGrid { grid-template-columns: 1fr !important; } .vsCol { display: none; } }
+/* A profile's wars on a phone: each war is a block (its name and sides, then the involvement, intensity and
+   deaths, each named), not four columns squeezed into one line that scrolls sideways inside the card. */
+@media (max-width: 700px) {
+  table.warsTable thead { display: none; }
+  table.warsTable, table.warsTable tbody, table.warsTable tr, table.warsTable td { display: block; width: auto; }
+  table.warsTable tr { border-bottom: 1px solid var(--border); padding: 6px 0; }
+  table.warsTable td { border-bottom: 0; padding: 2px 0; text-align: left !important; }
+  table.warsTable td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-size: 11.5px; }
+}
 .legend .lhint { font-size: 11.5px; color: var(--text-2); margin: -2px 0 6px; }
 .chgUp { color: var(--good); } .chgDown { color: var(--bad); }
 .mapWrap { position: relative; min-width: 0; min-height: 0; background: var(--ocean); }
