@@ -72,6 +72,10 @@ const NO_ARTICLE = 'Wikipedia has no article under this title';
 /** Why a listed conflict shows no sides (`attrs.sidesWhy`), when its own article gives none. */
 const NOT_READ_YET = 'its Wikipedia article has not been read yet';
 const NO_INFOBOX = 'its Wikipedia article has no conflict infobox the terminal can read';
+/** When the list first linked each war article (kv `wars:linked`), and since when the job has kept count:
+ *  a war first read after a first reading cut short was linked all along, and is not a new war (row 7). */
+const LINKED_KV = 'wars:linked';
+interface Linked { since: string; titles: Record<string, { first: string; last: string }> }
 
 // ───────────────────────── Sides ─────────────────────────
 export interface SideView { index: number; letter: string; participants: (Omit<Participant, 'link' | 'flag' | 'iso3'> & { id: string })[] }
@@ -510,7 +514,7 @@ function newWarChange(w: WarInUse, r: Reading, now: number): Candidate | undefin
  *  another reader version is taken afresh; a war not checked, not read, or whose latest revision gave no
  *  sides keeps its facts as they were. Changes found by a run that is behind say so and matter one point
  *  less; at most 12 a run, the rest in one change. */
-function recordWarChanges(ctx: JobContext, wars: WarInUse[], records: Record<string, ArticleRecord>, listUrl: string) {
+function recordWarChanges(ctx: JobContext, wars: WarInUse[], records: Record<string, ArticleRecord>, listUrl: string, linked: Linked) {
   const now = ctx.now, nowIso = isoOf(now);
   const stored = kvGet<Record<string, WarFacts> | null>(FACTS_KV, null);
   const firstReading = stored === null;
@@ -522,7 +526,9 @@ function recordWarChanges(ctx: JobContext, wars: WarInUse[], records: Record<str
     const key = `p${rec.pageid}`, r = readingOf(w), f = facts[key];
     if (!f || f.reader !== WAR_READER) {
       if (f) reBaselined++;
-      else if (!firstReading) { const c = newWarChange(w, r, now); if (c) candidates.push(c); }
+      // Row 7 only for a war the list linked after the job began keeping count: one linked all along whose
+      // first reading was cut short (Wikipedia refusing) is read for the first time, not new.
+      else if (!firstReading && (linked.titles[w.title]?.first ?? nowIso) > linked.since) { const c = newWarChange(w, r, now); if (c) candidates.push(c); }
       facts[key] = factsOf(w, r, f?.firstSeenAt ?? nowIso);
       continue;
     }
@@ -612,6 +618,11 @@ export async function refreshWarSides(ctx: JobContext): Promise<JobResult> {
   const listComplete = list.ok && !list.partial;
   const sel = selection(rows);
   const records = kvGet<Record<string, ArticleRecord>>(RECORDS_KV, {});
+  // When each article was first linked (kept 30 days after the list stops linking it).
+  const linked = kvGet<Linked | null>(LINKED_KV, null) ?? { since: nowIso, titles: {} };
+  for (const t of sel.keys()) { const l = (linked.titles[t] ??= { first: nowIso, last: nowIso }); l.last = nowIso; }
+  for (const [t, l] of Object.entries(linked.titles)) if (now - Date.parse(l.last) > KEEP_UNLINKED_MS) delete linked.titles[t];
+  kvSet(LINKED_KV, linked);
   const before = sidesSignature();
   // What is held first, before any request: after a restart every war has its sides again within seconds
   // of the chain's conflicts step (which asks for this run), even while Wikipedia refuses.
@@ -676,7 +687,7 @@ export async function refreshWarSides(ctx: JobContext): Promise<JobResult> {
   const wars = applyRecords(records, rows, listComplete, now);
 
   // 4. New information, confirmed against the facts held, recorded as changes.
-  const { recorded, firstReading, reBaselined } = recordWarChanges(ctx, wars, records, held.data.url);
+  const { recorded, firstReading, reBaselined } = recordWarChanges(ctx, wars, records, held.data.url, linked);
 
   // 5. What the run reports.
   const inUse = titles.map((t) => records[t]).filter((r): r is ArticleRecord => !!r);

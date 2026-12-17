@@ -256,7 +256,8 @@ never the text: kv `wars:articles` holds one record per article (page id and fin
 revision read and its time, when it was read and last found current, the reader version
 `WAR_READER`, the parsed infobox or why there is none, the template, the last problem), and kv
 `wars:facts` each war's confirmed facts (states only, keyed by page id, so a renamed article is not
-a new war). `applyRecords` builds everything from every record, read in the run or held: the row's
+a new war), and kv `wars:linked` when the list first linked each article (a war first read after a
+first reading cut short was linked all along, and is not recorded as a new war between states). `applyRecords` builds everything from every record, read in the run or held: the row's
 own article gives the umbrella's sides; other linked articles whose infobox is ongoing become
 `kind: 'theatre'` events with `parentId` = the row and its intensity; sides are stored on the
 event (`attrs.sides`, with `attrs.sidesFrom`: the article, the revision's permalink and time, the

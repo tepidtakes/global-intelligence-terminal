@@ -724,6 +724,32 @@ await step(async () => {
     'the next retry reads them all (the listed conflict has its sides, and no reason for none); nothing recorded', { state: job().state, detail: job().detail, unread: unreadId && view(unreadId)?.sidesWhy });
 });
 
+// ───────────────────────── Row 7 after a first reading cut short ─────────────────────────
+console.log('A war linked all along, first read after a first reading cut short, is not a new war');
+since = newSince();
+await step(async () => {
+  // A data folder whose first reading Wikipedia cut short: a war between states that began 10 days ago was
+  // linked from the list all along but not read. Read at the retry, it is no news: only baselined.
+  await kvDelete('wars:articles'); await kvDelete('wars:facts'); await kvDelete('wars:linked');
+  const list = LIST, now = SC._test.now();
+  // A row of the lowest band: its wars are the last of the selection, in the download the refusal cuts off.
+  const late = (links: [string, number][]) => row('late-conflict-check', 'Late conflict (check)', 'skirmish', links);
+  const lw = edit('Late war (check)', simple('Late war (check)', now - 10 * DAY, '{{flag|Benin}}', '{{flag|Togo}}'), now - 9 * DAY);
+  setRefuse({ kind: 'content', nth: 2 });
+  await reloadList(listOf([...list.rows, late([['Late war (check)', 2]])]));
+  const cut = [job().state, job().detail.includes('; first reading: nothing recorded; '), !!records()['Late war (check)']];
+  setRefuse(null); N.resetHosts();
+  await next();
+  ok(same(cut, ['stale copy', true, false]) && job().state === 'ok' && view('event:conflict-late-war-check')?.interstate && facts()[`p${lw.pageid}`]
+    && !CH.getChange(`war:p${lw.pageid}:new-interstate`) && !since().length,
+  'a war between states linked all along but first read after a first reading cut short is only baselined, not “a new war between states”', { cut, state: job().state, changes: since().map((c: any) => c.title) });
+  // A war linked after that first reading is still news.
+  const nw = edit('Later war (check)', simple('Later war (check)', SC._test.now() - 5 * DAY, '{{flag|Ghana}}', '{{flag|Togo}}'), SC._test.now() - 4 * DAY);
+  await reloadList(listOf([...list.rows, late([['Late war (check)', 2], ['Later war (check)', 2]])]));
+  ok(CH.getChange(`war:p${nw.pageid}:new-interstate`) && since().length === 1, 'a war between states linked after the first reading, started 5 days before, is still recorded', since().map((c: any) => c.title));
+  await reloadList(list);
+});
+
 // ───────────────────────── The ally a change names ─────────────────────────
 console.log('The ally of a state newly fighting is a state listed directly on its side');
 since = newSince();

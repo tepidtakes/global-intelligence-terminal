@@ -1095,8 +1095,9 @@ listed as fighting (importance 7 in a major war, 6 in a minor war, 5 in a confli
 listed as supporting, or under another label (below the default alert level); a fighting state
 marked as a former belligerent or no longer listed; a supporting state no longer listed; a war
 that becomes a war between states; a war between states that its article no longer calls ongoing
-(neither its status nor its date says "ongoing" or "present"); a new war between states, linked
-from the list and started within the last 60 days; and an infobox in which more than 4 states
+(neither its status nor its date says "ongoing" or "present"); a new war between states, newly
+linked from the list and started within the last 60 days (a war linked all along whose first
+reading Wikipedia cut short is not new); and an infobox in which more than 4 states
 changed at once ("its list of sides was rewritten"). A run reports at most 12 one by one; the rest
 come as one change naming the wars. Armed groups joining or leaving a side are shown on every view
 but not recorded. Against vandalism and edit wars, a difference is recorded only once Wikipedia
