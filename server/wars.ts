@@ -856,13 +856,16 @@ export async function partiesLayer() {
 }
 /** "Sides in one war": `war:<id>`, or `war` for the deadliest war with the most states taking part. */
 export async function warLayer(layer: string) {
-  let e = layer.startsWith('war:') ? getEntity(layer.slice(4)) : undefined;
+  const asked = layer.startsWith('war:') ? layer.slice(4) : undefined;
+  let e = asked ? getEntity(asked) : undefined;
+  // A war asked for by its id is that war or an error, never another war in its place.
+  if (asked && (!e || e.attrs?.category !== 'conflict')) throw new Error(`No war is known by the id “${asked}”.`);
   if (!e) {
     // Default: the deadliest war with the most states taking part (e.g. the 2026 Iran war).
     const countries = (x: Entity) => sidesView(x).flatMap((s) => s.participants).filter((p) => p.type === 'country' && p.role === 'main' && !p.former).length;
     e = listByType('event').filter((x) => isOngoingConflict(x) && (x.attrs?.sides || []).length >= 2).sort((a, b) => rankOf(b) - rankOf(a) || countries(b) - countries(a))[0];
   }
-  if (!e || (e.attrs?.sides || []).length < 2) throw new Error(noSides());
+  if (!e || (e.attrs?.sides || []).length < 2) throw new Error(asked && e?.attrs?.sidesWhy ? `No sides to show for ${e.name}: ${e.attrs.sidesWhy}.` : noSides());
   const sides = sidesView(e);
   const values: Record<string, string> = {}; const detail: Record<string, string> = {};
   for (const s of sides) for (const p of s.participants) {

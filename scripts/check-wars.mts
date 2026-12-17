@@ -493,6 +493,12 @@ await step(async () => {
   // the revision's time, the check, and the older-copy label with its reason, as on the war's card.
   ok(!!wl.sidesFrom && JSON.stringify(wl.sidesFrom) === JSON.stringify(v30.sidesFrom) && /[?&]oldid=\d+/.test(wl.sidesFrom.url) && !!wl.sidesFrom.stale,
     'D5 the war layer gives the legend the war’s own provenance: its article linked to the revision read (oldid), the revision’s time, the check and the older-copy label', wl.sidesFrom);
+  // (Review B) A war asked for by its id is that war or an error saying so: never the default war in its place,
+  // and never "still being read" for something that is not a war.
+  const layerErr = async (l: string) => { try { await W.warLayer(l); return 'no error'; } catch (e: any) { return e.message; } };
+  const wrongIds = [await layerErr('war:event:conflict-no-such-war-check'), await layerErr('war:country:TCD')];
+  ok(same(wrongIds, ['No war is known by the id “event:conflict-no-such-war-check”.', 'No war is known by the id “country:TCD”.']),
+    'D5 the war layer asked for an id that is no war says so (502), instead of showing the default war or “still being read”', wrongIds);
   // D5: each layer's note names the revisions its sides come from (and the war layer the reason its copy is older).
   const dayOf = (x: string) => new Date(x).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   const revs = W.conflictsPayload().conflicts.flatMap((c: any) => [c, ...c.theatres]).filter((c: any) => c.sidesFrom && !c.longRunning).map((c: any) => c.sidesFrom.revisedAt).sort();
@@ -731,6 +737,9 @@ await step(async () => {
   const notYet = unreadId && view(unreadId), readOne = readRow && view(`event:conflict-${readRow.slug}`);
   ok(notYet && !notYet.sides.length && notYet.sidesWhy === 'its Wikipedia article has not been read yet' && readOne?.sides.length === 2 && readOne.sidesWhy === null,
     'a listed conflict whose own article is not read yet says so (sidesWhy), one read shows its sides', { own: own.map((r: any) => [r.slug, !!held[r.article]]), notYet: notYet && [notYet.sides.length, notYet.sidesWhy], readOne: readOne && [readOne.sides.length, readOne.sidesWhy] });
+  // (Review B) Its sides on the map ("Sides in one war") give the same reason.
+  const mapWhy = unreadId ? await W.warLayer(`war:${unreadId}`).then(() => 'no error', (e: any) => e.message) : undefined;
+  ok(mapWhy === `No sides to show for ${notYet?.name}: its Wikipedia article has not been read yet.`, 'D5 the war layer for that conflict gives the same reason', mapWhy);
   setRefuse(null); N.resetHosts();
   // The wars read so far are edited, and every download of the retry is refused.
   // (A record is kept under the title the list links; the page is under the article's own title.)
