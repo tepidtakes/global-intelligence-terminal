@@ -256,6 +256,28 @@ console.log('\nSlack: what the terminal did not write is escaped; its own links 
     'a brief to Slack: its head, group names, sources, notes and the foot’s list of sources escaped too; the line’s link as <url|text>', briefSlack);
 }
 
+console.log('\nSlack: a change in who fights a war (made-up title with &, <, > and curly quotes)');
+{
+  // War names and their sides (sidesSummary) bring "&" and “ ” into a conflict change's title, and a war's
+  // link is its revision permalink (…?title=…&oldid=…). Through the ordinary outbox, a Slack rule gets each
+  // &, < and > escaped exactly once, the curly quotes as they are, and the permalink as the line's link.
+  addUser('u-war');
+  const warUrl = 'https://en.wikipedia.org/w/index.php?title=Made_up_war_%26_front_(check)&oldid=700123';
+  const war = change({ key: 'war:p9001:joined:country:NER:700123', kind: 'conflict', entityIds: ['event:conflict-made-up-war-check', 'country:NER', 'country:TCD'], sourceId: 'wikipedia-war-sides', quality: 'curated', importance: 7,
+    title: 'Made up war & front (check): Niger now listed as fighting alongside Chad, against “Front <A> & <B>” > 2 groups', url: warUrl, at: iso(clock) });
+  DB.run('INSERT INTO alert_rules (id, user_id, name, config, enabled, created_at, updated_at) VALUES (?,?,?,?,1,?,?)', 'slackWar', 'u-war', 'Wars & “sides”', JSON.stringify({ kinds: ['conflict'], anyOfKinds: true, minImportance: 5, webhook: { url: 'https://hooks.slack.com/services/made-up/war', format: 'slack' } }), iso(clock), iso(clock));
+  AL.invalidateRules();
+  calls.length = 0; answer = () => new Response('ok', { status: 200 });
+  CH.recordChange(war); clock += 1000;
+  await AL.flushOutbox();
+  const posted = calls.filter((c) => c.url === 'https://hooks.slack.com/services/made-up/war');
+  const text: string = posted.length === 1 ? JSON.parse(posted[0].body).text : '';
+  const line = `${CH.CHANGE_KINDS.conflict.icon} [7/10] <https://en.wikipedia.org/w/index.php?title=Made_up_war_%26_front_(check)&amp;oldid=700123|Made up war &amp; front (check): Niger now listed as fighting alongside Chad, against “Front &lt;A&gt; &amp; &lt;B&gt;” &gt; 2 groups>`;
+  ok(posted.length === 1 && text.split('\n').includes(line) && text.startsWith('Wars &amp; “sides”') && !/&amp;(amp|lt|gt);/.test(text),
+    'a war change reaches a Slack rule through the outbox: its title’s &, < and > escaped exactly once (no “&amp;amp;”), the curly quotes kept, the rule’s name escaped, and the revision permalink as the line’s link', { bodies: posted.map((c) => c.body) });
+  DB.run("UPDATE alert_rules SET enabled = 0 WHERE id = 'slackWar'"); AL.invalidateRules();
+}
+
 console.log('\nA brief’s time-off lines survive the fitting to Discord and ntfy');
 {
   // A made-up busy late brief with two times off at the top of Data warnings. Fitting drops the last line of

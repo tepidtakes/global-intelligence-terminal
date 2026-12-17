@@ -112,8 +112,9 @@ type Kind = 'revisions' | 'content' | 'other';
 interface Hit { kind: Kind; url: string; titles: string[]; status: number; ua: string; cookie: boolean; served: Record<string, string> }
 const hits: Hit[] = [];
 /** The switch: refuse (429, Wikipedia's wording) every request, or the nth of a kind (each of its attempts). */
-let refuse: { kind?: Kind; nth?: number; all?: boolean; seen: number; urls: Set<string> } | null = null;
-const setRefuse = (r: { kind?: Kind; nth?: number; all?: boolean } | null) => { refuse = r ? { ...r, seen: 0, urls: new Set() } : null; };
+/*  `retryAfter` (seconds): the 429 carries Retry-After, as when Wikipedia names how long to wait (W17b). */
+let refuse: { kind?: Kind; nth?: number; all?: boolean; retryAfter?: number; seen: number; urls: Set<string> } | null = null;
+const setRefuse = (r: { kind?: Kind; nth?: number; all?: boolean; retryAfter?: number } | null) => { refuse = r ? { ...r, seen: 0, urls: new Set() } : null; };
 /** The next request of this kind is answered with an empty query ({ "batchcomplete": true }). */
 let emptyNext: Kind | null = null;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
@@ -132,7 +133,7 @@ globalThis.fetch = (async (u: any, init?: any) => {
     const n = !again && (refuse.all || refuse.kind === kind) ? ++refuse.seen : 0;
     if (again || refuse.all || (refuse.kind === kind && n === refuse.nth)) {
       refuse.urls.add(url); hit.status = 429;
-      return new Response('You are making too many requests to the API.', { status: 429, headers: { 'content-type': 'text/plain' } });
+      return new Response('You are making too many requests to the API.', { status: 429, headers: { 'content-type': 'text/plain', ...(refuse.retryAfter != null ? { 'retry-after': String(refuse.retryAfter) } : {}) } });
     }
   }
   if (kind === 'other') return json({ error: { code: 'check', info: 'this check serves only opening sections' } });
@@ -780,6 +781,34 @@ await step(async () => {
   await reloadList(listOf([...list.rows, late([['Late war (check)', 2], ['Later war (check)', 2]])]));
   ok(CH.getChange(`war:p${nw.pageid}:new-interstate`) && since().length === 1, 'a war between states linked after the first reading, started 5 days before, is still recorded', since().map((c: any) => c.title));
   await reloadList(list);
+});
+
+// ───────────────────────── W17b. Wikipedia names how long to wait (fixes3's F12) ─────────────────────────
+console.log('Wikipedia asking the terminal to wait 10 minutes (Retry-After: 600)');
+since = newSince();
+await step(async () => {
+  // Three wars edited; the first download is answered 429 with Retry-After: 600. The gate does not sleep a
+  // wait that long inside a request: it skips the host until then and the request fails at once. The run
+  // ends there (an older copy kept), and the scheduler brings it back a second after the time Wikipedia
+  // named, without moving the retry ladder: the source did not fail, it asked for a pause.
+  const t = dueAt(), retriesBefore = job().retries;
+  for (const i of [1, 2, 3]) edit(`War ${i} (check)`, PAGES.get(`War ${i} (check)`)!.text + '\nEdited for W17b.', t - 20 * MIN);
+  setRefuse({ kind: 'content', nth: 1, retryAfter: 600 });
+  const h = mark();
+  await at(t);
+  const r = requests(h), refusedHits = hits.slice(h).filter((x) => x.status === 429);
+  const wp = N.hostHealth().find((x: any) => x.host === 'en.wikipedia.org');
+  const openUntil = wp?.openUntil ? Date.parse(wp.openUntil) : NaN, retryAt = job().retryAt ? Date.parse(job().retryAt) : NaN;
+  ok(retriesBefore === 0 && refusedHits.length === 1 && r.filter((x) => x.kind === 'content').length === 1 && r.length === r.filter((x) => x.kind !== 'content').length + 1
+    && job().state === 'stale copy' && job().counts.notRead === 3 && view('event:conflict-war-1-check')?.sides.length === 2 && view('event:conflict-war-1-check')?.sidesFrom.stale?.includes(REFUSED)
+    && wp?.state === 'open' && /asked us to wait \(rate limit\)/.test(wp.reason || '') && Math.abs(openUntil - (t + 600_000)) <= 2000
+    && job().nextKind === 'retry' && Math.abs(retryAt - (openUntil + 1000)) <= 2000 && job().retries === retriesBefore && !since().length,
+  'W17b a 429 with Retry-After: 600 ends the run at once (one try, no other request), an older copy kept; back a second after the time Wikipedia named, the retry ladder unchanged',
+  { requests: r.map((x) => [x.kind, x.titles.length, x.status]), refused: refusedHits.length, state: job().state, counts: job().counts, gate: wp && [wp.state, wp.reason, wp.openUntil], next: [job().nextKind, job().retryAt, job().retries, retriesBefore] });
+  setRefuse(null);
+  await at(retryAt + 1000);
+  ok(job().state === 'ok' && job().retries === 0 && !job().counts.notRead && !since().length, 'W17b the run a second after Wikipedia’s time reads the three wars; nothing recorded (a note in the prose changes no side)', { state: job().state, detail: job().detail });
+  N.resetHosts();
 });
 
 // ───────────────────────── The ally a change names ─────────────────────────
