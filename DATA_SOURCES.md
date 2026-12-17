@@ -892,7 +892,9 @@ appear.
 **Read from the other modules.** Reported unrest (the IMF's index for its latest month, and the
 months it flags as major unrest in the last 12 it has published); coup attempts since 2000,
 successful and failed counted apart; ongoing armed conflicts on the country's territory, with
-their intensity; sanctions programmes aimed at it, by imposer (US, EU, UK, UN; global programmes
+their intensity (each row of Wikipedia's conflict list counted once, by the row's own locations: a
+country named only by a war inside a row is shaded on the map's "Where fighting is" but has no
+conflict input here); sanctions programmes aimed at it, by imposer (US, EU, UK, UN; global programmes
 such as counter-terrorism lists are not counted against a country); travel advice by government,
 with the highest level and whether any government advises against all travel to the whole
 country; Orange and Red GDACS alerts going on now; the next national election within 12 months,
