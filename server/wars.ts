@@ -820,13 +820,14 @@ function warsTouching(id: string) {
 // payload is sent as it is, so "nothing to show yet" is thrown: the API answers 502 with its text,
 // which the map shows.
 const countryIso = (id: string) => getEntity(id)?.iso3;
-/** Why there is nothing to show yet, from the war job's state. */
-function noSides() {
-  const s = jobStatus('war-sides');
+/** Why there is nothing to show yet, from the war job's state (`warSidesStatus`): waiting for the list,
+ *  failed with nothing read (its reason), or a first reading under way. */
+export function noSidesWords(s?: { state: string; detail?: string } | null) {
   if (s?.state === 'failed') return `War sides unavailable: ${s.detail}`;
   if (!s || s.state === 'waiting') return 'War sides are waiting for the conflict list — try again in a minute.';
   return 'War sides are still being read from each war’s Wikipedia article — try again in a minute.';
 }
+const noSides = () => noSidesWords(jobStatus('war-sides'));
 /** "Who is fighting": states fighting in ongoing wars (wherever the fighting is), by the deadliest war they fight in. */
 export async function partiesLayer() {
   const values: Record<string, string> = {}; const detail: Record<string, string[]> = {}; const rank: Record<string, number> = {};

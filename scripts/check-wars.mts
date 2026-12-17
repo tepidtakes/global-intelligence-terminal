@@ -485,6 +485,12 @@ await step(async () => {
   const wl = await W.warLayer(`war:${WAR30}`); const pl = await W.partiesLayer();
   ok(wl.stale === true && wl.fetchedAt === iso(firstRead) && pl.stale === true && pl.fetchedAt === iso(firstRead) && /; 20 wars from an older reading\./.test(pl.note),
     'W28 the war’s sides say so (stale, with the reason); the map’s two war layers give the oldest check as their date, and stale', { wl: [wl.fetchedAt, wl.stale, wl.note], pl: [pl.fetchedAt, pl.stale, pl.note] });
+  // D5: each layer's note names the revisions its sides come from (and the war layer the reason its copy is older).
+  const dayOf = (x: string) => new Date(x).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const revs = W.conflictsPayload().conflicts.flatMap((c: any) => [c, ...c.theatres]).filter((c: any) => c.sidesFrom && !c.longRunning).map((c: any) => c.sidesFrom.revisedAt).sort();
+  ok(pl.note.startsWith(`Belligerents as listed in each war’s Wikipedia infobox, from revisions of ${dayOf(revs[0])} to ${dayOf(revs.at(-1))}, checked ${fmtAt(firstRead)}; 20 wars from an older reading.`)
+    && wl.note.endsWith(`Sides as given in the infobox of Wikipedia’s “War 30 (check)”, revision of ${fmtAt(v30.sidesFrom.revisedAt)} (${v30.sidesFrom.stale}).`),
+  'D5 the layers’ notes give the revisions read: the parties layer their first and last dates and the oldest check, the war layer its revision’s time and why its copy is older', { pl: pl.note, wl: wl.note });
   setRefuse(null); N.resetHosts();
   const t2 = await next();
   ok(job().state === 'ok' && job().counts.read === 20 && !view(WAR30).sidesFrom.stale && view(WAR30).sidesFrom.checkedAt === iso(t2) && !since().length, 'the retry 5 minutes later reads the twenty; still nothing to record', { detail: job().detail });
@@ -814,6 +820,11 @@ await step(async () => {
   ok(!wrong.length, 'D3 every state of the war job has its sentence: waiting, running with and without an earlier success, ok, stale copy, retrying, overdue, frozen (no edit seen for a week), and failed with nothing read yet; the reason alone is taken from the run’s detail', wrong);
   const nr = [SW.sidesNotReadYet({ state: 'waiting' }), SW.sidesNotReadYet({ state: 'running' }), SW.sidesNotReadYet({ state: 'failed', detail: why }), SW.sidesNotReadYet({ state: 'running', lastOkAt: twoH }), SW.sidesNotReadYet({ state: 'stale copy', lastOkAt: twoH }), SW.sidesNotReadYet({ state: 'ok', lastOkAt: twoH })];
   ok(same(nr, [true, true, true, false, false, false]), 'D3 a war with no sides says why only while nothing has been read (waiting, a first reading, failed); otherwise its last reading is shown', nr);
+  // D5: when no war has sides, the two map layers answer with the job's state (sent as 502 { error }).
+  const ns = [W.noSidesWords(null), W.noSidesWords({ state: 'waiting' }), W.noSidesWords({ state: 'running' }), W.noSidesWords({ state: 'failed', detail: `Could not read the war articles (${REFUSED}): 50 of 213 checked for edits, none read yet` })];
+  ok(same(ns, ['War sides are waiting for the conflict list — try again in a minute.', 'War sides are waiting for the conflict list — try again in a minute.', 'War sides are still being read from each war’s Wikipedia article — try again in a minute.',
+    `War sides unavailable: Could not read the war articles (${REFUSED}): 50 of 213 checked for edits, none read yet`]),
+  'D5 with no war to show, the layers say why: waiting for the list, a first reading under way, or failed with nothing read and its reason', ns);
 });
 
 // ───────────────────────── Two forms seen in live answers ─────────────────────────
