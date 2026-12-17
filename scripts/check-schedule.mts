@@ -919,6 +919,13 @@ console.log('When a run starts backing off, the scheduler looks again at once, n
   SC._test.setSpacing(3000);
 }
 globalThis.fetch = offline; NET.resetHosts(); NET.setHostPolicy('query.wikidata.org', { minGapMs: 400 });
+{
+  // The Data page says why such a run is held: its Sources table shows a running job's waitingFor under "since …"
+  // (its turn at a host, or the pause the host asked for, with its time). The Network card is unchanged (F12).
+  const dataTsx = fs.readFileSync('src/pages/DataPage.tsx', 'utf8');
+  ok(/\{j\.running && j\.waitingFor \? <div className="tiny muted">waiting for \{j\.waitingFor\}<\/div> : null\}/.test(dataTsx),
+    'the Data page says why a run is held: the Sources table shows what a running job waits for (“waiting for query.wikidata.org (asked to wait until …)”)');
+}
 
 // ───────────────────────── 12e. A refused run comes back right after the time the host named ─────────────────────────
 console.log('A run refused because a host asked to wait comes back a second after the time it named');
@@ -1034,6 +1041,33 @@ console.log('A run refused because a host asked to wait comes back a second afte
   SC._test.only([]); await SC._test.idle(); SC._test.only(null);
   ok(refusedAt !== undefined && daily6At !== undefined && daily6At - (refusedAt + 10_000) <= 1000 && status('held-e1').runs === 1 && status('wd-asked-6').retries === 0,
     'three held runs and a refused one: a daily job due 10 s after the refusal starts at the next tick (the refused run freed its slot at once)', { refusedAt: refusedAt && (refusedAt - T6) / 1000, dailyAt: daily6At && (daily6At - T6) / 1000 });
+  // 7. Two hosts ask one run to wait, the later time first (query.wikidata.org 600 s, then a made-up host
+  // 120 s): it comes back a second after the later time, when neither refuses it, its ladder unmoved.
+  // 8. A host asks for 20 s (more than a request with a 20 s limit waits out): the run comes back a minute
+  // after it ended, not 21 s (a refused run is never due again within a minute), its ladder unmoved.
+  const fetch12e = globalThis.fetch;
+  globalThis.fetch = (async (u: any) => {
+    const host = new URL(String(u)).host;
+    if (host === 'api.later.example.org') return new Response('Made up: busy', { status: 503, headers: { 'Retry-After': '120', 'content-type': 'text/plain' } });
+    if (host === 'api.soon.example.org') return new Response('Made up: too many requests', { status: 429, headers: { 'Retry-After': '20', 'content-type': 'text/plain' } });
+    return fetch12e(u);
+  }) as typeof fetch;
+  SC._test.reset(); NET.resetHosts();
+  const T7 = at('2026-12-10T06:00:00Z');
+  SC._test.pin(T7);
+  SC.registerJob({ id: 'two-asks', label: 'A job two hosts ask to wait', group: 'web', everyMs: 6 * H, firstDelayMs: 0, sourceIds: [],
+    run: async () => { await wd('seven').catch(() => undefined); await CA.fetchJson('https://api.later.example.org/seven', {}, 20_000); return { fresh: true }; } });
+  SC.registerJob({ id: 'soon-ask', label: 'A job a host asks to wait 20 s', group: 'web', everyMs: 6 * H, firstDelayMs: 0, sourceIds: [],
+    run: async () => { await CA.fetchJson('https://api.soon.example.org/eight', {}, 20_000); return { fresh: true }; } });
+  SC.startScheduler();
+  await tick(T7); await tick(T7 + 3000);
+  globalThis.fetch = fetch12e;
+  const st7 = status('two-asks'), st8 = status('soon-ask');
+  const end7 = Date.parse(st7.lastRunAt || ''), end8 = Date.parse(st8.lastRunAt || '');
+  ok(st7.lastOutcome === 'failed' && st7.retries === 0 && !!st7.retryAt && Math.abs(Date.parse(st7.retryAt) - (end7 + 601_000)) <= 2000,
+    'refused by two hosts that asked to wait, 600 s and then 120 s: back a second after the later time (end + 601 s), its ladder unmoved (retries 0)', { outcome: st7.lastOutcome, retries: st7.retries, retryInS: st7.retryAt && (Date.parse(st7.retryAt) - end7) / 1000, error: st7.lastError });
+  ok(st8.lastOutcome === 'failed' && st8.retries === 0 && Date.parse(st8.retryAt || '') === end8 + M,
+    'a host that asked for 20 s: the refused run comes back a minute after it ended (never sooner), its ladder unmoved (retries 0)', { outcome: st8.lastOutcome, retries: st8.retries, retryInS: st8.retryAt && (Date.parse(st8.retryAt) - end8) / 1000, error: st8.lastError });
 }
 globalThis.fetch = offline; NET.resetHosts(); NET.setHostPolicy('query.wikidata.org', { minGapMs: 400 });
 
