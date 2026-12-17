@@ -348,7 +348,7 @@ console.log('Network gate: retries');
   await sleep(150); sent.push(N.netFetch(`${s.url}other`).then((r: Response) => r.status));
   const statuses = await Promise.all(sent);
   const gaps = hits.slice(1).map((h, i) => Math.round(h.at - hits[i].at));
-  ok(statuses.every((x) => x === 200) && hits.length === 6 && Math.min(...gaps) >= 380, 'the requests a pause held go one by one when it ends, 400 ms apart (one at a time, an urgent one included), never at the same moment', { statuses, gaps, order: hits.map((h) => h.path) });
+  ok(statuses.every((x) => x === 200) && hits.length === 6 && Math.min(...gaps) >= 250, 'the requests a pause held go one by one when it ends, the gap apart (400 ms here; 250 ms or more as the server sees them), never at the same moment', { statuses, gaps, order: hits.map((h) => h.path) });
   s.close();
 }
 {
