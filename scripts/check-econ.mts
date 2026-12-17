@@ -166,8 +166,24 @@ const scCpi = RC.parseStatcanUpcoming(fx('statcan-upcoming.htm').replace(/(<div 
 ok(scCpi.dates.length === 1 && scCpi.dates[0].indicator === 'ca-cpi' && scCpi.dates[0].date === '2026-11-30' && scCpi.dates[0].time === '08:30' && scCpi.dates[0].period === '2026-11', 'Statistics Canada: once the list names the CPI (the saved page with its first release retitled), it is read on that day at 08:30, for November 2026', scCpi.dates);
 // Two weeks within one month name the month once ("December 7 to 18, 2026", as the page did on 8 Dec
 // 2026); the job then failed every day with "answered without its list". Made up in the page's markup.
-const scOneMonth = RC.parseStatcanUpcoming('<div class="upcoming"><div class="master">\n<h2>December 7<span class="hd3">&#160;to&#160;</span>18, 2026</h2>\n<h3 class="hd1">December&#160;14</h3>\n<hr /><ol class="upcominglist">\n<li><div class="releaseblock">\n<div class="lockup">(lockup)</div>\n<div class="releaseinfo">\n<div class="rtitle">Consumer Price Index, <span class="refper">November 2026</span></div>\n</div></div>\n</li></ol></div></div>');
+const scOneMonthPage = '<div class="upcoming"><div class="master">\n<h2>December 7<span class="hd3">&#160;to&#160;</span>18, 2026</h2>\n<h3 class="hd1">December&#160;14</h3>\n<hr /><ol class="upcominglist">\n<li><div class="releaseblock">\n<div class="lockup">(lockup)</div>\n<div class="releaseinfo">\n<div class="rtitle">Consumer Price Index, <span class="refper">November 2026</span></div>\n</div></div>\n</li></ol></div></div>';
+const scOneMonth = RC.parseStatcanUpcoming(scOneMonthPage);
 ok(scOneMonth.through === '2026-12-18' && scOneMonth.dates.length === 1 && scOneMonth.dates[0].date === '2026-12-14' && scOneMonth.dates[0].period === '2026-11', 'Statistics Canada: a list within one month ("December 7 to 18, 2026") is read to 18 December, with the CPI on the 14th, not taken for a page without its list', scOneMonth);
+// The job's detail writes one date once: it read "1 date, 2026-12-14 to 2026-12-14" live on 8 Dec 2026. Several
+// releases on one day are "both on" or "all on" it; a range only between two days.
+serve('https://www150.statcan.gc.ca/n1/dai-quo/cal2-eng.htm', { body: scOneMonthPage });
+const scOne = await RC._test.runReader(reader('statcan'), ctxAt({ maxAgeSec: 0 }));
+serve('https://www150.statcan.gc.ca/n1/dai-quo/cal2-eng.htm', { file: 'statcan-upcoming.htm' });
+await RC._test.runReader(reader('statcan'), ctxAt({ maxAgeSec: 0 })); // the saved page again, for the checks below
+ok(/^1 date, 2026-12-14(;|$)/.test(scOne.detail) && !/ to /.test(scOne.detail), 'Statistics Canada listing one date: the job’s detail reads “1 date, 2026-12-14”, the day written once', scOne.detail);
+const madeUpRel = (indicator: string, date: string, end?: string) => ({ indicator, date, ...(end ? { end } : {}), tz: 'UTC', label: `Made up: ${indicator}`, url: 'https://www.example.org/calendar' });
+const madeUpReader = (id: string, dates: any[]) => RC._test.runReader({ ...reader('statcan'), id, read: async () => dates }, ctxAt());
+const sameDay2 = await madeUpReader('made-up-two', [madeUpRel('ca-cpi', '2026-12-14'), madeUpRel('ca-gdp', '2026-12-14')]);
+const sameDay3 = await madeUpReader('made-up-three', [madeUpRel('ca-cpi', '2026-12-14'), madeUpRel('ca-gdp', '2026-12-14'), madeUpRel('ca-lfs', '2026-12-14')]);
+ok(/^2 dates for 2 releases, both on 2026-12-14(;|$)/.test(sameDay2.detail) && /^3 dates for 3 releases, all on 2026-12-14(;|$)/.test(sameDay3.detail), 'two or three releases on one day: “2 dates for 2 releases, both on 2026-12-14”, “3 dates for 3 releases, all on 2026-12-14”', [sameDay2.detail, sameDay3.detail]);
+const session = await madeUpReader('made-up-session', [madeUpRel('meeting', '2026-12-14', '2026-12-17')]);
+const epDetail = (await runReader('ep')).detail;
+ok(/^1 date, 2026-12-14 to 2026-12-17(;|$)/.test(session.detail) && /^16 dates, 2026-\d\d-\d\d to 2026-12-17(;|$)/.test(epDetail), 'a date over several days keeps its range (one part-session, 14 to 17 December), and the European Parliament’s 16 part-sessions theirs', [session.detail, epDetail]);
 ok(has('nbs', 'cn-cpi', '2026-12-09') && has('nbs', 'cn-activity', '2026-12-15') && R('nbs').newest === '2026-12-15', 'NBS: CPI on 9 December and activity data on 15 December 2026, from the yearly calendar the index links to', R('nbs').dates.slice(-3));
 const ep = R('ep').dates;
 ok(ep.length === 16 && ep.some((d: any) => d.key === 'ep-plenary-2026-12-14-sxb' && d.end === '2026-12-17') && ep.some((d: any) => d.key === 'ep-plenary-2026-11-11-bxl'), 'European Parliament: 54 sitting days of 2026 become 16 part-sessions (Strasbourg and Brussels); 2027 answers “no content”, which is not a failure', ep.map((d: any) => d.key).slice(-4));
@@ -182,7 +198,7 @@ const beaDown = await RC._test.runReader(reader('bea'), ctxAt({ maxAgeSec: 60 })
 ok(beaDown.fresh === false && R('bea').stale === true && R('bea').dates.length > 30 && /older copy/.test(beaDown.detail), 'BEA down: the job is not fresh (retried in 5 minutes), the earlier dates stay in use, marked stale', beaDown);
 serve('https://www.bea.gov/news/schedule/ics/', { file: 'bea.ics', type: 'text/calendar' });
 serve(`${BLS}bls.ics`, { status: 403, body: 'Access Denied' });
-CACHE._test.forget('cal-bls:ics'); fs.rmSync(path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update('cal-bls:ics').digest('hex') + '.json'), { force: true });
+await CACHE._test.forget('cal-bls:ics'); fs.rmSync(path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update('cal-bls:ics').digest('hex') + '.json'), { force: true });
 let threw = '';
 try { await RC._test.runReader(reader('bls'), ctxAt({ maxAgeSec: 60 })); } catch (e: any) { threw = e.message; }
 ok(/403 from www.bls.gov/.test(threw) && R('bls').dates.length > 0, 'the BLS refusing (403) with no copy held: the run fails (and is retried), the previous reading stays', threw);
@@ -326,7 +342,7 @@ ok(hicp.length === 4 && hicp.at(-1).t === '2026-10' && hicp.at(-1).v === 4.0 && 
 const flashEv = ev('rel:ea-hicp-flash:2026-12-01');
 const ukEv = { ...ev('rel:uk-cpi:2026-12-16') }; // kept for the UK check below
 const caBase = { ...ev('usual:ca-cpi:2026-12-14') };
-const dropDisk = (key: string) => { CACHE._test.forget(key); fs.rmSync(path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update(key).digest('hex') + '.json'), { force: true }); };
+const dropDisk = async (key: string) => { await CACHE._test.forget(key); fs.rmSync(path.join(process.env.TERMINAL_DATA_DIR!, 'cache', crypto.createHash('sha1').update(key).digest('hex') + '.json'), { force: true }); };
 // Before 11:00: the dataset still ends in October; the run reads every source once, filling in nothing new.
 setClock('2026-12-01T09:00:00Z');
 const r0 = await EC.updateResults(ctxAt({ maxAgeSec: 800 }));
@@ -348,14 +364,14 @@ ok([...r1.reads.values()].some((x: any) => x.due) && ![...r1.reads.entries()].so
 console.log('\nResults: a source that answers with old data is flagged frozen');
 serve(FPD, { status: 500, body: 'dataset withdrawn' });
 serve(MINR, { file: 'eurostat-hicp-manr-frozen.json', type: 'application/json' });
-dropDisk('econ:ea-hicp-fpd'); dropDisk('econ:ea-hicp-minr'); CACHE.retryFailedNow(); NET.resetHosts();
+await dropDisk('econ:ea-hicp-fpd'); await dropDisk('econ:ea-hicp-minr'); CACHE.retryFailedNow(); NET.resetHosts();
 const sv = CH.kvGet('econ:result-sources', {}); delete sv.eurostat.lastReadAt; CH.kvSet('econ:result-sources', sv); // Eurostat due for its daily read; the others read this morning
 SC._test.reset({ keepKv: true }); const T1 = Date.parse('2026-12-01T12:00:00Z'); SC._test.pin(T1); setClock('2026-12-01T12:00:00Z');
 EC.startCalendar(); SC._test.only(['calendar-results']);
 EC._test.setCalendar([flashEv]);
 const frozenRun = await SC.runJobNow('calendar-results');
 ok(frozenRun.newest === '2025-12-31' && frozenRun.state === 'frozen' && /Eurostat is the least current \(data to 2025-12-31\)/.test(frozenRun.detail), 'a Eurostat answer frozen at 2025-12 (prc_hicp_manr as served since February): the job reports newest 2025-12-31 and the scheduler marks it frozen', [frozenRun.state, frozenRun.newest, frozenRun.detail]);
-serve(FPD, { file: 'eurostat-hicp-fpd-nov.json', type: 'application/json' }); CACHE._test.forget('econ:ea-hicp-fpd'); CACHE.retryFailedNow();
+serve(FPD, { file: 'eurostat-hicp-fpd-nov.json', type: 'application/json' }); await CACHE._test.forget('econ:ea-hicp-fpd'); CACHE.retryFailedNow();
 
 console.log('\nResults: UK and Canadian CPI');
 const onsSeries = EC.parseOnsSeries(JSON.parse(fx('ons-d7g7.json')));
@@ -413,11 +429,10 @@ ok(EC.effectiveDay('USA', '2025-09-17') === '2025-09-18' && EC.bankDecision(bis.
   'the Fed takes effect the next day, the Bank of Japan the next business day (Friday → Monday), the Bank of England the same day', [EC.bankDecision(bis.US, 'USA', '2025-09-17'), EC.bankDecision(bis.JP, 'JPN', '2025-01-24')]);
 // A stored "Held at 2.25%" (posted from data that stopped before the effective day) is corrected once.
 setClock('2025-06-20T12:00:00Z');
-// The clock went back a year: the BIS loader's window starts in 2022 now. Let the cache's own writes
-// of the copy read at the December 2026 clock finish first, so they do not replace this one.
-await new Promise((r) => setTimeout(r, 500));
+// The clock went back a year: the BIS loader's window starts in 2022 now. The cache's own write of the
+// copy read at the December 2026 clock lands first (forget waits for it), so it does not replace this one.
+await CACHE._test.forget('bis:policy:daily');
 seed('bis:policy:daily', { start: '2022-01-01', series: bis });
-CACHE._test.forget('bis:policy:daily');
 const ecbEv = { id: 'cb:XM:2025-06-05', kind: 'central-bank', title: 'European Central Bank rate decision', placeIds: ['igo:eu'], start: '2025-06-05T12:15:00.000Z', allDay: false, basis: 'official-live', sourceId: 'ecb-calendar', importance: 9, importanceWhy: ['x'], status: 'released', resultFrom: 'bis-policy' };
 const stored = CH.kvGet('econ:results', {}); stored['cb:XM:2025-06-05'] = { headline: 'Held at 2.25%', actual: 2.25, previous: 2.25, unit: '%', period: '2025-06-06', sourceId: 'bis-policy', retrievedAt: '2025-06-07T00:00:00.000Z' }; CH.kvSet('econ:results', stored);
 EC._test.setCalendar([ecbEv]);
@@ -492,7 +507,7 @@ dbRun("DELETE FROM kv WHERE k IN ('econ:results-seeded', 'econ:results-upgraded-
 CH.kvSet('econ:results', { 'usual:us-pce:2026-11-27': st0['usual:us-pce:2026-11-27'] });
 for (const k of ['fred', 'ons-cpi', 'statcan-cpi']) keptSources[k] = { ...(keptSources[k] || {}), lastReadAt: new Date().toISOString() }; // read this morning
 CH.kvSet('econ:result-sources', keptSources);
-dropDisk('bis:policy:daily'); dropDisk('econ:ea-hicp-fpd'); CACHE.retryFailedNow(); NET.resetHosts();
+await dropDisk('bis:policy:daily'); await dropDisk('econ:ea-hicp-fpd'); CACHE.retryFailedNow(); NET.resetHosts();
 dbRun("DELETE FROM change_feed WHERE key = 'econ:rel:ea-hicp-flash:2026-12-01'"); // recorded by an earlier step of this check
 const boeNov ={ id: 'cb:GBR:2026-11-05', kind: 'central-bank', title: 'Bank of England (MPC) rate decision', placeIds: ['country:GBR'], start: '2026-11-05T12:00:00.000Z', allDay: false, basis: 'official-live', sourceId: 'boe-mpc', importance: 8, importanceWhy: ['x'], status: 'scheduled', resultFrom: 'bis-policy' };
 const flashUp = { ...flashEv, result: undefined, status: 'scheduled', note: undefined, resultFrom: 'eurostat' };
@@ -537,7 +552,7 @@ console.log('\nResults: a provider that fails makes the run not fresh, named');
 setClock('2026-12-16T07:40:00Z');
 EC._test.setCalendar([{ ...caEv, id: 'rel:ca-cpi:2026-12-15', start: '2026-12-15T13:30:00.000Z', result: undefined }]);
 serve('https://www150.statcan.gc.ca/t1/wds/rest/getDataFromVectorsAndLatestNPeriods', { status: 500, body: 'maintenance' });
-dropDisk('econ:statcan-cpi'); CACHE.retryFailedNow(); NET.resetHosts();
+await dropDisk('econ:statcan-cpi'); CACHE.retryFailedNow(); NET.resetHosts();
 SC._test.reset({ keepKv: true }); SC._test.pin(Date.now()); EC.startCalendar(); SC._test.only(['calendar-results']);
 const failedRun = await SC.runJobNow('calendar-results');
 ok(failedRun.lastOutcome === 'stale' && /Statistics Canada: .*read failed: 500 from www150\.statcan\.gc\.ca/.test(failedRun.detail) && Date.parse(failedRun.nextAt) - Date.now() <= 5 * 60_000, 'Statistics Canada answering 500: the run is not fresh, the detail names the source, and it is tried again within 5 minutes', [failedRun.lastOutcome, failedRun.detail, failedRun.nextAt]);
@@ -605,7 +620,7 @@ dbRun("DELETE FROM kv WHERE k IN ('econ:results-missed', 'econ:results-upgraded-
 const keptCb = CH.kvGet('econ:results', {}); delete keptCb['cb:GBR:2026-11-05']; CH.kvSet('econ:results', keptCb);
 dbRun("DELETE FROM change_feed WHERE key LIKE 'econ:cb:GBR:2026-11-%' OR key LIKE 'econ:cb:CAN:2026-10-%'");
 CH.kvSet('econ:results-seeded', ['fred', 'eurostat', 'bis-policy', 'ons-cpi', 'statcan-cpi']); // a running install: results are news
-serve(BIS_URL, { body: bisTo('2026-10-30'), type: 'text/csv' }); dropDisk('bis:policy:daily');
+serve(BIS_URL, { body: bisTo('2026-10-30'), type: 'text/csv' }); await dropDisk('bis:policy:daily');
 serve(BOE_DB, { body: boeTo('2026-11-04'), type: 'text/csv' });
 await jobReads('GB'); // the job's 11:30 reading: Bank Rate 3.75% to 4 November
 const boeDec = decision('cb:GBR:2026-11-05', 'Bank of England (MPC) rate decision', 'country:GBR', '2026-11-05T12:00:00.000Z', 8, 'boe-mpc');
@@ -633,7 +648,7 @@ ok(onDay.recorded === 1 && boeOwn.length === 1 && boeOwn[0].source_id === 'boe-b
 // Weeks later the bank's series cannot be read and a BIS copy disagrees (still 3.75% here): the bank's word stands.
 setClock('2026-11-24T08:00:00Z'); serve(BOE_DB, { body: boeTo('2026-11-23'), type: 'text/csv' }); await jobReads('GB');
 serve(BOE_DB, { status: 404, body: 'gone' });
-serve(BIS_URL, { body: bisTo('2026-11-23', (r) => (r.startsWith('D,GB,2026-11') ? r.replace(/,4$/, ',3.75') : r)), type: 'text/csv' }); dropDisk('bis:policy:daily');
+serve(BIS_URL, { body: bisTo('2026-11-23', (r) => (r.startsWith('D,GB,2026-11') ? r.replace(/,4$/, ',3.75') : r)), type: 'text/csv' }); await dropDisk('bis:policy:daily');
 EC._test.setCalendar([boeDec]);
 setClock('2026-11-24T10:00:00Z');
 const disagree = await EC.updateResults(ctxAt({ maxAgeSec: 800 }));
@@ -641,7 +656,7 @@ ok(disagree.corrected === 0 && disagree.recorded === 0 && CH.kvGet('econ:results
   'a BIS copy that disagrees with the bank’s own series does not replace its figure, and records no correction', [disagree, CH.kvGet('econ:results', {})['cb:GBR:2026-11-05']?.headline]);
 // A decision to hold (a meeting made up for this check, Thursday 26 November): not read from the row of
 // the day it would take effect, which a bank may write before it decides; read once the series goes past it.
-serve(BIS_URL, { body: bisCsv, type: 'text/csv' }); dropDisk('bis:policy:daily');
+serve(BIS_URL, { body: bisCsv, type: 'text/csv' }); await dropDisk('bis:policy:daily');
 serve(BOE_DB, { body: boeTo('2026-11-26'), type: 'text/csv' });
 const holdDec = decision('cb:GBR:2026-11-26', 'Bank of England (MPC) rate decision', 'country:GBR', '2026-11-26T12:00:00.000Z', 8, 'boe-mpc');
 EC._test.setCalendar([holdDec]);
@@ -668,7 +683,7 @@ const savedReadings = Object.fromEntries(US_CALS.map((id) => [id, CH.kvGet(RC.re
 for (const k of [...US_CALS.map((id) => RC.readingKey(id)), 'econ:results', 'econ:results-seeded', 'econ:result-sources', 'econ:results-missed', 'econ:results-upgraded-at']) dbRun('DELETE FROM kv WHERE k = ?', k);
 dbRun("DELETE FROM change_feed WHERE key = 'econ:rel:us-gdp:2026-11-25'"); // recorded by an earlier step of this check
 serve(GDP_URL, { body: gdpCsv('4.3'), type: 'text/csv', headers: { 'last-modified': 'Wed, 25 Nov 2026 13:55:45 GMT' } });
-dropDisk(`fred:result:A191RL1Q225SBEA:${new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 27, 1)).toISOString().slice(0, 10)}`);
+await dropDisk(`fred:result:A191RL1Q225SBEA:${new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() - 27, 1)).toISOString().slice(0, 10)}`);
 await EC.buildCalendar(); // the first build: banks' pages and the calendars read so far (no US one)
 EC._test.setCalendar([]);
 await EC.updateResults(ctxAt({ maxAgeSec: 800 }));

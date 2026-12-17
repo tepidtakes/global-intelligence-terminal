@@ -10,6 +10,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api, invalidate, useApi } from '../api';
 import { useApp, useAuth } from '../state';
 import { Card, EntityChip, Loading, SourceRef, Unavailable, useSources } from '../components/common';
+import { isRealDay } from '../../shared/days';
 import '../styles/today.css';
 
 type SectionId = 'due' | 'lists' | 'world' | 'markets' | 'data';
@@ -22,7 +23,8 @@ interface Group { key: string; label: string; entity?: EntityRef; lines: Line[];
 interface Section { id: SectionId; title: string; groups: Group[]; total: number; shown: number; more: number; empty?: string; notes?: string[] }
 interface SourceInfo { id: string; name: string; publisher?: string; license?: string; url?: string }
 interface Edition { id: string; label: string; about: string }
-interface BriefRule { id: string; name: string; enabled: boolean; browser?: boolean; dest?: string }
+/** A rule that hears the kind 'brief' for anything; `delivers` when its minimum importance lets a brief (importance 5) through. */
+interface BriefRule { id: string; name: string; enabled: boolean; minImportance: number; delivers: boolean; browser?: boolean; dest?: string }
 interface BriefState { on: boolean; rules: BriefRule[]; time: string; zone: string | null; edition: string; nextAt?: string; last?: { date: string; dueAt: string; queuedAt: string; late: boolean; lines: number } }
 interface TodayData {
   generatedAt: string; signedIn: boolean; zone: string; zoneKnown: boolean; zoneFrom: 'browser' | 'chosen' | null; localDate: string; tomorrow: string;
@@ -407,9 +409,14 @@ function BriefPanel({ data, b }: { data: TodayData; b: BriefState }) {
     catch (e: any) { toast(e.message); } finally { setBusy(false); }
   };
 
-  const on = b.rules.filter((r) => r.enabled);
-  const paused = b.rules.filter((r) => !r.enabled);
+  const on = b.rules.filter((r) => r.enabled && r.delivers);
+  const paused = b.rules.filter((r) => !r.enabled && r.delivers);
+  // Rules that hear briefs from an importance above the brief's 5: they get none, whatever their state.
+  const low = b.rules.filter((r) => !r.delivers);
   const names = (rs: BriefRule[]) => rs.map((r) => `“${r.name}”`).join(' and ');
+  const lowNames = low.map((r) => `“${r.name}” (importance ${r.minImportance} and up${r.enabled ? '' : ', paused'})`).join(' and ');
+  const lowSentence = !low.length ? null : low.length > 1 ? <> The rules {lowNames} get no brief: a daily brief is importance 5.</>
+    : <> The rule {lowNames} gets no brief: a daily brief is importance 5.</>;
   /** Where the rules deliver it: "puts it in your inbox, shows a desktop notification … and sends it to ntfy.sh"
    *  (one rule), "put …, show … and send …" (several). */
   const ways = (rs: BriefRule[]) => {
@@ -426,8 +433,13 @@ function BriefPanel({ data, b }: { data: TodayData; b: BriefState }) {
   return (
     <Card id="brief" title="Your daily brief" className="tdyCard">
       <p className="small tdyBriefState">
-        {b.on ? <><span className="tdyOn">On.</span> Every day at {b.time}, {b.zone ? b.zone : 'UTC (your time zone is not known yet)'}, the rule{on.length > 1 ? 's' : ''} {names(on)} {ways(on)}. <Link to="/alerts?tab=rules">Change {on.length > 1 ? 'them' : 'it'}, or add a phone or chat destination, on the Alerts page</Link>.</>
-          : paused.length ? <><span className="tdyOff">Off.</span> The rule{paused.length > 1 ? 's' : ''} {names(paused)} {paused.length > 1 ? 'are' : 'is'} paused, so no brief is sent. <Link to="/alerts?tab=rules">Resume {paused.length > 1 ? 'them' : 'it'} on the Alerts page</Link>.</>
+        {b.on ? <><span className="tdyOn">On.</span> Every day at {b.time}, {b.zone ? b.zone : 'UTC (your time zone is not known yet)'}, the rule{on.length > 1 ? 's' : ''} {names(on)} {ways(on)}. <Link to="/alerts?tab=rules">Change {on.length > 1 ? 'them' : 'it'}, or add a phone or chat destination, on the Alerts page</Link>.{lowSentence}</>
+          : paused.length ? <><span className="tdyOff">Off.</span> The rule{paused.length > 1 ? 's' : ''} {names(paused)} {paused.length > 1 ? 'are' : 'is'} paused, so no brief is sent.{low.length
+            ? <>{lowSentence} <Link to="/alerts?tab=rules">Change them on the Alerts page</Link>.</>
+            : <> <Link to="/alerts?tab=rules">Resume {paused.length > 1 ? 'them' : 'it'} on the Alerts page</Link>.</>}</>
+          : low.length ? <><span className="tdyOff">Off.</span> No rule delivers the brief.{lowSentence} {low.length > 1
+            ? <Link to="/alerts?tab=rules">Lower their minimum importance to 5 or less on the Alerts page</Link>
+            : <Link to="/alerts?tab=rules">Lower its minimum importance to 5 or less on the Alerts page</Link>}.</>
           : <><span className="tdyOff">Off.</span> No rule delivers the brief: the rule “Daily brief” was deleted. <button type="button" className="btn sm primary" disabled={busy} onClick={() => void turnOn()}>Turn the daily brief back on</button></>}
       </p>
       {b.on && b.nextAt && (
@@ -494,13 +506,15 @@ function BriefPanel({ data, b }: { data: TodayData; b: BriefState }) {
 
 // ───────── A brief as it was sent ─────────
 function StoredBriefView({ date, signedIn, authKnown, onBack }: { date: string; signedIn: boolean; authKnown: boolean; onBack: () => void }) {
-  const valid = /^\d{4}-\d{2}-\d{2}$/.test(date);
+  // A date that does not exist (2026-13-45, 2026-02-30) is said to be one, signed in or out; every
+  // later line names only a real day.
+  const valid = isRealDay(date);
   const { data, error } = useApi<StoredBrief>(signedIn && valid ? `/today/briefs/${date}` : null, 300_000);
   const sources = useSources();
   const back = <p className="small"><button type="button" className="linkish" onClick={onBack}>← Back to today</button></p>;
+  if (!valid) return <>{back}<Unavailable>“{date}” is not a date: a brief’s address ends with its date, as in ?brief=2027-03-27.</Unavailable></>;
   if (!authKnown) return <Loading lines={6} />;
   if (!signedIn) return <>{back}<Card title="Daily brief"><p className="small tdyEmpty">Briefs are private to the account they were sent to. <Link to="/login">Sign in</Link> to read this one.</p></Card></>;
-  if (!valid) return <>{back}<Unavailable>“{date}” is not a date: a brief’s address ends with its date, as in ?brief=2027-03-27.</Unavailable></>;
   if (error && !data) return <>{back}<Unavailable>{error.status === 404 ? `You have no brief for ${dayWords(date, true)}.` : `The brief could not be loaded: ${error.message}`}</Unavailable></>;
   if (!data) return <Loading lines={8} />;
   const body = data.body;

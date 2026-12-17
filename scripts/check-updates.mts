@@ -233,14 +233,14 @@ ok(lone.ok && lone.confirmed === 0, 'a sound reading with no checked date to com
 console.log('Central banks: what the calendar shows');
 const CACHE2 = CACHE;
 const event = (id: string) => EC._test.bankEvents().find((e: any) => e.id === id);
-const reseed = (area: string, dates: string[], fetchedAt?: string, years: number[] = [], notes: string[] = []) => { seed(`econ:bank-page:v2:${area}`, { dates, years, notes }, fetchedAt); CACHE2._test.forget(`econ:bank-page:v2:${area}`); };
+const reseed = async (area: string, dates: string[], fetchedAt?: string, years: number[] = [], notes: string[] = []) => { await CACHE2._test.forget(`econ:bank-page:v2:${area}`); seed(`econ:bank-page:v2:${area}`, { dates, years, notes }, fetchedAt); };
 // The Fed's live page against a checked list that still has 2027-12-08 (as before 2026-12-01).
 const fedChecked = sched('USA').dates.slice();
 sched('USA').dates = FED_CHECKED.slice();
-reseed('USA', fedLive.dates, undefined, fedLive.years, fedLive.notes);
-reseed('XM', ['2026-11-05', ...ecb, '2027-12-16']); // one meeting just held, and one beyond the checked list
-reseed('GBR', ['2026-11-05', '2026-12-18', '2027-02-04']); // December meeting a day later than the checked list
-reseed('JPN', boj.dates, undefined, boj.years); reseed('CAN', boc.dates, undefined, boc.years);
+await reseed('USA', fedLive.dates, undefined, fedLive.years, fedLive.notes);
+await reseed('XM', ['2026-11-05', ...ecb, '2027-12-16']); // one meeting just held, and one beyond the checked list
+await reseed('GBR', ['2026-11-05', '2026-12-18', '2027-02-04']); // December meeting a day later than the checked list
+await reseed('JPN', boj.dates, undefined, boj.years); await reseed('CAN', boc.dates, undefined, boc.years);
 await EC.buildCalendar();
 const fedDec = event('cb:USA:2027-12-08');
 const fedData = changesOf("key LIKE 'data:calendar:USA:2027-12-08:%'");
@@ -280,7 +280,7 @@ const ecbWarn = far.find((w: any) => /European Central Bank/.test(w.message)), j
 ok(EC.scheduleWarnings().filter((w: any) => w.severity === 'warning').length === 0 && far.length === EC.BANK_SCHEDULES.length, 'the audit judges each schedule by its hand-checked list', far.map((w: any) => w.message));
 ok(ecbWarn?.severity === 'info' && /hand-checked schedule ends 2027-10-28; later dates, to 2027-12-16/.test(ecbWarn.message) && jpnWarn?.severity === 'info', 'a list the page extends (a chain of vouched readings) is a note, not a warning', [ecbWarn, jpnWarn]);
 
-reseed('XM', [...ecb, '2027-12-16']); // the day after: the page no longer lists the meeting of 5 November
+await reseed('XM', [...ecb, '2027-12-16']); // the day after: the page no longer lists the meeting of 5 November
 await EC.buildCalendar();
 ok(event('cb:XM:2026-11-05')?.basis === 'official-page', 'a meeting the page dropped once it was held stays on the calendar for the look-back window', event('cb:XM:2026-11-05'));
 ok(/^1 meeting still to come in 2026 on the bank’s page \(read 2026-11-18\)/.test(event('cb:XM:2026-12-17')?.note || '') && /^8 meetings in 2026 on the bank’s page/.test(event('cb:JPN:2026-12-18')?.note || ''),
@@ -288,7 +288,7 @@ ok(/^1 meeting still to come in 2026 on the bank’s page \(read 2026-11-18\)/.t
 const keep = { XM: sched('XM').dates, GBR: sched('GBR').dates };
 sched('XM').dates = []; sched('GBR').dates = []; // as if nobody had extended the hand-checked lists
 CH.kvSet('econ:bank-page-memory:GBR', { vouched: [], held: [] }); // and the Bank of England page had never been read before
-reseed('XM', [...ecb, '2027-12-16']); reseed('GBR', boe);
+await reseed('XM', [...ecb, '2027-12-16']); await reseed('GBR', boe);
 await EC.buildCalendar();
 ok(event('cb:XM:2027-02-04')?.basis === 'official-page', 'with no checked date left, a reading that continues one vouched for earlier is still trusted', event('cb:XM:2027-02-04')?.basisNote);
 ok(event('cb:GBR:2027-02-04')?.basis === 'page-unconfirmed' && /confirm on the bank/.test(event('cb:GBR:2027-02-04').basisNote), 'a reading nothing ever vouched for is shown as unconfirmed', event('cb:GBR:2027-02-04'));
@@ -296,7 +296,7 @@ ok(EC.scheduleWarnings(420).some((w: any) => /Bank of England/.test(w.message) &
 sched('XM').dates = keep.XM; sched('GBR').dates = keep.GBR;
 // The ECB's page unreadable for 10 days: its vouched future dates stay, labelled "as read on".
 routes.set('https://www.ecb.europa.eu/', { status: 500, body: 'down' });
-reseed('XM', [...ecb, '2027-12-16'], new Date(Date.now() - 10 * 86400_000).toISOString());
+await reseed('XM', [...ecb, '2027-12-16'], new Date(Date.now() - 10 * 86400_000).toISOString());
 CACHE.retryFailedNow();
 await EC.buildCalendar();
 const asRead = event('cb:XM:2027-02-04');
@@ -306,16 +306,16 @@ ok(event('cb:XM:2026-12-17')?.basis === 'official-curated', 'a checked date is s
 routes.delete('https://www.ecb.europa.eu/');
 // The terminal was switched off over a meeting only the page had: afterwards the page no longer lists it.
 moveClock(74); // to 31 January 2027
-reseed('XM', ['2027-02-04', '2027-04-29', '2027-10-28', '2027-12-16']);
+await reseed('XM', ['2027-02-04', '2027-04-29', '2027-10-28', '2027-12-16']);
 await EC.buildCalendar();
 moveClock(5); // to 5 February, the day after the meeting
-reseed('XM', ['2027-04-29', '2027-10-28', '2027-12-16']);
+await reseed('XM', ['2027-04-29', '2027-10-28', '2027-12-16']);
 await EC.buildCalendar();
 ok(event('cb:XM:2027-02-04')?.basis === 'official-page', 'a meeting held while the terminal was off for a few days is still listed afterwards', EC._test.bankEvents().filter((e: any) => e.id.startsWith('cb:XM:')).map((e: any) => e.id));
 moveClock(60); // to 6 April: the March meeting was last seen on a page months before it
 ok(!event('cb:XM:2027-03-18'), 'but a date last seen on the page long before its day is not assumed to have been held', EC._test.bankEvents().filter((e: any) => e.id.startsWith('cb:XM:')).map((e: any) => e.id));
 moveClock(-139);
-reseed('XM', ['2026-11-05', ...ecb, '2027-12-16']);
+await reseed('XM', ['2026-11-05', ...ecb, '2027-12-16']);
 
 // ───────────────────────── Meetings: the Parliament's data, the World Bank's page, the news, Wikidata ─────────────────────────
 console.log('Meetings from the European Parliament’s open data and the World Bank’s page');
@@ -345,14 +345,17 @@ Object.assign(shifted, was); EC.IGO_EVENTS.pop();
 console.log('Meeting dates reported in the trusted news');
 const NR = await imp('server/newsroom.ts');
 const MS = await imp('server/meetingSignals.ts');
-const rss = (title: string, link: string) => `<?xml version="1.0"?><rss version="2.0"><channel><title>x</title><item><title>${title}</title><link>${link}</link><pubDate>${new Date().toUTCString()}</pubDate><description>${title}.</description></item></channel></rss>`;
+// Each pair of outlets shares one publication time: which second a story lands in must not decide which outlet
+// is named first (on a slow disk, a run between two stories can carry the second one into the next second).
+const rss = (title: string, link: string, pub = new Date().toUTCString()) => `<?xml version="1.0"?><rss version="2.0"><channel><title>x</title><item><title>${title}</title><link>${link}</link><pubDate>${pub}</pubDate><description>${title}.</description></item></channel></rss>`;
 NR._test.clear();
+const opecPub = new Date().toUTCString();
 const none = await MS.runMeetingSignals({ now: Date.now() });
 ok(none.recorded === 0 && CH.kvGet('seen:meeting-signals', null) === null, 'a run before the newsroom holds any story (the news not read yet) does not take “nothing reported” as the first state', CH.kvGet('seen:meeting-signals', null));
-NR._test.ingest({ id: 'check-reuters', name: 'Reuters', url: 'https://www.reuters.com/x', topic: 'world', publisherId: 'reuters', kind: 'publisher' }, rss('OPEC+ to meet on 4 January to decide on February output', 'https://www.reuters.com/business/energy/opec-meet-4-january-2026-11-18/'));
+NR._test.ingest({ id: 'check-reuters', name: 'Reuters', url: 'https://www.reuters.com/x', topic: 'world', publisherId: 'reuters', kind: 'publisher' }, rss('OPEC+ to meet on 4 January to decide on February output', 'https://www.reuters.com/business/energy/opec-meet-4-january-2026-11-18/', opecPub));
 const one = await MS.runMeetingSignals({ now: Date.now() });
 ok(MS.meetingSignals().length === 0 && one.recorded === 0, 'one trusted story “OPEC+ to meet on 4 January”: not enough, nothing is listed', [MS.meetingSignals(), one]);
-NR._test.ingest({ id: 'check-ap', name: 'Associated Press', url: 'https://apnews.com/x', topic: 'world', publisherId: 'ap', kind: 'publisher' }, rss('OPEC+ ministers to meet on Jan. 4 as oil prices slide', 'https://apnews.com/article/opec-oil-meeting-january'));
+NR._test.ingest({ id: 'check-ap', name: 'Associated Press', url: 'https://apnews.com/x', topic: 'world', publisherId: 'ap', kind: 'publisher' }, rss('OPEC+ ministers to meet on Jan. 4 as oil prices slide', 'https://apnews.com/article/opec-oil-meeting-january', opecPub));
 const two = await MS.runMeetingSignals({ now: Date.now() });
 const sig = MS.meetingSignals();
 ok(sig.length === 1 && sig[0].date === '2027-01-04' && sig[0].org === 'opec-plus' && sig[0].outlets.length === 2 && MS.reportedBy(sig[0]) === 'Reuters and Associated Press', 'a second trusted outlet: one OPEC+ meeting on 4 January 2027 (the next 4 January after the stories), reported by Reuters and Associated Press', sig);
@@ -368,8 +371,9 @@ ok(datesOf('OPEC+ meeting ends with output hike from Jan. 1') === '' && datesOf(
 const firstNews = changesOf("key = 'reported:rep-opec-plus-2027-01-04'");
 await MS.runMeetingSignals({ now: Date.now() });
 ok(one.recorded === 0 && two.recorded === 1 && firstNews.length === 1 && firstNews[0].kind === 'igo' && changesOf("key LIKE 'reported:%'").length === 1, 'the first run set the baseline (nothing reported then, a real state); the date reported later is one “igo” change, and the next run adds none', [one.recorded, two.recorded, firstNews[0]?.title]);
-NR._test.ingest({ id: 'check-afp', name: 'Agence France-Presse', url: 'https://www.afp.com/x', topic: 'world', publisherId: 'afp', kind: 'publisher' }, rss('European Council summit set for March 18-19 in Brussels', 'https://www.afp.com/en/news/eu-summit-march'));
-NR._test.ingest({ id: 'check-dpa', name: 'dpa', url: 'https://www.dpa-international.com/x', topic: 'world', publisherId: 'dpa', kind: 'publisher' }, rss('EU leaders to meet for summit on March 18 in Brussels', 'https://www.dpa-international.com/eu-summit'));
+const eucoPub = new Date().toUTCString();
+NR._test.ingest({ id: 'check-afp', name: 'Agence France-Presse', url: 'https://www.afp.com/x', topic: 'world', publisherId: 'afp', kind: 'publisher' }, rss('European Council summit set for March 18-19 in Brussels', 'https://www.afp.com/en/news/eu-summit-march', eucoPub));
+NR._test.ingest({ id: 'check-dpa', name: 'dpa', url: 'https://www.dpa-international.com/x', topic: 'world', publisherId: 'dpa', kind: 'publisher' }, rss('EU leaders to meet for summit on March 18 in Brussels', 'https://www.dpa-international.com/eu-summit', eucoPub));
 const three = await MS.runMeetingSignals({ now: Date.now() });
 const euco = changesOf("key = 'reported:rep-euco-2027-03-18'");
 ok(three.recorded === 1 && euco.length === 1 && euco[0].kind === 'igo' && /Reported: European Council summit/.test(euco[0].title), 'another newly reported meeting becomes one more “igo” change', [three, euco[0]?.title]);

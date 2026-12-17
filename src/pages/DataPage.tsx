@@ -285,6 +285,8 @@ function AgreementCard() {
 interface Job {
   id: string; label: string; group: string; everyMs: number; rhythm?: string; sourceIds: string[]; light: boolean; expectNewestDays?: number; overdueMs: number;
   state: 'waiting' | 'running' | 'ok' | 'stale copy' | 'retrying' | 'failed' | 'overdue' | 'frozen'; running: boolean; runningSince?: string;
+  /** A run under way whose every request waits for a host: its turn, or a pause the host asked for (with its time). */
+  waitingFor?: string;
   lastRunAt?: string; lastReason?: string; lastOutcome?: string; lastOkAt?: string; lastFreshAt?: string; lastNewAt?: string; lastError?: string; lastErrorAt?: string; detail?: string;
   nextAt?: string; nextKind?: string; retryAt?: string; retries: number; newest?: string; fetchedAt?: string; notRefreshed: boolean; overdueSince?: string; frozenSince?: string;
 }
@@ -358,6 +360,7 @@ function SourcesCard({ data, reload }: { data: any; reload: () => void }) {
             <tr key={j.id}>
               <td><strong>{j.label}</strong><div className="tiny muted">{GROUPS[j.group] || j.group} · {fmtEvery(j.everyMs)}{j.rhythm ? ` · ${j.rhythm}` : ''}</div></td>
               <td data-label="State" className="small" title={st.help}><span className={`health ${st.cls}`} aria-hidden />{st.label}{j.running && j.runningSince ? <div className="tiny muted">since {clock(j.runningSince)}</div> : null}
+                {j.running && j.waitingFor ? <div className="tiny muted">waiting for {j.waitingFor}</div> : null}
                 {j.overdueSince ? <div className="tiny muted">since {clock(j.overdueSince)}</div> : j.frozenSince ? <div className="tiny muted">since {clock(j.frozenSince)}</div> : null}</td>
               <td data-label="Last success" className="small">{j.lastFreshAt || j.lastOkAt ? <><span title={clock(j.lastFreshAt || j.lastOkAt)}>{ago(j.lastFreshAt || j.lastOkAt)}</span>{!j.lastFreshAt && j.lastOkAt ? <span className="tiny muted"> (older copy)</span> : null}
                 {j.fetchedAt ? <div className="tiny muted" title="When the data in use was retrieved from the source">data from {clock(j.fetchedAt)}{j.notRefreshed ? <span title="The run used a copy kept from an earlier read, older than one interval: it is read again when that copy expires"> — did not refresh</span> : null}</div> : null}</> : <span className="muted">{j.lastRunAt ? 'never' : '—'}</span>}</td>

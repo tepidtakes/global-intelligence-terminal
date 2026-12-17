@@ -139,7 +139,9 @@ offline) · `npm run check:map` (points on the map: the registry, the earthquake
 colours and sizes; offline).
 Every offline suite gives the same answer whatever day it runs (its clock is pinned to its
 fixtures' dates); `DATE_SHIFT_DAYS=400 NODE_OPTIONS="--require ./scripts/shift-date.cjs" npm run
-check:<name>` runs one with the clock moved 400 days ahead, to find a check tied to the day.
+check:<name>` runs one with the clock moved 400 days ahead, to find a check tied to the day, and
+`NODE_OPTIONS="--require ./scripts/slow-disk.cjs" npm run check:<name>` on a slow disk (each write
+starts 50 ms late, each read 100 ms late), to find one that races the cache's writes.
 
 ## Working like a terminal
 
@@ -188,12 +190,14 @@ its premise, and the order in which they are being closed, is in
   on the computer's clock, with nobody opening a page: news every half hour, disaster alerts every
   15 minutes, travel advice, sanctions lists and tariffs every 6 hours, the knowledge web's
   connectors daily to weekly. A source that fails is tried again after 5, 15 and 45 minutes, then
-  regularly, and the last good copy stays in use, labelled with its date; after the computer was
-  off or asleep, whatever fell due runs once. A source that stops refreshing, or whose data stops
-  moving, is flagged on the Data page and sent to the change feed (alert kind *Data sources stopped
-  or recovered*). The Data page's **Sources** table shows each source's last success, last new
-  information, next run and newest data, the times the terminal was not running, the keys, and the
-  reference data fetched only when a page asks. Tested offline by `npm run check:schedule`.
+  regularly (one that asks the terminal to wait, a second after the time it named, and other
+  sources are read meanwhile), and the last good copy stays in use, labelled with its date; after
+  the computer was off or asleep, whatever fell due runs once. A source that stops refreshing, or
+  whose data stops moving, is flagged on the Data page and sent to the change feed (alert kind
+  *Data sources stopped or recovered*). The Data page's **Sources** table shows each source's last
+  success, last new information, next run and newest data, the times the terminal was not running,
+  the keys, and the reference data fetched only when a page asks. Tested offline by `npm run
+  check:schedule`.
 - **The knowledge web**: everything is one connected graph — countries, every international
   organization countries belong to (discovered from Wikidata, with join and leave dates),
   central banks and governors, listed companies with their executives, parents, industries
@@ -447,10 +451,11 @@ its premise, and the order in which they are being closed, is in
   conflict changes, sanctions and tariff actions graded 5 or more and anything else graded 6 or
   more, five per kind. **Markets**: the price, currency, 10-year-yield and policy-rate moves the
   market loaders recorded past their thresholds (a page view reads no board or quote). **Data
-  warnings**: sources overdue, failing, frozen, retrying or serving a cached copy, the
-  terminal's own time off, its notices graded 5 or more (a source that stopped, say) and your
-  delivery notices; a notice of the terminal's own links to the Data page, a delivery notice to
-  your rules on the Alerts page. Every line is its source's own words or
+  warnings**: the terminal's own time off first (never left out, in the brief too), then
+  sources overdue, failing, frozen, retrying or serving a cached copy, its notices graded 5 or
+  more (a source that stopped, say) and your delivery notices; a notice of the terminal's own
+  links to the Data page, a delivery notice to your rules on the Alerts page. Every line is its
+  source's own words or
   this terminal's record, with its source, its time (in your time zone, taken from the browser
   or chosen; a date its source gave with no time stays that date) and a link: nothing is
   summarised or written by the terminal. An edition (World,
@@ -460,19 +465,27 @@ its premise, and the order in which they are being closed, is in
   edition, through the alert rule "Daily brief" that every account gets: to the inbox and as a
   desktop notification, and to ntfy, Slack, Discord or a JSON webhook once you add one to the
   rule on the Alerts page. Deleting the rule turns the brief off; "Turn the daily brief back
-  on" on the page (`POST /api/today/rule`) brings it back. One brief per day at most: a restart
+  on" on the page (`POST /api/today/rule`) brings it back (a paused rule is resumed, never
+  doubled). One brief per day at most: a restart
   never sends one twice, and a brief missed while the terminal was off is sent once when it
-  comes back, marked late and naming the dates not sent. After a start, a due brief waits for
-  the calendar's first build and the other loaders' catch-up, 10 minutes at most. Past briefs
-  open at `/today?brief=<date>` for 120 days.
+  comes back, naming the dates not sent, and marked late when it goes out five minutes or
+  more after its time (a late brief keeps importance 5, so a
+  rule at the Alerts editor's default minimum, 5, still gets it; TODAY says when a rule set
+  above importance 5 gets no brief). After a start, a due brief waits for
+  the calendar's first build and the catch-up of the other loaders that have worked before
+  (until each one's catch-up run ends), 10 minutes at most; a late brief names each wait and
+  since when. Past briefs
+  open at `/today?brief=<date>` for 120 days; an address with a date that does not exist says
+  so.
 - **Alerts** (`/alerts`, the bell in the top bar): a "what changed" inbox. Every live loader
   records changes — corroborated news, new leaders, election results, conflicts, price, FX
   and yield moves, policy-rate decisions, data releases, new sanctions designations, US tariff
   actions and duty jumps. Rules watch entities, watchlists, the entities in your notes, your
   positions, or places picked on the map (and everything inside them), with a minimum
   importance (1–10) and move thresholds; alerts arrive in the inbox, as browser
-  notifications or by webhook (Slack, Discord, ntfy; "@everyone" or "@here" in a title never
-  pings a Discord channel). "Alert me" on every profile and map
+  notifications or by webhook (Slack, Discord, ntfy; a title's "@everyone", "@here" or
+  "<!channel>" never pings anyone: Slack messages show such text as written, and the
+  terminal's own links stay links). "Alert me" on every profile and map
   preview; **My alerts** map layer; add any alert to today's note or a chosen note; notes show
   what changed for the entities they mention.
 - **Economic & IGO calendar** (`/calendar`, and on every country and organisation profile):

@@ -158,6 +158,43 @@ console.log('Network gate: urgent requests');
   if (got === 'held') process.exit(1); // the held request's timer would keep this check running for two days
 }
 {
+  // UN Comtrade and GDELT are spaced by the gate as well (their pacers of their own measured the wall clock).
+  const P = await imp('server/providers.ts');
+  const realFetch = globalThis.fetch; const asked: string[] = [];
+  const answer = (body: string, type: string) => new Response(body, { status: 200, headers: { 'content-type': type } });
+  globalThis.fetch = (async (u: any) => {
+    const url = String(u); asked.push(new URL(url).host);
+    if (url.startsWith('https://comtradeapi.un.org/')) return answer('{"data":[]}', 'application/json');
+    // No headline from Google News: getNews falls through to GDELT.
+    if (url.startsWith('https://news.google.com/')) return answer('<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Made up: no headlines</title></channel></rss>', 'application/rss+xml');
+    if (url.startsWith('https://api.gdeltproject.org/')) return answer('{"articles":[]}', 'application/json');
+    throw new Error(`no network in this check: ${url}`);
+  }) as typeof fetch;
+  // The first request is sent at once; then the gap is made short, the clock is set back two days, and the
+  // next request must still be answered within a second.
+  const afterClockBack = async (host: string, first: () => Promise<unknown>, next: () => Promise<unknown>) => {
+    await first();
+    const policy = health(host)?.policy;
+    N.setHostPolicy(host, { minGapMs: 150 });
+    const was = Date.now(); CLOCK.setClock(was - 2 * 86400_000);
+    const t0 = performance.now();
+    const got = await Promise.race([next().then(() => 'answered', (e: any) => `failed: ${e.message}`), sleep(3000).then(() => 'held')]);
+    const took = Math.round(performance.now() - t0);
+    CLOCK.setClock(was + took);
+    if (policy) N.setHostPolicy(host, { minGapMs: policy.minGapMs });
+    return { got, took, policy };
+  };
+  const ctUrl = (reporter: number) => `https://comtradeapi.un.org/public/v1/preview/C/A/HS?reporterCode=${reporter}&period=2025&cmdCode=TOTAL&flowCode=X`;
+  const ct = await afterClockBack('comtradeapi.un.org', () => P.ctFetch(ctUrl(1)), () => P.ctFetch(ctUrl(2)));
+  const gd = await afterClockBack('api.gdeltproject.org', () => P.getNews('Made up query one'), () => P.getNews('Made up query two'));
+  globalThis.fetch = realFetch;
+  ok(ct.policy?.concurrency === 1 && ct.policy.minGapMs === 1500 && gd.policy?.concurrency === 1 && gd.policy.minGapMs === 6000,
+    'the gate sends UN Comtrade one request at a time, 1.5 s apart, and GDELT one at a time, 6 s apart (it asks for one every 5 s)', { comtrade: ct.policy, gdelt: gd.policy });
+  ok(ct.got === 'answered' && ct.took < 1000, 'UN Comtrade: the wall clock set back two days after a request does not hold the next one', ct);
+  ok(gd.got === 'answered' && gd.took < 1000 && asked.filter((h) => h === 'api.gdeltproject.org').length === 2, 'GDELT (headlines when Google News has none): the wall clock set back two days does not hold the next request either', { ...gd, asked });
+  if (ct.got === 'held' || gd.got === 'held') process.exit(1); // a held timer would keep this check running for two days
+}
+{
   // Headers at once, the rest of the answer 150 ms later: the slot is held until the answer is complete.
   let active = 0, peak = 0;
   const s = await serve((_q, res) => { active++; peak = Math.max(peak, active); res.writeHead(200, { 'Content-Type': 'text/plain' }); res.write('first,'); setTimeout(() => { active--; res.end('rest'); }, 150); });
@@ -194,6 +231,156 @@ console.log('Network gate: retries');
   const j = await CACHE.fetchJson(s.url);
   ok(j.ok === true && s.hits() === 2 && Date.now() - t0 >= 950, 'a 429 with Retry-After: 1 is retried after about a second', { hits: s.hits(), ms: Date.now() - t0 });
   ok(health(s.host)?.retries === 1 && health(s.host)?.state === 'ok', 'the retry is counted and the host stays healthy', health(s.host));
+  s.close();
+}
+{
+  // The pause holds the whole host: one request at a time, two sent together; the first is told
+  // "429, Retry-After: 1". The other is not sent until the pause is over either.
+  const hitAt: number[] = [];
+  const s = await serve((_q, res, n) => { hitAt.push(performance.now()); if (n === 1) { res.writeHead(429, { 'Retry-After': '1' }); res.end('slow down'); } else res.end('ok'); });
+  N.setHostPolicy(s.host, { concurrency: 1, minGapMs: 0 });
+  const both = Promise.all([N.netFetch(s.url), N.netFetch(s.url)].map((p) => p.then((r: Response) => r.status)));
+  let during: any;
+  for (let i = 0; i < 100 && !(during = health(s.host))?.pausedUntil; i++) await sleep(10);
+  const left = during?.pausedUntil ? Date.parse(during.pausedUntil) - Date.now() : NaN; // while it lasts
+  const statuses = await both;
+  const gap = hitAt.length > 1 ? Math.round(hitAt[1] - hitAt[0]) : null;
+  ok(statuses.every((x: number) => x === 200) && s.hits() === 3 && gap !== null && gap >= 950, 'a Retry-After waited out in one request pauses the whole host: the other request, sent with it, goes a second later too (both 200, three hits)', { statuses, hits: s.hits(), gap });
+  ok(Number.isFinite(left) && left > 0 && left <= 1000 && !health(s.host)?.pausedUntil, 'the health report shows the pause while it lasts (pausedUntil), and not once it is over', { during: during?.pausedUntil, after: health(s.host)?.pausedUntil });
+  s.close();
+}
+{
+  // Two at a time, 300 ms apart: the second request is already sleeping its gap when the first is told
+  // "429, Retry-After: 1". It is not sent inside the pause either, and its run backs off once its gap is over.
+  const RS = await imp('server/runScope.ts');
+  const hits: { path: string; at: number }[] = [];
+  const s = await serve((q, res, n) => { hits.push({ path: q.url || '', at: performance.now() }); if (n === 1) { res.writeHead(429, { 'Retry-After': '1' }); res.end('slow down'); } else res.end('ok'); });
+  N.setHostPolicy(s.host, { concurrency: 2, minGapMs: 300 });
+  const second = { id: 'second', everyMs: 3600_000, startedAt: Date.now(), why: () => ({ why: 'unread', offMs: 0 }), queued: new Map<string, number>(), inFlight: 0 };
+  const sent = Promise.all([N.netFetch(`${s.url}a`), RS.inRun(second, () => N.netFetch(`${s.url}b`))].map((p: Promise<Response>) => p.then((r: Response) => r.status)));
+  let backedOff = false;
+  for (let i = 0; i < 300 && !hits.some((h) => h.path === '/b'); i++) { backedOff ||= RS.isBackingOff(second); await sleep(10); }
+  const statuses = await sent;
+  const b = hits.find((h) => h.path === '/b');
+  const gap = b ? Math.round(b.at - hits[0].at) : null;
+  ok(statuses.every((x: number) => x === 200) && gap !== null && gap >= 950, 'a request sleeping its gap when the pause is asked for waits for the pause too (a host that takes two at a time)', { statuses, gap, hits: hits.map((h) => h.path) });
+  ok(backedOff && !RS.isBackingOff(second), 'its run backs off while that request waits out the rest of the pause after its gap (it holds no slot), and not once it is sent', { backedOff });
+  s.close();
+}
+{
+  // Two at a time: one request is told "429, Retry-After: 2", the other, a tenth of a second later,
+  // "429, Retry-After: 1". The shorter wait does not cut the longer pause short.
+  const hits: { path: string; at: number }[] = [];
+  const s = await serve((q, res) => {
+    const p = q.url || ''; const again = hits.some((h) => h.path === p);
+    hits.push({ path: p, at: performance.now() });
+    if (again) res.end('ok');
+    else if (p === '/long') { res.writeHead(429, { 'Retry-After': '2' }); res.end('slow down'); }
+    else setTimeout(() => { res.writeHead(429, { 'Retry-After': '1' }); res.end('slow down'); }, 100);
+  });
+  N.setHostPolicy(s.host, { concurrency: 2, minGapMs: 0 });
+  const statuses = await Promise.all([N.netFetch(`${s.url}long`), N.netFetch(`${s.url}short`)].map((p: Promise<Response>) => p.then((r: Response) => r.status)));
+  const first = hits.find((h) => h.path === '/long'), retried = hits.filter((h) => h.path === '/short')[1];
+  const gap = first && retried ? Math.round(retried.at - first.at) : null;
+  ok(statuses.every((x: number) => x === 200) && gap !== null && gap >= 1950, 'a shorter Retry-After told to another request does not cut a longer pause short: the other request is tried again only when the longer one is over', { statuses, gap });
+  s.close();
+}
+{
+  // A run with one request in flight and another sleeping through a pause is working, not backing off.
+  const RS = await imp('server/runScope.ts');
+  let answer: (() => void) | undefined;
+  const slow = await serve((_q, res) => { answer = () => res.end('ok'); });
+  const told = await serve((_q, res, n) => { if (n === 1) { res.writeHead(429, { 'Retry-After': '1' }); res.end('slow down'); } else res.end('ok'); });
+  N.setHostPolicy(told.host, { concurrency: 1, minGapMs: 0 });
+  const run = { id: 'two-hosts', everyMs: 3600_000, startedAt: Date.now(), why: () => ({ why: 'unread', offMs: 0 }), queued: new Map<string, number>(), inFlight: 0 };
+  const both = RS.inRun(run, () => Promise.all([N.netFetch(slow.url), N.netFetch(told.url)]));
+  for (let i = 0; i < 200 && !(answer && health(told.host)?.pausedUntil); i++) await sleep(10);
+  const working = { inFlight: run.inFlight, backingOff: RS.isBackingOff(run) };
+  answer?.();
+  for (let i = 0; i < 200 && run.inFlight > 0; i++) await sleep(5);
+  const after = { inFlight: run.inFlight, backingOff: RS.isBackingOff(run) };
+  await both;
+  ok(working.inFlight === 1 && !working.backingOff && after.inFlight === 0 && after.backingOff, 'a run with a request in flight is working even while another of its requests sleeps through a pause; once that answer is in, it backs off', { working, after });
+  slow.close(); told.close();
+}
+{
+  // Two background runs, one request each, one at a time: the first is told "429, Retry-After: 1"; the
+  // second's request then gets the host's slot and waits for the pause's end. Both runs back off meanwhile
+  // (the scheduler starts other jobs in their slots), each naming the host and the time it asked for.
+  const RS = await imp('server/runScope.ts');
+  const s = await serve((_q, res, n) => { if (n === 1) { res.writeHead(429, { 'Retry-After': '1' }); res.end('slow down'); } else res.end('ok'); });
+  N.setHostPolicy(s.host, { concurrency: 1, minGapMs: 0 });
+  const scope = (id: string) => ({ id, everyMs: 3600_000, startedAt: Date.now(), why: () => ({ why: 'unread', offMs: 0 }), queued: new Map<string, number>(), inFlight: 0 });
+  const told = scope('told'), next = scope('next');
+  const both = Promise.all([RS.inRun(told, () => N.netFetch(`${s.url}told`)), RS.inRun(next, () => N.netFetch(`${s.url}next`))]);
+  for (let i = 0; i < 100 && !health(s.host)?.pausedUntil; i++) await sleep(10);
+  await sleep(20);
+  const seen = [told, next].map((x) => ({ backingOff: RS.isBackingOff(x), waitingFor: RS.waitingFor(x) }));
+  await both;
+  ok(seen.every((x) => x.backingOff && new RegExp(`^127\\.0\\.0\\.1:\\d+ \\(asked to wait until \\d\\d:\\d\\d:\\d\\d UTC\\)$`).test(x.waitingFor || '')) && !RS.isBackingOff(told) && !RS.isBackingOff(next),
+    'during the pause both runs back off, the one told and the one whose request got the slot after it, each naming the host and the time it asked for; neither once it is over', seen);
+  s.close();
+}
+{
+  // The last try is told "429, Retry-After: 1" as well: that request gives up and its caller sees the 429
+  // at once, but the host still asked for a second, and the next request to it waits for it.
+  const hits: { path: string; at: number }[] = [];
+  const s = await serve((q, res) => { hits.push({ path: q.url || '', at: performance.now() }); if (q.url === '/a') { res.writeHead(429, { 'Retry-After': '1' }); res.end('slow down'); } else res.end('ok'); });
+  N.setHostPolicy(s.host, { concurrency: 1, minGapMs: 0, retries: 1 });
+  const a: Response = await N.netFetch(`${s.url}a`);
+  const paused = health(s.host)?.pausedUntil; // still paused: the caller did not sleep the pause out
+  const b: Response = await N.netFetch(`${s.url}b`);
+  const aHits = hits.filter((h) => h.path === '/a'), bHit = hits.find((h) => h.path === '/b');
+  const gap = aHits.length && bHit ? Math.round(bHit.at - aHits.at(-1)!.at) : null;
+  ok(a.status === 429 && aHits.length === 2 && !!paused && b.status === 200 && gap !== null && gap >= 950,
+    'a Retry-After on the last try is honoured too: its caller gets the 429 at once, and the next request to the host waits the second it asked for', { a: a.status, aHits: aHits.length, paused, b: b.status, gap });
+  s.close();
+}
+{
+  // Wikidata's rule, one at a time and 400 ms apart, with the extra slot for an urgent request: the first
+  // request is told "429, Retry-After: 1"; an urgent one and another ordinary one arrive during the pause.
+  // When it ends they go one by one, 400 ms apart, not all at the same moment.
+  const hits: { path: string; at: number }[] = [];
+  const s = await serve((q, res) => { const again = hits.some((h) => h.path === q.url); hits.push({ path: q.url || '', at: performance.now() }); if (!again) { res.writeHead(429, { 'Retry-After': '1' }); res.end('slow down'); } else res.end('ok'); });
+  N.setHostPolicy(s.host, { concurrency: 1, minGapMs: 400, retries: 1 });
+  const sent: Promise<number>[] = [N.netFetch(`${s.url}first`).then((r: Response) => r.status)];
+  await sleep(150); sent.push(N.netFetch(`${s.url}urgent`, { urgent: true }).then((r: Response) => r.status));
+  await sleep(150); sent.push(N.netFetch(`${s.url}other`).then((r: Response) => r.status));
+  const statuses = await Promise.all(sent);
+  const gaps = hits.slice(1).map((h, i) => Math.round(h.at - hits[i].at));
+  ok(statuses.every((x) => x === 200) && hits.length === 6 && Math.min(...gaps) >= 250, 'the requests a pause held go one by one when it ends, the gap apart (400 ms here; 250 ms or more as the server sees them), never at the same moment', { statuses, gaps, order: hits.map((h) => h.path) });
+  s.close();
+}
+{
+  // "Retry-After: 0" on the last try still pauses the host a quarter of a second: it has just said it is busy.
+  const hits: { path: string; at: number }[] = [];
+  const s = await serve((q, res) => { hits.push({ path: q.url || '', at: performance.now() }); if (q.url === '/a') { res.writeHead(503, { 'Retry-After': '0' }); res.end('busy'); } else res.end('ok'); });
+  N.setHostPolicy(s.host, { concurrency: 1, minGapMs: 0, retries: 0 });
+  const a: Response = await N.netFetch(`${s.url}a`);
+  const b: Response = await N.netFetch(`${s.url}b`);
+  const aHit = hits.find((h) => h.path === '/a'), bHit = hits.find((h) => h.path === '/b');
+  const gap = aHit && bHit ? Math.round(bHit.at - aHit.at) : null;
+  ok(a.status === 503 && b.status === 200 && gap !== null && gap >= 240, '“Retry-After: 0” on the last try: the next request to the host still waits a quarter of a second', { a: a.status, b: b.status, gap });
+  s.close();
+}
+{
+  // A 503 without Retry-After: the request told backs off by itself (under 2 s) and its run counts as
+  // working; the host is not paused, so another request to it is sent at once.
+  const RS = await imp('server/runScope.ts');
+  const hits: { path: string; at: number }[] = [];
+  const s = await serve((q, res) => { const again = hits.some((h) => h.path === q.url); hits.push({ path: q.url || '', at: performance.now() }); if (q.url === '/told' && !again) { res.writeHead(503); res.end('busy'); } else res.end('ok'); });
+  N.setHostPolicy(s.host, { concurrency: 1, minGapMs: 0 });
+  const run = { id: 'told-503', everyMs: 3600_000, startedAt: Date.now(), why: () => ({ why: 'unread', offMs: 0 }), queued: new Map<string, number>(), inFlight: 0 };
+  const told = RS.inRun(run, () => N.netFetch(`${s.url}told`));
+  for (let i = 0; i < 200 && !hits.length; i++) await sleep(5);
+  await sleep(30);
+  const during = { backingOff: RS.isBackingOff(run), paused: health(s.host)?.pausedUntil };
+  const other: Response = await N.netFetch(`${s.url}other`);
+  const otherHit = hits.find((h) => h.path === '/other');
+  await told;
+  const retried = hits.filter((h) => h.path === '/told')[1];
+  ok(other.status === 200 && !!otherHit && Math.round(otherHit.at - hits[0].at) < 350 && !during.backingOff && !during.paused && !!retried && retried.at > otherHit.at,
+    'a 503 without Retry-After: only the request told backs off (its run counts as working) and another request to the host is sent at once', { during, otherAfter: otherHit && Math.round(otherHit.at - hits[0].at), retriedAfter: retried && Math.round(retried.at - hits[0].at) });
   s.close();
 }
 {
@@ -412,8 +599,8 @@ ok(issues.find((i: any) => i.entityId === 'country:ZAF')?.severity === 'info', '
 ok(C.CATEGORY_LABEL['source-figures-conflict'] && CON.connectorsStatus().some((c: any) => c.id === 'cross-source-checks'), 'the audit category and the daily connector are registered');
 {
   // A conflict that appears later in a figure already seen is news, once.
+  await CACHE._test.forget('wb:all:NY.GDP.MKTP.KD.ZG:latest'); await CACHE._test.forget('imf:NGDP_RPCH');
   wbSeed('NY.GDP.MKTP.KD.ZG', { USA: [2.8, Y], TUR: [3.2, Y], BRA: [3.4, Y] }); seed('imf:NGDP_RPCH', { USA: { [Y]: 2.8 }, TUR: { [Y]: 3.3 }, BRA: { [Y]: 0.9 } });
-  CACHE._test.forget('wb:all:NY.GDP.MKTP.KD.ZG:latest'); CACHE._test.forget('imf:NGDP_RPCH');
   await A.refreshAgreement(); await A.refreshAgreement();
   ok(announced().join() === `agreement:BRA:growth:${Y}`, 'a conflict that appears later is announced, once', announced());
 }
@@ -518,6 +705,50 @@ console.log('Connectors: a failed run is tried again soon');
   ok(calls.old === 2 && row('check-old').status.detail === 'fresh copy' && !row('check-old').status.stale && inMs('check-old') === 24 * 3600_000, 'and the fresh copy ends the series', row('check-old'));
   ok(seen.join() === ['flaky:failed', 'flaky:failed', 'flaky:failed', 'flaky:ok', ...Array(8).fill('down:failed'), 'old:ok', 'old:ok'].join(), 'listeners hear of every run, retries included, with ok and changed as before', seen);
   SC._test.only(null); SC._test.unpin();
+}
+
+// ───────────────────────── The checks themselves ─────────────────────────
+console.log('Checks: a cached copy is deleted or reseeded only after the cache’s last write of it');
+{
+  // The cache writes each copy to disk in the background; its _test forget returns the write under way. A check
+  // that deletes or reseeds a copy without awaiting it can have the old copy written back afterwards, or read back
+  // by the next reading: on a busy disk only (scripts/slow-disk.cjs finds such races). So every call in every suite
+  // is awaited, and none sits inside a forEach, whose callback nobody waits for. Comments are not counted.
+  const call = /_test\.forget\(/g, awaited = /await\s+[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*\._test\.forget\(/g;
+  const offenders: string[] = []; let total = 0;
+  for (const f of fs.readdirSync('scripts').filter((n) => /^check-.+\.mts$/.test(n)).sort()) {
+    const src = fs.readFileSync(path.join('scripts', f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
+    src.split('\n').forEach((line, i) => {
+      const code = line.replace(/(^|[^:\\'"`])\/\/.*$/, '$1'); // a line comment, not the "//" of an address
+      const n = (code.match(call) || []).length, a = (code.match(awaited) || []).length;
+      total += n;
+      if (n > a || (n > 0 && /\.forEach\(/.test(code.slice(0, code.search(call))))) offenders.push(`scripts/${f}:${i + 1}`);
+    });
+  }
+  ok(total >= 100 && offenders.length === 0, 'every check awaits the cache’s last write of a copy before deleting or reseeding it (each forget awaited, none inside a forEach)', { total, offenders });
+  // The order matters too: forget first, then write, seed or delete the file. A file written just before the forget
+  // can be overwritten by the write the forget waits for (check:shipping's upgrade step did this on a 200 ms disk).
+  // Allowed only after an awaited pendingWrites() on that line or the one before (no write is under way then).
+  // What runs just before a line's first forget: the start of its line, and the line before unless that one
+  // forgets a copy itself (its writes then come after its own forget).
+  const writes = /(?:writeFileSync|rmSync|unlinkSync)\(|(?<!await\s+)\b(?:re|un)?seed\w*\(/, forgets = /_test\.forget\(/;
+  const early: string[] = [];
+  for (const f of fs.readdirSync('scripts').filter((n) => /^check-.+\.mts$/.test(n)).sort()) {
+    const src = fs.readFileSync(path.join('scripts', f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '));
+    const lines = src.split('\n').map((l) => l.replace(/(^|[^:\\'"`])\/\/.*$/, '$1'));
+    lines.forEach((code, i) => {
+      const at = code.search(forgets); if (at < 0) return;
+      let j = i - 1; while (j >= 0 && !lines[j].trim()) j--;
+      const before = `${j >= 0 && !forgets.test(lines[j]) ? lines[j] : ''}\n${code.slice(0, at)}`;
+      const waited = before.search(/await\s+[\w$.]+\.pendingWrites\(\)(?![\s\S]*pendingWrites\(\))/); // the last one
+      if (writes.test(waited < 0 ? before : before.slice(0, waited))) early.push(`scripts/${f}:${i + 1}`);
+    });
+  }
+  ok(early.length === 0, 'no check writes, seeds or deletes a cached file just before the forget of it (the forget comes first)', early);
+  // Each suite opens its own database: two runs at once (another checkout's, another clock shift's) must not share one.
+  const shared = fs.readdirSync('scripts').filter((n) => /^check-.+\.mts$/.test(n)).sort()
+    .filter((f) => { const m = /process\.env\.TERMINAL_DATA_DIR\s*\|{0,2}=\s*([^;\n]+)/.exec(fs.readFileSync(path.join('scripts', f), 'utf8')); return !!m && !/fs\.mkdtempSync\(/.test(m[1]); });
+  ok(shared.length === 0, 'every suite that sets its data folder makes a new one (fs.mkdtempSync), so no two runs share a database', shared);
 }
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll quality checks passed');

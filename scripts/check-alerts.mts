@@ -20,10 +20,13 @@ delete process.env.TERMINAL_PUBLIC_URL;
 // Nothing here may reach the network: requests go to `answer`, which a check sets; unset, they fail loudly.
 type Call = { url: string; method: string; headers: Record<string, string>; body: string };
 const calls: Call[] = [];
+/** Every Slack text this suite posts or builds: the invariant at the end holds for each. */
+const slackTexts: string[] = [];
 let answer: ((c: Call) => Response) | null = null;
 globalThis.fetch = (async (u: any, init: any = {}) => {
   const headers: Record<string, string> = {}; new Headers(init.headers).forEach((v, k) => { headers[k] = v; }); // a header fetch would refuse throws here too
   const c = { url: String(u), method: init.method || 'GET', headers, body: String(init.body ?? '') }; calls.push(c);
+  if (c.url.startsWith('https://hooks.slack.com/')) { try { slackTexts.push(String(JSON.parse(c.body).text)); } catch { slackTexts.push(c.body); } }
   if (!answer) throw new Error(`offline check: no network (${u})`);
   return answer(c);
 }) as typeof fetch;
@@ -203,6 +206,91 @@ const longOnes = Array.from({ length: 10 }, (_, i) => ({ ...CH.getChange('confli
 const big = JSON.parse(AL.webhookRequest('ntfy', 'https://ntfy.sh/t', { items: longOnes, more: 15 }, named).body);
 ok(Buffer.byteLength(big.message) <= 4096 && longOnes.every((_c, i) => big.message.includes(`Long headline ${i}`)) && /\+15 more in the inbox/.test(big.message), 'ten long alerts fit one ntfy message under 4,096 bytes (a larger one arrives as a file): every headline is there, shortened if need be', Buffer.byteLength(big.message));
 ok(JSON.parse(AL.webhookRequest('ntfy', 'https://ntfy.sh/t', { items: [CH.getChange('conflict:ua:1')], more: 0 }, named).body).message.includes('https://example.org/story'), 'a message that fits keeps each alert’s link');
+
+console.log('\nSlack: what the terminal did not write is escaped; its own links stay links');
+{
+  // Slack reads "<…>" as a control ("<!channel>" notifies the whole channel, "<@U…>" a person,
+  // "<https://…|…>" is a link) and "&" as the start of an entity: only &, < and > are escaped
+  // (api.slack.com/reference/surfaces/formatting). Three made-up headlines and a made-up rule name.
+  const ruleName = 'Made up <!here> & co';
+  const t0 = clock;
+  const items = [
+    change({ key: 'slack:1', kind: 'news', entityIds: ['country:ISL'], title: 'Made up: Q&A <!channel> <@U012AB3CD> 3 < 4 > 2 | pipe', url: 'https://example.org/a?b=1&c=<2>|3', importance: 6, at: iso(t0 + 1000) }),
+    change({ key: 'slack:2', kind: 'news', entityIds: ['country:ISL'], title: 'Made up: <!everyone> wins & loses', url: 'https://example.org/b?x=1&y=2 z', importance: 6, at: iso(t0 + 2000) }),
+    change({ key: 'slack:3', kind: 'news', entityIds: ['country:ISL'], title: 'Made up: <https://evil.example|click me>', importance: 6, at: iso(t0 + 3000) }),
+  ];
+  const SLACK = '{"text":"Made up &lt;!here&gt; &amp; co (3 alerts) · Global Intelligence Terminal\n📰 [6/10] Made up: Q&amp;A &lt;!channel&gt; &lt;@U012AB3CD&gt; 3 &lt; 4 &gt; 2 | pipe <https://example.org/a?b=1&amp;c=%3C2%3E%7C3|link>\n📰 [6/10] <https://example.org/b?x=1&amp;y=2%20z|Made up: &lt;!everyone&gt; wins &amp; loses>\n📰 [6/10] Made up: &lt;https://evil.example|click me&gt;"}'.replace(/\n/g, '\\n');
+  const slackBody = (more: number) => { const b = AL.webhookRequest('slack', 'https://hooks.slack.com/services/made-up/escape', { items, more }, ruleName).body; slackTexts.push(String(JSON.parse(b).text)); return b; };
+  const plain = slackBody(0);
+  ok(plain === SLACK, 'the exact Slack body: the rule’s name and every title escaped, so no "<!channel>", "<!here>", "<!everyone>", "<@U…>" or link from a title works; each alert’s own link as <url|title> (a title with "|" stays text, then <url|link>), the address with &, |, <, > and spaces encoded', plain);
+  process.env.TERMINAL_PUBLIC_URL = 'https://terminal.example.org';
+  const more2: string = JSON.parse(slackBody(2)).text, more0: string = JSON.parse(slackBody(0)).text;
+  delete process.env.TERMINAL_PUBLIC_URL;
+  ok(more2.endsWith('\n+2 more in the inbox: <https://terminal.example.org/alerts|open the inbox>') && more0.endsWith('\n<https://terminal.example.org/alerts|Open the inbox>'),
+    'with a public address the inbox is a link too: "+2 more in the inbox: <…/alerts|open the inbox>", or "<…/alerts|Open the inbox>"', [more2.split('\n').at(-1), more0.split('\n').at(-1)]);
+  addUser('u9');
+  DB.run('INSERT INTO alert_rules (id, user_id, name, config, enabled, created_at, updated_at) VALUES (?,?,?,?,1,?,?)', 'slackEsc', 'u9', ruleName, JSON.stringify({ entities: ['country:ISL'], minImportance: 1, webhook: { url: 'https://hooks.slack.com/services/made-up/escape', format: 'slack' } }), iso(clock), iso(clock));
+  AL.invalidateRules();
+  calls.length = 0; answer = () => new Response('ok', { status: 200 });
+  for (const c of items) { CH.recordChange(c); clock += 1000; } // one second apart: the outbox keeps their order
+  await AL.flushOutbox();
+  const posted = calls.filter((c) => c.url === 'https://hooks.slack.com/services/made-up/escape');
+  ok(posted.length === 1 && posted[0].body === SLACK, 'through the outbox, a Slack rule with that name hearing the three changes posts exactly that body', posted.map((c) => c.body));
+  const d = JSON.parse(AL.webhookRequest('discord', 'https://discord.com/api/webhooks/0/made-up-escape', { items, more: 0 }, ruleName).body);
+  ok(d.content === `${ruleName} (3 alerts) · Global Intelligence Terminal\n📰 [6/10] ${items[0].title} — ${items[0].url}\n📰 [6/10] ${items[1].title} — ${items[1].url}\n📰 [6/10] ${items[2].title}` && JSON.stringify(d.allowed_mentions) === '{"parse":[]}',
+    'Discord: the same message as written, unescaped, with allowed_mentions that ping no one', d);
+  DB.run("UPDATE alert_rules SET enabled = 0 WHERE id = 'slackEsc'"); AL.invalidateRules();
+  // A brief's stored message (made up): its head, a group's name, a line's source, the notes and the
+  // sources at its foot are escaped as its lines are; the line's own link stays a link.
+  const bc = change({ key: 'today:u9:2027-01-02', kind: 'brief', owner: 'u9', entityIds: [], title: 'Daily brief, Sat 2 Jan: 1 line', sourceId: 'terminal-brief', quality: 'live', importance: 5, url: '/today?brief=2027-01-02' });
+  AL.queueDigest(bc, {
+    title: 'Daily brief, Sat 2 Jan: 1 line', head: ['Made up: head <!here> & co', 'Made up: late <@U012AB3CD> & co'],
+    sections: [{ title: 'The world', lines: [{ text: 'Made up: a line', source: 'Made up <!channel> & sons', sourceId: 'made-up-src', at: iso(clock), when: '12:00', url: 'https://example.org/made-up/line', group: 'Made up <b> & co' }], more: 0 }],
+    notes: ['Made up: a note <!everyone> & more'], sources: [{ id: 'made-up-src', name: 'Made up <!channel> & sons', publisher: 'Made up & co' }], open: '/today?brief=2027-01-02',
+  });
+  const briefSlack = AL.webhookRequest('slack', 'https://hooks.slack.com/services/made-up/brief-escape', { items: [CH.getChange(bc.key)], more: 0 }, 'Daily brief').body;
+  slackTexts.push(String(JSON.parse(briefSlack).text));
+  ok(briefSlack === JSON.stringify({ text: ['Daily brief, Sat 2 Jan: 1 line · Global Intelligence Terminal', 'Made up: head &lt;!here&gt; &amp; co', 'Made up: late &lt;@U012AB3CD&gt; &amp; co',
+    '', 'The world', 'Made up &lt;b&gt; &amp; co:', '• <https://example.org/made-up/line|Made up: a line> — Made up &lt;!channel&gt; &amp; sons, 12:00',
+    '', 'Made up: a note &lt;!everyone&gt; &amp; more', '', 'Sources: Made up &lt;!channel&gt; &amp; sons (Made up &amp; co)'].join('\n') }),
+    'a brief to Slack: its head, group names, sources, notes and the foot’s list of sources escaped too; the line’s link as <url|text>', briefSlack);
+}
+
+console.log('\nA brief’s time-off lines survive the fitting to Discord and ntfy');
+{
+  // A made-up busy late brief with two times off at the top of Data warnings. Fitting drops the last line of
+  // the section with the most lines, the last section on a tie, and keeps each section's first line: with
+  // `keep: 2` (what TODAY stores when there are several times off) it keeps both.
+  const words = (s: string, n: number) => `Made up: ${s} ${'word '.repeat(n)}`.trim();
+  const bl = (text: string, i: number, group?: string) => ({ text, source: 'Made up source', sourceId: 'made-up', at: iso(clock), when: '06:00', url: `https://example.org/made-up/${i}/${'p'.repeat(60)}`, ...(group ? { group } : {}) });
+  const gapNew = 'The computer was asleep from 26 Mar 23:00 to 23:30 UTC', gapOld = 'The computer was asleep from 26 Mar 20:00 to 21:00 UTC';
+  const busy = (keep?: number) => ({
+    title: 'Daily brief, Sun 3 Jan: 16 lines', head: ['Times in UTC. Changes since Sat 2 Jan 07:00.', `Sent late: due Sun 3 Jan 07:00, sent 07:20. ${words('the terminal was not running, then waited', 20)}`],
+    sections: [
+      { title: 'Due today and tomorrow', lines: [0, 1, 2].map((i) => bl(words(`due ${i}`, 25), i, 'Today')), more: 0 },
+      { title: 'On your lists', lines: [3, 4, 5].map((i) => bl(words(`listed ${i}`, 25), i, 'France')), more: 0 },
+      { title: 'The world', lines: [6, 7, 8].map((i) => bl(words(`world ${i}`, 25), i, 'Corroborated news')), more: 2 },
+      { title: 'Markets', lines: [bl(words('market 9', 10), 9)], more: 0 },
+      { title: 'Data warnings', lines: [{ ...bl(gapNew, 10), url: '/data' }, { ...bl(gapOld, 11), url: '/data' }, ...[12, 13, 14, 15].map((i) => bl(words(`feed ${i}: failed`, 30), i))], more: 1, ...(keep ? { keep } : {}) },
+    ],
+    notes: [], sources: [{ id: 'made-up', name: 'Made up source' }], open: '/today?brief=2027-01-03',
+  });
+  const send = (key: string, fmt: string, url: string) => JSON.parse(AL.webhookRequest(fmt, url, { items: [CH.getChange(key)], more: 0 }, 'Daily brief').body);
+  const dataPart = (t: string) => { const ls = t.split('\n'); const i = ls.indexOf('Data warnings'); return i < 0 ? [] : ls.slice(i + 1, ls.indexOf('', i) < 0 ? undefined : ls.indexOf('', i)); };
+  for (const [key, keep] of [['today:u9:2027-01-03', 2], ['today:u9:2027-01-04', undefined]] as const) {
+    AL.queueDigest(change({ key, kind: 'brief', owner: 'u9', entityIds: [], title: 'Daily brief', sourceId: 'terminal-brief', quality: 'live', importance: 5, url: '/today?brief=2027-01-03' }), busy(keep));
+  }
+  const plainD: string = send('today:u9:2027-01-04', 'discord', 'https://discord.com/api/webhooks/0/made-up-keep').content;
+  ok(plainD.length <= 1900 && dataPart(plainD)[0]?.startsWith(`• ${gapNew} — `) && !plainD.includes(gapOld) && dataPart(plainD).includes('+6 more'),
+    'the setting: without keep, Discord’s 1,900 characters leave Data warnings its first line only (the newest time off), the older one in "+6 more"', dataPart(plainD).map((l) => l.slice(0, 60)));
+  const d: string = send('today:u9:2027-01-03', 'discord', 'https://discord.com/api/webhooks/0/made-up-keep').content;
+  const n: string = send('today:u9:2027-01-03', 'ntfy', 'https://ntfy.sh/made-up-keep').message;
+  ok(d.length <= 1900 && dataPart(d)[0]?.startsWith(`• ${gapNew} — `) && dataPart(d)[1]?.startsWith(`• ${gapOld} — `) && dataPart(d).includes('+5 more'),
+    'Discord, keep 2: both times off first under Data warnings, the newest first; the failing sources in "+5 more"', dataPart(d).map((l) => l.slice(0, 60)));
+  ok(Buffer.byteLength(n) <= 4000 && dataPart(n)[0]?.startsWith(`• ${gapNew} — `) && dataPart(n)[1]?.startsWith(`• ${gapOld} — `), 'ntfy, keep 2: both times off first too', dataPart(n).map((l) => l.slice(0, 60)));
+  const j = send('today:u9:2027-01-03', 'json', 'https://example.org/made-up-hook/keep');
+  ok(j.brief.sections.every((s: any) => !('keep' in s)) && j.brief.sections[4].lines.length === 6 && j.brief.sections[4].more === 1, 'JSON: every line as stored, and no keep (it is the fitting’s own)', j.brief.sections[4]);
+}
 
 console.log('\nRetries until the destination accepts');
 const row = (key: string) => DB.get('SELECT * FROM alert_outbox WHERE change_key = ?', key);
@@ -417,6 +505,11 @@ ok(kept && kept.events >= 1 && !DB.get("SELECT 1 AS x FROM alert_events WHERE ch
 ok(AL._test.housekeeping() === null, 'once a day');
 
 ok(!C.SOURCES.some((s: any) => s.id === undefined) && C.SOURCES.some((s: any) => s.id === 'terminal-audit'), 'delivery changes name a registered source (terminal-audit)');
+
+// Every Slack text this suite produced (built or posted, the 25 alerts and the digest included): with each
+// of the terminal's own links (<https://…|…>) taken out, no < or > is left, and every & begins &amp;, &lt; or &gt;.
+const slackClean = (t: string) => !/[<>]/.test(t.replace(/<https?:\/\/[^\s|<>]+\|[^<>]+>/g, '')) && !/&(?!amp;|lt;|gt;)/.test(t);
+ok(slackTexts.length >= 9 && slackTexts.every(slackClean), `Slack: every text this suite produced (${slackTexts.length}) escapes what the terminal did not write`, slackTexts.filter((t) => !slackClean(t)));
 
 fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll alert checks passed');
