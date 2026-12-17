@@ -78,6 +78,14 @@ async function sleepPaused(host: string, ms: number) {
   notePausing(1, host);
   try { await sleep(ms); } finally { notePausing(-1, host); }
 }
+/** Sleeps until `until` (performance.now() ms): while the host's pause lasts as a pause (the run backs off
+ *  meanwhile), then the rest of the minimum gap. */
+async function sleepUntil(g: Gate, until: number) {
+  const pause = Math.min(g.pausedUntil, until) - performance.now();
+  if (pause > 0) await sleepPaused(g.host, pause);
+  const rest = until - performance.now();
+  if (rest > 0) await sleep(rest);
+}
 /** The host asked us to wait `ms` (a Retry-After waited out in a request): every request to it waits
  *  until then, not only the one told. The later of the current and the new ends holds. */
 function pauseHost(g: Gate, ms: number) {
@@ -104,11 +112,15 @@ async function acquire(g: Gate, check: () => void, urgent = false): Promise<Slot
     // Measured on the monotonic clock: a wall clock set back (by hand, by a correction, or by an offline
     // check moving its pinned clock) never holds a request for the time it went back by.
     // A pause the host asked for holds it as well: the run sleeping through one backs off meanwhile.
-    const now = performance.now(); const startAt = Math.max(now, g.lastStart + g.policy.minGapMs, g.pausedUntil);
+    let startAt = Math.max(performance.now(), g.lastStart + g.policy.minGapMs, g.pausedUntil);
     g.lastStart = startAt;
-    if (startAt > now) { await (g.pausedUntil >= startAt ? sleepPaused(g.host, startAt - now) : sleep(startAt - now)); check(); } // it may have opened during the gap
-    // A pause another request was told of while this one slept its gap holds this one too.
-    while (g.pausedUntil > performance.now()) { g.lastStart = Math.max(g.lastStart, g.pausedUntil); await sleepPaused(g.host, g.pausedUntil - performance.now()); check(); }
+    while (startAt > performance.now()) {
+      await sleepUntil(g, startAt); check(); // it may have opened during the gap or the pause
+      // A pause another request was told of meanwhile holds this one too. It then takes the next start
+      // after the pause and a gap after the latest start taken, so the requests a pause held are not all
+      // sent at once when it ends.
+      if (g.pausedUntil > performance.now()) { startAt = Math.max(g.lastStart + g.policy.minGapMs, g.pausedUntil); g.lastStart = startAt; }
+    }
   } catch (e) { release(g, slot); throw e; }
   return slot;
 }

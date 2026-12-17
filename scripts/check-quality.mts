@@ -337,6 +337,21 @@ console.log('Network gate: retries');
   s.close();
 }
 {
+  // Wikidata's rule, one at a time and 400 ms apart, with the extra slot for an urgent request: the first
+  // request is told "429, Retry-After: 1"; an urgent one and another ordinary one arrive during the pause.
+  // When it ends they go one by one, 400 ms apart, not all at the same moment.
+  const hits: { path: string; at: number }[] = [];
+  const s = await serve((q, res) => { const again = hits.some((h) => h.path === q.url); hits.push({ path: q.url || '', at: performance.now() }); if (!again) { res.writeHead(429, { 'Retry-After': '1' }); res.end('slow down'); } else res.end('ok'); });
+  N.setHostPolicy(s.host, { concurrency: 1, minGapMs: 400, retries: 1 });
+  const sent: Promise<number>[] = [N.netFetch(`${s.url}first`).then((r: Response) => r.status)];
+  await sleep(150); sent.push(N.netFetch(`${s.url}urgent`, { urgent: true }).then((r: Response) => r.status));
+  await sleep(150); sent.push(N.netFetch(`${s.url}other`).then((r: Response) => r.status));
+  const statuses = await Promise.all(sent);
+  const gaps = hits.slice(1).map((h, i) => Math.round(h.at - hits[i].at));
+  ok(statuses.every((x) => x === 200) && hits.length === 6 && Math.min(...gaps) >= 380, 'the requests a pause held go one by one when it ends, 400 ms apart (one at a time, an urgent one included), never at the same moment', { statuses, gaps, order: hits.map((h) => h.path) });
+  s.close();
+}
+{
   // "Retry-After: 0" on the last try still pauses the host a quarter of a second: it has just said it is busy.
   const hits: { path: string; at: number }[] = [];
   const s = await serve((q, res) => { hits.push({ path: q.url || '', at: performance.now() }); if (q.url === '/a') { res.writeHead(503, { 'Retry-After': '0' }); res.end('busy'); } else res.end('ok'); });
