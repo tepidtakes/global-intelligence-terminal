@@ -147,7 +147,9 @@ Relationship types (each has a forward and an inverse label, so every link is na
 both ways): `member_of`, `head_of_state`, `head_of_government`, `holds_office`, `leads`,
 `belongs_to_party`, `party_in`, `governing_party`, `located_in`, `capital_of`,
 `headquartered_in`, `operates_in`, `produces`, `exports`, `imports`, `trade_partner`,
-`subsidiary_of`, `competitor_of`, `in_industry`, `affects`, `uses`.
+`subsidiary_of`, `competitor_of`, `in_industry`, `affects`, `uses`, `fights_in` (country or
+armed group → war; `role` = "Side A/B/C", `note` = supporting / former / dates).
+Entity type `group` = non-state armed group or force (created from war infoboxes).
 `validFrom/validTo` give historical validity (e.g. NATO accession years drive the
 "membership as of year" slider). Nothing assumes one country per company or one territory
 per faction.
@@ -227,6 +229,51 @@ it creates the note, and saving a note with that title re-points the link).
 | Disease outbreak notices (HAZ, map layer `outbreaks`, profiles, alerts) | WHO Disease Outbreak News API (titles, dates, numbers and links only) | 3 h: WHO's last-edited field, the list only when it changed | official |
 | Public health emergencies of international concern in force | Hand-kept from WHO's statements, confirmed against WHO's page of IHR Emergency Committees (ongoing committees) and checked against WHO's news titles and Emergency Committee statements | 6 h | official (hand-kept rows carry their checked date) |
 | Leaders, parties, memberships, company/commodity relationships, events | Curated in `server/data/curated.ts`, each item cites an official source | as-of date shown | curated |
+
+**Wars and sides** (`server/wars.ts`, job `war-sides`: group world, every 3 h, first run 60 s
+after a start; the parsing in `server/worldEvents.ts`): each row of the ongoing-conflicts list
+keeps every article linked in its tree (`theatreLinks`), and `selection(rows)` takes up to 30 per
+row, shallowest first (a war linked from several rows belongs to the deadliest). The job needs the
+list's rows: until the chain's conflicts step has loaded them it returns `waitingOn` live-data
+(state *waiting*, with the reason), and `loadConflicts` asks for it (`runJobSoon`) when the list's
+links changed (a fingerprint of the selected titles, kv `conflicts:links`) or while it waits, so
+after a restart every war has its sides within seconds of the chain's conflicts step, even while
+Wikipedia refuses. Each run first applies every record held (`applyRecords`, before any request);
+then it asks `latestRevisions` (`server/elections.ts`: revision ids and times, 50 titles a request)
+about the articles and the separate infobox templates known from earlier readings, and downloads
+with `readLeads` only the opening section (`rvsection=0`) of those edited since, 20 titles a
+request, one request at a time through `fetchJson` and the per-host gate (`server/net.ts`); the
+templates newly named by the articles just read are read last. The first refused request ends the
+run's downloads, and the run is "stale copy" (retried by the scheduler; a 429 whose Retry-After is
+longer than the gate waits inside a request brings it back a second after that time, with its retry
+ladder unchanged: see *Circuit breaker*) with the wars not read keeping their last reading (a war read for the first time has none until a later run reads it).
+The "Infobox military conflict" is found inline, as
+`{{#invoke:Infobox military conflict}}`, or in a separate `{{<war> infobox}}` template.
+`combatant1..3` (+ `1a/1b…`) are parsed into participants: tree-list depth (allies nested under
+coalitions), role (main / supporting / labelled group such as "Attacked by Israel"), former (from
+"until…" or ended year ranges), notes; flags, `{{#invoke:flag}}`, ISO/IOC country-code templates
+and links are resolved to countries, everything else to `group:` entities. What is kept is parsed,
+never the text: kv `wars:articles` holds one record per article (page id and final title, the
+revision read and its time, when it was read and last found current, the reader version
+`WAR_READER`, the parsed infobox or why there is none, the template, the last problem), and kv
+`wars:facts` each war's confirmed facts (states only, keyed by page id, so a renamed article is not
+a new war), and kv `wars:linked` when the list first linked each article (a war first read after a
+first reading cut short was linked all along, and is not recorded as a new war between states). `applyRecords` builds everything from every record, read in the run or held: the row's
+own article gives the umbrella's sides; other linked articles whose infobox is ongoing become
+`kind: 'theatre'` events with `parentId` = the row and its intensity; sides are stored on the
+event (`attrs.sides`, with `attrs.sidesFrom`: the article, the revision's permalink and time, the
+last check, and *stale* or *partial* with the reason) and as `fights_in` relationships
+(`setLiveRels('wp-war-sides')`). Differences from the facts are recorded as changes of kind
+`conflict` (source `wikipedia-war-sides`, linked to the revision) once Wikipedia has shown them for
+2 hours (`CONFIRM_MS`), at most 12 a run; the first reading of a war is its silent baseline, and a
+run that missed a whole interval marks what it found as late (`lateSinceOf`, never
+`ctx.gapMs > 0`). Derived views: interstate wars (≥ 2 sides with a state found only on that side),
+the long-running flag (> 15 years, whole-history article), and the map layers `conflicts:parties`
+and `war:<id>`, registered in wars.ts (`registerLayer`), whose `fetchedAt` is the oldest check of
+the wars used and whose note gives the revisions' dates; `war:<id>` also sends the war's `sidesFrom`,
+which the map's legend shows with the revision link, as the war's card does. `npm run check:wars` runs the job against
+an in-check Wikipedia on a pinned clock; `npm run check:live` reads the major wars' opening
+sections live and fails on unparsed markup.
 
 **Live graph additions** (`server/augment.ts`, at boot and every 12 h): Congress members,
 Wikidata leaders and governors, conflicts and elections are inserted as entities and
@@ -368,7 +415,7 @@ Every outbound request (`fetchJson`/`fetchText` in `server/cache.ts`, Wikidata S
 
 ### Background jobs: the scheduler
 
-Everything the terminal reads without being asked runs as a job of one scheduler (`server/schedule.ts`): the news feeds (a run is fresh when nine in ten of the feeds that answered within the last week were read, so a feed down for good does not keep the job retrying), the live-data chain, election results, market moves, central banks (policy rates, inflation and decision markets), the calendar and its results, sanctions, tariffs, US fiscal data, reserves, shipping, disaster alerts, travel advice, unrest, every connector of the knowledge web, the first-screen warm-up, alert deliveries, and housekeeping (the change feed's 120 days, cache files, the audit in the change feed). Nothing else in `server/` sets a timer to refresh data (`npm run check:schedule` scans for one); the exceptions are sub-minute plumbing that is not a refresh: live.ts merges events and pings streams, obsidian.ts syncs vaults, net.ts paces requests, and providers.ts pauses 2.5 s after a UN Comtrade 429 that the gate's retries did not get past. A module that races a slow answer or paces itself uses `sleep(ms)` or `raceTimeout(promise, ms, fallback)` from `server/schedule.ts` (hazards.ts limits how long a build waits for a slow feed this way), so it needs no exemption.
+Everything the terminal reads without being asked runs as a job of one scheduler (`server/schedule.ts`): the news feeds (a run is fresh when nine in ten of the feeds that answered within the last week were read, so a feed down for good does not keep the job retrying), the live-data chain, the war articles (`war-sides`, every 3 hours, only the articles edited since read again), election results, market moves, central banks (policy rates, inflation and decision markets), the calendar and its results, sanctions, tariffs, US fiscal data, reserves, shipping, disaster alerts, travel advice, unrest, every connector of the knowledge web, the first-screen warm-up, alert deliveries, and housekeeping (the change feed's 120 days, cache files, the audit in the change feed). Nothing else in `server/` sets a timer to refresh data (`npm run check:schedule` scans for one); the exceptions are sub-minute plumbing that is not a refresh: live.ts merges events and pings streams, obsidian.ts syncs vaults, net.ts paces requests, and providers.ts pauses 2.5 s after a UN Comtrade 429 that the gate's retries did not get past. A module that races a slow answer or paces itself uses `sleep(ms)` or `raceTimeout(promise, ms, fallback)` from `server/schedule.ts` (hazards.ts limits how long a build waits for a slow feed this way), so it needs no exemption.
 
 - **Real clock time.** A job's next due time is a wall-clock time kept in the key-value store (`sched:<id>`), and a ticker compares it with `Date.now()` every minute (a wake timer covers due times within the next minute and the spacing between starts). Node's timers count awake time only (Linux's monotonic clock and macOS's stop while the computer sleeps), so a timer alone would wait out the rest of its interval after a wake; the ticker runs whatever fell due on its next tick.
 - **Gaps.** A tick that finds the wall clock moved more than 150 s since the last records a gap: *asleep* when the wall clock moved at least 90 s more than the process's monotonic clock, else *stalled* (the process was paused, or its event loop blocked). A start that finds the last tick older than 150 s records *not running*. Jobs that fell due run with reason `catch-up`, and the gap records when they all had (`gaps()`, the last 20); `catchUpLeft()` lists those whose catch-up run has not ended yet, whatever its outcome. Tested live: a server paused with `kill -STOP` for 3.5 minutes recorded a stalled gap and caught up its 20 due jobs on resume.

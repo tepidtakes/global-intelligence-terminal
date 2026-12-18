@@ -255,6 +255,14 @@ watch(A, ['country:FRA', 'igo:eu']); watch(B, ['country:JPN', 'country:KOR']);
   ok(!everywhere.includes(upc) && !everywhere.includes(econ) && !keysOf(pb).includes(upc), 'the calendar’s 24-hour reminders appear nowhere (Due shows the item itself)', everywhere);
   ok(!everywhere.includes(brief) && !pa.sections.some((s: any) => linesOf(s).some((l: any) => l.kind === 'brief')), 'a brief appears nowhere, even for its reader', everywhere);
   ok(keysOf(pa, 'world').includes(war) && !everywhere.includes(news5), 'a conflict change graded 4 is in The world; a news change graded 5 is not', keysOf(pa, 'world'));
+  // The war job's changes (server/wars.ts: a state joining a side, a new war between states, …) are kind
+  // 'conflict' too: The world takes them at any grade, a supporter's at 4 as a main belligerent's at 7.
+  const war4 = made({ kind: 'conflict', key: 'war:p9001:supporting:country:NER:700123', ids: ['country:SDN', 'country:NER'], imp: 4, source: 'wikipedia-war-sides', title: 'a war: Niger now listed as supporting', url: 'https://en.wikipedia.org/w/index.php?title=Made_up_war&oldid=700123', when: t });
+  const war7 = made({ kind: 'conflict', key: 'war:p9001:joined:country:TCD:700124', ids: ['country:SDN', 'country:TCD'], imp: 7, source: 'wikipedia-war-sides', title: 'a war: Chad now listed as fighting', url: 'https://en.wikipedia.org/w/index.php?title=Made_up_war&oldid=700124', when: t });
+  const pw = (await page(B, 'period=24h')).body, ww = linesOf(sec(pw, 'world')), sidesName = C.SOURCES.find((x: any) => x.id === 'wikipedia-war-sides')?.name;
+  const l4 = ww.find((l: any) => l.key === war4), l7 = ww.find((l: any) => l.key === war7);
+  ok(l4 && l7 && sidesName && l4.source === 'War articles — sides, status and start of each war' && l7.source === l4.source && sidesName.startsWith(`${l4.source} (`) && l7.url.endsWith('&oldid=700124') && l4.kindLabel === 'Conflict changes',
+    'changes from the war job (kind conflict) are in The world at 4 and at 7, with the war articles as their source and the revision as their link', { world: ww.map((l: any) => [l.key, l.source]) });
   ok(keysOf(pa, 'lists').includes(watched) && !keysOf(pa, 'world').includes(watched) && keysOf(pb, 'world').includes(watched), 'a change on a watched entity is under On your lists and not repeated in The world (another reader sees it in The world)', { a: keysOf(pa, 'lists'), b: keysOf(pb, 'world') });
   ok(keysOf(pa, 'markets')[0] === mine && keysOf(pb, 'markets')[0] === move, 'Markets: moves on the reader’s own entities first, then importance', [keysOf(pa, 'markets'), keysOf(pb, 'markets')]);
   const lw = linesOf(sec(pa, 'world')).find((l: any) => l.key === war);

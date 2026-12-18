@@ -256,6 +256,15 @@ const OIL = { id: 'commodity:crude-oil', type: 'commodity', name: 'Crude oil' },
 ok(url('RES', [OIL]) === '/entity/commodity%3Acrude-oil#stocks' && F.fnAt(loc('/entity/commodity%3Acrude-oil#stocks'))?.fn.code === 'RES', 'a commodity’s reserves are its stocks section, and the address reads back as RES', url('RES', [OIL]));
 ok(/shown only for EU/.test(url('BUDG', [NATO])) && url('BUDG', [EUo]) === '/entity/igo%3Aeu#budget' && /EU, UN/.test(url('SANC', [NATO])), 'a section only some organizations have: the others get a plain answer, not an empty jump', [url('BUDG', [NATO]), url('SANC', [NATO])]);
 ok(!F.fnAppliesTo(F.fnByCode('RES'), { id: 'commodity:gold', type: 'commodity' }) && F.fnAppliesTo(F.fnByCode('RES'), OIL), 'and the function bar can tell beforehand');
+// WAR with a country, state or armed group opens its conflicts section; a war itself (an event) is reached by its name.
+const UKR = { id: 'country:UKR', type: 'country', name: 'Ukraine', iso3: 'UKR' }, HAMAS = { id: 'group:hamas', type: 'group', name: 'Hamas' }, AWAR = { id: 'event:conflict-russo-ukrainian-war', type: 'event', name: 'Russo-Ukrainian war' };
+ok(url('WAR', [UKR]) === '/entity/country%3AUKR#conflicts' && F.fnAt(loc('/entity/country%3AUKR#conflicts'))?.fn.code === 'WAR' && F.fnAt(loc('/entity/country%3AUKR#conflicts'))?.entityId === 'country:UKR',
+  'UKR WAR opens Ukraine’s wars (its conflicts section), and the address reads back as WAR on Ukraine', url('WAR', [UKR]));
+ok(url('WAR', [HAMAS]).endsWith('#conflicts') && /does not apply to Russo-Ukrainian war/.test(url('WAR', [AWAR])) && url('WAR') === '/conflicts',
+  'WAR on an armed group opens its wars too; on a war itself it says it does not apply; alone it is the Conflicts page', [url('WAR', [HAMAS]), url('WAR', [AWAR]), url('WAR')]);
+const L = await imp('src/map/layers.ts');
+const byWords = ['who is fighting', 'sides', 'conflicts', 'where fighting is', 'gdp per capita ppp'].map((w) => L.fillByWords(w));
+ok(same(byWords, ['conflicts:parties', 'war', 'conflicts', 'conflicts', 'wb:NY.GDP.PCAP.PP.CD']), 'MAP and words opens the variant the words name: “who is fighting” the map of who fights, “sides” the sides of one war, “conflicts” where fighting is (and “gdp per capita ppp” its PPP variant)', byWords);
 let threw = false; try { F.fnAt(loc('/entity/100%')); } catch { threw = true; }
 ok(!threw && F.fnAt(loc('/entity/100%'))?.fn.code === 'DES', 'a malformed address does not break the page', threw);
 ok(K.workspaceKey({ key: '#', code: 'Digit3', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false }) === null && K.workspaceKey({ key: '£', code: 'Digit3', altKey: true, ctrlKey: false, metaKey: false, shiftKey: false }) === null, 'Option with a digit on a Mac types its character (#, £): not a pane key');

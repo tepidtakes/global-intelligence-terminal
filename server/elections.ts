@@ -33,20 +33,26 @@ const wikiUrl = (t: string) => `https://en.wikipedia.org/wiki/${encodeURICompone
 const hash = (s: string) => crypto.createHash('sha1').update(s).digest('hex').slice(0, 16);
 
 // ───────────────────────── Wikipedia batch API ─────────────────────────
-export interface WikiPage { requested: string; title: string; content?: string; extract?: string; revTimestamp?: string; revid?: number; missing?: boolean; }
+export interface WikiPage {
+  requested: string; title: string; content?: string; extract?: string; revTimestamp?: string; revid?: number; missing?: boolean;
+  /** Wikipedia's page id: it stays the same through a rename. */ pageid?: number;
+  /** The answer does not mention the title at all. Wikipedia lists a page it does not have as missing,
+   *  so such an answer was cut short: not a reason to think the page is gone. */ absent?: boolean;
+}
 
 /** Resolve requested titles through the API's "normalized" and "redirects" lists. */
 export function mapPages(requested: string[], q: any, field: 'content' | 'extract' | 'revision'): WikiPage[] {
   const norm = new Map<string, string>((q?.normalized || []).map((n: any) => [n.from, n.to]));
   const redir = new Map<string, string>((q?.redirects || []).map((n: any) => [n.from, n.to]));
   const pages = new Map<string, any>((q?.pages || []).map((p: any) => [p.title, p]));
+  const interwiki = new Set<string>((q?.interwiki || []).map((x: any) => x.title));
   return requested.map((r) => {
     let t = norm.get(r) || r; t = redir.get(t) || t;
     const p = pages.get(t);
-    if (!p || p.missing || p.invalid) return { requested: r, title: t, missing: true };
+    if (!p || p.missing || p.invalid) return { requested: r, title: t, missing: true, ...(!p && !interwiki.has(t) ? { absent: true } : {}) };
     const rev = p.revisions?.[0];
     if (field === 'extract') return { requested: r, title: p.title, extract: p.extract };
-    return { requested: r, title: p.title, ...(field === 'content' ? { content: rev?.slots?.main?.content ?? rev?.content } : {}), revTimestamp: rev?.timestamp, ...(rev?.revid ? { revid: Number(rev.revid) } : {}) };
+    return { requested: r, title: p.title, ...(p.pageid ? { pageid: Number(p.pageid) } : {}), ...(field === 'content' ? { content: rev?.slots?.main?.content ?? rev?.content } : {}), revTimestamp: rev?.timestamp, ...(rev?.revid ? { revid: Number(rev.revid) } : {}) };
   });
 }
 

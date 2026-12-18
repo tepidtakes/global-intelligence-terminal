@@ -155,7 +155,10 @@ const fail = (what: string, e: unknown): Part<never> => (e instanceof StillLoadi
 interface ConflictsData { by: Map<string, S.ConflictItem[]>; count: number }
 function conflictsPart(): Part<ConflictsData> {
   const st = liveStatus.conflicts;
-  const events = listByType('event').filter((x) => x.attrs?.category === 'conflict' && x.attrs?.status === 'ongoing');
+  // The list's own rows only. A war inside a listed conflict (kind 'theatre', from the war sides)
+  // carries its row's band (deaths a year), so counting it too would count one war's deaths several
+  // times and list them twice for a country.
+  const events = listByType('event').filter((x) => x.attrs?.category === 'conflict' && x.attrs?.status === 'ongoing' && x.attrs?.kind !== 'theatre');
   if (!events.length && !st) return { ok: false, loading: true, error: 'The list of ongoing armed conflicts is still loading.' };
   if (!events.length && st && !st.ok) return { ok: false, error: `The list of ongoing armed conflicts could not be read: ${st.detail}` };
   const by = new Map<string, S.ConflictItem[]>();

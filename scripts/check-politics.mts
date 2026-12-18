@@ -56,6 +56,7 @@ const A = await imp('server/augment.ts');
 const L = await imp('server/leaders.ts');
 const E = await imp('server/elections.ts');
 const WE = await imp('server/worldEvents.ts');
+const { CONFLICTS_KEY } = WE; // the conflict list's cache key, as its reader uses it
 const LP = await imp('server/localPolitics.ts');
 const PM = await imp('server/predictionMarkets.ts');
 const SC = await imp('server/schedule.ts');
@@ -329,23 +330,36 @@ SC._test.reset(); SC._test.unpin();
 // ───────────────────────── 5. Conflicts no longer listed ─────────────────────────
 console.log('Conflicts: one no longer listed is recorded once, and kept across a restart');
 const CONF = LISTS.conflicts;
-seed('wp:conflicts', CONF);
+seed(CONFLICTS_KEY, CONF);
 const c1 = await A.loadConflicts(ctxOf(12 * HOUR));
 ok(/49 conflicts/.test(c1.detail) && !changes('conflict').length, 'the first reading is a silent baseline', c1.detail);
 const gone = CONF.rows[5];
 moveClock(13 * HOUR);
-await C._test.forget('wp:conflicts'); seed('wp:conflicts', { ...CONF, rows: CONF.rows.filter((r: any) => r.slug !== gone.slug) });
+await C._test.forget(CONFLICTS_KEY); seed(CONFLICTS_KEY, { ...CONF, rows: CONF.rows.filter((r: any) => r.slug !== gone.slug) });
 const c2 = await A.loadConflicts(ctxOf(12 * HOUR));
 const del = changes('conflict').filter((c: any) => c.key.startsWith(`conflict:${gone.slug}:delisted:`));
 ok(del.length === 1 && /no longer listed as an ongoing armed conflict/.test(del[0].title) && del[0].entityIds.includes(`event:conflict-${gone.slug}`) && G.getEntity(`event:conflict-${gone.slug}`)?.attrs.status === 'no longer listed', 'a conflict missing from the next list: one “no longer listed” change, its profile marked so', { c2: c2.detail, del });
 // A restart: the process forgets the profile; the key-value store keeps the lists.
-G.entities.delete(`event:conflict-${gone.slug}`); await C._test.forget('wp:conflicts'); moveClock(13 * HOUR);
-seed('wp:conflicts', { ...CONF, rows: CONF.rows.filter((r: any) => r.slug !== gone.slug) });
+G.entities.delete(`event:conflict-${gone.slug}`); await C._test.forget(CONFLICTS_KEY); moveClock(13 * HOUR);
+seed(CONFLICTS_KEY, { ...CONF, rows: CONF.rows.filter((r: any) => r.slug !== gone.slug) });
 await A.loadConflicts(ctxOf(12 * HOUR));
 ok(changes('conflict').filter((c: any) => c.key.includes(':delisted:')).length === 1 && G.getEntity(`event:conflict-${gone.slug}`)?.attrs.status === 'no longer listed', 'after a restart it is not announced again, and its profile is rebuilt from what was kept');
-await C._test.forget('wp:conflicts'); moveClock(13 * HOUR); seed('wp:conflicts', { ...CONF, rows: CONF.rows.slice(0, 10) });
+await C._test.forget(CONFLICTS_KEY); moveClock(13 * HOUR); seed(CONFLICTS_KEY, { ...CONF, rows: CONF.rows.slice(0, 10) });
 const c4 = await A.loadConflicts(ctxOf(12 * HOUR));
 ok(c4.stale && changes('conflict').filter((c: any) => c.key.includes(':delisted:')).length === 1, 'a list far shorter than the last (a page being rewritten) marks nothing as ended and is reported as not fresh', c4.detail);
+
+// The war job (server/wars.ts) gives a row its sides between two reads of the list: a reload in the same
+// process keeps them, because upsertEntity merges a profile's attributes (server/graph.ts).
+{
+  const id = `event:conflict-${CONF.rows[0].slug}`, now = new Date().toISOString();
+  const side = (index: number, letter: string, cid: string, name: string) => ({ index, letter, participants: [{ id: cid, name, role: 'main', depth: 1, former: false }] });
+  const e0 = G.getEntity(id);
+  e0.attrs = { ...e0.attrs, sides: [side(1, 'A', 'country:TCD', 'Chad'), side(2, 'B', 'country:NER', 'Niger')], sidesFrom: { title: 'Invented war (check)', url: 'https://en.wikipedia.org/w/index.php?title=Invented_war_(check)&oldid=1', revid: 1, revisedAt: now, readAt: now, checkedAt: now } };
+  await C._test.forget(CONFLICTS_KEY); moveClock(13 * HOUR); seed(CONFLICTS_KEY, { ...CONF, rows: CONF.rows.slice(0, 10) });
+  await A.loadConflicts(ctxOf(12 * HOUR));
+  const e = G.getEntity(id);
+  ok(e?.attrs.sides?.length === 2 && e.attrs.sidesFrom?.revid === 1 && e.attrs.status === 'ongoing', 'a reload of the list keeps the sides the war job gave a row (its attributes are merged, not replaced)', e?.attrs && { sides: e.attrs.sides?.length, from: e.attrs.sidesFrom, status: e.attrs.status });
+}
 
 // ───────────────────────── 6. Elections across New Year ─────────────────────────
 console.log('Elections: the calendars survive New Year');

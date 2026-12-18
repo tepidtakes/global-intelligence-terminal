@@ -16,6 +16,7 @@ import {
   fedOutlook, analystConsensus, spark, windowChanges, currencyUsers, EURO_AREA, isStale, imfSeries,
 } from './markets.js';
 import { startLiveData, liveStatus, onLiveRefresh } from './augment.js';
+import { conflictsPayload, conflictViewOf, conflictsFor, startWarSides } from './wars.js';
 import { startNews, retagAll, newsFor, latestStories, allSignals, newsStatus, countryAttention, FEEDS } from './newsroom.js';
 import { audit, summarize, coverage, entityProvenance, CATEGORY_LABEL } from './consistency.js';
 import { startScheduler, registerJob, runJobNow, runJobSoon, jobsStatus, jobIds, gaps, onViewList, registerOnView, schedulerStatus } from './schedule.js';
@@ -375,7 +376,7 @@ api.get('/map/layer/:layer', wrap(async (req, res) => {
     }
     if (!Object.keys(values).length) return res.status(503).json({ error: liveStatus.conflicts?.ok === false ? `Conflict list unavailable: ${liveStatus.conflicts.detail}` : 'Conflict list is still loading — try again in a moment.' });
     return res.json({ kind: 'ordinal', label: 'Armed conflicts — most intense conflict on each country’s territory', categories: (Object.keys(INTENSITY) as (keyof typeof INTENSITY)[]).map((k) => ({ key: k, label: `${INTENSITY[k].label} (${INTENSITY[k].deaths.replace(' in the current or previous year', '').replace(' in the current and previous year', '')})` })),
-      values, detail, sourceIds: ['wikipedia-conflicts'], note: 'Deaths per year, as tabulated in Wikipedia’s List of ongoing armed conflicts (citing ACLED, UCDP and others). Shading marks where fighting takes place, not which states are parties.', fetchedAt: liveStatus.conflicts?.fetchedAt, stale: !!liveStatus.conflicts?.stale || liveStatus.conflicts?.ok === false });
+      values, detail, sourceIds: ['wikipedia-conflicts', 'wikipedia-war-sides'], note: 'Deaths per year, as tabulated in Wikipedia’s List of ongoing armed conflicts (citing ACLED, UCDP and others). Shading marks where fighting takes place, not which states are parties. Wars inside a listed conflict shade the places their own article names, with the band of the conflict they belong to.', fetchedAt: liveStatus.conflicts?.fetchedAt, stale: !!liveStatus.conflicts?.stale || liveStatus.conflicts?.ok === false });
   }
   if (layer.startsWith('fx:')) {
     const win = layer.slice(3) as 'm1' | 'ytd' | 'y1' | 'y5';
@@ -626,16 +627,10 @@ api.get('/trade/product/:hs', wrap(async (req, res) => {
   res.json({ hs: r.data.hs, product: productByHs(r.data.hs) || null, flow, year: r.data.year, reporters: r.data.reporters, total, rows: rows.slice(0, 25), fetchedAt: r.fetchedAt, stale: r.stale, sourceId: 'un-comtrade' });
 }));
 
-const conflictView = (e: Entity) => ({ ...stub(e.id)!, intensity: e.attrs?.intensity, intensityLabel: INTENSITY[e.attrs?.intensity as keyof typeof INTENSITY]?.label, startYear: e.attrs?.startYear, url: e.attrs?.url, yearly: e.attrs?.yearly || [], status: e.attrs?.status,
-  locations: relsOfType(e.id, 'affects', 'out').map((r) => stub(r.to)).filter(Boolean) });
-api.get('/conflicts', (_req, res) => {
-  const list = listByType('event').filter((e) => e.attrs?.category === 'conflict' && e.attrs?.status === 'ongoing').map(conflictView)
-    .sort((a: any, b: any) => (INTENSITY[b.intensity as keyof typeof INTENSITY]?.rank || 0) - (INTENSITY[a.intensity as keyof typeof INTENSITY]?.rank || 0) || (b.yearly.at(-1)?.deaths || 0) - (a.yearly.at(-1)?.deaths || 0));
-  res.json({ conflicts: list, status: liveStatus.conflicts || null, sourceId: 'wikipedia-conflicts' });
-});
-api.get('/conflicts/for/:id', (req, res) => {
-  res.json(relsOfType(req.params.id, 'affects', 'in').map((r) => getEntity(r.from)!).filter((e) => e?.attrs?.category === 'conflict' && e.attrs?.status === 'ongoing').map(conflictView));
-});
+// ───────────── Wars & conflicts (server/wars.ts) ─────────────
+api.get('/conflicts', (_req, res) => res.json(conflictsPayload()));
+api.get('/conflicts/view/:id', (req, res) => { const v = conflictViewOf(req.params.id); return v ? res.json(v) : res.status(404).json({ error: 'Not a conflict' }); });
+api.get('/conflicts/for/:id', (req, res) => res.json(conflictsFor(req.params.id)));
 api.get('/live/status', (_req, res) => res.json(liveStatus));
 // Economic & IGO calendar: data releases, central banks, summits/assemblies/votes, budgets, elections.
 api.get('/calendar/econ', (req, res) => {
@@ -993,6 +988,7 @@ if (process.env.NODE_ENV === 'production') {
 }
 app.listen(PORT, HOST, () => console.log(`Global Intelligence Terminal → http://localhost:${PORT}${HOST === '127.0.0.1' || HOST === 'localhost' ? ' (this computer only)' : ` — listening on ${HOST}: see SECURITY.md`}`));
 startLiveData();
+startWarSides();
 startNews();
 startElectionDetails();
 startPredictionMarkets();

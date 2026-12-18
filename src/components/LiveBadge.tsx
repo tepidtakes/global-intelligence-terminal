@@ -6,7 +6,7 @@ import { ago } from '../format';
 const LABEL = { live: 'Live', connecting: 'Connecting…', paused: 'Paused', offline: 'Offline' } as const;
 /** What changed, in plain words (the server names sources by module, provider or connector id). */
 const NAMES: Record<string, string> = {
-  graph: 'the knowledge web', changes: 'alerts', 'live-data': 'leaders, conflicts and elections', news: 'news', calendar: 'the calendar', elections: 'election results',
+  graph: 'the knowledge web', changes: 'alerts', 'live-data': 'leaders, conflicts and elections', 'war-sides': 'war sides', news: 'news', calendar: 'the calendar', elections: 'election results',
   budgets: 'budgets', sanctions: 'sanctions', reserves: 'reserves', tariffs: 'tariffs', agreement: 'cross-checks', account: 'your account', notes: 'your notes',
   wb: 'World Bank', imf: 'IMF', yahoo: 'market prices', spark: 'market prices', fred: 'FRED', bis: 'BIS', ecb: 'ECB', oecd: 'OECD', comtrade: 'UN Comtrade', treasury: 'US Treasury',
   sec: 'SEC filings', gnews: 'news search', gdelt: 'news search', wp: 'Wikipedia', wd: 'Wikidata', pm: 'prediction markets', econ: 'economic releases', curve: 'yield curves', consensus: 'analyst estimates',

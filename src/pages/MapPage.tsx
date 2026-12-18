@@ -4,34 +4,15 @@ import { api, useApi } from '../api';
 import { useApp, useAuth, useIsDark } from '../state';
 import { WorldMap, type HoverInfo, type CityPoint, type PointFeature, type PointHit } from '../map/WorldMap';
 import { overlayDef, overlayColor, radiusFor, overlayByWords, overlayVariants, type OverlayData, type OverlayPoint } from '../map/overlays';
-import { colorize, palette, layerDefFor, defaultFill, tooltipValue, LAYERS, type LayerData, type LayerDef } from '../map/layers';
+import { colorize, palette, layerDefFor, fillByWords, tooltipValue, type LayerData } from '../map/layers';
 import { LayerPanel } from '../map/LayerPanel';
 import { PreviewPane } from './PreviewPane';
 import { fmtUnit, TYPE_ICON } from '../format';
 import { SourceRef } from '../components/common';
 import { fmtWhen } from '../map/pointText';
+import { SidesFrom } from './profile/SidesFrom';
 
 let lastHandledFly = 0;
-
-/** The map layer that words name best: its label first, then its keywords and hint ("inflation", "gdp per person", "sanctions"). */
-function layerByWords(words: string): LayerDef | undefined {
-  const toks = words.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-  if (!toks.length) return undefined;
-  const has = (text: string | undefined, t: string) => !!text && new RegExp(`\\b${t}`).test(text.toLowerCase());
-  let best: { def: LayerDef; score: number } | undefined;
-  for (const def of LAYERS) {
-    const label = def.label.toLowerCase();
-    let score = label === toks.join(' ') ? 100 : 0;
-    for (const t of toks) {
-      const s = has(def.label, t) ? 10 : def.id.toLowerCase().split(/[^a-z0-9]+/).includes(t) ? 8 : has(def.keywords, t) ? 5 : has(def.variants?.map((v) => v.label).join(' '), t) ? 3 : has(def.hint, t) ? 1 : 0;
-      if (!s) { score = 0; break; }
-      score += s;
-    }
-    // Among equals the shorter label is the closer match ("Inflation" before "Inflation forecast").
-    if (score && (!best || score > best.score || (score === best.score && label.length < best.def.label.length))) best = { def, score };
-  }
-  return best?.def;
-}
 
 export function MapPage() {
   const { map: cfg, setMap, selected, select, flyRequest, viewRef, toast } = useApp();
@@ -56,8 +37,8 @@ export function MapPage() {
     const addPoints = (ids: string[]) => { const sib = (a: string, b: string) => overlayVariants(a).some((o) => o.id === b); const known = ids.filter((id) => overlayDef(id)).filter((id, i, a) => !a.slice(i + 1).some((k) => sib(k, id))); if (known.length) setMap({ points: [...new Set([...onPoints.filter((x) => !known.some((k) => sib(k, x))), ...known])] }); };
     if (pts) addPoints(pts.split(','));
     if (words) {
-      const def = layerByWords(words); const ov = def ? undefined : overlayByWords(words);
-      if (def) setMap({ fill: defaultFill(def) }); else if (ov) addPoints([ov.id]); else toast(`No map layer is called “${words}”`);
+      const fill = fillByWords(words); const ov = fill ? undefined : overlayByWords(words);
+      if (fill) setMap({ fill }); else if (ov) addPoints([ov.id]); else toast(`No map layer is called “${words}”`);
     }
     // Flying to an organization colours the map by its members: not when a layer was asked for in the same breath.
     if (show) select(show, { fly: !(words && show.startsWith('igo:')) });
@@ -196,7 +177,8 @@ export function MapPage() {
                 {legend.rows.map((r) => <div className="lr" key={r.label}><span className="sw" style={{ background: r.color }} />{r.label}</div>)}
                 {legend.period && <div className="tiny muted" style={{ marginTop: 4 }}>Period: {legend.period}</div>}
                 {legend.note && <div className="tiny muted" style={{ marginTop: 4 }}>{legend.note}</div>}
-                {legend.stale && <div className="tiny" style={{ color: 'var(--warn)' }}>Provider unreachable — showing last cached copy.</div>}
+                {layer.data?.sidesFrom && <div style={{ marginTop: 4 }}><SidesFrom from={layer.data.sidesFrom} /></div>}
+                {legend.stale && !layer.data?.sidesFrom && <div className="tiny" style={{ color: 'var(--warn)' }}>Provider unreachable — showing last cached copy.</div>}
                 <div style={{ marginTop: 4 }}>{[...new Set(legend.sourceIds || [])].slice(0, 2).map((s) => <div key={s}><SourceRef id={s} /></div>)}</div>
                 {new Set(legend.sourceIds || []).size > 2 && <div>{[...new Set(legend.sourceIds || [])].slice(2, 4).map((s) => <div key={s}><SourceRef id={s} /></div>)}</div>}
                 {cfg.overlayIgo && <div className="tiny" style={{ marginTop: 4 }}><span className="sw" style={{ border: `2px dashed ${pal.overlay}`, background: 'transparent' }} />Outline: {cfg.overlayIgo.replace('igo:', '').toUpperCase()} members</div>}

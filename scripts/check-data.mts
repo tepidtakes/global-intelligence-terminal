@@ -49,7 +49,8 @@ for (const id of ['un-digital-library', 'un-consolidated']) {
 const seen = new Map<string, string>(); let dup = 0;
 for (const p of PUBLISHERS) for (const d of p.domains) { if (seen.has(d)) { console.log(`  ✗ domain ${d} listed for ${seen.get(d)} and ${p.id}`); dup++; } seen.set(d, p.id); }
 
-fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true });
+// Windows keeps the SQLite file locked until exit, so cleanup may fail there; a leftover temp folder is harmless.
+try { fs.rmSync(process.env.TERMINAL_DATA_DIR!, { recursive: true, force: true }); } catch { /* ignore */ }
 const failed = s.bySeverity.error + dup + terms;
 console.log(failed ? `\n✗ ${failed} error(s)` : '\n✓ No consistency errors');
 process.exitCode = failed ? 1 : 0;
