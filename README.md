@@ -397,7 +397,7 @@ its premise, and the order in which they are being closed, is in
   (July 2026). Other disagreements appear as "verify" notes rather than being resolved silently.
 - **Wars & factions**: every war inside Wikipedia's conflict list gets its own entry with its
   **sides** — states, armed groups, supporters and former participants — read from that war's
-  own Wikipedia article (~135 wars, ~1,300 armed groups). A "wars between states" headline view
+  own Wikipedia article (~140 wars, ~1,300 armed groups). A "wars between states" headline view
   (e.g. United States, Israel & allies vs Iran & the Axis of Resistance; Russia vs Ukraine),
   each country's involvement on its profile (which side, with whom, against whom), armed-group
   profiles, and two map views: *who is fighting* (by deadliest war) and *sides in one war*.
